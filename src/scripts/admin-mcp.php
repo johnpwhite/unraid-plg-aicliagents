@@ -56,7 +56,13 @@ if ($session !== '') putenv('AICLI_SESSION_ID=' . $session);
  */
 const ADMIN_MCP_LIVE_SRC = '/usr/local/emhttp/plugins/unraid-aicliagents/src';
 $adminMcpLoadedRoot = (string)(realpath(__DIR__ . '/..') ?: '');
-$adminMcpOneShot = getenv('AICLI_ADMIN_MCP_ONESHOT') === '1';
+// #983: the one-request mode comes as the argument --oneshot. The old environment flag is read
+// once and then removed. A one-request child can start a workspace (aicli_spawn_workspace); with
+// the flag left in its environment, that workspace and its own MCP servers inherited it, and the
+// agent's admin server answered one request and exited ("MCP server process exited with code 0").
+$adminMcpOneShot = in_array('--oneshot', array_slice($argv ?? [], 1), true) || getenv('AICLI_ADMIN_MCP_ONESHOT') === '1';
+putenv('AICLI_ADMIN_MCP_ONESHOT');
+unset($_ENV['AICLI_ADMIN_MCP_ONESHOT'], $_SERVER['AICLI_ADMIN_MCP_ONESHOT']);
 
 /** The live generation's admin-mcp.php when it is not the code this process loaded, else null. */
 function adminMcpLiveScript(string $loadedRoot): ?string {
@@ -69,9 +75,7 @@ function adminMcpLiveScript(string $loadedRoot): ?string {
 
 /** Answer one JSON-RPC request line with a one-request child. Null when it gave no reply. */
 function adminMcpAskChild(string $script, string $requestLine): ?string {
-    putenv('AICLI_ADMIN_MCP_ONESHOT=1');
-    $proc = @proc_open([PHP_BINARY, $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-    putenv('AICLI_ADMIN_MCP_ONESHOT');
+    $proc = @proc_open([PHP_BINARY, $script, '--oneshot'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
     if (!is_resource($proc)) return null;
     fwrite($pipes[0], rtrim($requestLine, "\r\n") . "\n");
     fclose($pipes[0]);

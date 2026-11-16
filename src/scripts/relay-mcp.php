@@ -50,7 +50,11 @@ if ($session !== '') putenv('AICLI_SESSION_ID=' . $session);
  */
 const RELAY_MCP_LIVE_SRC = '/usr/local/emhttp/plugins/unraid-aicliagents/src';
 $relayMcpLoadedRoot = (string)(realpath(__DIR__ . '/..') ?: '');
-$relayMcpOneShot = getenv('AICLI_RELAY_MCP_ONESHOT') === '1';
+// #983: the one-request mode comes as the argument --oneshot. The old environment flag is read
+// once and then removed, so no process that this one starts can inherit it (see admin-mcp.php).
+$relayMcpOneShot = in_array('--oneshot', array_slice($argv ?? [], 1), true) || getenv('AICLI_RELAY_MCP_ONESHOT') === '1';
+putenv('AICLI_RELAY_MCP_ONESHOT');
+unset($_ENV['AICLI_RELAY_MCP_ONESHOT'], $_SERVER['AICLI_RELAY_MCP_ONESHOT']);
 
 /** The live generation's relay-mcp.php when it is not the code this process loaded, else null. */
 function relayMcpLiveScript(string $loadedRoot): ?string {
@@ -67,9 +71,7 @@ function relayMcpLiveScript(string $loadedRoot): ?string {
 
 /** Answer one JSON-RPC request line with a one-request child. Null when it gave no reply. */
 function relayMcpAskChild(string $script, string $requestLine): ?string {
-    putenv('AICLI_RELAY_MCP_ONESHOT=1');
-    $proc = @proc_open([PHP_BINARY, $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-    putenv('AICLI_RELAY_MCP_ONESHOT');
+    $proc = @proc_open([PHP_BINARY, $script, '--oneshot'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
     if (!is_resource($proc)) return null;
     fwrite($pipes[0], rtrim($requestLine, "\r\n") . "\n");
     fclose($pipes[0]);
