@@ -1544,8 +1544,9 @@ class NotebookService {
             $ip = self::resolvePrivate(trim($host, '[]'));
             if ($ip === null) return ['error' => 'Only addresses on your own network (private, localhost or .local) can be checked.'];
             if (!function_exists('curl_init')) return ['error' => 'This server has no curl support, so it cannot check addresses.'];
-            $status = 0; $ms = 0;
+            $status = 0; $ms = 0; $headerLines = [];
             foreach (['HEAD', 'GET'] as $method) {
+                $headerLines = [];
                 $ch = curl_init($url);
                 curl_setopt_array($ch, [
                     CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 5, CURLOPT_CONNECTTIMEOUT => 3,
@@ -1554,6 +1555,7 @@ class NotebookService {
                     CURLOPT_RESOLVE => [$host . ':' . $port . ':' . $ip],
                     CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS, CURLOPT_MAXFILESIZE => 1048576,
                     CURLOPT_WRITEFUNCTION => static fn($c, $d) => strlen($d) > 65536 ? 0 : strlen($d),
+                    CURLOPT_HEADERFUNCTION => static function ($c, $h) use (&$headerLines) { if (count($headerLines) < 100) $headerLines[] = $h; return strlen($h); },
                 ]);
                 $t0 = microtime(true);
                 @curl_exec($ch);
@@ -1581,10 +1583,30 @@ class NotebookService {
                     return ['meta' => $meta, 'body' => $body, 'prefix' => $r['prefix'], 'keepEditedBy' => true];
                 });
             }
-            return ['ok' => $ok, 'httpStatus' => $status, 'ms' => $ms];
+            return ['ok' => $ok, 'httpStatus' => $status, 'ms' => $ms, 'framing' => $status > 0 ? (self::framingBlocked($headerLines) ? 'blocked' : 'allowed') : 'unknown'];
         } catch (\Throwable $e) {
             return ['error' => 'The address could not be checked.'];
         }
+    }
+
+    /**
+     * True when the response headers forbid a frame on another origin: `X-Frame-Options` DENY or
+     * SAMEORIGIN, or a `Content-Security-Policy` `frame-ancestors` list that is `'none'` or only `'self'`.
+     * The Notebook page is never the same origin as the framed app (see checkFrameable), so `'self'` also blocks.
+     * @param string[] $headerLines raw header lines from the last response
+     */
+    public static function framingBlocked(array $headerLines): bool {
+        foreach ($headerLines as $line) {
+            if (!preg_match('/^\s*([A-Za-z-]+)\s*:\s*(.*?)\s*$/', (string)$line, $m)) continue;
+            $name = strtolower($m[1]);
+            $val = strtolower($m[2]);
+            if ($name === 'x-frame-options' && preg_match('/\b(deny|sameorigin)\b/', $val)) return true;
+            if ($name === 'content-security-policy' && preg_match('/(?:^|;)\s*frame-ancestors\s+([^;]*)/', $val, $fm)) {
+                $list = trim($fm[1]);
+                if ($list === "'none'" || $list === "'self'") return true;
+            }
+        }
+        return false;
     }
 
     /** The IP to pin for $host when it is private, loopback or .local; null otherwise. */
