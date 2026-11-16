@@ -475,6 +475,7 @@ class UtilityService {
             ['Finalizing permissions', 'Setting permissions'],
             ['Setting permissions', 'Setting permissions'],
             ['Baking SquashFS delta', 'Saving the new version'],
+            ['Saving the new version', 'Saving the new version'],   // plain-folder install (#979)
             ['Activating upgraded version', 'Switching to the new version'],
         ];
         foreach ($map as [$prefix, $words]) {

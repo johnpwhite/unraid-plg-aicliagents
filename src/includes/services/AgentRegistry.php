@@ -931,12 +931,13 @@ class AgentRegistry {
                 'npm_package' => '@factory/cli',
                 'icon_url' => '/plugins/unraid-aicliagents/src/assets/icons/factory.png',
                 'binary' => "$agentBase/factory-cli/node_modules/@factory/cli/bin/droid",
-                'resume_cmd' => "{binary} {args}",
+                // #977: official https://docs.factory.com/droid-cli/cli-reference — `droid --resume [sessionId]`; no id resumes the last modified session (no picker).
+                'resume_cmd' => "{binary} {args} --resume {chatId}",
                 // #837: droid ignores Ctrl-D and needs a quick double Ctrl-C; its documented exit is the
                 // /quit slash command (alias: exit). Official: https://docs.factory.com/cli/configuration/cli-reference
                 // (TerminalHandler::closeExitCommand types it + Enter before the generic exit keys).
                 'exit_command' => '/quit',
-                'resume_latest' => "{binary} {args}",
+                'resume_latest' => "{binary} {args} --resume",
                 'env_prefix' => 'FACTORY',
                 // @factory/cli has no public release history — npm versions page.
                 'changelog_url' => 'https://www.npmjs.com/package/@factory/cli?activeTab=versions',
@@ -958,8 +959,9 @@ class AgentRegistry {
                 'npm_package' => '@nanocollective/nanocoder',
                 'icon_url' => '/plugins/unraid-aicliagents/src/assets/icons/nanocoder.png',
                 'binary' => "$agentBase/nanocoder/node_modules/.bin/nanocoder",
-                'resume_cmd' => "{binary} {args}",
-                'resume_latest' => "{binary} {args}",
+                // #977: official https://github.com/Nano-Collective/nanocoder/blob/main/docs/features/session-management.md — `--resume {id}` resumes one session; `--continue` resumes the latest of this folder. A bare `--resume` opens a picker, so it is NOT used.
+                'resume_cmd' => "{binary} {args} --resume {chatId}",
+                'resume_latest' => "{binary} {args} --continue",
                 'env_prefix' => 'NANOCODER',
                 'changelog_url' => 'https://github.com/Nano-Collective/nanocoder/releases',
                 // AGENT_SELF_UPDATE_SUPPRESSION.md (2026-09-10): no self-update

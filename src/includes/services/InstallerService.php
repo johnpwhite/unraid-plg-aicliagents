@@ -122,6 +122,25 @@ class InstallerService {
      * Installs an agent via NPM.
      * @param string $agentId The ID of the agent to install.
      */
+
+    /**
+     * The status text of the step that saves a finished install (#979).
+     *
+     * The text follows the storage engine that is really in effect for agents on
+     * this server (the saved Agent storage setting, read through
+     * StorageBackendPolicyService), not a field of the agent registry entry.
+     * Compressed layers bake a SquashFS layer, so the step says so. Plain folders
+     * write no layer, so the step names no SquashFS.
+     *
+     * @param array<string,mixed> $config the resolved plugin config (ConfigService::getConfig())
+     */
+    public static function saveStepText(array $config): string {
+        $mode = StorageBackendPolicyService::kindMode($config, StorageBackendPolicyService::KIND_AGENTS);
+        return $mode === StorageBackendPolicyService::PASSTHROUGH
+            ? 'Saving the new version...'
+            : 'Baking SquashFS delta...';
+    }
+
     /**
      * End a staged install: clear the install-root override and release the
      * staging overlay.
@@ -401,7 +420,7 @@ class InstallerService {
         // running.
         @exec(self::agentTreePermissionCommand(AgentRegistry::agentInstallPath($agentId)));
 
-        setInstallStatus("Baking SquashFS delta...", 90, $agentId);
+        setInstallStatus(self::saveStepText(ConfigService::getConfig()), 90, $agentId);
 
         // 5. Commit changes from ZRAM to SquashFS to persist on Flash.
         // No install-time consolidate — supervisor handles consolidation on its

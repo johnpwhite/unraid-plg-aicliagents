@@ -942,6 +942,8 @@ class BootSpaceService
             $cur = 0;
             foreach ($sizes as $s) $cur += (int)($s['current_bytes'] ?? 0);
             $old = $seams['old_versions'] ?? (self::outOfTime() ? null : AgentVersionCleanupService::oldVersions(null));
+            // #952: a list that timed out is incomplete: show "not measured", never "nothing to remove".
+            if ($old !== null && ($old['complete'] ?? true) === false) $old = null;
             if ($old === null) { $complete = false; $old = ['items' => [], 'skipped' => [], 'total_bytes' => 0]; }
             else $oldVersions = $old;
             $oldBytes = (int)($old['total_bytes'] ?? 0);

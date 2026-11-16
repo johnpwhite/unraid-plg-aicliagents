@@ -19,7 +19,11 @@ class AgentVersionCleanupService {
     private const SCRIPT = '/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/installer/agent-versions.sh';
     /** The longest a remove may run, in seconds. */
     private const REMOVE_TIMEOUT = 300;
-    private const LIST_TIMEOUT = 60;
+    /**
+     * The longest a list may run, in seconds (#952: 60 was too short while the box was busy;
+     * the list runs du on every version). The shared measurement deadline (300 s) still caps it.
+     */
+    private const LIST_TIMEOUT = 180;
 
     /** Test seam: AICLI_AGENT_VERSIONS_SH replaces the script path. */
     private static function script(): string {
@@ -100,7 +104,10 @@ class AgentVersionCleanupService {
         if ($errFile !== '') {
             $err = trim((string)@file_get_contents($errFile, false, null, 0, 2000));
             @unlink($errFile);
-            if ($exit !== 0) {
+            if ($exit === 124 && $verb === 'list') {
+                // #952: a slow list is not a fault. The measurement is marked incomplete and runs again.
+                LogService::log("agent-versions.sh list $target ran past its $timeout second limit (exit 124); the host is busy. The old-versions figure is marked incomplete and is measured again.", LogService::LOG_WARN, "AgentVersionCleanupService");
+            } elseif ($exit !== 0) {
                 LogService::log("agent-versions.sh $verb $target exited $exit" . ($err !== '' ? ": $err" : ''), LogService::LOG_ERROR, "AgentVersionCleanupService");
             }
         }
@@ -110,7 +117,7 @@ class AgentVersionCleanupService {
     /** One plain sentence for a script that did not finish. */
     private static function failureText(int $exit, int $timeout): string {
         return $exit === 124
-            ? "The clean-up did not finish in $timeout seconds."
+            ? "The clean-up did not finish in $timeout seconds because the server is busy. What it removed stays removed. Run it again later."
             : "The clean-up script stopped with an error (code $exit).";
     }
 
@@ -118,7 +125,9 @@ class AgentVersionCleanupService {
      * What "Remove old versions" removes now, for one agent or for all agents.
      * Plain folders and layers use the rule "do not keep the previous version".
      * Rollback copies use the setting: the newest stays when it is on.
-     * @return array{items:array<int,array{agent:string,kind:string,bytes:int,path:string}>,skipped:array<int,array{agent:string,path:string,reason:string}>,total_bytes:int}
+     * `complete` is false when the list timed out, failed or had no time left. The figure is then
+     * a lower bound: the caller shows it as not yet measured, never as "nothing to remove" (#952).
+     * @return array{items:array<int,array{agent:string,kind:string,bytes:int,path:string}>,skipped:array<int,array{agent:string,path:string,reason:string}>,total_bytes:int,complete:bool}
      */
     public static function oldVersions(?string $agentId = null): array {
         // The list runs du on every version. It belongs to the background measurement and to the
@@ -129,13 +138,13 @@ class AgentVersionCleanupService {
         $t = MeasureDeadline::remaining(self::LIST_TIMEOUT);
         if ($t < 1) {
             MeasureDeadline::markPartial();
-            return ['items' => [], 'skipped' => [], 'total_bytes' => 0];
+            return ['items' => [], 'skipped' => [], 'total_bytes' => 0, 'complete' => false];
         }
         $res = self::run('list', $target, $t);
         // A list that timed out or failed is partial: say so, so the card does not claim "nothing to remove".
         if ($res['exit'] !== 0) MeasureDeadline::markPartial();
         $r = self::parse($res['out']);
-        return ['items' => $r['items'], 'skipped' => $r['skipped'], 'total_bytes' => $r['total_bytes']];
+        return ['items' => $r['items'], 'skipped' => $r['skipped'], 'total_bytes' => $r['total_bytes'], 'complete' => $res['exit'] === 0];
     }
 
     /**
