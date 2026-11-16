@@ -26,9 +26,10 @@ final class WorkspaceMoveService {
     /** Phases of the spec table, in order. */
     const PHASES = ['precheck', 'quiesce', 'package', 'transfer', 'install', 'start', 'retire'];
     /** Statuses. `transferred` is the end of slice 1: the target holds a verified copy in staging. */
-    const STATUSES = ['running', 'waiting', 'transferred', 'done', 'failed', 'aborted'];
+    const STATUSES = ['running', 'waiting', 'transferred', 'installed', 'done', 'failed', 'aborted'];
     const TERMINAL = ['done', 'failed', 'aborted'];
     const TRANSFER_DEADLINE = 86400;     // 24 h
+    const INSTALL_TIMEOUT = 3600;        // the install call: unpack, verify, rewrite
     const CHUNK_TIMEOUT = 60;
     const MAX_ATTEMPTS = 5;
     const BACKOFF = [2, 5, 15, 30, 60];
@@ -256,7 +257,7 @@ final class WorkspaceMoveService {
 
     /** The state without anything private (it holds none, but the view is explicit). */
     public static function publicState(array $s): array {
-        return array_intersect_key($s, array_flip(['move_id', 'role', 'peer_id', 'phase', 'status', 'error', 'workspace_id', 'workspace_ids', 'target_folder', 'transfer', 'created_at', 'updated_at']));
+        return array_intersect_key($s, array_flip(['move_id', 'role', 'peer_id', 'phase', 'status', 'error', 'workspace_id', 'workspace_ids', 'target_folder', 'transfer', 'install', 'created_at', 'updated_at']));
     }
 
     /** Fail a source move: restart what was stopped, tell the target, mark the state. */
@@ -334,9 +335,21 @@ final class WorkspaceMoveService {
         if (!$c['ok'] || empty($c['data']['ok'])) return self::failSource($state, $peer, 'commit:' . ($c['data']['error'] ?? $c['error'] ?: 'refused'), true);
         $state['transfer'] = ['chunks' => $sent['chunks'], 'bytes' => $sent['bytes'], 'sha256' => $sent['sha256']] + (array)$state['transfer'];
         self::removePackage($id);
-        // The target holds a verified copy. Phases 5 to 7 (install, start and confirm, retire) come in a later slice.
-        // The source stays the owner and keeps its agents stopped until then; the move waits for the next slice.
-        return self::transition($state, 'transfer', 'transferred') ?? $state;
+        $state = self::transition($state, 'transfer', 'transferred') ?? $state;
+        if (isset($opts['install']) && $opts['install'] === false) return $state;   // test seam: stop after phase 4
+
+        // ---- 5 install (target) ----
+        // The install runs inside this call. A large folder keeps the target listener busy; a later slice may move it to a job.
+        $state = self::transition($state, 'install') ?? $state;
+        $i = RelayPeerService::call($peer, 'move/install', ['move_id' => $id, 'source_box' => $state['source_box']], self::INSTALL_TIMEOUT);
+        if (!$i['ok'] || empty($i['data']['ok'])) return self::failSource($state, $peer, 'install:' . ($i['data']['error'] ?? $i['error'] ?: 'refused'), true);
+        // Names only: a conflict never carries a value.
+        $conf = [];
+        foreach ((array)($i['data']['secret_conflicts'] ?? []) as $c) $conf[] = ['workspace_id' => (string)($c['workspace_id'] ?? ''), 'name' => (string)($c['name'] ?? '')];
+        // The target holds the install. Phases 6 and 7 (start and confirm, retire) come in a later slice; the source stays the owner.
+        return self::transition($state, 'install', 'installed', ['install' => [
+            'ids' => (array)($i['data']['ids'] ?? []), 'secret_conflicts' => $conf, 'warnings' => array_map('strval', (array)($i['data']['warnings'] ?? [])),
+        ]]) ?? $state;
     }
 
     /**
@@ -505,7 +518,7 @@ final class WorkspaceMoveService {
     // =====================================================================
 
     /** Verbs this class answers. confirm and rollback refuse in slice 1. */
-    const PEER_VERBS = ['precheck', 'begin', 'chunk', 'status', 'commit', 'abort', 'confirm', 'rollback'];
+    const PEER_VERBS = ['precheck', 'begin', 'chunk', 'status', 'commit', 'install', 'abort', 'confirm', 'rollback'];
 
     /**
      * Handle one signed call from a linked box. The caller (RelayPeerService::handle) has checked the signature,
@@ -540,6 +553,7 @@ final class WorkspaceMoveService {
                 case 'chunk':    $out = self::targetChunk($row, $id, $req, $state); break;
                 case 'status':   $out = self::targetStatus($row, $id, $state); break;
                 case 'commit':   $out = self::targetCommit($row, $id, $req, $state); break;
+                case 'install':  $out = self::targetInstall($row, $id, $state); break;
                 default:         $out = self::targetAbort($row, $id, $state); break;
             }
         } catch (\Throwable $e) {
@@ -560,8 +574,8 @@ final class WorkspaceMoveService {
         if ($root === null) return [200, ['ok' => false, 'error' => 'no_staging_pool']];
         WorkspaceMoveStaging::sweep($root);
         // The folder must be free: not there, or there and empty.
-        if (is_dir($folder) && (glob($folder . '/{,.}[!.]*', GLOB_BRACE) ?: []) !== []) return [200, ['ok' => false, 'error' => 'folder_in_use']];
-        if (is_file($folder)) return [200, ['ok' => false, 'error' => 'folder_in_use']];
+        // Slice 2: the install refuses a folder that exists (never overwrite), so the pre-check does the same.
+        if (file_exists($folder) || is_link($folder)) return [200, ['ok' => false, 'error' => 'folder_in_use']];
         $near = $folder;
         while ($near !== '/' && !is_dir($near)) $near = dirname($near);
         $free = @disk_free_space($near);
@@ -652,6 +666,31 @@ final class WorkspaceMoveService {
         if (!$r['ok']) return [409, $r];
         self::transition($state, 'transfer', 'transferred', ['chunks' => $r['chunks'], 'stream_bytes' => $r['stream_bytes']]);
         return [200, $r];
+    }
+
+    /**
+     * Phase 5 on the target (WorkspaceMoveInstall). Idempotent: a repeat after `installed` answers the same names
+     * and ids. A failure removes what was placed and the staging copy, ends the state as failed, and answers 409.
+     *
+     * @return array{0:int,1:array<string,mixed>}
+     */
+    private static function targetInstall(array $row, string $id, ?array $state): array {
+        $root = self::targetRoot($state);
+        if ($root === null || ($state['peer_id'] ?? '') !== $row['id']) return [404, ['error' => 'unknown_move']];
+        if (($state['status'] ?? '') === 'installed' && is_array($state['install'] ?? null)) return [200, ['ok' => true, 'repeat' => true] + $state['install']];
+        if (($state['phase'] ?? '') !== 'transfer' || ($state['status'] ?? '') !== 'transferred') return [409, ['ok' => false, 'error' => 'not_transferred']];
+        $state = self::transition($state, 'install') ?? $state;
+        $r = WorkspaceMoveInstall::run($root, $id, (string)$state['target_folder'], (string)$row['box_id']);
+        if (empty($r['ok'])) {
+            WorkspaceMoveStaging::remove($root, $id);
+            self::end($state, 'failed', 'install:' . (string)($r['error'] ?? 'failed'));
+            return [409, ['ok' => false, 'error' => (string)($r['error'] ?? 'install_failed')]];
+        }
+        $out = ['ids' => $r['ids'], 'arrived' => $r['arrived'], 'secret_conflicts' => $r['secret_conflicts'], 'warnings' => $r['warnings']];
+        // The state keeps the ids and the conflict names (no value). The staged copy is not needed any more.
+        self::transition($state, 'install', 'installed', ['install' => $out, 'install_folder' => $r['folder']]);
+        WorkspaceMoveStaging::remove($root, $id);
+        return [200, ['ok' => true] + $out];
     }
 
     /** @return array{0:int,1:array<string,mixed>} */

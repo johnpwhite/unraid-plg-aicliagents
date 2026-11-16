@@ -214,6 +214,33 @@ final class WorkspaceMoveStaging {
         return ['ok' => true, 'chunks' => $chunks, 'stream_bytes' => $streamBytes];
     }
 
+    /** Set the staging state (`received`, `installing`, ...) and merge extra fields. False when the folder is unknown. */
+    public static function setState(string $root, string $moveId, string $state, array $extra = []): bool {
+        $dir = self::dir($root, $moveId);
+        $meta = self::meta($root, $moveId);
+        if ($dir === null || $meta === null) return false;
+        return self::saveMeta($dir, ['state' => $state] + $extra + $meta);
+    }
+
+    /**
+     * The chunk files of a committed stream, in order. Empty when the move is not in state `received` or
+     * `installing`, or when a chunk is missing.
+     *
+     * @return list<string>
+     */
+    public static function chunkFiles(string $root, string $moveId): array {
+        $dir = self::dir($root, $moveId);
+        $meta = self::meta($root, $moveId);
+        if ($dir === null || $meta === null || !in_array((string)($meta['state'] ?? ''), ['received', 'installing'], true)) return [];
+        $out = [];
+        for ($i = 0, $n = (int)($meta['chunks'] ?? 0); $i < $n; $i++) {
+            $f = self::chunkFile($dir, $i);
+            if (!is_file($f)) return [];
+            $out[] = $f;
+        }
+        return $out;
+    }
+
     /** Remove one staging folder (an abort, or the sweep). Only a folder named mv_<16 hex> inside the root. */
     public static function remove(string $root, string $moveId): bool {
         $dir = self::dir($root, $moveId);
