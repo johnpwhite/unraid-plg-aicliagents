@@ -275,12 +275,12 @@ The **Advanced** part of the card is closed at first. Its **(i)** button says wh
 
 ### Sub-agent workspaces card
 
-Let an agent hand one task to another agent in its own workspace, so work runs in parallel while you stay in control. A sub-agent workspace is a workspace that an agent starts for one task. Each start shows in the Activity tray and names the agent that asked. See [Plugin management tools for agents](agent-tools.md). The switches are off by default. No agent can change these settings. The card has no **Advanced** part. The status line shows, for example, **Off · up to 6 in total**, and a card that is **Off** starts closed.
+Let an agent hand one task to another agent in its own workspace, so work runs in parallel while you stay in control. A sub-agent workspace is a workspace that an agent starts for one task. Each start shows in the Activity tray and names the agent that asked. See [Plugin management tools for agents](agent-tools.md). The switches are off by default. No agent can change these settings. The card has no **Advanced** part. The status line shows, for example, **Off · up to 16 in total**, and a card that is **Off** starts closed.
 
 | Setting | What it does | Default | Allowed values | When to change it | At once | Agent |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | **Let agents start sub-agent workspaces** | Lets an agent start a sub-agent workspace with one tool call. The sub-agent gets its own folder, task and agent. Each start shows in the Activity tray and names the agent that asked. See [Plugin management tools for agents](agent-tools.md). | Off (default) | On; Off (default) | Turn it on when you want an agent to hand a task to a second agent. It also needs **Let agents manage the plugin**, in **General**, part **Advanced**. An agent can start a workspace that already exists when this switch is **Off (default)**. | Saves. The tools answer at once. | No. An agent cannot turn the switch on or raise a limit. |
-| **Sub-agents allowed at once** | The most sub-agents that run at the same time: for one workspace, for one agent kind, and on the whole server. A start above a limit is refused. | 3 per workspace, 2 per agent, 6 in total | 1 to 10 per workspace; 1 to 10 per agent; 1 to 20 in total | Lower the numbers on a small server, or when a provider has a tight usage limit. | Saves. A number outside the range becomes the default. | No |
+| **Sub-agents allowed at once** | The most sub-agents that run at the same time: for one workspace, for one agent kind, and on the whole server. A start above a limit is refused. | 8 per workspace, 8 per agent, 16 in total | 1 to 10 per workspace; 1 to 10 per agent; 1 to 20 in total | Lower the numbers on a small server, or when a provider has a tight usage limit. | Saves. A number outside the range becomes the default. | No |
 | **Let sub-agents run without asking** | Lets a sub-agent run without asking you for permission, for example Codex without its sandbox. This works only in a worktree that the plugin made, and only for Codex, Claude Code, OpenCode and Gemini CLI. Other agents refuse the request. | Off (default) | On; Off (default) | Turn it on only when you trust the task, because it lowers the protection of the agent. | Saves. Sub-agents that already run keep their flags. | No |
 
 ### SSH keys card
@@ -580,6 +580,8 @@ Open the "..." menu of a workspace row to reach these. On a phone, the menu rows
 
 <details>
 <summary>Change history</summary>
+
+- **2026-11-15** — The default limits are 8 per workspace, 8 per agent kind and 16 on the whole server. A value you set stays unchanged during the upgrade. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #978.
 
 - **2026-11-14** — Seven new settings below **Guard the share filesystem (recommended)**: **Shell guard**, **Agent tool guard**, **Hidden share view for helper workspaces**, **Hidden share view for top-level workspaces**, **Hide ssh keys**, **Docker mount check** and **Drop admin powers**. Each is a server default that a workspace can override. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md` (R18), issue #972.
 - **2026-11-14** — New setting **Guard the share filesystem (recommended)** in the card **General**, part **Advanced**, and the workspace menu item **Allow recursive reads over shares and network mounts for this workspace**. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issue #972.

@@ -162,7 +162,7 @@ To allow it, open **Settings**, then the **Configuration** tab. Turn on **Let ag
 
 1. Turn on **Let agents manage the plugin**.
 2. Turn on **Let agents start sub-agent workspaces**. The default is **Off (default)**.
-3. Set **Sub-agents allowed at once** if you want other limits. The defaults are 3 per workspace, 2 per agent kind and 6 on the whole server.
+3. Set **Sub-agents allowed at once** if you want other limits. The defaults are 8 per workspace, 8 per agent kind and 16 on the whole server.
 4. Leave **Let sub-agents run without asking** on **Off (default)** unless you trust the task. It lets a sub-agent skip the permission questions of its agent. It works only in a worktree that the plugin made.
 
 What you see: a notice in the Activity tray, for example "Sub-agent workspace started: docs-codex". The grey line names the parent and the sub-agent's agent and model. The sub-agent appears in the drawer under the workspace that started it, with an indent. A workspace that has sub-agents shows a small button with the number of sub-agents. Press it to hide or show them; the drawer remembers your choice. If the parent is closed, the sub-agent stays in the list on its own, with the mark **parent closed**. A workspace whose parent is open but is itself a sub-agent (made before the one-level rule was complete) also stays on its own, with the mark **under <parent name>**.
@@ -238,6 +238,8 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 
 <details>
 <summary>Change history</summary>
+
+- **2026-11-15** — The default limits are 8 per workspace, 8 per agent kind and 16 on the whole server. A value you set stays unchanged during the upgrade. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #978.
 
 - **2026-11-13** — A sub-agent without the plugin tools (for example Codex with no MCP setup) can report its task with a shell command, so it closes by itself again. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md` (R24), issue #969.
 - **2026-11-13** — **Create workspace** from an agent makes a top-level workspace unless the agent asks for a child. A child can no longer start sub-agents, and the drawer no longer says **parent closed** while the parent is open. Spec `docs/specs/WORKSPACE_REPARENT.md` (R14 to R16), issue #968.

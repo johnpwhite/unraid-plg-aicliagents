@@ -18,6 +18,16 @@ require_once __DIR__ . '/HumanIdentity.php';
 class ConfigService {
     private static ?string $lastWorkspaceSaveMessage = null;
 
+    /** @var array<string,array{0:string,1:string}> Old default => current default. */
+    /** #978: set once the old sub-agent limit defaults were raised, so the migration never runs again. */
+    private const SPAWN_CAP_MIGRATION_MARKER = 'spawn_caps_migrated';
+
+    private const SPAWN_CAP_DEFAULT_MIGRATIONS = [
+        'spawn_max_children' => ['3', '8'],
+        'spawn_max_total' => ['6', '16'],
+        'spawn_max_per_agent' => ['2', '8'],
+    ];
+
     /**
      * The plugin config file. Production: flash root plus unraid-aicliagents.cfg. The env AICLI_FLASH_ROOT redirects the
      * flash folder (SecretPaths::flashRoot); tests/bootstrap.php points it at a temp folder,
@@ -160,9 +170,9 @@ class ConfigService {
             // the launch profile's unattended flags (for example the Codex sandbox bypass) may be used,
             // and only for a worktree that the tool made.
             'spawn_enabled'                        => '0',
-            'spawn_max_children'                   => '3',
-            'spawn_max_total'                      => '6',
-            'spawn_max_per_agent'                  => '2',
+            'spawn_max_children'                   => '8',
+            'spawn_max_total'                      => '16',
+            'spawn_max_per_agent'                  => '8',
             'spawn_allow_unattended'               => '0',
             // AGENT_RUN_ENTRY_POINT.md (#745): a script on the server starts an agent run through
             // `aicli-run`. A person changes these on Settings, Script runs only: none is on the agent allow-list.
@@ -300,6 +310,8 @@ class ConfigService {
             return self::withStorageKinds($defaults, []);
         }
 
+        $config = self::migrateSpawnCapDefaults($config);
+
         $merged = self::withStorageKinds(array_merge($defaults, $config), $config);
 
         // Migrate the legacy path only when the modern home key is absent. The
@@ -311,6 +323,36 @@ class ConfigService {
         unset($merged['persistence_base']);
 
         return $merged;
+    }
+
+    /**
+     * Raise only the shipped spawn defaults. A stored value that differs from
+     * the old default belongs to the person and stays unchanged.
+     *
+     * @param array<string,mixed> $raw Values read from the plugin config file.
+     * @return array<string,mixed> The values after the one-time default migration.
+     */
+    private static function migrateSpawnCapDefaults(array $raw): array {
+        // #978: ONE time only (marker spawn_caps_migrated). A stored value equal to the OLD default becomes the new
+        // default; any other value belongs to the person. A missing key needs nothing: the new default applies to it.
+        // After the marker, a person may choose an old value again and it is kept.
+        if ((string)($raw[self::SPAWN_CAP_MIGRATION_MARKER] ?? '') === '1') return $raw;
+        $changed = [];
+        foreach (self::SPAWN_CAP_DEFAULT_MIGRATIONS as $key => [$oldDefault, $newDefault]) {
+            if (array_key_exists($key, $raw) && (string)$raw[$key] === $oldDefault) {
+                $raw[$key] = $newDefault;
+                $changed[] = [$key, $oldDefault, $newDefault];
+            }
+        }
+        $raw[self::SPAWN_CAP_MIGRATION_MARKER] = '1';
+        if (!self::writeConfigFile($raw)) {
+            LogService::log('Could not save the sub-agent limit default migration.', LogService::LOG_ERROR, 'ConfigService');
+            return $raw;
+        }
+        foreach ($changed as [$key, $oldValue, $newDefault]) {
+            LogService::log("Migrated $key from $oldValue to default $newDefault.", LogService::LOG_INFO, 'ConfigService');
+        }
+        return $raw;
     }
 
     /**
@@ -541,7 +583,7 @@ class ConfigService {
                 $newConfig[$spawnFlag] = ((string)$newConfig[$spawnFlag] === '1') ? '1' : '0';
             }
         }
-        foreach (['spawn_max_children' => [1, 10, 3], 'spawn_max_total' => [1, 20, 6], 'spawn_max_per_agent' => [1, 10, 2]] as $spawnCap => [$capMin, $capMax, $capDefault]) {
+        foreach (['spawn_max_children' => [1, 10, 8], 'spawn_max_total' => [1, 20, 16], 'spawn_max_per_agent' => [1, 10, 8]] as $spawnCap => [$capMin, $capMax, $capDefault]) {
             if (array_key_exists($spawnCap, $newConfig)) {
                 $capRaw = $newConfig[$spawnCap];
                 $capOk = is_scalar($capRaw) && preg_match('/^\d{1,3}$/D', (string)$capRaw) === 1

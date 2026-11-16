@@ -62,9 +62,9 @@ class SpawnService
     /** Defaults of the five settings. The values are the strings the .cfg file stores. */
     public const SETTING_DEFAULTS = [
         'spawn_enabled' => '0',
-        'spawn_max_children' => '3',
-        'spawn_max_total' => '6',
-        'spawn_max_per_agent' => '2',
+        'spawn_max_children' => '8',
+        'spawn_max_total' => '16',
+        'spawn_max_per_agent' => '8',
         'spawn_allow_unattended' => '0',
     ];
 

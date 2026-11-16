@@ -37,7 +37,7 @@ $cardTtsHost = $cardTtsUrl === '' ? '' : (string)(parse_url($cardTtsUrl, PHP_URL
 $stVoice = $cardOnOff($config['voice_enabled'] ?? null, '0')
     . ($cardTtsHost !== '' ? ' · voice server ' . $cardTtsHost : ((string)($config['voice_enabled'] ?? '0') === '1' ? ' · browser voice' : ''));
 $stNotebook = $cardOnOff($config['notebook_enabled'] ?? null, '1') . ' · wiki page ' . $cardOnOff($config['wiki_page_enabled'] ?? null, '0');
-$stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' . (string)($config['spawn_max_total'] ?? '6') . ' in total';
+$stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' . (string)($config['spawn_max_total'] ?? '16') . ' in total';
 ?>
 <!-- TAB 1: CONFIGURATION -->
 <div id="tab-config" class="aicli-tab-content active aicli-layout">
@@ -1368,11 +1368,11 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                         <dt>Sub-agents allowed at once <?=aicli_help_btn('spawn-caps', 'Sub-agents allowed at once')?></dt>
                         <dd>
                             <div class="input-row">
-                                <input type="number" name="spawn_max_children" aria-label="Sub-agents for each workspace" data-testid="spawn-max-children" value="<?=htmlspecialchars((string)($config['spawn_max_children'] ?? '3'), ENT_QUOTES, 'UTF-8')?>" min="1" max="10" style="width: 60px !important; flex-shrink: 0;" <?=$autoSave?>>
+                                <input type="number" name="spawn_max_children" aria-label="Sub-agents for each workspace" data-testid="spawn-max-children" value="<?=htmlspecialchars((string)($config['spawn_max_children'] ?? '8'), ENT_QUOTES, 'UTF-8')?>" min="1" max="10" style="width: 60px !important; flex-shrink: 0;" <?=$autoSave?>>
                                 <span style="opacity:0.75; font-size:11px;">per workspace ·</span>
-                                <input type="number" name="spawn_max_per_agent" aria-label="Sub-agents for each agent kind" data-testid="spawn-max-per-agent" value="<?=htmlspecialchars((string)($config['spawn_max_per_agent'] ?? '2'), ENT_QUOTES, 'UTF-8')?>" min="1" max="10" style="width: 60px !important; flex-shrink: 0;" <?=$autoSave?>>
+                                <input type="number" name="spawn_max_per_agent" aria-label="Sub-agents for each agent kind" data-testid="spawn-max-per-agent" value="<?=htmlspecialchars((string)($config['spawn_max_per_agent'] ?? '8'), ENT_QUOTES, 'UTF-8')?>" min="1" max="10" style="width: 60px !important; flex-shrink: 0;" <?=$autoSave?>>
                                 <span style="opacity:0.75; font-size:11px;">per agent ·</span>
-                                <input type="number" name="spawn_max_total" aria-label="Sub-agents on this server" data-testid="spawn-max-total" value="<?=htmlspecialchars((string)($config['spawn_max_total'] ?? '6'), ENT_QUOTES, 'UTF-8')?>" min="1" max="20" style="width: 60px !important; flex-shrink: 0;" <?=$autoSave?>>
+                                <input type="number" name="spawn_max_total" aria-label="Sub-agents on this server" data-testid="spawn-max-total" value="<?=htmlspecialchars((string)($config['spawn_max_total'] ?? '16'), ENT_QUOTES, 'UTF-8')?>" min="1" max="20" style="width: 60px !important; flex-shrink: 0;" <?=$autoSave?>>
                                 <span style="opacity:0.75; font-size:11px;">in total</span>
                             </div>
                             <?=aicli_help_panel('spawn-caps')?>
