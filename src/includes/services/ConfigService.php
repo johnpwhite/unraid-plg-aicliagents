@@ -57,6 +57,17 @@ class ConfigService {
      * @return array The configuration array.
      */
     public static function getConfig() {
+        // #1002: the file is read once for each call (one small read in RAM); the defaults, the parse, the
+        // migrations and the storage kinds are built only when its text changed. The key holds every other
+        // input of the build, so a test that moves the flash or state root gets its own entry.
+        $path = self::configPath();
+        $raw = is_file($path) ? @file_get_contents($path) : null;
+        if ($raw === false) return self::buildConfig();
+        return FileMemo::get($path . "\0" . SecretPaths::stateRoot(), $raw ?? "\0absent", static fn(string $_): array => self::buildConfig());
+    }
+
+    /** The settings, built from the defaults and the config file. getConfig() memoises it. */
+    private static function buildConfig() {
         $defaults = [
             'root_path' => '/mnt/user',
             'user' => 'root',
@@ -1451,8 +1462,10 @@ class ConfigService {
     public static function getWorkspaces() {
         $file = self::getUserStatePath() . "/workspaces.json";
 
-        $workspaces = file_exists($file)
-            ? (json_decode(file_get_contents($file), true) ?: ['sessions' => [], 'activeId' => null])
+        // #1002: the JSON is decoded again only when the text of the file changed.
+        $text = file_exists($file) ? @file_get_contents($file) : false;
+        $workspaces = is_string($text)
+            ? (FileMemo::get('ws:' . $file, $text, static fn(string $t) => json_decode($t, true)) ?: ['sessions' => [], 'activeId' => null])
             : ['sessions' => [], 'activeId' => null];
         return self::mergeRelayManagedWorkspaces($workspaces);
     }

@@ -1232,7 +1232,10 @@ class AgentRegistry {
     public static function getVersions() {
         $path = self::versionsPath();
         if (file_exists($path)) {
-            $versions = json_decode(file_get_contents($path), true);
+            // #1002: decoded again only when the text of the file changed.
+            $text = @file_get_contents($path);
+            if (!is_string($text)) return [];
+            $versions = FileMemo::get('versions:' . $path, $text, static fn(string $t) => json_decode($t, true));
             return is_array($versions) ? $versions : [];
         }
         return [];

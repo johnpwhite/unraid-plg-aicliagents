@@ -217,9 +217,126 @@ class ProcessManager {
         self::$bridgeRestartProbe = null;
         self::$tmuxSessionListProbe = null;
         self::$generationsRoot = null;
+        self::$snapshot = null;
         self::$bridgeFingerprintCache = [];
     }
 
+    // ---------- One-pass liveness snapshot (#1002) ----------
+    //
+    // The 5-second supervisor pass and the drawer status request ask "is workspace X
+    // running" for EVERY saved workspace. Each answer used to start 3 tmux programs, a
+    // shell and pgrep (and read the whole process table), and a STOPPED workspace probed
+    // every other tmux socket. Inside a snapshot the answers come from two reads that are
+    // made once: one `tmux list-panes -a` per live tmux server, and one scan of
+    // /proc/<pid>/cmdline. A snapshot is valid for ONE pass: the caller ends it in `finally`
+    // and never holds it across a launch or a stop.
+
+    /**
+     * @var array{panes:?array<string,list<array{name:string,active:int,pid:string,dead:string,cmd:string}>>,ttyd:?array<int,string>,socks:?list<string>}|null
+     */
+    private static $snapshot = null;
+
+    /** Start a snapshot. Reads happen lazily, on the first question that needs them. */
+    public static function beginSnapshot(): void
+    {
+        self::$snapshot = ['panes' => null, 'ttyd' => null, 'socks' => null];
+    }
+
+    /** End the snapshot. Later questions run live again. */
+    public static function endSnapshot(): void
+    {
+        self::$snapshot = null;
+    }
+
+    public static function snapshotActive(): bool
+    {
+        return self::$snapshot !== null;
+    }
+
+    /**
+     * Pane rows of every live tmux server, read once per snapshot.
+     * One program per live server: `list-panes -a` names the session and the pane in one answer,
+     * where the old path ran `list-sessions` (twice) and `list-panes` for each workspace.
+     *
+     * @return array<string,list<array{name:string,active:int,pid:string,dead:string,cmd:string}>>
+     */
+    private static function snapshotPanes(): array
+    {
+        if (self::$snapshot === null) return [];
+        if (self::$snapshot['panes'] !== null) return self::$snapshot['panes'];
+        $panes = [];
+        $format = '#{session_name} #{window_active} #{pane_pid} #{pane_dead} #{pane_current_command}';
+        foreach (self::tmuxSocketPaths() as $sock) {
+            if (!self::isLiveUnixSocket($sock)) continue;
+            $raw = self::runTmuxForSocket($sock, ['list-panes', '-a', '-F', $format], 8);
+            if (!is_string($raw)) continue;
+            $rows = [];
+            foreach (explode("\n", trim($raw)) as $line) {
+                $line = trim($line, "' \t\r\n");
+                if ($line === '') continue;
+                $p = preg_split('/\s+/', $line, 5);
+                if (!is_array($p) || count($p) < 4) continue;
+                $rows[] = ['name' => $p[0], 'active' => (int)$p[1], 'pid' => $p[2], 'dead' => $p[3], 'cmd' => $p[4] ?? ''];
+            }
+            $panes[$sock] = $rows;
+        }
+        self::$snapshot['panes'] = $panes;
+        return $panes;
+    }
+
+    /**
+     * The socket and session name for a workspace id, from the snapshot. Same match rule and same
+     * socket order as findTmuxSessionForId() (own socket first), with no probe of any other socket.
+     *
+     * @return array{0:string,1:string,2:string} [sessionName, socketPath, tmuxBin]
+     */
+    private static function findTmuxSessionInSnapshot(string $safeId): array
+    {
+        $panes = self::snapshotPanes();
+        $re = '/^aicli-agent-[A-Za-z0-9_-]+-' . preg_quote($safeId, '/') . '$/D';
+        foreach (self::orderSocketsForSession(array_keys($panes), $safeId, self::tmuxRoot()) as $sock) {
+            foreach ($panes[$sock] as $row) {
+                if (preg_match($re, $row['name']) === 1) return [$row['name'], $sock, self::tmuxPrefixForSocket($sock)];
+            }
+        }
+        return ['', '', 'tmux'];
+    }
+
+    /**
+     * "<pid> <dead> <cmd>" of the pane that `list-panes -t =<session>` would print first (the active
+     * window), from the snapshot. Null when the snapshot has no such session on that socket.
+     */
+    private static function snapshotPaneLine(string $sock, string $sessName): ?string
+    {
+        if (self::$snapshot === null) return null;
+        $first = null;
+        foreach (self::snapshotPanes()[$sock] ?? [] as $row) {
+            if ($row['name'] !== $sessName) continue;
+            if ($row['active'] === 1) return $row['pid'] . ' ' . $row['dead'] . ' ' . $row['cmd'];
+            $first ??= $row;
+        }
+        return $first === null ? null : $first['pid'] . ' ' . $first['dead'] . ' ' . $first['cmd'];
+    }
+
+    /**
+     * Raw command lines (NUL separated) of every process whose command line holds "ttyd", in glob
+     * order, read once per snapshot. Null outside a snapshot.
+     *
+     * @return array<int,string>|null
+     */
+    private static function snapshotTtydCmdlines(): ?array
+    {
+        if (self::$snapshot === null) return null;
+        if (self::$snapshot['ttyd'] !== null) return self::$snapshot['ttyd'];
+        $out = [];
+        foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $file) {
+            $cmdline = @file_get_contents($file);
+            if (!is_string($cmdline) || strpos($cmdline, 'ttyd') === false) continue;
+            $out[(int)substr($file, 6)] = $cmdline;
+        }
+        self::$snapshot['ttyd'] = $out;
+        return $out;
+    }
     // ---------- Generation drift (#142) ----------
     //
     // A running ttyd holds its generation path in argv, so every reconnect
@@ -253,8 +370,15 @@ class ProcessManager {
             return (string) call_user_func(self::$sessionGenerationProbe, $safeId);
         }
         $needle = "aicliterm-$safeId.sock";
-        foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $file) {
-            $cmdline = @file_get_contents($file);
+        // #1002: inside a snapshot the process table is read once for every workspace, not once for each.
+        $snap = self::snapshotTtydCmdlines();
+        $source = $snap !== null ? $snap : (static function (): \Generator {
+            foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $file) {
+                $c = @file_get_contents($file);
+                if (is_string($c)) yield $c;
+            }
+        })();
+        foreach ($source as $cmdline) {
             if (!is_string($cmdline) || strpos($cmdline, $needle) === false) continue;
             if (strpos($cmdline, 'ttyd') === false) continue;
             $gen = self::parseGenerationFromCommandLine($cmdline);
@@ -1090,9 +1214,13 @@ class ProcessManager {
     public static function tmuxSessionHasLiveAgent(string $id): bool {
         $safeId = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
         if ($safeId === '') return false;
-        if (!self::hasLiveTmuxSession($safeId)) return false;
+        // #1002: ONE lookup answers both "does a session exist" and "which one". The old code asked
+        // twice (two `tmux list-sessions`). A test probe still decides existence when it is set.
+        $probed = is_callable(self::$tmuxLivenessProbe);
+        if ($probed && !self::hasLiveTmuxSession($safeId)) return false;
 
         [$sessName, $sock, $tmuxBin] = self::findTmuxSessionForId($safeId);
+        if (!$probed && $sessName === '') return false;
         if ($sessName === '') {
             // Test seam path (tmuxLivenessProbe forced true with no real session):
             // fall back to the pane probe with the synthetic name so injected
@@ -1140,7 +1268,8 @@ class ProcessManager {
             return (bool) call_user_func(self::$paneLivenessProbe, $sessName, $tmuxBin);
         }
         $format = '#{pane_pid} #{pane_dead} #{pane_current_command}';
-        $raw = self::runTmuxForSocket($sock, ['list-panes', '-t', '=' . $sessName, '-F', $format], 8);
+        $snapLine = $sock !== '' ? self::snapshotPaneLine($sock, $sessName) : null;
+        $raw = $snapLine ?? self::runTmuxForSocket($sock, ['list-panes', '-t', '=' . $sessName, '-F', $format], 8);
         $out = trim((string)$raw);
         if (strpos($out, "\n") !== false) $out = strstr($out, "\n", true) ?: '';
         if ($out === '') {
@@ -1603,6 +1732,7 @@ class ProcessManager {
     public static function findTmuxSessionForId(string $safeId): array {
         $safeId = preg_replace('/[^a-zA-Z0-9_-]/', '', $safeId);
         if ($safeId === '') return ['', '', 'tmux'];
+        if (self::$snapshot !== null) return self::findTmuxSessionInSnapshot($safeId);
         foreach (self::sessionSocketCandidates($safeId) as $sock) {
             if (!self::isLiveUnixSocket($sock)) continue;
             $prefix = self::tmuxPrefixForSocket($sock);
@@ -1629,8 +1759,19 @@ class ProcessManager {
     public static function sessionSocketCandidates(string $safeId, ?string $root = null): array {
         $root ??= self::tmuxRoot();
         $safeId = preg_replace('/[^a-zA-Z0-9_-]/', '', $safeId);
-        $all = self::tmuxSocketPaths($root);
-        if ($safeId === '') return $all;
+        return self::orderSocketsForSession(self::tmuxSocketPaths($root), $safeId, $root);
+    }
+
+    /**
+     * Pure order rule of sessionSocketCandidates(): the sockets of session $safeId first, then the rest, each once.
+     *
+     * @param list<string> $all
+     * @return list<string>
+     */
+    public static function orderSocketsForSession(array $all, string $safeId, string $root): array
+    {
+        $safeId = preg_replace('/[^a-zA-Z0-9_-]/', '', $safeId);
+        if ($safeId === '') return array_values($all);
         $ownPrefix = $root . '/s-' . $safeId . '/';
         $restrictedRoot = self::restrictedTmuxRoot($root);
         $ownRestricted = $restrictedRoot === '' ? '' : $restrictedRoot . '/s-' . $safeId . '/';
@@ -1823,6 +1964,19 @@ class ProcessManager {
         if (is_callable(self::$ttydPidProbe)) {
             $v = call_user_func(self::$ttydPidProbe, $sock);
             return $v === null ? null : (int) $v;
+        }
+        // #1002: inside a snapshot the command lines are read once (same match as `pgrep -f 'ttyd.*<sock>'`:
+        // NULs read as spaces, the lowest pid wins, this process is skipped), with no shell and no pgrep.
+        $snap = self::snapshotTtydCmdlines();
+        if ($snap !== null) {
+            $re = '#ttyd.*' . preg_quote($sock, '#') . '#';
+            $me = getmypid();
+            $best = null;
+            foreach ($snap as $pid => $cmdline) {
+                if ($pid === $me) continue;
+                if (preg_match($re, str_replace("\0", ' ', $cmdline)) === 1 && ($best === null || $pid < $best)) $best = $pid;
+            }
+            return $best;
         }
         // nosemgrep: php.lang.security.exec-use.exec-use
         $out = trim((string) @shell_exec('pgrep -f ' . escapeshellarg('ttyd.*' . $sock)));

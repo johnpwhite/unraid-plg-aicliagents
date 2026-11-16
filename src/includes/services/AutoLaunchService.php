@@ -540,6 +540,12 @@ class AutoLaunchService
         $savedIds = [];
         $eligible = [];
         $armed = 0;
+        $stateBefore = $state;
+        // #1002: one snapshot for the whole decision loop (one tmux program per live server and one
+        // process-table read), not 5 programs for each workspace. It ends before any launch: the
+        // launch and the re-check below must see the live state.
+        ProcessManager::beginSnapshot();
+        try {
         foreach ($sessions as $session) {
             $sid = (string)($session['id'] ?? '');
             $agentId = (string)($session['agentId'] ?? '');
@@ -552,8 +558,9 @@ class AutoLaunchService
             // never arm a grace timer or count a "failure" for it, exactly
             // like an upgrade-owned relaunch. See
             // docs/specs/2026-04-27-auto-launch-workspaces-design.md.
-            if (!$config['autoLaunch'] || self::isLaunched((string)$sid)
-                || self::upgradeOwnsRelaunch($agentId) || AutoLaunchSuppression::isSuppressed($sid)) {
+            // #1002: the cheap tests come first, so they save the process probe. Same condition, new order.
+            if (!$config['autoLaunch'] || self::upgradeOwnsRelaunch($agentId) || AutoLaunchSuppression::isSuppressed($sid)
+                || self::isLaunched((string)$sid)) {
                 unset($state[$sid]);
                 continue;
             }
@@ -565,6 +572,9 @@ class AutoLaunchService
             }
             if ($now < (int)($state[$sid]['next_attempt_at'] ?? 0)) continue;
             $eligible[] = $sid;
+        }
+        } finally {
+            ProcessManager::endSnapshot();
         }
 
         // Intentional drawer closes disappear from workspaces.json. Purging them
@@ -602,7 +612,10 @@ class AutoLaunchService
             }
         }
 
-        AtomicWriteService::writeJson(self::stateFile(), $state);
+        // #1002: an idle pass changes nothing, so it writes nothing (the file is still made once when it is missing).
+        if ($state !== $stateBefore || $eligible !== [] || !is_file(self::stateFile())) {
+            AtomicWriteService::writeJson(self::stateFile(), $state);
+        }
         return ['armed' => $armed, 'attempted' => count($eligible), 'launched' => $launched];
     }
 

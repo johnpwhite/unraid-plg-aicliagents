@@ -1178,6 +1178,37 @@ _reconcile_recover_untracked_layer() {
     fi
 }
 
+# _manifest_facts_dump <manifest_json> (#1002)
+# ONE php start prints every fact _op_reconcile needs from a manifest snapshot, fields split by
+# the unit separator (US, 0x1f), which `read` does not collapse (a tab would swallow empty fields):
+#   K<US>entity                          every entity key, in manifest order
+#   E<US>entity<US>persistence_path      only for an entity with a plain key and path
+#   L<US>entity<US>filename<US>sha256    one for each expected layer with a plain filename
+# An entity without an E line takes the old per-entity php path (_manifest_entity_persist_path).
+_manifest_facts_dump() {
+    local manifest_json="${1:-}"
+    [ -n "$manifest_json" ] || return 0
+    printf '%s' "$manifest_json" | php -d display_errors=0 -r '
+        $m = json_decode(stream_get_contents(STDIN), true);
+        if (!is_array($m)) exit;
+        $us = "\x1f";
+        foreach (($m["entities"] ?? []) as $k => $e) {
+            $k = (string)$k;
+            echo "K", $us, $k, PHP_EOL;
+            $p = is_array($e) ? ($e["current_persistence_path"] ?? "") : "";
+            if ($k === "" || strpbrk($k, "\t\n\x1f") !== false || !is_string($p) || strpbrk($p, "\n\x1f") !== false) continue;
+            echo "E", $us, $k, $us, $p, PHP_EOL;
+            foreach ((is_array($e) ? ($e["expected_layers"] ?? []) : []) as $l) {
+                $fn = is_array($l) ? ($l["filename"] ?? "") : "";
+                $sha = is_array($l) ? ($l["sha256"] ?? "") : "";
+                if (is_string($fn) && $fn !== "" && strpbrk($fn, "\t\n\x1f") === false) {
+                    echo "L", $us, $k, $us, $fn, $us, (is_string($sha) && strpbrk($sha, "\t\n\x1f") === false ? $sha : ""), PHP_EOL;
+                }
+            }
+        }
+    ' 2>/dev/null || true
+}
+
 _op_reconcile() {
     local mpath
     mpath="$(manifest_path 2>/dev/null || echo "${PLUGIN_BASE}/layer_manifest.json")"
@@ -1194,13 +1225,20 @@ _op_reconcile() {
 
     # Read entities from the captured snapshot using PHP to avoid bash JSON
     # parsing complexity. Fall back to empty if PHP is unavailable.
+    # #1002: ONE php start for the whole pass. The facts of every entity (persist path, expected
+    # layers and hashes) are read into arrays here; the per-entity code below reads shell variables.
     local entities_json=""
+    local -A _rc_has=() _rc_path=() _rc_layers=()
     if command -v php >/dev/null 2>&1; then
-        entities_json=$(printf '%s' "$manifest_snapshot" | php -d display_errors=0 -r '
-            $m = json_decode(stream_get_contents(STDIN), true);
-            if (!is_array($m)) exit;
-            foreach (array_keys($m["entities"] ?? []) as $k) echo $k, PHP_EOL;
-        ' 2>/dev/null || true)
+        local _rc_dump _rc_kind _rc_a _rc_b _rc_c
+        _rc_dump="$(_manifest_facts_dump "$manifest_snapshot")"
+        while IFS=$'\x1f' read -r _rc_kind _rc_a _rc_b _rc_c; do
+            case "$_rc_kind" in
+                K) entities_json+="$_rc_a"$'\n' ;;
+                E) _rc_has["$_rc_a"]=1; _rc_path["$_rc_a"]="$_rc_b" ;;
+                L) _rc_layers["$_rc_a"]+="$_rc_b"$'\t'"$_rc_c"$'\n' ;;
+            esac
+        done <<< "$_rc_dump"
     fi
 
     [ -n "$entities_json" ] || return 0
@@ -1270,7 +1308,11 @@ _op_reconcile() {
         # against stale expected_layers and turned into a false durable halt.
         local entity_manifest_snapshot=""
         entity_manifest_snapshot="$(_manifest_read "$mpath")"
-        if ! _manifest_has_entity "$entity" "$entity_manifest_snapshot"; then
+        # #1002: while the locked re-read is byte-identical to the pass snapshot (the normal case),
+        # the facts parsed once above are exact, and the three php starts are not needed.
+        local _rc_same=0
+        [ "${_rc_has[$entity]:-}" = "1" ] && [ "$entity_manifest_snapshot" = "$manifest_snapshot" ] && _rc_same=1
+        if [ "$_rc_same" != "1" ] && ! _manifest_has_entity "$entity" "$entity_manifest_snapshot"; then
             log_info "Reconcile: $entity disappeared before its locked check — skipping stale snapshot entry"
             lifecycle_log "info" "supervisor" "reconcile_skipped_removed" \
                 "{\"entity\":\"$entity\"}" 2>/dev/null || true
@@ -1292,7 +1334,11 @@ _op_reconcile() {
             _mig_fresh=1
         fi
         local manifest_stored_path
-        manifest_stored_path=$(_manifest_entity_persist_path "$entity" "$entity_manifest_snapshot")
+        if [ "$_rc_same" = "1" ]; then
+            manifest_stored_path="${_rc_path[$entity]:-}"
+        else
+            manifest_stored_path=$(_manifest_entity_persist_path "$entity" "$entity_manifest_snapshot")
+        fi
         if [ -n "$manifest_stored_path" ] && [ "$manifest_stored_path" != "$persist_path" ] \
            && [ "$_mig_fresh" = "0" ]; then
             _write_halt "$entity" "path_drift" "Manifest path $manifest_stored_path != current $persist_path"
@@ -1322,7 +1368,7 @@ _op_reconcile() {
                 [ -n "$layer_filename" ] || continue
                 expected_files+=("$layer_filename")
                 expected_sha256s+=("$layer_sha256")
-            done < <(_manifest_entity_layer_records "$entity" "$entity_manifest_snapshot")
+            done < <(if [ "$_rc_same" = "1" ]; then printf '%s' "${_rc_layers[$entity]:-}"; else _manifest_entity_layer_records "$entity" "$entity_manifest_snapshot"; fi)
         fi
 
         # Get actual files on disk
@@ -3598,6 +3644,25 @@ _events_ledger_sweep() {
 # Dirty-pressure watchdog
 # Called every tick. Computes total dirty bytes; enqueues bakes at thresholds.
 # ---------------------------------------------------------------------------
+# _zram_fs_used_bytes <dir> (#1002) — bytes used on the filesystem MOUNTED at <dir>, from one statfs
+# (`stat -f`), whatever the number of files. Returns 1 (no answer) when <dir> is not a mountpoint
+# (then statfs would describe the parent filesystem) or the statfs fails. The mount test is a bash
+# read of /proc/mounts, so no program starts for it.
+# Note: the zram upper is ONE filesystem for all homes (initialize_zram.sh mounts one device at
+# zram_upper; each home keeps its upper in homes/<id>/upper), so this is the total, not a size for
+# one home.
+_zram_fs_used_bytes() {
+    local dir="${1%/}" _dev mp _rest found=0 bs blocks bfree
+    [ -n "$dir" ] || return 1
+    while read -r _dev mp _rest; do
+        [ "$mp" = "$dir" ] && found=1
+    done < "${AICLI_PROC_MOUNTS:-/proc/mounts}"
+    [ "$found" = "1" ] || return 1
+    read -r bs blocks bfree < <(stat -f -c '%S %b %f' "$dir" 2>/dev/null) || return 1
+    case "${bs}${blocks}${bfree}" in ''|*[!0-9]*) return 1 ;; esac
+    printf '%s\n' $(( (blocks - bfree) * bs ))
+}
+
 _check_dirty_pressure() {
     local zram_base
     zram_base="${ZRAM_BASE:-${MOUNT_ROOT}/zram_upper}"
@@ -3605,6 +3670,16 @@ _check_dirty_pressure() {
 
     local total_bytes=0
     local entity_sizes=()  # "bytes:type:id" tuples
+
+    # #1002: the `du -sb` walk below reads every file of every upper, every tick. The zram upper is a
+    # filesystem of its own, so one statfs tells what it holds in total. When that is far below the soft
+    # limit (a quarter of it: room for sparse files, whose apparent size du counts and statfs does not),
+    # no total can reach a limit and the walk is skipped. At or above that, or when the answer is
+    # missing (not a mountpoint, statfs failed), the walk runs exactly as before.
+    local _soft_gate=$(( DIRTY_SOFT_MB * 1024 * 1024 / 4 )) _fs_used=""
+    if [ "$_soft_gate" -gt 0 ] && _fs_used="$(_zram_fs_used_bytes "$zram_base")" && [ "$_fs_used" -lt "$_soft_gate" ]; then
+        return 0
+    fi
 
     # WP #748 J — agents are single-layer-per-install under J; their ZRAM upper
     # is always empty outside an install (which bakes via consolidate, not the
@@ -3949,14 +4024,9 @@ _check_consolidate_policy() {
     [ -f "$mpath" ] || return 0
     [ "$(command -v php)" ] || return 0
 
+    # #1002: the same list the reclaim escalation reads, parsed once for each tick.
     local home_ids
-    home_ids=$(AICLI_MANIFEST_FILE="$mpath" php -d display_errors=0 -r '
-        $m = json_decode(@file_get_contents(getenv("AICLI_MANIFEST_FILE")), true);
-        if (!is_array($m)) exit;
-        foreach ($m["entities"] ?? [] as $k => $v) {
-            if (strpos($k, "home/") === 0) echo substr($k, 5) . PHP_EOL;
-        }
-    ' 2>/dev/null || true)
+    home_ids="$(_manifest_home_ids)"
     [ -n "$home_ids" ] || return 0
 
     local id persist json reason safe_id existing
@@ -3965,7 +4035,7 @@ _check_consolidate_policy() {
         persist="$(home_persist_path "$id" 2>/dev/null || true)"
         [ -n "$persist" ] || continue
 
-        json="$(bash "${STORAGE_DIR}/storagectl.sh" status --type home --id "$id" --persist "$persist" 2>/dev/null)"
+        json="$(_home_status_json "$id" "$persist")"
         # The consolidate object is emitted only for homes; "recommended":true appears
         # nowhere else in the status JSON, so a substring test is unambiguous.
         case "$json" in
@@ -4021,7 +4091,41 @@ _check_consolidate_policy() {
 _now_epoch() { date +%s; }
 
 # Echo newline-separated home ids from the manifest (homes only).
+# #1002: per-tick memos. _work_tick sets _TICK_ID once for each pass; outside a tick (tests, other
+# callers) it is empty and nothing is cached.
+declare -A _HOME_STATUS_CACHE=()
+_HOME_STATUS_CACHE_TICK=""
+_HOME_IDS_CACHE=""
+_HOME_IDS_CACHE_TICK=""
+
+# _home_status_json <id> <persist> — `storagectl.sh status` of one home, at most once for each tick
+# (the consolidate policy and the reclaim escalation both read the same answer).
+_home_status_json() {
+    local id="$1" persist="$2" key
+    key="${id}"$'\x1f'"${persist}"
+    if [ -n "${_TICK_ID:-}" ]; then
+        if [ "$_HOME_STATUS_CACHE_TICK" != "$_TICK_ID" ]; then _HOME_STATUS_CACHE=(); _HOME_STATUS_CACHE_TICK="$_TICK_ID"; fi
+        if [ -n "${_HOME_STATUS_CACHE[$key]+x}" ]; then printf '%s' "${_HOME_STATUS_CACHE[$key]}"; return 0; fi
+    fi
+    local json
+    json="$(bash "${STORAGE_DIR}/storagectl.sh" status --type home --id "$id" --persist "$persist" 2>/dev/null)"
+    [ -n "${_TICK_ID:-}" ] && _HOME_STATUS_CACHE["$key"]="$json"
+    printf '%s' "$json"
+}
+
 _manifest_home_ids() {
+    if [ -n "${_TICK_ID:-}" ] && [ "$_HOME_IDS_CACHE_TICK" = "$_TICK_ID" ]; then
+        [ -n "$_HOME_IDS_CACHE" ] && printf '%s\n' "$_HOME_IDS_CACHE"
+        return 0
+    fi
+    local _ids
+    _ids="$(_manifest_home_ids_read)"
+    if [ -n "${_TICK_ID:-}" ]; then _HOME_IDS_CACHE="$_ids"; _HOME_IDS_CACHE_TICK="$_TICK_ID"; fi
+    [ -n "$_ids" ] && printf '%s\n' "$_ids"
+    return 0
+}
+
+_manifest_home_ids_read() {
     local mpath
     mpath="$(manifest_path 2>/dev/null || echo "${PLUGIN_BASE}/layer_manifest.json")"
     [ -f "$mpath" ] || return 0
@@ -4043,7 +4147,7 @@ _manifest_home_ids() {
 _home_reclaim_recommended() {
     local id="$1" persist="$2" json
     _RECLAIM_REASON=""
-    json="$(bash "${STORAGE_DIR}/storagectl.sh" status --type home --id "$id" --persist "$persist" 2>/dev/null)"
+    json="$(_home_status_json "$id" "$persist")"
     case "$json" in
         *'"recommended":true'*) : ;;
         *) return 1 ;;
@@ -4811,6 +4915,9 @@ _backend_migration_active() {
 # Work loop — one iteration, called every tick
 # ---------------------------------------------------------------------------
 _work_tick() {
+    # #1002: a new tick id empties the per-tick memos (home ids, storagectl status).
+    _TICK_ID=$(( ${_TICK_ID:-0} + 1 ))
+
     # Step 0 (storm guard): re-assert the pidfile if it was lost or stolen, so the
     # pidfile-based backstop always sees us and never respawn-storms the supervisor.
     _ensure_pidfile

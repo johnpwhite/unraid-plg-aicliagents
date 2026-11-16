@@ -297,6 +297,10 @@ class TerminalHandler {
         // can say so and offer a bridge refresh.
         $stale = [];
         $active = \AICliAgents\Services\ProcessManager::activeGeneration();
+        // #1002: one snapshot for the whole loop: one tmux program per live server and ONE read of the
+        // process table, where each workspace used to cost 3 tmux programs and a full /proc scan.
+        \AICliAgents\Services\ProcessManager::beginSnapshot();
+        try {
         foreach (\AICliAgents\Services\ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
             $id = (string)($w['id'] ?? '');
             if ($id === '') continue;
@@ -313,6 +317,9 @@ class TerminalHandler {
             if (\AICliAgents\Services\ProcessManager::bridgeIsStale($launched, $active)) {
                 $stale[$id] = true;
             }
+        }
+        } finally {
+            \AICliAgents\Services\ProcessManager::endSnapshot();
         }
         // Reconcile against ACTUAL live sessions so nothing runs invisibly: a live
         // terminal (ttyd socket) with no drawer entry is an orphan the UI must surface
