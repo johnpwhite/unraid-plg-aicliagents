@@ -853,8 +853,8 @@ final class WorkspaceMoveService {
             'source_box' => $row['box_id'], 'target_folder' => $folder, 'staging_root' => $root, 'manifest_hash' => $mh,
             'files_bytes' => (int)$req['files_bytes'], 'file_count' => (int)($req['file_count'] ?? 0),
         ]);
-        $state = self::transition($state, 'precheck') ?? $state;
-        $state = self::transition($state, 'transfer') ?? $state;
+        // The target does not run the quiesce and package phases: it steps through them to reach `transfer`.
+        foreach (['precheck', 'quiesce', 'package', 'transfer'] as $ph) $state = self::transition($state, $ph) ?? $state;
         return [200, ['ok' => true, 'next_index' => (int)$b['next_index'], 'chunk_bytes' => WorkspaceMoveStaging::CHUNK_BYTES]];
     }
 
