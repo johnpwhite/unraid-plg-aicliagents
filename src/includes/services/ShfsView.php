@@ -52,6 +52,44 @@ class ShfsView
 
     private const POOL_FREE_ROOTS = ['user', 'user0', 'remotes'];
 
+    /**
+     * #1009: the cron files the plugin itself writes in its flash folder (ConfigService::writePluginCron and
+     * BackupCronService). Unraid's update_cron joins every `*.cron` file of that folder into the crontab. A helper in
+     * the hidden view can create a new one there, because the folder stays writable for the plugin tools. Any other
+     * `*.cron` file is held back by quarantineUnknownCronFiles().
+     */
+    public const KNOWN_CRON_NAMES = ['agent-check', 'health-check', 'backup-home'];
+
+    /** Folder (in the flash folder) that holds a cron file taken out of the crontab path. Its files do not end in .cron. */
+    public const HELD_CRON_DIR = 'held-cron';
+
+    /**
+     * #1009: move each unknown `*.cron` file of the plugin's flash folder to HELD_CRON_DIR, under a name that ends in
+     * `.held`, so update_cron does not read it. A move, never a delete (the file is kept for the person to look at). It runs
+     * on the host, outside the view, at each start and each close of a hidden view. It narrows the time a planted cron file
+     * can be read, it does not remove the route (see the spec, "Open decisions for John").
+     * @param ?callable $log fn(string $message): void
+     * @return list<string> the names that were held back
+     */
+    public static function quarantineUnknownCronFiles(?string $flashDir = null, ?callable $log = null): array
+    {
+        $dir = rtrim($flashDir ?? SecretPaths::flashRoot(), '/');
+        if ($dir === '' || $dir[0] !== '/' || !is_dir($dir)) return [];
+        $held = [];
+        foreach (glob($dir . '/*.cron') ?: [] as $file) {
+            $name = basename($file, '.cron');
+            if (in_array($name, self::KNOWN_CRON_NAMES, true)) continue;
+            $sub = $dir . '/' . self::HELD_CRON_DIR;
+            if (is_link($sub) || (!is_dir($sub) && !@mkdir($sub, 0700, true) && !is_dir($sub))) continue;
+            $target = $sub . '/' . gmdate('YmdHis') . '-' . preg_replace('/[^A-Za-z0-9_.-]/', '_', $name) . '.held';
+            if (@rename($file, $target)) {
+                $held[] = basename($file);
+                if ($log) $log("held back an unknown cron file '" . basename($file) . "' from the plugin flash folder (#1009)");
+            }
+        }
+        return $held;
+    }
+
     /** The setting shfs_guard. On when absent; off only for 0, false, off or no. */
     public static function enabled(): bool
     {
@@ -296,6 +334,7 @@ class ShfsView
     /** Remove the mount-space file of a workspace (at a new start and at close). Best effort. */
     public static function release(string $id): void
     {
+        self::holdUnknownCron();
         $f = self::nsFile($id);
         if ($f === '' || (!file_exists($f) && !is_link($f))) return;
         if (!defined('AICLI_TEST_TMP')) {
@@ -305,9 +344,21 @@ class ShfsView
         if (is_file($f) && !is_link($f)) @unlink($f);
     }
 
+    /** #1009: best effort, never throws. Under test it runs only when a test redirected the flash folder. */
+    private static function holdUnknownCron(): void
+    {
+        if (defined('AICLI_TEST_TMP') && getenv('AICLI_FLASH_ROOT') === false) return;
+        try {
+            self::quarantineUnknownCronFiles(null, static function (string $m): void {
+                if (function_exists('aicli_log')) aicli_log($m, defined('AICLI_LOG_WARN') ? AICLI_LOG_WARN : 1, 'ShfsView');
+            });
+        } catch (\Throwable $e) { /* best effort */ }
+    }
+
     /** Make an empty root-only file for `unshare --mount=<file>`. Returns the file, or '' on a fault. */
     public static function prepare(string $id): string
     {
+        self::holdUnknownCron();
         $f = self::nsFile($id);
         if ($f === '') return '';
         $dir = dirname($f);

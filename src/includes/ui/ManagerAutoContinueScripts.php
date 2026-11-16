@@ -213,12 +213,32 @@
 
     // ---------------- editor ----------------
 
+    // #895: give the focus back after a dialog closes, and keep checking for a short time.
+    // The browser can move the focus to the page body after the dialog is removed, and a late
+    // answer can draw the list again. One call to focus() can lose that race. This function
+    // asks again on the next frame and on two timer ticks, until the target holds the focus.
+    // It stops when a dialog is open again. The window is 60 ms, too short for a person to act.
+    var acpFocusToken = 0;
+    function acpRestoreFocus(target) {
+        var token = ++acpFocusToken;
+        function attempt() {
+            if (token !== acpFocusToken) return;
+            if (document.getElementById('acp-dialog-backdrop') || document.getElementById('acp-report-backdrop')) return;
+            var t = (target && document.body.contains(target)) ? target : document.getElementById('acp-add');
+            if (t && document.activeElement !== t) t.focus();
+        }
+        attempt();
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(attempt);
+        setTimeout(attempt, 0);
+        setTimeout(attempt, 60);
+    }
+
     function acpCloseEditor() {
         var b = document.getElementById('acp-dialog-backdrop');
+        var target = acpOpener;
         if (b) b.remove();
-        if (acpOpener && document.body.contains(acpOpener)) acpOpener.focus();
-        else { var add = document.getElementById('acp-add'); if (add) add.focus(); }
         acpOpener = null;
+        acpRestoreFocus(target);
     }
 
     window.acpOpenEditor = function (pattern, opener) {
@@ -336,8 +356,9 @@
         var b = document.getElementById('acp-report-backdrop');
         if (b) b.remove();
         if (acpReportTimer) { clearTimeout(acpReportTimer); acpReportTimer = null; }
-        if (acpReportOpener && document.body.contains(acpReportOpener)) acpReportOpener.focus();
+        var reportTarget = acpReportOpener;
         acpReportOpener = null;
+        if (reportTarget) acpRestoreFocus(reportTarget);
     }
 
     window.acpOpenReport = function (id, opener, workspaceId) {

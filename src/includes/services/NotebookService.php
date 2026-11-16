@@ -150,6 +150,10 @@ class NotebookService {
                 $folder = $settings['folder'];
                 $root = $project . '/' . $folder;
             }
+            if (!self::isAbsoluteClean($root)) {
+                self::log("contextFor refused (#1007): the notebook folder '$root' is not an absolute path");
+                return ['error' => 'The notebook folder is not an absolute path, so nothing was written.'];
+            }
             if (self::unsafeInTest($root)) return ['error' => 'Test guard: this notebook folder is outside the test temp area.'];
             if (file_exists($root) && !is_dir($root)) {
                 return ['error' => "The notebook folder name clashes with an existing file: $root. Rename or move that file."];
@@ -601,7 +605,7 @@ class NotebookService {
                 if (!$confirm && ($hit = NotebookSecretGuard::scan($raw)) !== null) return $fail(self::secretRefusal($hit));
                 $name = self::uniqueName($ctx, $baseSlug, $ext, $id);
                 $abs = $ctx['root'] . '/' . $area . '/' . $name;
-                if (!AtomicWriteService::write($abs, $raw)) return $fail(['error' => self::writeError($abs)]);
+                if (!self::put($abs, $raw)) return $fail(['error' => self::writeError($abs)]);
                 self::$gitCache = [];
                 return ['id' => $id, 'raw' => $raw];
             });
@@ -1424,7 +1428,7 @@ class NotebookService {
         foreach ($lines as $l) if (!isset($have[$l])) $body .= $l . "\n";
         $meta['updatedAt'] = $now;
         $meta = NotebookFormat::orderMeta(self::normaliseMeta($meta, ['ext' => 'md', 'name' => $name, 'mtime' => time()]));
-        if (!AtomicWriteService::write($abs, NotebookFormat::build($meta, $body, 'md'))) return self::writeError($abs);
+        if (!self::put($abs, NotebookFormat::build($meta, $body, 'md'))) return self::writeError($abs);
         self::$gitCache = [];
         return null;
     }
@@ -1639,7 +1643,7 @@ class NotebookService {
                 $file = "$base.$ext";
                 $n = 0;
                 while (file_exists("$dir/$file")) { $n++; $file = $base . '-' . substr(bin2hex(random_bytes(3)), 0, 4) . ".$ext"; if ($n > 20) return ['error' => 'Could not find a free file name.']; }
-                if (!AtomicWriteService::write("$dir/$file", $bytes)) return ['error' => self::writeError("$dir/$file")];
+                if (!self::put("$dir/$file", $bytes)) return ['error' => self::writeError("$dir/$file")];
                 self::$gitCache = [];
                 return ['path' => 'assets/' . $file];
             });
@@ -1828,7 +1832,7 @@ class NotebookService {
             if (strlen($raw) > self::MAX_FILE_BYTES) return ['error' => 'larger than ' . self::limitLabel() . ' once the notebook details are added'];
             $name = self::uniqueName($ctx, NotebookFormat::slug($meta['title']), $ext, (string)$meta['id']);
             $abs = $ctx['root'] . '/' . $area . '/' . $name;
-            if (!AtomicWriteService::write($abs, $raw)) return ['error' => self::writeError($abs)];
+            if (!self::put($abs, $raw)) return ['error' => self::writeError($abs)];
             $existing[$meta['id']] = true;
             self::$gitCache = [];
             return ['id' => $meta['id']];
@@ -1866,7 +1870,7 @@ class NotebookService {
                 if (strlen($raw) > self::MAX_FILE_BYTES) return ['error' => 'This artefact is too close to the ' . self::limitLabel() . ' limit to be shared. The copy would be larger than ' . self::limitLabel() . '. Make the artefact smaller and try again.'];
                 $name = self::uniqueName($target, NotebookFormat::slug($meta['title']), $rec['ext'], $newId);
                 $abs = $target['root'] . '/inbox/' . $name;
-                if (!AtomicWriteService::write($abs, $raw)) return ['error' => self::writeError($abs)];
+                if (!self::put($abs, $raw)) return ['error' => self::writeError($abs)];
                 self::$gitCache = [];
                 return ['ok' => true];
             });
@@ -2336,7 +2340,7 @@ class NotebookService {
                 if (!$confirm && ($hit = NotebookSecretGuard::addedFinding($rec['raw'], $final)) !== null) return self::secretRefusal($hit);
                 $cur = @file_get_contents($rec['abs']);
                 if ($cur === false || self::h12($cur) !== $rec['version']) return self::stale($cur === false ? '' : self::h12($cur));
-                if (!AtomicWriteService::write($rec['abs'], $final)) return ['error' => self::writeError($rec['abs'])];
+                if (!self::put($rec['abs'], $final)) return ['error' => self::writeError($rec['abs'])];
                 self::$gitCache = [];
                 return ['written' => true, 'version' => self::h12($final), 'title' => $meta['title']];
             });
@@ -2414,6 +2418,27 @@ class NotebookService {
             'error' => "This text looks like $hit. Notebook files are committed to git and must never hold a secret. Remove it, or confirm that it is safe to store.",
             'needsConfirm' => true,
         ];
+    }
+
+    /**
+     * #1007: true when a notebook folder or file path is absolute and clean. A relative or empty
+     * path depends on the current folder of the process, and the current folder of a web request
+     * is the web root (/usr/local/emhttp). Empty files named like wiki pages were found there.
+     */
+    public static function isAbsoluteClean(string $path): bool {
+        if ($path === '' || $path[0] !== '/') return false;
+        if (strpos($path, "\0") !== false) return false;
+        foreach (explode('/', $path) as $seg) if ($seg === '..') return false;
+        return true;
+    }
+
+    /** Every note file is written through this. It refuses a relative or empty path, and logs it (#1007). */
+    private static function put(string $abs, string $content): bool {
+        if (!self::isAbsoluteClean($abs)) {
+            self::log("write refused (#1007): the path '" . $abs . "' is not an absolute path");
+            return false;
+        }
+        return AtomicWriteService::write($abs, $content);
     }
 
     private static function writeError(string $abs): string {
@@ -2756,6 +2781,7 @@ class NotebookService {
     }
 
     private static function ensureNotebook(array $ctx): ?string {
+        if (!self::isAbsoluteClean((string)($ctx['root'] ?? ''))) { self::log("ensureNotebook refused (#1007): the notebook folder is not an absolute path"); return 'The notebook folder is not an absolute path, so nothing was written.'; }
         if (self::unsafeInTest((string)$ctx['root'])) return 'Test guard: this notebook folder is outside the test temp area.';
         $root = $ctx['root'];
         if ($fault = self::linkFault((string)$root, (string)($ctx['projectPath'] ?? ''))) return $fault;
