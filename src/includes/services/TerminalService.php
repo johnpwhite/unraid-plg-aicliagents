@@ -399,11 +399,12 @@ class TerminalService {
      * The environment of a restricted run as shell `export` lines, built by root from the same five tiers as
      * effective-env-export.php (finding 12). The run user cannot read the vault, so it reads this file instead.
      */
-    private static function restrictedEnvText(string $rootDir, string $agentId): string
+    private static function restrictedEnvText(string $rootDir, string $agentId, ?array $vaultKeys = null): string
     {
         $builder = method_exists(EnvService::class, 'buildLaunchEnv') ? 'buildLaunchEnv' : 'buildEffectiveEnv';
         $text = '';
-        $env = EnvService::$builder($rootDir !== '' ? $rootDir : null, $agentId);
+        // #993: a restricted run gets no global vault key, only the names its approval lists (none by default).
+        $env = EnvService::$builder($rootDir !== '' ? $rootDir : null, $agentId, $vaultKeys === null ? null : array_values(array_filter($vaultKeys, 'is_string')));
         foreach ((array)$env as $key => $value) {
             $key = (string)$key;
             if (EnvService::isReservedKey($key) || preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $key) !== 1) continue;
@@ -1126,7 +1127,7 @@ class TerminalService {
                 $argsSource = ArgsService::getIdArgsPath((string)$id);
                 $argsJson = is_file($argsSource) ? (string)@file_get_contents($argsSource) : '';
                 if ($argsJson === '' || json_decode($argsJson, true) === null) $argsJson = '{"args":""}';
-                $envText = self::restrictedEnvText((string)$path, (string)$agentId);
+                $envText = self::restrictedEnvText((string)$path, (string)$agentId, isset($runMeta['vaultKeys']) ? (array)$runMeta['vaultKeys'] : null);
                 $privateFilesReady = RunUserService::writePrivateFile((string)$id, 'args.json', $argsJson)
                     && RunUserService::writePrivateFile((string)$id, 'env.sh', $envText);
             }

@@ -188,6 +188,24 @@ final class AgentRunService
         return \function_exists('mb_strlen') ? mb_strlen($text) : strlen($text);
     }
 
+    /**
+     * #993: the vault key names an approved entry lets a restricted run read. Only valid names stay. A plugin-internal
+     * key (SecretService::isInternalKey) can never be approved.
+     *
+     * @param mixed $v
+     * @return list<string>
+     */
+    public static function cleanVaultKeys($v): array
+    {
+        $out = [];
+        foreach ((array)$v as $k) {
+            $k = trim((string)$k);
+            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,127}$/D', $k) !== 1 || SecretService::isInternalKey($k)) continue;
+            $out[$k] = $k;
+        }
+        return array_values($out);
+    }
+
     private static function cut(string $text, int $max): string
     {
         return \function_exists('mb_substr') ? mb_substr($text, 0, $max) : substr($text, 0, $max);
@@ -872,6 +890,7 @@ final class AgentRunService
             'tempOnly' => $folders === [], 'allowTemp' => $folders === [] || !empty($e['allowTemp']), 'maxMode' => $maxMode, 'users' => array_values(array_unique($users)),
             'maxPerDay' => (int)$perDay, 'addedAt' => (int)($e['addedAt'] ?? 0), 'addedBy' => self::cut((string)($e['addedBy'] ?? ''), 80),
             'trustedAt' => max(0, (int)($e['trustedAt'] ?? 0)), 'trustedBy' => self::cut((string)($e['trustedBy'] ?? ''), 80),
+            'vaultKeys' => isset($e['vaultKeys']) ? self::cleanVaultKeys($e['vaultKeys']) : null, // #993: absent (null) = the agent-facing keys
         ];
     }
 
@@ -1215,6 +1234,8 @@ final class AgentRunService
         }
         $csv = static fn($v): array => array_values(array_filter(array_map('trim', explode(',', (string)$v)), static fn($x) => $x !== ''));
         $entry = [
+            // #993: the Settings form has no field for this yet; an edit keeps the stored list (null = none stored).
+            'vaultKeys' => $old['vaultKeys'] ?? null,
             'id' => $old['id'] ?? '', 'label' => (string)($in['label'] ?? ''), 'description' => (string)($in['description'] ?? ''), 'path' => $path, 'sha256' => $hash,
             'agents' => $csv($in['agents'] ?? ''), 'folders' => $folders, 'maxMode' => (string)($in['maxMode'] ?? 'read-only'),
             'users' => $csv($in['users'] ?? RunUserService::USER), 'maxPerDay' => $in['maxPerDay'] ?? 6,
@@ -2791,7 +2812,9 @@ final class AgentRunService
             // R17: in a read-only run nothing under /mnt is writable except the temporary folder; in a may-change run the
             // named folder is writable too.
             $run += ['runAs' => $user, 'runUid' => $uid, 'runGid' => $gid, 'taskDir' => $taskDir, 'temp' => !empty($req['temp']),
-                'mountWritable' => !empty($req['temp']) || $req['mode'] === 'may-change', 'readFolders' => $readFolders];
+                'mountWritable' => !empty($req['temp']) || $req['mode'] === 'may-change', 'readFolders' => $readFolders,
+                // #993: an entry with no vaultKeys list (null) gives the agent-facing keys; a list (also empty) gives exactly those.
+                'vaultKeys' => isset($entry['vaultKeys']) ? self::cleanVaultKeys($entry['vaultKeys']) : null];
         }
         if ($readOnly) {
             // A read-only run reads only the two plugin MCP servers, from a file of its own (mode 600). The run user gets

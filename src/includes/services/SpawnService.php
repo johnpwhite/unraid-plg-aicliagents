@@ -841,7 +841,9 @@ class SpawnService
                 if ($runAs !== 'root') {
                     $record['spawn']['run'] += ['runAs' => $runAs, 'taskDir' => $taskDir, 'runUid' => (int)$run['runUid'], 'runGid' => (int)$run['runGid'],
                         'mountWritable' => !empty($run['mountWritable']), 'temp' => !empty($run['temp']),
-                        'readFolders' => array_values(array_filter((array)($run['readFolders'] ?? []), 'is_string'))];
+                        'readFolders' => array_values(array_filter((array)($run['readFolders'] ?? []), 'is_string')),
+                        // #993: the vault key names the approval lets this run read. Empty = no vault key.
+                        'vaultKeys' => isset($run['vaultKeys']) ? array_values(array_filter((array)$run['vaultKeys'], 'is_string')) : null];
                 }
             } elseif (is_array($run['runUserSignIn'] ?? null)) {
                 // R18b: the sign-in workspace of the run user. It is a normal workspace that a person controls.

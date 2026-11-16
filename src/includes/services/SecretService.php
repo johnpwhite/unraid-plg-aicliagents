@@ -14,6 +14,52 @@ require_once __DIR__ . '/FileLock.php';
 
 class SecretService {
 
+    /**
+     * #993: vault keys that the plugin itself owns. They live in the same flat file as the agent keys, but no
+     * agent process may read them: they never enter a launch environment, a restricted run's env.sh or a
+     * placeholder in a projected agent file. A person still sees and edits them in the UI.
+     * Every vault key that the code names with a literal must be listed here or in AGENT_FACING_KEYS
+     * (a guard test enforces it). The names are fixed: a rename would break installs that hold a stored value.
+     */
+    public const INTERNAL_KEYS = [
+        'HUB_GIT_TOKEN', // git token of the agent-home repository (GitHomeService::TOKEN_KEY)
+        'TTS_API_KEY',   // speech output engine key (VoiceService::TOKEN_KEY)
+        'STT_API_KEY',   // speech input engine key (VoiceService::STT_TOKEN_KEY)
+    ];
+
+    /** Vault keys with one of these prefixes are plugin-internal too (Relay credentials, RELAY_LINKED_BOXES.md §7). */
+    public const INTERNAL_PREFIXES = ['AICLI_RELAY_'];
+
+    /** Literal vault keys that the code names and that an agent may receive. Empty today. */
+    public const AGENT_FACING_KEYS = [];
+
+    /** True when the vault key belongs to the plugin and must never reach an agent. */
+    public static function isInternalKey(string $key): bool {
+        if (in_array($key, self::INTERNAL_KEYS, true)) return true;
+        foreach (self::INTERNAL_PREFIXES as $p) {
+            if (strpos($key, $p) === 0) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The vault as an agent may see it: no internal key. $allow = null keeps every other key; an array keeps only
+     * the named keys (a restricted run: empty list = no vault key at all).
+     *
+     * @param list<string>|null $allow
+     * @return array<string,string>
+     */
+    public static function getAgentFacingSecrets(?array $allow = null): array {
+        $out = [];
+        foreach (self::getAgentSecrets() as $k => $v) {
+            $k = (string)$k;
+            if (self::isInternalKey($k)) continue;
+            if ($allow !== null && !in_array($k, $allow, true)) continue;
+            $out[$k] = $v;
+        }
+        return $out;
+    }
+
     // ---------- Paths ----------
     // All flash locations hang off SecretPaths::flashRoot() (#646): the live
     // /boot/config/plugins/unraid-aicliagents in production, a temp folder in

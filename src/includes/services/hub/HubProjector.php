@@ -1938,7 +1938,8 @@ class HubProjector {
         foreach ($env as $k => $v) {
             $env[$k] = preg_replace_callback('/\{([A-Z][A-Z0-9_]{1,127})\}/', function ($m) use (&$secrets) {
                 if ($secrets === null) $secrets = SecretService::getAgentSecrets();
-                return array_key_exists($m[1], $secrets) ? $secrets[$m[1]] : $m[0];
+                // #993: a plugin-internal key is never written into an agent file, even when a placeholder names it.
+                return (array_key_exists($m[1], $secrets) && !SecretService::isInternalKey($m[1])) ? $secrets[$m[1]] : $m[0];
             }, (string)$v);
         }
         return $env;

@@ -256,7 +256,7 @@ class EnvService {
      * Build the effective env map for (path, agentId). Tier order — later
      * wins per key:
      *   1. agent['source']['env']                — registry/agents.json defaults
-     *   2. SecretService::getAgentSecrets()      — global agent vault
+     *   2. SecretService::getAgentFacingSecrets() — global agent vault without plugin-internal keys (#993)
      *   3. SecretService::getWorkspaceSecrets()  — per-workspace secrets
      *   4. EnvService::getAgentEnvs()            — general agent vars
      *   5. EnvService::getWorkspaceEnvs()        — general workspace vars (delta)
@@ -264,7 +264,7 @@ class EnvService {
      * (more recent free-form edit) beats secret. Workspace path may be null
      * for agent-only contexts (e.g. install-time seed validation).
      */
-    public static function buildEffectiveEnv(?string $path, string $agentId): array {
+    public static function buildEffectiveEnv(?string $path, string $agentId, ?array $vaultAllow = null): array {
         $env = [];
 
         $registry = AgentRegistry::getRegistry();
@@ -278,12 +278,10 @@ class EnvService {
         }
 
         // Tier 2: agent secrets vault (global flat secrets.cfg)
-        foreach (SecretService::getAgentSecrets() as $k => $v) {
-            // RELAY_LINKED_BOXES.md §7: Relay credentials (remote bearer tokens,
-            // linked-box link keys, the one-time pairing secret) share this
-            // vault, but no agent needs them. An agent reads untrusted DM text,
-            // so it must never hold a key that lets it sign as this box.
-            if (strpos((string)$k, self::RELAY_SECRET_PREFIX) === 0) continue;
+        // #993: getAgentFacingSecrets() drops every plugin-internal key (Relay credentials, the agent-home git
+        // token, the voice engine keys). An agent reads untrusted text, so it must never hold them.
+        // $vaultAllow = null: all other keys. An array (restricted run): only those keys.
+        foreach (SecretService::getAgentFacingSecrets($vaultAllow) as $k => $v) {
             $env[$k] = $v;
         }
 
@@ -315,8 +313,8 @@ class EnvService {
      * OpenCode reads BOTH ~/.claude/skills and ~/.agents/skills; the addition makes it
      * list each skill at one path only (docs/specs/OPENCODE_SKILL_SINGLE_PATH.md).
      */
-    public static function buildLaunchEnv(?string $path, string $agentId): array {
-        $env = self::buildEffectiveEnv($path, $agentId);
+    public static function buildLaunchEnv(?string $path, string $agentId, ?array $vaultAllow = null): array {
+        $env = self::buildEffectiveEnv($path, $agentId, $vaultAllow);
         if ($agentId === 'opencode') {
             $env = array_merge($env, self::opencodeSkillScanEnv(dirname(ConfigService::getUserStatePath()), $env));
         }
