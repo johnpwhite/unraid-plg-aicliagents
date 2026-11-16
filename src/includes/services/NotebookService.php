@@ -154,6 +154,10 @@ class NotebookService {
             if (file_exists($root) && !is_dir($root)) {
                 return ['error' => "The notebook folder name clashes with an existing file: $root. Rename or move that file."];
             }
+            if ($fault = self::linkFault($root, $project)) {
+                self::log("contextFor refused (#995): $fault");
+                return ['error' => $fault];
+            }
             $marker = self::readMarker($root);
             $id = $marker['id'] ?? ('nb_' . substr(sha1($root), 0, 12));
             return [
@@ -1648,6 +1652,7 @@ class NotebookService {
     /** A validated absolute path for `assets/<name>`, or null. */
     public static function assetPath(array $ctx, string $relPath): ?string {
         if (isset($ctx['error'])) return null;
+        if (self::linkFault((string)$ctx['root'], (string)($ctx['projectPath'] ?? '')) !== null) return null;
         if (strpos($relPath, "\0") !== false || strncmp($relPath, 'assets/', 7) !== 0 || strpos($relPath, '..') !== false) return null;
         $assets = realpath($ctx['root'] . '/assets');
         if ($assets === false) return null;
@@ -2488,9 +2493,38 @@ class NotebookService {
         return true;
     }
 
+    /**
+     * #995: the notebook folder of a restricted run sits inside a folder that the run user can write. Root reads and
+     * writes it, so a link in it could point root at a place the run user cannot reach. This check refuses the
+     * notebook folder, an area folder, `assets` or `.notebook.json` when it is a link, and when it resolves outside the
+     * notebook folder (or the notebook folder resolves outside the project folder). A missing entry is fine: it is
+     * made later by ensureNotebook(), which checks again.
+     * @return ?string a plain error text, or null when the tree is safe
+     */
+    private static function linkFault(string $root, string $project): ?string {
+        $msg = 'The notebook was not used because a link is in its folder. Remove the link and try again.';
+        if (is_link($root)) return $msg;
+        if (!file_exists($root)) return null;
+        $realRoot = realpath($root);
+        if ($realRoot === false) return $msg;
+        if ($project !== '') {
+            $realProject = realpath($project);
+            if ($realProject === false || strpos($realRoot . '/', rtrim($realProject, '/') . '/') !== 0) return $msg;
+        }
+        foreach (array_merge(NotebookFormat::AREAS, ['assets', '.notebook.json']) as $name) {
+            $p = $root . '/' . $name;
+            if (is_link($p)) return $msg;
+            if (!file_exists($p)) continue;
+            $real = realpath($p);
+            if ($real === false || strpos($real, $realRoot . '/') !== 0) return $msg;
+        }
+        return null;
+    }
+
     private static function ensureNotebook(array $ctx): ?string {
         if (self::unsafeInTest((string)$ctx['root'])) return 'Test guard: this notebook folder is outside the test temp area.';
         $root = $ctx['root'];
+        if ($fault = self::linkFault((string)$root, (string)($ctx['projectPath'] ?? ''))) return $fault;
         if (!is_dir($root)) {
             $parent = dirname($root);
             if (!is_dir($parent) && !@mkdir($parent, 0755, true) && !is_dir($parent)) return 'The project folder could not be created. It may be read-only or full.';
@@ -2507,7 +2541,7 @@ class NotebookService {
             $marker = ['schema' => 1, 'id' => $ctx['notebookId'], 'name' => $ctx['name'], 'created' => NotebookFormat::now()];
             if (!AtomicWriteService::writeJson($root . '/.notebook.json', $marker)) return 'The notebook marker could not be written.';
         }
-        return null;
+        return self::linkFault((string)$root, (string)($ctx['projectPath'] ?? ''));
     }
 
     private static function stateDir(): string {
@@ -2518,6 +2552,7 @@ class NotebookService {
     private static function withLock(array $ctx, callable $fn): array {
         $dir = self::stateDir();
         if (self::unsafeInTest((string)$ctx['root']) || self::unsafeInTest($dir)) return ['error' => 'Test guard: this notebook is outside the test temp area.'];
+        if ($fault = self::linkFault((string)$ctx['root'], (string)($ctx['projectPath'] ?? ''))) return ['error' => $fault];
         if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) return ['error' => 'The notebook lock folder could not be created.'];
         $fh = @fopen($dir . '/' . preg_replace('/[^A-Za-z0-9_\-]/', '', (string)$ctx['notebookId']) . '.lock', 'c');
         if ($fh === false) return ['error' => 'The notebook lock could not be opened.'];
