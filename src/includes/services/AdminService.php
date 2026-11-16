@@ -1453,20 +1453,57 @@ class AdminService {
                 return ['error' => 'Rejected characters: ' . implode(', ', $errors)];
             }
 
-            // AGENT_SPAWN_WORKSPACE.md R5: a helper workspace keeps its flags in a file named by its id, and that
-            // file wins over the folder file. Save the new flags there, or the change would have no effect.
-            if (ArgsService::hasIdArgs($id)) {
-                $ok = ArgsService::saveIdArgs($id, $args);
-            } else {
-                $ok = ArgsService::saveWorkspaceArgs($path, $agentId, $args);
+            // #990 (AGENT_CHANGE_SCOPE.md R1): a tool never ADDS an option that turns off the permission prompts.
+            $added = AgentChangeGuard::addedBypassFlags(self::currentWorkspaceArgs($id, $path, $agentId), $args);
+            if ($added !== []) return ['error' => AgentChangeGuard::bypassRefusal($added)];
+
+            // #990 R3: an agent changes only its own workspace and the sub-agents it created. Any other target is a
+            // proposal that a person approves in the Activity tray.
+            $caller = CallerIdentity::sessionId();
+            if (!AgentChangeGuard::callerOwns($caller, $session)) {
+                $name = (string)($session['name'] ?? $id);
+                $shown = $args !== '' ? $args : '(none)';
+                return self::proposeChange('aicli_set_workspace_args',
+                    AgentChangeGuard::callerName($caller) . " asks to set the start options of workspace \"$name\" to: $shown. Approve to save them; they apply at the next start of that workspace.",
+                    ['id' => $id, 'args' => $args]);
             }
-            if (!$ok) return ['error' => 'Write failed.'];
-            // Args are not secrets — the value is safe to carry in the ledger.
-            self::emitEvent('agent.args', ['workspaceId' => $id, 'agentId' => $agentId], "Arguments changed for workspace '$id'", ['args' => $args]);
-            return ['id' => $id, 'args' => $args];
+            return self::writeWorkspaceArgs($id, $path, $agentId, $args);
         } catch (\Throwable $e) {
             return self::failure('setWorkspaceArgs', $e);
         }
+    }
+
+    /** The saved options of a workspace that a write would replace (the id file of a helper wins, R5). */
+    private static function currentWorkspaceArgs(string $id, string $path, string $agentId): string {
+        return ArgsService::hasIdArgs($id) ? ArgsService::getIdArgs($id) : ArgsService::getWorkspaceArgs($path, $agentId);
+    }
+
+    /** @return array<string,mixed> */
+    private static function writeWorkspaceArgs(string $id, string $path, string $agentId, string $args): array {
+        // AGENT_SPAWN_WORKSPACE.md R5: a helper workspace keeps its flags in a file named by its id, and that
+        // file wins over the folder file. Save the new flags there, or the change would have no effect.
+        if (ArgsService::hasIdArgs($id)) {
+            $ok = ArgsService::saveIdArgs($id, $args);
+        } else {
+            $ok = ArgsService::saveWorkspaceArgs($path, $agentId, $args);
+        }
+        if (!$ok) return ['error' => 'Write failed.'];
+        // Args are not secrets — the value is safe to carry in the ledger.
+        self::emitEvent('agent.args', ['workspaceId' => $id, 'agentId' => $agentId], "Arguments changed for workspace '$id'", ['args' => $args]);
+        return ['id' => $id, 'args' => $args];
+    }
+
+    /**
+     * #990 (AGENT_CHANGE_SCOPE.md R3): a change that an agent may not make alone becomes a Tier 3 pending item. The
+     * result has 'pendingApproval' => true; AdminMcpTools answers it with the status pending_approval.
+     *
+     * @param array<string,mixed> $params
+     * @return array<string,mixed>
+     */
+    private static function proposeChange(string $tool, string $description, array $params): array {
+        $r = self::proposePending($tool, $description, $params);
+        if (isset($r['error'])) return $r;
+        return ['pendingApproval' => true] + $r;
     }
 
     /**
@@ -1493,14 +1530,32 @@ class AdminService {
             if ($errors) {
                 return ['error' => 'Rejected characters: ' . implode(', ', $errors)];
             }
-            if (!ArgsService::saveAgentArgs($agentId, $args)) return ['error' => 'Write failed.'];
-            if (ArgsService::getAgentArgs($agentId) !== $args) return ['error' => 'The start options did not persist.'];
-            // Args are not secrets — the value is safe to carry in the ledger.
-            self::emitEvent('agent.args', ['agentId' => $agentId], "Start options changed for agent '$agentId'", ['args' => $args, 'scope' => 'agent']);
-            return ['agentId' => $agentId, 'args' => $args];
+            // #990 R1: never ADD an option that turns off the permission prompts.
+            $added = AgentChangeGuard::addedBypassFlags(ArgsService::getAgentArgs($agentId), $args);
+            if ($added !== []) return ['error' => AgentChangeGuard::bypassRefusal($added)];
+            // #990 R3: these options reach every workspace of the agent, also workspaces of other people and
+            // agents. An agent proposes; a person approves.
+            $caller = CallerIdentity::sessionId();
+            if ($caller !== '') {
+                $agentName = (string)(AgentRegistry::getRegistry()[$agentId]['name'] ?? $agentId);
+                $shown = $args !== '' ? $args : '(none)';
+                return self::proposeChange('aicli_set_agent_args',
+                    AgentChangeGuard::callerName($caller) . " asks to set the start options of EVERY $agentName workspace to: $shown. Approve to save them; they apply at the next start of each workspace that has no options of its own.",
+                    ['agentId' => $agentId, 'args' => $args]);
+            }
+            return self::writeAgentArgs($agentId, $args);
         } catch (\Throwable $e) {
             return self::failure('setAgentArgs', $e);
         }
+    }
+
+    /** @return array<string,mixed> */
+    private static function writeAgentArgs(string $agentId, string $args): array {
+        if (!ArgsService::saveAgentArgs($agentId, $args)) return ['error' => 'Write failed.'];
+        if (ArgsService::getAgentArgs($agentId) !== $args) return ['error' => 'The start options did not persist.'];
+        // Args are not secrets — the value is safe to carry in the ledger.
+        self::emitEvent('agent.args', ['agentId' => $agentId], "Start options changed for agent '$agentId'", ['args' => $args, 'scope' => 'agent']);
+        return ['agentId' => $agentId, 'args' => $args];
     }
 
     /**
@@ -1534,36 +1589,108 @@ class AdminService {
                 return ['error' => "Workspace '$id' has no path/agent on record; cannot set an env var."];
             }
 
-            if ($secret) {
-                if (!preg_match('/^[A-Z][A-Z0-9_]{1,127}$/D', $key)) {
-                    return ['error' => "Invalid secret name '$key' — secrets must be UPPER_SNAKE (A-Z, 0-9, _)."];
+            // #990 R2: a variable that sends traffic elsewhere or loads code is never SET by a tool (clearing is allowed).
+            if ($value !== '' && AgentChangeGuard::isRedirectEnvKey($key)) {
+                return ['error' => AgentChangeGuard::redirectRefusal($key)];
+            }
+            // #990 R3: an agent changes only its own workspace and the sub-agents it created.
+            $caller = CallerIdentity::sessionId();
+            if (!AgentChangeGuard::callerOwns($caller, $session)) {
+                $name = (string)($session['name'] ?? $id);
+                if ($secret) {
+                    return ['error' => "Refused: an agent sets a secret only for its own workspace and the sub-agents it started. A person sets secrets of workspace \"$name\" in the Manager."];
                 }
-                if (EnvService::isReservedKey($key)) {
-                    return ['error' => "'$key' is a reserved name managed by the plugin runtime."];
-                }
-                // #890: read, change and write under the secret lock.
-                $ok = SecretService::updateWorkspaceSecrets($path, $agentId, static function (array $current) use ($key, $value) {
-                    if ($value === '') { unset($current[$key]); } else { $current[$key] = EnvService::sanitiseValue($value); }
-                    return $current;
-                });
-                if (!$ok) return ['error' => SecretService::lastUpdateMessage() ?? 'Write failed.'];
-            } else {
                 if (!EnvService::validateKey($key)) {
                     return ['error' => "Invalid or reserved name '$key' — see aicli_get_workspace's env_keys for what is already set."];
                 }
-                // #890: read, change and write under the env lock.
-                $ok = EnvService::updateWorkspaceEnvs($path, $agentId, static function (array $current) use ($key, $value) {
-                    if ($value === '') { unset($current[$key]); } else { $current[$key] = EnvService::sanitiseValue($value); }
-                    return $current;
-                });
-                if (!$ok) return ['error' => EnvService::lastUpdateMessage() ?? 'Write failed.'];
+                $what = $value === '' ? "to clear the variable $key" : "to set the variable $key to \"" . EnvService::sanitiseValue($value) . '"';
+                return self::proposeChange('aicli_set_workspace_env',
+                    AgentChangeGuard::callerName($caller) . " asks $what for workspace \"$name\". Approve to save it; it applies at the next start of that workspace.",
+                    ['id' => $id, 'key' => $key, 'value' => $value]);
             }
-
-            // Key NAME and a changed flag only — never the value, secret or not.
-            self::emitEvent('agent.env', ['workspaceId' => $id, 'agentId' => $agentId], "Environment variable '$key' changed for workspace '$id'", ['key' => $key, 'changed' => true]);
-            return ['id' => $id, 'key' => $key, 'secret' => $secret, 'action' => $value === '' ? 'cleared' : 'set'];
+            return self::writeWorkspaceEnv($id, $path, $agentId, $key, $value, $secret);
         } catch (\Throwable $e) {
             return self::failure('setWorkspaceEnv', $e);
+        }
+    }
+
+    /** @return array<string,mixed> */
+    private static function writeWorkspaceEnv(string $id, string $path, string $agentId, string $key, string $value, bool $secret): array {
+        if ($secret) {
+            if (!preg_match('/^[A-Z][A-Z0-9_]{1,127}$/D', $key)) {
+                return ['error' => "Invalid secret name '$key' — secrets must be UPPER_SNAKE (A-Z, 0-9, _)."];
+            }
+            if (EnvService::isReservedKey($key)) {
+                return ['error' => "'$key' is a reserved name managed by the plugin runtime."];
+            }
+            // #890: read, change and write under the secret lock.
+            $ok = SecretService::updateWorkspaceSecrets($path, $agentId, static function (array $current) use ($key, $value) {
+                if ($value === '') { unset($current[$key]); } else { $current[$key] = EnvService::sanitiseValue($value); }
+                return $current;
+            });
+            if (!$ok) return ['error' => SecretService::lastUpdateMessage() ?? 'Write failed.'];
+        } else {
+            if (!EnvService::validateKey($key)) {
+                return ['error' => "Invalid or reserved name '$key' — see aicli_get_workspace's env_keys for what is already set."];
+            }
+            // #890: read, change and write under the env lock.
+            $ok = EnvService::updateWorkspaceEnvs($path, $agentId, static function (array $current) use ($key, $value) {
+                if ($value === '') { unset($current[$key]); } else { $current[$key] = EnvService::sanitiseValue($value); }
+                return $current;
+            });
+            if (!$ok) return ['error' => EnvService::lastUpdateMessage() ?? 'Write failed.'];
+        }
+
+        // Key NAME and a changed flag only — never the value, secret or not.
+        self::emitEvent('agent.env', ['workspaceId' => $id, 'agentId' => $agentId], "Environment variable '$key' changed for workspace '$id'", ['key' => $key, 'changed' => true]);
+        return ['id' => $id, 'key' => $key, 'secret' => $secret, 'action' => $value === '' ? 'cleared' : 'set'];
+    }
+
+    /**
+     * #990: a person approved a start-option change that an agent proposed. Runs with the recorded params only and
+     * re-checks that the workspace still exists. The bypass-flag check ran before the proposal was written.
+     *
+     * @param array<string,mixed> $params
+     * @return array<string,mixed>
+     */
+    public static function executeApprovedSetWorkspaceArgs(array $params): array {
+        try {
+            $id = (string)($params['id'] ?? '');
+            $session = self::findSession($id);
+            if ($session === null) return ['error' => "Workspace '$id' no longer exists; nothing to change."];
+            $r = self::writeWorkspaceArgs($id, (string)($session['path'] ?? ''), (string)($session['agentId'] ?? ''), (string)($params['args'] ?? ''));
+            if (isset($r['error'])) return $r;
+            return $r + ['finishText' => 'start options saved'];
+        } catch (\Throwable $e) {
+            return self::failure('executeApprovedSetWorkspaceArgs', $e);
+        }
+    }
+
+    /** @param array<string,mixed> $params @return array<string,mixed> */
+    public static function executeApprovedSetAgentArgs(array $params): array {
+        try {
+            $agentId = (string)($params['agentId'] ?? '');
+            if (!self::agentExists($agentId)) return ['error' => "Unknown agent '$agentId'."];
+            $r = self::writeAgentArgs($agentId, (string)($params['args'] ?? ''));
+            if (isset($r['error'])) return $r;
+            return $r + ['finishText' => 'start options saved'];
+        } catch (\Throwable $e) {
+            return self::failure('executeApprovedSetAgentArgs', $e);
+        }
+    }
+
+    /** @param array<string,mixed> $params @return array<string,mixed> */
+    public static function executeApprovedSetWorkspaceEnv(array $params): array {
+        try {
+            $id = (string)($params['id'] ?? '');
+            $session = self::findSession($id);
+            if ($session === null) return ['error' => "Workspace '$id' no longer exists; nothing to change."];
+            $r = self::writeWorkspaceEnv($id, (string)($session['path'] ?? ''), (string)($session['agentId'] ?? ''),
+                (string)($params['key'] ?? ''), (string)($params['value'] ?? ''), false);
+            if (isset($r['error'])) return $r;
+            return $r + ['finishText' => 'variable saved'];
+        } catch (\Throwable $e) {
+            return self::failure('executeApprovedSetWorkspaceEnv', $e);
         }
     }
 
@@ -2371,6 +2498,10 @@ class AdminService {
         // AGENT_RUN_ENTRY_POINT.md (#745). These two names are not agent tools: no MCP tool or CLI action proposes
         // them for an agent. AgentRunService::run() writes the pending item when a script asks. Only a person's
         // Approve runs them.
+        // AGENT_CHANGE_SCOPE.md (#990): a start-option or variable change that an agent may not make alone.
+        'aicli_set_workspace_args' => 'executeApprovedSetWorkspaceArgs',
+        'aicli_set_agent_args'     => 'executeApprovedSetAgentArgs',
+        'aicli_set_workspace_env'  => 'executeApprovedSetWorkspaceEnv',
         'aicli_run_authorise_script' => 'executeApprovedRunScript',
         'aicli_run_start'            => 'executeApprovedRunStart',
     ];
@@ -3108,6 +3239,16 @@ class AdminService {
             case 'aicli_remove_boot_data':
                 $kindWord = BootArchiveService::isKind((string)($params['kind'] ?? '')) ? BootArchiveService::describe((string)$params['kind'])['label'] : 'old data';
                 return ($tool === 'aicli_archive_boot_data' ? 'Archive ' : 'Remove ') . $kindWord . ($user !== '' && $user !== BootArchiveService::LAYER_USER ? " of home $user" : '') . '?';
+            case 'aicli_set_workspace_args':
+            case 'aicli_set_workspace_env':
+                $rec = self::findSession((string)($params['id'] ?? ''));
+                $name = $rec !== null ? trim((string)($rec['name'] ?? '')) : '';
+                $what = $tool === 'aicli_set_workspace_args' ? 'the start options' : 'the variable ' . (string)($params['key'] ?? '');
+                return 'Change ' . $what . ($name !== '' ? ' of workspace "' . $name . '"' : ' of a workspace') . '?';
+            case 'aicli_set_agent_args':
+                $agentId = (string)($params['agentId'] ?? '');
+                $agent = $agentId !== '' ? (AgentRegistry::getRegistry()[$agentId]['name'] ?? $agentId) : 'an agent';
+                return 'Change the start options of every ' . $agent . ' workspace?';
             case 'aicli_purge_artefact':
                 $title = trim((string)($params['title'] ?? ''));
                 return $title !== '' ? 'Remove the Notebook file "' . $title . '" for good?' : 'Remove a Notebook file for good?';
