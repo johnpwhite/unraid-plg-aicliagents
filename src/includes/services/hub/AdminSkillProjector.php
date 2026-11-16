@@ -129,6 +129,15 @@ Change tools (CHANGE tools: read "Confirm before you change" first):
   with its own arguments keeps them. The new options apply at the next start.
 - `aicli_set_workspace_env` — set (or clear) one environment variable for a
   workspace. The value is never echoed back, whether or not it is a secret.
+- Limits of these three tools (#990): you cannot ADD an option that turns
+  off the permission prompts (`--dangerously-skip-permissions`, `--yolo`,
+  `--full-auto`, `--auto`, `--approval-mode yolo` and the like), and you cannot
+  SET a variable that sends traffic elsewhere or loads code (a vendor base
+  URL, a proxy, a certificate file, `LD_PRELOAD`, `GIT_SSH_COMMAND` and the
+  like). Removing or clearing one is allowed. You change only your own
+  workspace and the sub-agents you started; any other workspace, and every
+  `aicli_set_agent_args` call, returns `status: pending_approval` for a person
+  to approve in the Activity tray. Do not poll it.
 - `aicli_set_auto_launch` — turn an agent's auto-launch on or off. This
   applies to every workspace of that agent, not one workspace.
 - `aicli_set_agent_channel` — set an agent's release channel (stable, beta,
@@ -473,11 +482,12 @@ gap `aicli_speak` uses for its own rate limit. A call inside that gap fails
 with one sentence and types nothing. Do not retry it right away; wait a
 few seconds.
 
-If the target is a sub-agent that YOU started, the plugin puts a fixed tag in front
-of your text: `[from parent <your name>] `. The sub-agent knows the words come from
-you, and the terminal shows who typed them. Text from any other workspace to a
-sub-agent carries the tag `[from <that workspace's name>] ` (or `[from an agent] `), so it
-is never read as a command of the agent.
+You type only into your own workspace and the sub-agents you started. Any other
+target is refused: send that workspace a Relay direct message instead. The plugin
+always puts a fixed tag in front of your text: `[from parent <your name>] ` for a
+sub-agent that YOU started, else `[from <your name> (<your id>)] `. The reader knows
+the words come from you, the terminal shows who typed them, and the text is never
+read as a command of the agent.
 
 To send a sub-agent that YOU started one direct command line, for example `/models`
 in OpenCode 2, pass `command:true` (CLI: `--command`). The plugin types the line as

@@ -227,10 +227,17 @@ final class AgentChangeGuard
         if (SpawnService::isHelper($target) && (string)($target['createdBy'] ?? '') === $caller) {
             return SpawnService::parentTag($target);
         }
+        return self::namedTag($caller);
+    }
+
+    /** "[from <name> (<id>)] " for a workspace id; "[from an agent] " when the id is empty. */
+    public static function namedTag(string $caller): string
+    {
+        $id = (string)preg_replace('/[^A-Za-z0-9_-]/', '', $caller);
+        if ($id === '') return '[from an agent] ';
         $rec = null;
         try { $rec = SpawnService::findRecord($caller); } catch (\Throwable $e) { $rec = null; }
         $name = $rec !== null ? trim((string)preg_replace('/[^A-Za-z0-9 ._-]/', '', (string)($rec['name'] ?? ''))) : '';
-        $id = (string)preg_replace('/[^A-Za-z0-9_-]/', '', $caller);
         return '[from ' . ($name !== '' ? $name : 'an agent') . ' (' . $id . ')] ';
     }
 }

@@ -2688,7 +2688,7 @@ class ConfigService {
     }
 
     /** Sources a scheduled-continue entry can have. */
-    public const SCHEDULED_CONTINUE_SOURCES = ['user', 'quota-detect', 'transient-error'];
+    public const SCHEDULED_CONTINUE_SOURCES = ['user', 'agent', 'quota-detect', 'transient-error'];
 
     /** At most this many `user` entries (operator or agent) for one workspace (#831). */
     public const SCHEDULED_CONTINUE_USER_CAP = 20;
@@ -2756,9 +2756,13 @@ class ConfigService {
     {
         $reason = trim((string)($entry['reason'] ?? ''));
         $message = trim((string)($entry['message'] ?? ''));
-        $ownMessage = (string)($entry['source'] ?? 'user') === 'user' && $message !== '';
-        if ($reason === '' && !$ownMessage) return null;
-        return ($reason !== '' ? '[Scheduled: ' . $reason . '] ' : '') . ($ownMessage ? $message : TmuxService::CONTINUE_PROMPT);
+        $source = (string)($entry['source'] ?? 'user');
+        $ownMessage = in_array($source, ['user', 'agent'], true) && $message !== '';
+        // #992 R7: an entry that an agent made always starts with the plugin's sender tag, so the target knows
+        // who scheduled it and a person reading the terminal sees it was not typed by a person.
+        $tag = $source === 'agent' ? AgentChangeGuard::namedTag((string)($entry['createdBy'] ?? '')) : '';
+        if ($reason === '' && !$ownMessage && $tag === '') return null;
+        return $tag . ($reason !== '' ? '[Scheduled: ' . $reason . '] ' : '') . ($ownMessage ? $message : TmuxService::CONTINUE_PROMPT);
     }
 
     /** How long a writer waits for the scheduled-continue lock before it goes on without it. */
@@ -2830,8 +2834,9 @@ class ConfigService {
         $failure = null;
         $ok = self::mutateScheduledContinueMap(static function (array $map) use ($sessionId, $entry, $source, &$failure): ?array {
             $list = $map[$sessionId] ?? [];
-            if ($source === 'user') {
-                $users = count(array_filter($list, static fn(array $e): bool => ($e['source'] ?? 'user') === 'user'));
+            if ($source === 'user' || $source === 'agent') {
+                // #992: agent entries share the limit of a person's entries.
+                $users = count(array_filter($list, static fn(array $e): bool => in_array($e['source'] ?? 'user', ['user', 'agent'], true)));
                 if ($users >= self::SCHEDULED_CONTINUE_USER_CAP) {
                     $failure = 'This workspace already has ' . self::SCHEDULED_CONTINUE_USER_CAP . ' scheduled continues. Remove one first.';
                     return null;

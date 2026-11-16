@@ -1725,8 +1725,9 @@ class AdminService {
      * due entry through the readiness-gated Continue path. Stored in a sidecar so a
      * browser workspaces.json save can never drop it.
      *
-     * @param string $source `user` for an operator or agent schedule, `quota-detect`
-     *                       for a terminal quota detector.
+     * @param string $source `user` for a person's schedule, `agent` for the agent tool (#992: stored with
+     *                       `createdBy`, own workspace and sub-agents only), `quota-detect` for a terminal
+     *                       quota detector.
      * @param string $reason Short tag (at most 80 characters). The typed text starts with `[Scheduled: <reason>] `.
      * @return array<string,mixed>
      */
@@ -1741,13 +1742,30 @@ class AdminService {
             if (!in_array($repeat, ['none', 'daily', 'weekly'], true)) {
                 return ['error' => "'$repeat' is not a valid repeat. Use none, daily or weekly."];
             }
-            if (!in_array($source, ['user', 'quota-detect'], true)) {
+            if (!in_array($source, ['user', 'agent', 'quota-detect'], true)) {
                 return ['error' => "'$source' is not a valid schedule source."];
+            }
+            // #992 R7: an entry from an agent is stored as source 'agent' with its creator, and only for the
+            // caller's own workspace or a sub-agent it started. A person's entry (the menu, a shell) stays 'user'.
+            $caller = CallerIdentity::sessionId();
+            $createdBy = '';
+            if ($source === 'agent' || ($source === 'user' && $caller !== '')) {
+                if ($caller === '') {
+                    $source = 'user';
+                } else {
+                    $target = self::findSession($sessionId) ?? [];
+                    if (!AgentChangeGuard::callerOwns($caller, $target)) {
+                        return ['error' => 'Refused: an agent schedules a Continue only for its own workspace and the sub-agents it started. A person sets one for another workspace in its menu.'];
+                    }
+                    $source = 'agent';
+                    $createdBy = $caller;
+                }
             }
             $reason = trim(preg_replace('/\s+/u', ' ', $reason) ?? '');
             if (function_exists('mb_substr')) $reason = mb_substr($reason, 0, 80);
             else $reason = substr($reason, 0, 80);
             $entry = ['at' => $at, 'repeat' => $repeat, 'source' => $source, 'created_at' => time(), 'last_fired_at' => 0];
+            if ($createdBy !== '') $entry['createdBy'] = $createdBy;
             if ($message !== '') $entry['message'] = $message;
             if ($reason !== '') $entry['reason'] = $reason;
             $error = null;
@@ -2268,9 +2286,14 @@ class AdminService {
      * A processed call (delivered or deferred by the readiness gate) always
      * is: see recordSendInputLedger().
      *
+     * $fromAgentTool (#992, AGENT_CHANGE_SCOPE.md R5, R6) is true for the agent tool aicli_send_input (MCP and CLI).
+     * Then an agent caller types plain text only into its own workspace and the sub-agents it started, and the text
+     * always starts with the plugin's sender tag. Text that the plugin itself types (Notebook notices, run
+     * follow-ups) passes false and is unchanged.
+     *
      * @return array<string,mixed>
      */
-    public static function sendInput(string $workspaceId, string $text, bool $enter = true, bool $force = false, bool $answerPrompt = false, bool $command = false, string $key = ''): array {
+    public static function sendInput(string $workspaceId, string $text, bool $enter = true, bool $force = false, bool $answerPrompt = false, bool $command = false, string $key = '', bool $fromAgentTool = false): array {
         try {
             $session = self::findSession($workspaceId);
             if ($session === null) {
@@ -2295,6 +2318,12 @@ class AdminService {
                 return SpawnService::answerChildPrompt($workspaceId, $text);
             }
             $name = (string)($session['name'] ?? $workspaceId);
+            // #992 R6: an agent types plain text only into its own workspace and the sub-agents it started. The Relay
+            // carries text to any other workspace and never types it into a terminal.
+            $caller = $fromAgentTool ? CallerIdentity::sessionId() : '';
+            if ($fromAgentTool && !AgentChangeGuard::callerOwns($caller, $session)) {
+                return ['error' => "Refused: an agent types only into its own workspace and the sub-agents it started. To reach workspace '$name', send it a Relay direct message (relay_send_direct_message); the Relay never types into a terminal."];
+            }
             $agentId = (string)($session['agentId'] ?? '');
             if ($agentId === '') {
                 return ['error' => "Workspace '$name' has no agent on record; cannot type into it."];
@@ -2321,7 +2350,10 @@ class AdminService {
             }
             // AGENT_SPAWN_WORKSPACE.md R22: text that the parent of a helper types into it starts with a fixed tag that
             // the plugin writes, so the helper knows the words come from its parent and the terminal shows who typed them.
-            $text = SpawnService::tagForTarget($session, $text);
+            // #992 R5: every text from an agent tool starts with the plugin's sender tag, for every target.
+            $text = ($fromAgentTool && $caller !== '')
+                ? AgentChangeGuard::senderTag($caller, $session) . $text
+                : SpawnService::tagForTarget($session, $text);
 
             $gate = $force
                 ? TmuxService::paneIsAddressable($agentId, $workspaceId)
