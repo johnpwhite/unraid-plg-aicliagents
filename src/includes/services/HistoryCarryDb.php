@@ -319,7 +319,7 @@ abstract class HistoryCarryDb extends HistoryCarryBase {
         $db = HistoryCarrySqlite::open($home . '/' . $rel);
         if ($db === null) return false;
         try {
-            $dirs = array_values(array_filter([$launch, rtrim((string)($ctx['workspacePath'] ?? ''), '/')], 'strlen'));
+            $dirs = array_values(array_filter([$launch, rtrim((string)($ctx['workspacePath'] ?? ''), '/')], static fn($s) => $s !== ''));
             foreach ($this->sessionTables() as $t) {
                 if (!in_array($t, $db->tables(), true) || !in_array('directory', $db->columns($t), true)) continue;
                 foreach ($db->query('SELECT directory FROM ' . HistoryCarrySqlite::q($t) . ' WHERE id = ?', [$id]) as $r) {

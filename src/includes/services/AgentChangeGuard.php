@@ -136,7 +136,7 @@ final class AgentChangeGuard
                 continue;
             }
             // A short option with its value attached: -sdanger-full-access, -anever.
-            if (preg_match('/^-([sa])(.+)$/D', $w, $m) && isset(self::BYPASS_VALUES['-' . $m[1]])
+            if (preg_match('/^-([sa])(.+)$/D', $w, $m)
                 && in_array(strtolower($m[2]), self::BYPASS_VALUES['-' . $m[1]], true)) {
                 $found[] = '-' . $m[1] . '=' . strtolower($m[2]);
                 continue;

@@ -90,7 +90,7 @@ final class HistoryCarryAntigravity extends HistoryCarryBase {
             $j = json_decode((string)file_get_contents($home . '/' . $idxRel), true);
             if (is_array($j)) $idx = $j;
         }
-        foreach (array_unique(array_filter([$launch, rtrim((string)($ctx['workspacePath'] ?? ''), '/')], 'strlen')) as $key) $idx[$key] = $id;
+        foreach (array_unique(array_filter([$launch, rtrim((string)($ctx['workspacePath'] ?? ''), '/')], static fn($s) => $s !== '')) as $key) $idx[$key] = $id;
         if (!$this->writeAtomic($home . '/' . $idxRel, (string)json_encode($idx, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT))) return $this->placeFailed('index_write_failed', $id);
         return ['ok' => true, 'placed' => true, 'chat_id' => $id, 'notes' => ["files written: $n", 'index entry written']];
     }

@@ -14,7 +14,7 @@
 namespace AICliAgents\Services;
 
 final class HistoryCarrySqlite {
-    /** @var \PDO|\SQLite3 */
+    /** @var \PDO|\SQLite3|null */
     private $db;
     private bool $pdo;
 
@@ -30,6 +30,7 @@ final class HistoryCarrySqlite {
     /** Open a database file (created when missing and $create is true). Null on failure. */
     public static function open(string $path, bool $create = false): ?self {
         if (!$create && !is_file($path)) return null;
+        if ($create && !is_dir(dirname($path))) @mkdir(dirname($path), 0775, true);
         try {
             if (extension_loaded('pdo_sqlite')) {
                 $pdo = new \PDO('sqlite:' . $path);

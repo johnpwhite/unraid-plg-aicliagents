@@ -68,7 +68,7 @@ final class WorkspaceMoveInstall {
             // ---- the folder ----
             $targetFolder = rtrim($targetFolder, '/');
             $config = self::$configForTests ?? (function_exists('getAICliConfig') ? getAICliConfig() : []);
-            $dest = rtrim(PoolPathService::launchDirectory($targetFolder, is_array($config) ? $config : []), '/');
+            $dest = self::resolveDest($targetFolder, is_array($config) ? $config : []);
             if ($dest === '' || $dest[0] !== '/' || strpos($dest, '..') !== false) return $fail('bad_target_folder');
             if (WorkspaceMoveStaging::forbidden($dest)) return $fail('target_only_on_user_share');
             if (file_exists($dest) || is_link($dest)) return $fail('folder_in_use');
@@ -153,6 +153,22 @@ final class WorkspaceMoveInstall {
     // =====================================================================
 
     /** The highest folder of the path that does not exist yet (the one to remove on failure). Null when none is missing. */
+    /**
+     * The real folder for a chosen target folder. The folder does not exist yet, so the nearest folder above it
+     * that resolves to a pool path decides, and the missing part is added to it (as WorkspaceMoveStaging::rootFor does).
+     *
+     * @param array<string,mixed> $config
+     */
+    private static function resolveDest(string $targetFolder, array $config): string {
+        $tail = '';
+        for ($p = $targetFolder; $p !== '' && $p !== '/' && $p !== '.'; $p = dirname($p)) {
+            $r = PoolPathService::launchDirectory($p, $config);
+            if ($r !== $p) return rtrim($r . $tail, '/');
+            $tail = '/' . basename($p) . $tail;
+        }
+        return $targetFolder;
+    }
+
     private static function firstMissing(string $dest): ?string {
         $top = null;
         for ($p = $dest; $p !== '' && $p !== '/' && !file_exists($p); $p = dirname($p)) $top = $p;
@@ -413,7 +429,7 @@ final class WorkspaceMoveInstall {
             if (!$ok) return ['error' => 'secrets_not_saved', 'conflicts' => $conflicts];
             if ($added !== []) {
                 $undo[] = static function () use ($path, $agent, $added): void {
-                    SecretService::updateWorkspaceSecrets($path, $agent, static function (array $cur) use ($added): ?array {
+                    SecretService::updateWorkspaceSecrets($path, $agent, static function (array $cur) use ($added): array {
                         foreach ($added as $n => $v) if (($cur[$n] ?? null) === $v) unset($cur[$n]);
                         return $cur;
                     });

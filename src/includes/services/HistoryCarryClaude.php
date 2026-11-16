@@ -42,7 +42,7 @@ final class HistoryCarryClaude extends HistoryCarryBase {
         if (!$this->isUuid($id)) return $this->failed('chat id is not a Claude session id');
         if ($home === '' || $stage === '' || !$this->mkdir($stage)) return $this->failed('no home or no stage folder');
 
-        $dirs = array_filter([(string)($ctx['launchDir'] ?? ''), (string)($ctx['workspacePath'] ?? '')], 'strlen');
+        $dirs = array_filter([(string)($ctx['launchDir'] ?? ''), (string)($ctx['workspacePath'] ?? '')], static fn($s) => $s !== '');
         $projectRel = null;
         foreach ($dirs as $d) {
             foreach (self::keys($d) as $k) {

@@ -1674,7 +1674,10 @@ final class RunUserService
         if (function_exists('posix_kill')) @posix_kill($pid, $signal);
     }
 
-    /** True while the same process (pid and start time) is still alive and is not a zombie. */
+    /**
+     * True while the same process (pid and start time) is still alive and is not a zombie.
+     * @phpstan-impure Reads /proc on each call.
+     */
     private static function strayStillThere(array $stray): bool
     {
         $proc = self::path('procRoot', '/proc');

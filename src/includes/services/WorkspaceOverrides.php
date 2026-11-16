@@ -263,6 +263,7 @@ final class WorkspaceOverrides {
         $config = self::config($config);
         $stored = self::of($record);
         $cfgNum = static fn(string $k, string $d): string => (string)($config[$k] ?? $d);
+        /** @var array<string,string> $server */
         $server = [
             'adminTools' => (string)($config['admin_tools_enabled'] ?? '0') === '1' ? 'Read and change' : 'Off (the server switch is off)',
             'screenRead' => $cfgNum('screen_read_default', '1') === '0' ? 'Off' : 'On',
@@ -285,7 +286,7 @@ final class WorkspaceOverrides {
                 }
             }
             $rows[] = ['name' => $name, 'label' => $spec['label'], 'text' => $spec['text'], 'current' => $stored[$name] ?? 'default',
-                'defaultLabel' => 'Use the server default (' . ($server[$name] ?? '') . ')', 'options' => $options];
+                'defaultLabel' => 'Use the server default (' . $server[$name] . ')', 'options' => $options];
         }
         return $rows;
     }

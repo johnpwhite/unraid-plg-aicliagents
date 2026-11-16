@@ -1115,6 +1115,7 @@ class AdminService {
      * so "no such workspace" is refused the same way everywhere — this is also
      * what testCreate/UpdateWorkspaceRefuseUnknownTarget-style tests exercise.
      *
+     * @phpstan-impure Reads the workspace file from disk on each call.
      * @return array<string,mixed>|null
      */
     private static function findSession(string $id): ?array {
@@ -2050,7 +2051,7 @@ class AdminService {
             if ($part === '' || !ctype_digit($part)) return null;
             $out[] = (int)$part;
         }
-        return $out === [] ? null : $out;
+        return $out;
     }
 
     /** @return string[] The non-empty, trimmed lines of a newline-separated list. */

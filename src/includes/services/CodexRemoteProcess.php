@@ -257,7 +257,7 @@ final class CodexRemoteProcess {
         if (!is_resource($proc)) return null;
         $st = proc_get_status($proc);
         // Do not proc_close: it waits for the child. The child lives on after this process ends.
-        return (int)($st['pid'] ?? 0) ?: null;
+        return (int)$st['pid'] ?: null;
     }
 
     private static function pluginHomeFromEnv(array $env): string {

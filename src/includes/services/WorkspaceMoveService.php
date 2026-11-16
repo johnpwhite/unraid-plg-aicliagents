@@ -858,7 +858,7 @@ final class WorkspaceMoveService {
         return [200, ['ok' => true, 'next_index' => (int)$b['next_index'], 'chunk_bytes' => WorkspaceMoveStaging::CHUNK_BYTES]];
     }
 
-    /** @return array<string,mixed>|null */
+    /** @param array<string,mixed>|null $state */
     private static function targetRoot(?array $state): ?string {
         $r = (string)($state['staging_root'] ?? '');
         return $r !== '' && !WorkspaceMoveStaging::forbidden($r) ? $r : null;

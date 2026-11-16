@@ -30,7 +30,7 @@ final class HistoryCarryOpencode extends HistoryCarryDb {
         $cands = array_values(array_unique(array_filter([
             rtrim((string)($ctx['launchDir'] ?? ''), '/'),
             rtrim((string)($ctx['workspacePath'] ?? ''), '/'),
-        ], 'strlen')));
+        ], static fn($s) => $s !== '')));
         if ($cands === []) return null;
         $rel = static fn(string $p): string => '.local/share/aicli-opencode/' . self::storeKey($user, $p) . '/opencode/opencode.db';
         if ($side === 'target') return $rel($cands[0]);

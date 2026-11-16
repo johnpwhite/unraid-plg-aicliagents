@@ -112,7 +112,7 @@ class ValidationService {
      */
     public static function headerToken(array $server, array $headers = []): string {
         $found = $server['HTTP_X_CSRF_TOKEN'] ?? '';
-        if ($found === '' || $found === null) {
+        if ($found === '') {
             foreach ($headers as $name => $value) {
                 if (strtolower((string)$name) === 'x-csrf-token') { $found = $value; break; }
             }
