@@ -217,7 +217,7 @@ class NotebookService {
         if (isset($ctx['error'])) return ['available' => false, 'reason' => (string)$ctx['error']] + (!empty($ctx['disabled']) ? ['settings' => ['enabled' => false]] : []);
         try {
             $exists = is_dir($ctx['root']);
-            $recs = $exists ? self::scan($ctx) : [];
+            $recs = $exists ? self::scanLean($ctx) : [];
             $view = self::makeView($ctx, $recs);
             $counts = ['inbox' => 0, 'working' => 0, 'notes' => 0, 'archive' => 0];
             $att = ['needsYou' => 0, 'new' => 0, 'changed' => 0];
@@ -244,7 +244,7 @@ class NotebookService {
         if (isset($ctx['error'])) return $ctx;
         try {
             if (!is_dir($ctx['root'])) return ['artefacts' => []];
-            $recs = self::scan($ctx);
+            $recs = self::scanLean($ctx);
             $view = self::makeView($ctx, $recs);
             $since = null;
             if (!empty($filters['changedSince'])) {
@@ -1995,6 +1995,202 @@ class NotebookService {
     }
 
     // ======================================================================
+    // Index of parsed notes (docs/specs/NOTEBOOK_DESIGN.md, 2026-11-16, #1003)
+    // ======================================================================
+
+    /** Test seam: counts each full parse of a note file (record()). */
+    public static int $parseCount = 0;
+    private const INDEX_SCHEMA = 1;
+    /** A file whose mtime is this close to the time it was indexed may still change in the same second: do not trust it. */
+    private const INDEX_RACY_SECONDS = 2;
+    /** The cached git answer is dropped after this many seconds, whatever the stamps say. */
+    private const GIT_CACHE_TTL = 30;
+
+    private static function indexPath(array $ctx, string $kind): ?string {
+        $nb = preg_replace('/[^A-Za-z0-9_\-]/', '', (string)($ctx['notebookId'] ?? ''));
+        if ($nb === '') return null;
+        $dir = self::stateDir();
+        if (self::unsafeInTest((string)$ctx['root']) || self::unsafeInTest($dir)) return null;
+        return "$dir/notebook-$kind-$nb.json";
+    }
+
+    /** @return array<string,mixed> the saved file, or an empty one when it is missing, from another folder or damaged */
+    private static function indexLoad(array $ctx, string $kind): array {
+        $empty = ['schema' => self::INDEX_SCHEMA, 'root' => (string)$ctx['root'], 'files' => [], 'git' => null];
+        $f = self::indexPath($ctx, $kind);
+        if ($f === null || !is_file($f)) return $empty;
+        $d = json_decode((string)@file_get_contents($f), true);
+        if (!is_array($d) || ($d['schema'] ?? 0) !== self::INDEX_SCHEMA || ($d['root'] ?? '') !== (string)$ctx['root'] || !is_array($d['files'] ?? null)) return $empty;
+        $d['git'] = is_array($d['git'] ?? null) ? $d['git'] : null;
+        return $d;
+    }
+
+    /** Atomic write. A failure only costs the cache: the next call parses again. */
+    private static function indexSave(array $ctx, string $kind, array $idx): void {
+        $f = self::indexPath($ctx, $kind);
+        if ($f === null) return;
+        $dir = dirname($f);
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) return;
+        AtomicWriteService::writeJson($f, $idx, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    /** @return array{0:int,1:int,2:int} mtime, size, inode */
+    private static function fileSig(string $abs): array {
+        return [(int)@filemtime($abs), (int)@filesize($abs), (int)@fileinode($abs)];
+    }
+
+    private static function sigTrusted(?array $e, array $sig): bool {
+        return $e !== null && ($e['sig'] ?? null) === $sig && ((int)($e['at'] ?? 0) - $sig[0]) >= self::INDEX_RACY_SECONDS;
+    }
+
+    /** Everything the list needs from a parsed record, so a list never needs the body of an unchanged note. */
+    private static function indexEntry(array $rec, array $sig): array {
+        $progress = null;
+        if ($rec['type'] === 'checklist') $progress = NotebookFormat::parseChecklist($rec['body'])['counts'];
+        $formOpen = false;
+        if ($rec['type'] === 'form') {
+            $d = json_decode($rec['body'], true);
+            $formOpen = is_array($d) && ($d['status'] ?? 'open') === 'open' && !empty($d['questions']);
+        }
+        return [
+            'sig' => $sig, 'at' => time(), 'id' => $rec['id'], 'meta' => $rec['meta'], 'type' => $rec['type'],
+            'version' => $rec['version'], 'size' => $rec['size'], 'derived' => $rec['derived'],
+            'summary' => self::summaryText($rec), 'progress' => $progress, 'formOpen' => $formOpen,
+        ];
+    }
+
+    /** A record without raw text, body or prefix. toMeta() and attentionFor() read the `lean` fields instead. */
+    private static function leanRecord(string $area, string $name, string $abs, string $ext, array $e): array {
+        return [
+            'id' => $e['id'], 'area' => $area, 'name' => $name, 'abs' => $abs, 'rel' => $area . '/' . $name, 'ext' => $ext,
+            'meta' => $e['meta'], 'type' => $e['type'], 'body' => null, 'prefix' => null, 'raw' => null,
+            'version' => $e['version'], 'size' => $e['size'], 'mtime' => $e['sig'][0], 'derived' => $e['derived'],
+            'lean' => ['summary' => $e['summary'], 'progress' => $e['progress'], 'formOpen' => $e['formOpen']],
+        ];
+    }
+
+    /**
+     * Same files, same order and same filters as scan(). A file whose mtime, size and inode match the saved index is
+     * not read. A new or changed file is parsed and saved; a removed file leaves the index.
+     * @return array<int,array<string,mixed>> lean records
+     */
+    private static function scanLean(array $ctx): array {
+        $t0 = PerfTrace::start();
+        $idx = self::indexLoad($ctx, 'index');
+        $old = $idx['files'];
+        $new = [];
+        $out = [];
+        $dirty = false;
+        $parsed = 0;
+        foreach (NotebookFormat::AREAS as $area) {
+            $dir = $ctx['root'] . '/' . $area;
+            if (!is_dir($dir)) continue;
+            $names = @scandir($dir) ?: [];
+            sort($names, SORT_STRING);
+            foreach ($names as $name) {
+                if ($name[0] === '.' || strpos($name, '.tmp.') !== false) continue;
+                $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+                if (!in_array($ext, NotebookFormat::EXTENSIONS, true)) continue;
+                $abs = $dir . '/' . $name;
+                if (is_link($abs) || !is_file($abs)) continue;
+                $sig = self::fileSig($abs);
+                if ($sig[1] > self::MAX_READ_BYTES) continue;
+                $key = $area . '/' . $name;
+                $e = is_array($old[$key] ?? null) ? $old[$key] : null;
+                if (!self::sigTrusted($e, $sig)) {
+                    $raw = @file_get_contents($abs);
+                    if ($raw === false) continue;
+                    $e = self::indexEntry(self::record($area, $name, $abs, $raw, $ext, $sig[0]), $sig);
+                    $parsed++;
+                    // Keep only an entry that survives a save and a load unchanged.
+                    if (json_decode((string)json_encode($e), true) !== $e) { $out[] = self::leanRecord($area, $name, $abs, $ext, $e); continue; }
+                    $dirty = true;
+                }
+                $new[$key] = $e;
+                $out[] = self::leanRecord($area, $name, $abs, $ext, $e);
+            }
+        }
+        if (array_diff_key($old, $new) !== []) $dirty = true;
+        if ($dirty) { $idx['files'] = $new; self::indexSave($ctx, 'index', $idx); }
+        PerfTrace::point('notebook.scan_lean', $t0, 100, 'files=' . count($out) . " parsed=$parsed");
+        return $out;
+    }
+
+    /** Stamps of every note file, for the git cache key. Null when a file is too new to trust. */
+    private static function noteStamps(array $ctx): ?string {
+        $parts = [];
+        $now = time();
+        foreach (NotebookFormat::AREAS as $area) {
+            $dir = $ctx['root'] . '/' . $area;
+            if (!is_dir($dir)) continue;
+            $names = @scandir($dir) ?: [];
+            sort($names, SORT_STRING);
+            foreach ($names as $name) {
+                if ($name[0] === '.' || strpos($name, '.tmp.') !== false) continue;
+                if (!in_array(strtolower(pathinfo($name, PATHINFO_EXTENSION)), NotebookFormat::EXTENSIONS, true)) continue;
+                $abs = $dir . '/' . $name;
+                if (is_link($abs) || !is_file($abs)) continue;
+                $s = self::fileSig($abs);
+                if ($now - $s[0] < self::INDEX_RACY_SECONDS) return null;
+                $parts[] = "$area/$name:" . implode(':', $s);
+            }
+        }
+        return implode('|', $parts);
+    }
+
+    private static function stampOf(string $path, int $now): ?string {
+        if (!file_exists($path)) return 'x';
+        $s = self::fileSig($path);
+        if ($now - $s[0] < self::INDEX_RACY_SECONDS) return null;
+        return implode(':', $s);
+    }
+
+    /**
+     * The key of the git answer: the note files, the git index, HEAD, the branch ref, packed refs, the exclude file and
+     * each .gitignore from the notebook up to the top of the work tree. Null means "do not cache" (no repository found,
+     * a link or an environment variable steers git, or a stamp file is too new to trust).
+     */
+    private static function gitKey(array $ctx): ?string {
+        if ((string)getenv('GIT_DIR') !== '' || (string)getenv('GIT_WORK_TREE') !== '') return null;
+        $now = time();
+        $notes = self::noteStamps($ctx);
+        if ($notes === null) return null;
+        $d = rtrim((string)$ctx['root'], '/');
+        $gitdir = null;
+        $ignores = [];
+        for ($i = 0; $i < 64 && $d !== '' && $d !== '/'; $i++) {
+            $ignores[] = $d . '/.gitignore';
+            $g = $d . '/.git';
+            if (is_dir($g)) { $gitdir = $g; break; }
+            if (is_file($g)) {
+                $line = trim((string)@file_get_contents($g));
+                if (strncmp($line, 'gitdir:', 7) !== 0) return null;
+                $p = trim(substr($line, 7));
+                $gitdir = $p !== '' && $p[0] === '/' ? $p : $d . '/' . $p;
+                break;
+            }
+            $d = dirname($d);
+        }
+        if ($gitdir === null || !is_dir($gitdir)) return null;
+        $common = $gitdir;
+        $cd = trim((string)@file_get_contents($gitdir . '/commondir'));
+        if ($cd !== '') $common = $cd[0] === '/' ? $cd : $gitdir . '/' . $cd;
+        $files = [$gitdir . '/index', $gitdir . '/HEAD', $common . '/packed-refs', $common . '/info/exclude'];
+        $head = trim((string)@file_get_contents($gitdir . '/HEAD'));
+        if (strncmp($head, 'ref: ', 5) === 0) {
+            $ref = trim(substr($head, 5));
+            if (strpos($ref, '..') !== false) return null;
+            $files[] = (is_file($gitdir . '/' . $ref) ? $gitdir : $common) . '/' . $ref;
+        }
+        foreach (array_merge($files, $ignores) as $f) {
+            $s = self::stampOf($f, $now);
+            if ($s === null) return null;
+            $notes .= "|$f=$s";
+        }
+        return sha1($notes);
+    }
+
+    // ======================================================================
     // Core: scan, find, mutate
     // ======================================================================
 
@@ -2027,6 +2223,7 @@ class NotebookService {
     }
 
     private static function record(string $area, string $name, string $abs, string $raw, string $ext, int $mtime): array {
+        self::$parseCount++;
         $p = NotebookFormat::parse($raw, $ext);
         $meta = $p['meta'];
         $derived = false;
@@ -2073,6 +2270,23 @@ class NotebookService {
 
     private static function findRecord(array $ctx, string $id): ?array {
         if (!preg_match('/^a_[0-9a-f]{12}$/D', $id) || !is_dir($ctx['root'])) return null;
+        // The index finds the file; only that file is read and parsed. The choice is the one scan() made:
+        // the first match outside the archive, else the first match in the archive.
+        $hit = null;
+        $best = null;
+        foreach (self::scanLean($ctx) as $lean) {
+            if ($lean['id'] !== $id) continue;
+            if ($lean['area'] !== 'archive') { $hit = $lean; break; }
+            $best = $best ?? $lean;
+        }
+        $hit = $hit ?? $best;
+        if ($hit === null) return null;
+        $raw = @file_get_contents($hit['abs']);
+        if ($raw !== false) {
+            $rec = self::record($hit['area'], $hit['name'], $hit['abs'], $raw, $hit['ext'], (int)@filemtime($hit['abs']));
+            if ($rec['id'] === $id) return $rec;
+        }
+        // The file changed after the index was read: take the slow, exact path.
         $best = null;
         foreach (self::scan($ctx) as $rec) {
             if ($rec['id'] !== $id) continue;
@@ -2284,8 +2498,11 @@ class NotebookService {
         if ($rec['area'] === 'archive') return 'none';
         $needs = !empty($rec['meta']['needsYou']) || (($view['agentComments'][$rec['id']] ?? 0) > 0);
         if (!$needs && $rec['type'] === 'form') {
-            $d = json_decode($rec['body'], true);
-            if (is_array($d) && ($d['status'] ?? 'open') === 'open' && !empty($d['questions'])) $needs = true;
+            if (isset($rec['lean'])) $needs = (bool)$rec['lean']['formOpen'];
+            else {
+                $d = json_decode($rec['body'], true);
+                if (is_array($d) && ($d['status'] ?? 'open') === 'open' && !empty($d['questions'])) $needs = true;
+            }
         }
         if ($needs) return 'needs-you';
         $seen = $view['seen'][$rec['id']] ?? null;
@@ -2302,9 +2519,9 @@ class NotebookService {
             'pinned' => !empty($m['pinned']), 'needsYou' => $attention === 'needs-you', 'attention' => $attention,
             'version' => $rec['version'],
             'committed' => ($view['git']['repo'] ?? false) ? !isset($view['git']['dirty'][$rec['rel']]) : null,
-            'summary' => self::summaryText($rec), 'scope' => $ctx['scope'],
+            'summary' => isset($rec['lean']) ? $rec['lean']['summary'] : self::summaryText($rec), 'scope' => $ctx['scope'],
         ];
-        if ($rec['type'] === 'checklist') $out['progress'] = NotebookFormat::parseChecklist($rec['body'])['counts'];
+        if ($rec['type'] === 'checklist') $out['progress'] = isset($rec['lean']) ? $rec['lean']['progress'] : NotebookFormat::parseChecklist($rec['body'])['counts'];
         if (isset($m['runOf'])) $out['runOf'] = (string)$m['runOf'];
         if (isset($m['sharedFrom'])) $out['sharedFrom'] = (string)$m['sharedFrom'];
         // Wiki layer (contract section 10).
@@ -2443,13 +2660,30 @@ class NotebookService {
         $dir = $ctx['root'] . '/.comments';
         $out = [];
         if (!is_dir($dir)) return $out;
+        // A comment file that did not change (same mtime, size and inode) is not read again (#1003).
+        $aux = self::indexLoad($ctx, 'comments');
+        $old = $aux['files'];
+        $new = [];
+        $dirty = false;
         foreach (@scandir($dir) ?: [] as $f) {
             if (!preg_match('/^(a_[0-9a-f]{12})\.json$/D', $f, $m)) continue;
-            $d = json_decode((string)@file_get_contents($dir . '/' . $f), true);
-            foreach ((array)($d['comments'] ?? []) as $c) {
-                if (empty($c['resolved']) && ($c['by']['kind'] ?? '') === 'agent') $out[$m[1]] = ($out[$m[1]] ?? 0) + 1;
+            $abs = $dir . '/' . $f;
+            $sig = self::fileSig($abs);
+            $e = is_array($old[$f] ?? null) ? $old[$f] : null;
+            if (!self::sigTrusted($e, $sig)) {
+                $n = 0;
+                $d = json_decode((string)@file_get_contents($abs), true);
+                foreach ((array)($d['comments'] ?? []) as $c) {
+                    if (empty($c['resolved']) && ($c['by']['kind'] ?? '') === 'agent') $n++;
+                }
+                $e = ['sig' => $sig, 'at' => time(), 'n' => $n];
+                $dirty = true;
             }
+            $new[$f] = $e;
+            if ((int)$e['n'] > 0) $out[$m[1]] = (int)$e['n'];
         }
+        if (array_diff_key($old, $new) !== []) $dirty = true;
+        if ($dirty) { $aux['files'] = $new; self::indexSave($ctx, 'comments', $aux); }
         return $out;
     }
 
@@ -2741,6 +2975,16 @@ class NotebookService {
         if ($c !== null && (microtime(true) - $c[0]) < 0.5 && $c[1] !== null) return $c[1];
         // Forgejo #422: no .git above the folder means no repository. One stat per level is far cheaper than starting git.
         if (!self::mayBeInGitRepo($root)) { self::$gitCache[$root] = [microtime(true), $none]; return $none; }
+        // #1003: the answer of the two git programs is kept on disk, keyed on the note files, the git index, HEAD,
+        // the branch ref and the ignore files. A key that cannot be trusted (null) means: run git.
+        $key = self::gitKey($ctx);
+        if ($key !== null) {
+            $g = self::indexLoad($ctx, 'gitcache')['git'];
+            if ($g !== null && ($g['key'] ?? '') === $key && (time() - (int)($g['at'] ?? 0)) < self::GIT_CACHE_TTL && is_array($g['res'] ?? null) && ($g['res']['repo'] ?? false) === true) {
+                self::$gitCache[$root] = [microtime(true), $g['res']];
+                return $g['res'];
+            }
+        }
         $top = self::git($root, ['rev-parse', '--is-inside-work-tree', '--show-prefix']);
         if ($top === null || $top[0] !== 0) { self::$gitCache[$root] = [microtime(true), $none]; return $none; }
         $lines = explode("\n", $top[1]);
@@ -2761,6 +3005,11 @@ class NotebookService {
         }
         $res = ['repo' => true, 'dirty' => $dirty];
         self::$gitCache[$root] = [microtime(true), $res];
+        if ($key !== null && self::gitKey($ctx) === $key) {
+            $aux = self::indexLoad($ctx, 'gitcache');
+            $aux['git'] = ['key' => $key, 'at' => time(), 'res' => $res];
+            self::indexSave($ctx, 'gitcache', $aux);
+        }
         return $res;
     }
 
