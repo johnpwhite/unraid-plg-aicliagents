@@ -19,13 +19,13 @@ use AICliAgents\Services\RelayMcpTools;
 // spawns) leaves AICLI_SESSION_ID unset, which rejected every tool call. The
 // server is always a descendant of the workspace launcher, so fall back to
 // recovering identity from the process tree. Issue #123.
-$session=(string)(getenv('AICLI_SESSION_ID') ?: '');
-if ($session === '') $session = RelayMcpTools::inheritedSession();
-
-// The resolved identity travels to any child this server starts (below). An MCP
-// host that forwards no environment would otherwise leave the child unable to
-// resolve "myself".
-if ($session !== '') putenv('AICLI_SESSION_ID=' . $session);
+// #991 (docs/specs/CALLER_IDENTITY.md): the workspace now comes from the process tree and
+// the tmux socket of the workspace, never from a variable the agent can set. A claim that
+// does not match is refused for every tool call, and recorded. enforce() also writes the
+// checked id to AICLI_SESSION_ID, so it travels to any child this server starts (below).
+$callerIdentity = \AICliAgents\Services\CallerIdentity::enforce();
+$session = $callerIdentity['id'];
+$identityRefusal = $callerIdentity['ok'] ? '' : \AICliAgents\Services\CallerIdentity::refusalMessage($callerIdentity);
 
 /**
  * Serve from the LIVE plugin generation, never a stale one (Forgejo #333,
@@ -139,6 +139,10 @@ while (true) {
     // side effect and must succeed rather than being treated as an unknown
     // method, otherwise a healthy client may mark this server disconnected.
     if ($method === 'ping') { relayMcpReply($id,new stdClass()); continue; }
+    // #991: a refused identity gets no tool call at all, in this process or in a one-request child.
+    if ($method === 'tools/call' && $identityRefusal !== '') {
+        relayMcpReply($id, ['content'=>[['type'=>'text','text'=>$identityRefusal]],'isError'=>true]); if ($relayMcpOneShot) break; continue;
+    }
     if (($method === 'tools/list' || $method === 'tools/call') && !$relayMcpOneShot) {
         $liveScript = relayMcpLiveScript($relayMcpLoadedRoot);
         if ($liveScript !== null) {

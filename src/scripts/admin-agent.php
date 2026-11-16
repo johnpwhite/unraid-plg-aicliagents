@@ -414,11 +414,14 @@ if (PHP_SAPI === 'cli' && extension_loaded('Zend OPcache') && (string)ini_get('o
 }
 
 require_once __DIR__ . '/../includes/AICliAgentsManager.php';
-// Prefer the launcher's identity. A caller can change its own environment
-// before it starts this process, so the child's variable is only a fallback.
-$inheritedSession = \AICliAgents\Services\RelayMcpTools::inheritedSessionFromParent();
-$cliSession = $inheritedSession !== '' ? $inheritedSession : (string)(getenv('AICLI_SESSION_ID') ?: '');
-if ($cliSession !== '') putenv('AICLI_SESSION_ID=' . $cliSession);
+// #991 (docs/specs/CALLER_IDENTITY.md): the caller's workspace comes from the process tree and the
+// tmux socket, never from a variable the caller can set. A claim that does not match is refused and
+// recorded; an accepted id is written back to AICLI_SESSION_ID for this process and its children.
+$cliIdentity = \AICliAgents\Services\CallerIdentity::enforce();
+if (!$cliIdentity['ok']) {
+    echo json_encode(['status' => 'error', 'message' => \AICliAgents\Services\CallerIdentity::refusalMessage($cliIdentity)], JSON_UNESCAPED_SLASHES) . PHP_EOL;
+    exit(1);
+}
 putenv('AICLI_ACTION_SURFACE=cli');
 
 use AICliAgents\Services\AdminMcpTools;

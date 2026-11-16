@@ -207,7 +207,7 @@ class AdminService {
     public static function getWorkspace(string $id = ''): array {
         try {
             if ($id === '') {
-                $id = (string)(getenv('AICLI_SESSION_ID') ?: '');
+                $id = CallerIdentity::sessionId();
             }
             if ($id === '') {
                 return ['error' => 'No workspace id was given, and AICLI_SESSION_ID is not set for this process. Pass an id, or call this from inside a workspace session.'];
@@ -327,7 +327,7 @@ class AdminService {
     public static function resolveOwnWorkspaceId(string $id): array {
         $id = trim($id);
         if ($id !== '') return ['id' => $id];
-        $sid = (string)(getenv('AICLI_SESSION_ID') ?: '');
+        $sid = CallerIdentity::sessionId();
         if ($sid === '') {
             return ['error' => 'No workspace id was given, and AICLI_SESSION_ID is not set for this process. Pass an id, or call this from inside a workspace session.'];
         }
@@ -836,7 +836,7 @@ class AdminService {
      */
     public static function subscribeEvents(array $kinds, array $filter = [], bool $replace = true): array {
         try {
-            $sid = (string)(getenv('AICLI_SESSION_ID') ?: '');
+            $sid = CallerIdentity::sessionId();
             if ($sid === '') return ['error' => 'No session id — this tool can only be called from a running workspace.'];
             if (!class_exists('\\AICliAgents\\Services\\EventSubscriptionStore')) {
                 return ['error' => 'The event subscription store is unavailable.'];
@@ -869,7 +869,7 @@ class AdminService {
     public static function getEvents(?int $sinceSeq = null, ?array $kinds = null, int $limit = 100, bool $ack = true): array {
         $empty = ['events' => [], 'next_seq' => 0, 'truncated' => false, 'gap' => false, 'oldest_seq' => 0, 'head_seq' => 0, 'reset' => false];
         try {
-            $sid = (string)(getenv('AICLI_SESSION_ID') ?: '');
+            $sid = CallerIdentity::sessionId();
             if ($sid === '') return ['error' => 'No session id — this tool can only be called from a running workspace.'];
             if (!class_exists('\\AICliAgents\\Services\\EventLedger') || !class_exists('\\AICliAgents\\Services\\EventSubscriptionStore')) {
                 return $empty;
@@ -931,7 +931,7 @@ class AdminService {
      */
     public static function ackEvents(int $seq): array {
         try {
-            $sid = (string)(getenv('AICLI_SESSION_ID') ?: '');
+            $sid = CallerIdentity::sessionId();
             if ($sid === '') return ['error' => 'No session id — this tool can only be called from a running workspace.'];
             if (!class_exists('\\AICliAgents\\Services\\EventSubscriptionStore') || !class_exists('\\AICliAgents\\Services\\EventLedger')) {
                 return ['error' => 'The event subscription store is unavailable.'];
@@ -1156,7 +1156,7 @@ class AdminService {
      * @return array{workspaceId:string,agentId:string,name:string}
      */
     public static function callerIdentity(): array {
-        $sid = (string)(getenv('AICLI_SESSION_ID') ?: '');
+        $sid = CallerIdentity::sessionId();
         if ($sid === '') return ['workspaceId' => '', 'agentId' => '', 'name' => ''];
         try {
             $record = self::findSession($sid);

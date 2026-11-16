@@ -79,7 +79,7 @@ class GuardEventService
     public static function raiseRefusal(string $layer, string $agent, string $kind, string $command, ?string $workspaceId = null, ?int $now = null, ?string $dir = null): bool
     {
         try {
-            $ws = $workspaceId ?? (string)(getenv('AICLI_SESSION_ID') ?: '');
+            $ws = $workspaceId ?? CallerIdentity::attributedId();
             $agentId = (string)(getenv('AGENT_ID') ?: $agent);
             $now = $now ?? time();
             if (!self::allowEvent($dir ?? self::stateDir(), $ws === '' ? 'none' : $ws, $now)) {

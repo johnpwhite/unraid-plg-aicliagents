@@ -121,7 +121,7 @@ final class WorkspaceScreenService
     /** The caller named in the audit line: the calling session, else the given fallback. */
     public static function callerLabel(string $fallback = 'unknown caller'): string
     {
-        $sid = (string)(getenv('AICLI_SESSION_ID') ?: '');
+        $sid = CallerIdentity::attributedId();
         return $sid !== '' ? "session $sid" : $fallback;
     }
 

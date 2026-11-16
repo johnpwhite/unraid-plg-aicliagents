@@ -17,6 +17,7 @@
 namespace AICliAgents\Services;
 
 require_once __DIR__ . '/HumanIdentity.php';
+require_once __DIR__ . '/CallerIdentity.php';
 
 final class EventActor {
 
@@ -39,7 +40,7 @@ final class EventActor {
             return self::$override;
         }
 
-        $sessionId = (string)(getenv('AICLI_SESSION_ID') ?: '');
+        $sessionId = CallerIdentity::attributedId();
         if ($sessionId !== '') {
             return [
                 'type'      => 'agent',

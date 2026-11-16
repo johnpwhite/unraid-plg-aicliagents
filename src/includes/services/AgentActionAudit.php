@@ -266,7 +266,7 @@ final class AgentActionAudit
 
     private static function identity(string $sessionOverride): array
     {
-        $session = $sessionOverride !== '' ? $sessionOverride : (string)(getenv('AICLI_SESSION_ID') ?: '');
+        $session = $sessionOverride !== '' ? $sessionOverride : CallerIdentity::attributedId();
         $workspaceId = $session;
         $workspaceName = $session;
         $agentId = '';

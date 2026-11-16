@@ -190,10 +190,10 @@ class SpawnService
         return self::cap('spawn_close_wait_minutes') * 60;
     }
 
-    /** The workspace id of the caller, from AICLI_SESSION_ID. '' means a person's shell or a remote client. */
+    /** The workspace id of the caller, checked against the process tree (CallerIdentity, #991). '' means a person's shell or a remote client. */
     public static function callerId(): string
     {
-        return (string)(getenv('AICLI_SESSION_ID') ?: '');
+        return CallerIdentity::sessionId();
     }
 
     private static function now(): int

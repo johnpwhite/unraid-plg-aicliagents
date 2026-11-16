@@ -175,7 +175,7 @@ class NotebookService {
         if ($callerWorkspaceId === null) {
             return ['kind' => 'human', 'agentId' => '', 'name' => 'Person', 'workspace' => '', 'workspaceId' => ''];
         }
-        $sid = $callerWorkspaceId !== '' ? $callerWorkspaceId : (string)(getenv('AICLI_SESSION_ID') ?: '');
+        $sid = $callerWorkspaceId !== '' ? $callerWorkspaceId : CallerIdentity::sessionId();
         $a = ['kind' => 'agent', 'agentId' => '', 'name' => '', 'workspace' => '', 'workspaceId' => $sid];
         if ($sid !== '') {
             $rec = self::findWorkspace($sid);

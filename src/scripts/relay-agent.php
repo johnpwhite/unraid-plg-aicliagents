@@ -76,7 +76,14 @@ require_once __DIR__ . '/../includes/AICliAgentsManager.php';
 use AICliAgents\Services\AgentRelayService;
 use AICliAgents\Services\TmuxService;
 
-$session = (string)(getenv('AICLI_SESSION_ID') ?: '');
+// #991 (docs/specs/CALLER_IDENTITY.md): the workspace comes from the process tree and the tmux
+// socket, never from a variable the caller can set. A claim that does not match is refused.
+$relayIdentity = \AICliAgents\Services\CallerIdentity::enforce();
+if (!$relayIdentity['ok']) {
+    echo json_encode(['status'=>'error', 'message'=>\AICliAgents\Services\CallerIdentity::refusalMessage($relayIdentity)], JSON_UNESCAPED_SLASHES) . PHP_EOL;
+    exit(1);
+}
+$session = $relayIdentity['id'];
 $action = $argv[1] ?? 'topics';
 $topic = $argv[2] ?? '';
 $description = $argv[3] ?? '';

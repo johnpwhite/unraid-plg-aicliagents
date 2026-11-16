@@ -28,13 +28,13 @@ use AICliAgents\Services\RelayMcpTools;
 // tree — the same recovery relay-mcp.php uses (issue #123). It is generic
 // process-tree walking, not Relay-specific, so it is reused here rather than
 // duplicated.
-$session=(string)(getenv('AICLI_SESSION_ID') ?: '');
-if ($session === '') $session = RelayMcpTools::inheritedSession();
-
-// The resolved identity travels to any child this server starts (below). An MCP
-// host that forwards no environment would otherwise leave the child unable to
-// resolve "myself".
-if ($session !== '') putenv('AICLI_SESSION_ID=' . $session);
+// #991 (docs/specs/CALLER_IDENTITY.md): the workspace now comes from the process tree and
+// the tmux socket of the workspace, never from a variable the agent can set. A claim that
+// does not match is refused for every tool call, and recorded. enforce() also writes the
+// checked id to AICLI_SESSION_ID, so it travels to any child this server starts (below),
+// and the one-request child checks its own process tree again.
+$callerIdentity = \AICliAgents\Services\CallerIdentity::enforce();
+$identityRefusal = $callerIdentity['ok'] ? '' : \AICliAgents\Services\CallerIdentity::refusalMessage($callerIdentity);
 
 /**
  * Serve from the LIVE plugin generation, never the one the workspace launched with
@@ -145,6 +145,12 @@ while (true) {
     // side effect and must succeed rather than being treated as an unknown
     // method, otherwise a healthy client may mark this server disconnected.
     if ($method === 'ping') { adminMcpReply($id,new stdClass()); continue; }
+    // #991: a refused identity gets no tool call at all, in this process or in a one-request child.
+    if ($method === 'tools/call' && $identityRefusal !== '') {
+        adminMcpReply($id, ['content'=>[['type'=>'text','text'=>$identityRefusal]],'isError'=>true]);
+        if ($adminMcpOneShot) break;
+        continue;
+    }
     if (($method === 'tools/list' || $method === 'tools/call') && !$adminMcpOneShot) {
         $liveScript = adminMcpLiveScript($adminMcpLoadedRoot);
         if ($liveScript !== null) {
