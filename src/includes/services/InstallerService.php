@@ -13,6 +13,15 @@ namespace AICliAgents\Services;
 use AICliAgents\Services\Sources\SourceResolver;
 
 class InstallerService {
+    /** Record the version once the newly installed layer is confirmed live. */
+    public static function recordLiveInstalledVersion(string $agentId, bool $layerLive, array $result): bool
+    {
+        $version = (string)($result['installedVersion'] ?? '');
+        if (!$layerLive || $version === '' || !AgentRegistry::isSafeVersionString($version)) return false;
+        AgentRegistry::saveVersion($agentId, $version);
+        return true;
+    }
+
     /**
      * #443: the install-status line while the upgrade closes the open workspaces of the
      * agent. $done workspaces are closed; the next one is number $done + 1 of $total.
@@ -411,7 +420,8 @@ class InstallerService {
         // nothing must not leave versions.json naming a version that never
         // reached a layer (.4: goose 1.51.0 recorded, 1.52.0 still running).
         $probed = $source->discoverVersion($agentId, $agent);
-        $installedVer = self::versionToRecord($probed, $targetVersion);
+        $recordableTarget = AgentCapabilityVersions::releaseVersion($targetVersion) !== null ? $targetVersion : null;
+        $installedVer = self::versionToRecord($probed, $recordableTarget);
 
         PermissionService::enforcePluginPermissions();
         // The tree that was just installed — the staging mount during a
@@ -461,21 +471,23 @@ class InstallerService {
             LogService::log("Installer: Layer compaction busy for $agentId — install proceeded with delta bake fallback.", LogService::LOG_WARN, "InstallerService");
         }
 
+        $deferCompletion = getenv('AICLI_DEFER_INSTALL_COMPLETION') === '1';
+        $versionToSave = $installedVer ?? 'installed';
+        if (!$deferCompletion) {
+            AgentRegistry::saveVersion($agentId, $versionToSave);
+        }
         if ($installedVer) {
-            AgentRegistry::saveVersion($agentId, $installedVer);
             LogService::log(
-                "Recorded installed version for $agentId: $installedVer (probed=" . ($probed ?? 'none') . ", target=$targetVersion)",
+                "Resolved install version for $agentId: $installedVer (probed=" . ($probed ?? 'none') . ", target=$targetVersion)",
                 LogService::LOG_INFO, "InstallerService"
             );
         } else {
             LogService::log("Warning: Could not discover version for $agentId after install (no explicit target either).", LogService::LOG_WARN, "InstallerService");
-            AgentRegistry::saveVersion($agentId, 'installed');
         }
 
         // install-bg owns agent-layer activation + closed-session relaunch. Do
         // not publish 100% before that state machine finishes: the terminal UI
         // treats completion as permission to reopen the retired ttyd id.
-        $deferCompletion = getenv('AICLI_DEFER_INSTALL_COMPLETION') === '1';
         if ($deferCompletion) {
             setInstallStatus("Activating upgraded version...", 95, $agentId);
         } else {
@@ -536,7 +548,7 @@ class InstallerService {
                 LogService::LOG_WARN, "InstallerService");
         }
 
-        return ['status' => 'ok'];
+        return ['status' => 'ok', 'installedVersion' => $versionToSave];
     }
 
     /**
@@ -576,8 +588,6 @@ class InstallerService {
             @mkdir($agentDir, 0755, true);
         }
 
-        setInstallStatus("Installing $package to RAM...", 20, $agentId);
-
         $resolution = isset($seams['resolve_target'])
             ? $seams['resolve_target']($agentId)
             : VersionCheckService::resolveInstallTarget($agentId, null);
@@ -588,6 +598,16 @@ class InstallerService {
             return ['status' => 'error', 'message' => $reason];
         }
         $targetVersion = $resolution['target'];
+        $packageResolution = AgentCapabilityVersions::npmPackageForTarget($agentId, (string)$targetVersion, $agent);
+        if ($packageResolution['error'] !== null) {
+            $reason = $packageResolution['error'];
+            LogService::log("Emergency install package resolution failed for $agentId: $reason", LogService::LOG_ERROR, "InstallerService");
+            setInstallStatus("Package version error", 0, $agentId, $reason);
+            return ['status' => 'error', 'message' => $reason];
+        }
+        $package = $packageResolution['package'];
+        setInstallStatus("Installing $package to RAM...", 20, $agentId);
+
         LogService::log(
             "EMERGENCY INSTALL target: channel={$resolution['channel']} tag="
             . ($resolution['resolved_tag'] ?? 'explicit') . " version=$targetVersion fallback="
@@ -634,12 +654,18 @@ class InstallerService {
         // Mark as emergency-installed (so cleanup knows to remove it later)
         @touch($flagFile);
 
-        // Save version
-        $installedVer = AgentRegistry::discoverVersion($agentId, $agent['binary'], $agent['binary_fallback'] ?? '');
-        if ($installedVer) {
-            if (isset($seams['save_version'])) $seams['save_version']($agentId, $installedVer);
-            else AgentRegistry::saveVersion($agentId, $installedVer);
-        }
+        // A channel can resolve to a dist-tag while the version cache is empty.
+        // Probe the package just installed; never record a moving tag as a release.
+        $probedVersion = isset($seams['discover_version'])
+            ? $seams['discover_version']($agentDir, $package)
+            : Sources\NpmPackageLayout::installedVersion($agentDir, $agent, $package);
+        $recordableTarget = AgentCapabilityVersions::releaseVersion((string)$targetVersion) !== null
+            ? (string)$targetVersion
+            : null;
+        $installedVersion = self::versionToRecord(is_string($probedVersion) ? $probedVersion : null, $recordableTarget);
+        $versionToSave = $installedVersion ?? 'installed';
+        if (isset($seams['save_version'])) $seams['save_version']($agentId, $versionToSave);
+        else AgentRegistry::saveVersion($agentId, $versionToSave);
 
         setInstallStatus("Emergency install complete", 100, $agentId);
         LogService::log("EMERGENCY INSTALL COMPLETE: $agentId installed to RAM at $agentDir", LogService::LOG_WARN, "InstallerService");

@@ -24,6 +24,7 @@
 
 namespace AICliAgents\Services\Hub;
 
+use AICliAgents\Services\AgentCapabilityVersions;
 use AICliAgents\Services\AgentRegistry;
 use AICliAgents\Services\ConfigService;
 use AICliAgents\Services\LogService;
@@ -34,6 +35,8 @@ class HubProjector {
 
     /** @var VendorProjector[]|null */
     private static $vendors = null;
+    /** @var array<string,VendorProjector>|null Test-only vendor registry override. */
+    public static ?array $vendorsForTests = null;
 
     /**
      * Test seam (#667): projectAll() calls it once, after every vendor file is reconciled and
@@ -53,7 +56,8 @@ class HubProjector {
      * @var array<string,string> agentId => reason
      */
     const MCP_EXEMPT = [
-        'pi-coder' => 'Pi 0.73.1 has no MCP; pi 1.x has; the first version with MCP is not verified. Pi 1.x reads MCP servers from ~/.pi/agent/mcp.json (https://github.com/earendil-works/pi docs/mcp.md), but the plugin does not project it until projection follows the installed version (#958, #961).',
+        // Empty since #958: Pi 1.x reads ~/.pi/agent/mcp.json, so PiProjector projects it (version gate
+        // hub.mcp, minimum 1.0.0, in AgentCapabilityVersions).
     ];
 
     /** Agents with no verified global instruction-file surface. */
@@ -115,11 +119,12 @@ class HubProjector {
 
     /** All per-vendor projectors, keyed by agent id. @return array<string,VendorProjector> */
     public static function supportedVendors(): array {
+        if (defined('AICLI_TEST_TMP') && self::$vendorsForTests !== null) return self::$vendorsForTests;
         if (self::$vendors === null) {
             self::$vendors = [];
             foreach ([new ClaudeProjector(), new GeminiProjector(), new QwenProjector(),
                       new OpencodeProjector(), new Opencode2Projector(), new KilocodeProjector(), new AntigravityProjector(),
-                      new FactoryProjector(), new NanocoderProjector(),
+                      new FactoryProjector(), new NanocoderProjector(), new PiProjector(),
                       new CopilotProjector(), new CodexProjector(), new GooseProjector(),
                       new GrokProjector(), new KimiCodeProjector()] as $p) {
                 self::$vendors[$p->agentId()] = $p;
@@ -604,8 +609,8 @@ class HubProjector {
      * Every agent id with ANY hub surface (MCP, instruction, skills, or commands),
      * install-agnostic. Unions all three projector registries (MCP + instruction +
      * tree via servedAgentIds) so an MCP-EXEMPT agent is still a projection candidate:
-     * pi-coder is MCP-exempt (the plugin projects no MCP for it) but reads ~/.pi/agent/AGENTS.md, ~/.pi/agent/skills, and
-     * ~/.pi/agent/prompts. (When this union was MCP-only, pi-coder was filtered out of
+     * pi-coder was MCP-exempt before #958 and still has other
+     * registered Config Hub surfaces. (When this union was MCP-only, pi-coder was filtered out of
      * the projection scope and its non-MCP surfaces silently never projected.)
      */
     public static function surfaceAgentIds(): array {
@@ -635,7 +640,7 @@ class HubProjector {
      * @param string[]|null $targetAgentIds restrict to these agents (null = all).
      * @param string[]|null $installedOverride test hook — bypass the AgentRegistry
      *        install gate with an explicit installed set.
-     * @return array status=ok|error; per-file results {written,removed,drift};
+     * @return array status=ok|error; per-file results {written,removed,drift,status?,reason?};
      *         flat drift list; written agent ids (for the session-reload prompt).
      */
     /**
@@ -765,7 +770,16 @@ class HubProjector {
 
         foreach (self::supportedVendors() as $agentId => $projector) {
             if (!in_array($agentId, $targets, true)) continue;
-            $agentServers = self::enabledServersFor($servers, $agentId);
+            $mcpCapability = self::capabilityDecision($projector, 'hub.mcp');
+            if (!$mcpCapability['supported']) {
+                $results[$projector->ledgerKey()] = [
+                    'agentId' => $agentId, 'written' => [], 'removed' => [], 'drift' => [],
+                    'status' => 'skipped', 'reason' => $mcpCapability['reason'],
+                ];
+                continue;
+            }
+            $requestedServers = self::enabledServersFor($servers, $agentId);
+            $agentServers = $requestedServers;
             if ($restrictedRunUser) {
                 unset($agentServers['aicli-admin'], $agentServers['aicli-relay']);
             }
@@ -900,6 +914,12 @@ class HubProjector {
         return ['status' => 'ok', 'results' => $results, 'drift' => $driftAll, 'writtenAgents' => $writtenAgents];
     }
 
+    /** Apply one installed-version capability decision to both projection and drift reads. */
+    public static function capabilityDecision(VendorProjector $projector, string $capability = 'hub.mcp', ?string $installedVersion = null): array {
+        $version = $installedVersion ?? AgentRegistry::getInstalledVersion($projector->agentId());
+        return AgentCapabilityVersions::evaluate($projector->agentId(), $capability, $version);
+    }
+
     /**
      * Project ONLY the always-on file-path-convention policy block (see
      * docs/specs/AGENT_FILE_PATH_CONVENTION.md), scoped to the given agent
@@ -913,7 +933,7 @@ class HubProjector {
      *
      * @param string[]|null $targetAgentIds restrict to these agents (null = all installed).
      * @param string[]|null $installedOverride test hook — bypass the AgentRegistry install gate.
-     * @return array status=ok|error; per-file results {written,removed,drift}; flat drift list; written agent ids.
+     * @return array status=ok|error; per-file results {written,removed,drift,status?,reason?}; flat drift list; written agent ids.
      */
     public static function projectPolicy(?array $targetAgentIds = null, ?array $installedOverride = null): array {
         $homeInfo = self::resolveHome();
@@ -1015,7 +1035,7 @@ class HubProjector {
 
     /**
      * Drift report without writing anything (read-only pass over managed keys).
-     * @return array status=ok|error; drift: [{file,key,agentId,kind,theirs,ours}]
+     * @return array status=ok|error; drift: [{file,key,agentId,kind,theirs,ours}], capabilities: [{agentId,status,reason}]
      */
     public static function detectDrift(?array $installedOverride = null): array {
         $homeInfo = self::resolveHome();
@@ -1032,9 +1052,16 @@ class HubProjector {
         $installed = $installedOverride ?? self::installedSupportedAgentIds();
 
         $driftAll = [];
+        $capabilityStatus = [];
         foreach (self::supportedVendors() as $agentId => $projector) {
             if (!in_array($agentId, $installed, true)) continue;
-            $desired = $projector->desired(self::enabledServersFor($servers, $agentId));
+            $mcpCapability = self::capabilityDecision($projector, 'hub.mcp');
+            if (!$mcpCapability['supported']) {
+                $capabilityStatus[] = ['agentId' => $agentId, 'status' => 'skipped', 'reason' => $mcpCapability['reason']];
+                continue;
+            }
+            $agentServers = self::enabledServersFor($servers, $agentId);
+            $desired = $projector->desired($agentServers);
             $r = self::reconcileVendor($projector, $home, $desired, $state, false);
             foreach ($r['drift'] as $d) $driftAll[] = $d;
         }
@@ -1090,7 +1117,7 @@ class HubProjector {
         // Skills/commands tree pass (H-03) — read-only, same drift surface.
         $tree = self::reconcileTrees($home, $state, $installed, false);
         foreach ($tree['drift'] as $d) $driftAll[] = $d;
-        return ['status' => 'ok', 'drift' => $driftAll];
+        return ['status' => 'ok', 'drift' => $driftAll, 'capabilities' => $capabilityStatus];
     }
 
     /**

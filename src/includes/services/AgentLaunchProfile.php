@@ -110,22 +110,93 @@ class AgentLaunchProfile
         return implode(',', array_values(array_unique($names)));
     }
 
-    /**
-     * The read-only flags need a recent agent: an older one stops with "unknown option". When the profile names a
-     * minimum version and the installed version is known and older, this gives one sentence that names the flags.
-     * An unknown version gives null (the start goes on).
-     *
-     * @param array<string,mixed>|null $profile
-     */
-    public static function versionError(string $agentId, string $installed, ?array $profile = null): ?string
+    /** The read-only options need a version that supports every option the profile adds. */
+    public static function versionError(string $agentId, ?string $installed, ?array $profile = null): ?string
     {
         $profile = $profile ?? self::profileFor($agentId);
-        $min = (string)($profile['readonly']['min_version'] ?? '');
-        // Only the numeric prefix counts: "2.1.302 (Claude Code)" and "2.1.302-beta" are version 2.1.302.
-        if ($min === '' || preg_match('/^(\d+(?:\.\d+)*)/', trim($installed), $m) !== 1 || $m[1] === '0.0.0') return null;
-        $installed = $m[1];
-        if (version_compare($installed, $min, '>=')) return null;
-        return "A read-only run needs the agent '$agentId' in version $min or newer: it uses the options --tools, --strict-mcp-config, --setting-sources and --restricted, and the installed version $installed may stop with \"unknown option\". Upgrade the agent, or ask for may-change (a person must approve it).";
+        if (!AgentCapabilityVersions::hasCapability($agentId, 'launch.readonly')) return null;
+        $installed = $installed ?? AgentRegistry::getInstalledVersion($agentId);
+        $decision = AgentCapabilityVersions::evaluate($agentId, 'launch.readonly', $installed);
+        if ($decision['supported']) return null;
+        $min = (string)($decision['range']['min'] ?? '');
+        $options = '--tools, --strict-mcp-config, --setting-sources and --restricted';
+        if ($decision['version'] === null) {
+            return "A read-only run needs a known installed version so the plugin can check support for $options. It requires version $min or newer. Upgrade the agent, or ask for may-change (a person must approve it).";
+        }
+        $version = (string)$decision['version'];
+        return "A read-only run needs the agent '$agentId' in version $min or newer: it uses the options $options, and the installed version $version may stop with \"unknown option\". Upgrade the agent, or ask for may-change (a person must approve it).";
+    }
+
+    /** @return list<string> Version-gated features whose flags are saved for a later start. */
+    public static function savedCapabilitiesForSpawn(
+        string $agentId,
+        ?string $model,
+        ?string $effort,
+        bool $unattended,
+        bool $readOnly,
+        ?array $profile = null,
+        ?string $promptMode = null
+    ): array {
+        $profile = $profile ?? self::profileFor($agentId) ?? [];
+        $selected = [
+            'model' => $model !== null && $model !== '',
+            'effort' => $effort !== null && $effort !== '',
+            'unattended' => $unattended,
+        ];
+        $capabilities = [];
+        foreach ($selected as $feature => $used) {
+            $entry = is_array($profile[$feature] ?? null) ? $profile[$feature] : [];
+            $capability = trim((string)($entry['capability'] ?? ''));
+            if ($used && $capability !== '') $capabilities[] = $capability;
+        }
+        if ($readOnly && AgentCapabilityVersions::hasCapability($agentId, 'launch.readonly')) {
+            $capabilities[] = 'launch.readonly';
+        }
+        if ($promptMode === 'flag:--prompt' && AgentCapabilityVersions::hasCapability($agentId, 'launch.prompt')) {
+            $capabilities[] = 'launch.prompt';
+        }
+        return array_values(array_unique($capabilities));
+    }
+
+    /** Infer capabilities from legacy saved flags that predate the capabilities field. */
+    public static function savedCapabilitiesForArgs(string $agentId, string $args, string $promptMode = '', ?array $profile = null): array
+    {
+        $profile = $profile ?? self::profileFor($agentId) ?? [];
+        $capabilities = [];
+        foreach (['model', 'effort', 'unattended'] as $feature) {
+            $entry = is_array($profile[$feature] ?? null) ? $profile[$feature] : [];
+            $capability = trim((string)($entry['capability'] ?? ''));
+            if ($capability === '' || !AgentCapabilityVersions::hasCapability($agentId, $capability)) continue;
+            $configuredFlags = array_merge((array)($entry['flags'] ?? []), isset($entry['flag']) ? [(string)$entry['flag']] : []);
+            foreach ($configuredFlags as $configured) {
+                $flag = preg_split('/\s+/', trim((string)$configured))[0] ?? '';
+                if ($flag !== '' && strpos($flag, '{') === false && preg_match('/(?<!\S)' . preg_quote($flag, '/') . '(?!\S)/', $args) === 1) {
+                    $capabilities[] = $capability;
+                    break;
+                }
+            }
+        }
+        if ($promptMode === 'flag:--prompt' && AgentCapabilityVersions::hasCapability($agentId, 'launch.prompt')) {
+            $capabilities[] = 'launch.prompt';
+        }
+        if ($agentId === 'claude-code' && AgentCapabilityVersions::hasCapability($agentId, 'launch.readonly')
+            && preg_match('/(?<!\S)--restricted(?!\S)/', $args) === 1) {
+            $capabilities[] = 'launch.readonly';
+        }
+        return array_values(array_unique($capabilities));
+    }
+
+    /** Explain why a saved launch cannot be reused with the currently active version. */
+    public static function savedCapabilityError(string $agentId, array $capabilities, ?string $installedVersion): ?string
+    {
+        foreach (array_values(array_unique($capabilities)) as $capability) {
+            if (!is_string($capability) || $capability === '' || !AgentCapabilityVersions::hasCapability($agentId, $capability)) {
+                return "The saved launch flags for '$agentId' have an unknown version requirement. Start a new workspace to rebuild them safely.";
+            }
+            $decision = AgentCapabilityVersions::evaluate($agentId, $capability, $installedVersion);
+            if (!$decision['supported']) return $decision['reason'];
+        }
+        return null;
     }
 
     /**
@@ -176,9 +247,29 @@ class AgentLaunchProfile
      */
     public static function promptMode(string $agentId, ?array $profile = null): string
     {
+        return self::promptModeDecision($agentId, $profile)['mode'];
+    }
+
+    /**
+     * Resolve the prompt mode and explain a version-gated fallback.
+     *
+     * @param array<string,mixed>|null $profile
+     * @return array{mode:string,reason:string}
+     */
+    public static function promptModeDecision(string $agentId, ?array $profile = null, ?string $installedVersion = null): array
+    {
         $profile = $profile ?? self::profileFor($agentId);
-        $mode = (string)($profile['prompt']['mode'] ?? self::PROMPT_NONE);
-        return self::promptModeValid($mode) ? $mode : self::PROMPT_NONE;
+        $entry = is_array($profile['prompt'] ?? null) ? $profile['prompt'] : [];
+        $mode = (string)($entry['mode'] ?? self::PROMPT_NONE);
+        if (!self::promptModeValid($mode)) $mode = self::PROMPT_NONE;
+
+        $capability = (string)($entry['capability'] ?? '');
+        if ($mode !== self::PROMPT_NONE && $capability !== '') {
+            $version = $installedVersion ?? AgentRegistry::getInstalledVersion($agentId);
+            $decision = AgentCapabilityVersions::evaluate($agentId, $capability, $version);
+            if (!$decision['supported']) return ['mode' => self::PROMPT_NONE, 'reason' => $decision['reason']];
+        }
+        return ['mode' => $mode, 'reason' => ''];
     }
 
     /**
@@ -188,14 +279,14 @@ class AgentLaunchProfile
      * @param string|null $effort One of the profile's effort values, or null.
      * @param bool        $unattended True when the caller asks for the profile's unattended flags. The
      *                    caller has already checked the setting and the worktree rule; this method only
-     *                    refuses an agent that has no such flags.
+     *                    refuses an agent that has no such flags or whose installed version does not support them.
      * @param array<string,mixed>|null $profile Test seam: a profile to use instead of the registry's.
      * @param bool        $readOnly True for a script run in read-only mode (docs/specs/AGENT_RUN_ENTRY_POINT.md R13).
      *                    The profile key `readonly.flags` makes the agent unable to change files. An agent without
      *                    that key is refused: the plugin never runs a read-only request without a way to enforce it.
      * @return array{args:string}|array{error:string}
      */
-    public static function flags(string $agentId, ?string $model, ?string $effort, bool $unattended, ?array $profile = null, bool $readOnly = false, string $mcpConfigPath = "", string $dataDir = "", bool $restrictedUser = false): array
+    public static function flags(string $agentId, ?string $model, ?string $effort, bool $unattended, ?array $profile = null, bool $readOnly = false, string $mcpConfigPath = "", string $dataDir = "", bool $restrictedUser = false, ?string $installedVersion = null): array
     {
         $profile = $profile ?? self::profileFor($agentId);
         $parts = [];
@@ -207,6 +298,8 @@ class AgentLaunchProfile
                 $note = is_string($note) && $note !== '' ? ' ' . $note : '';
                 return ['error' => "The agent '$agentId' has no model flag in its launch profile, so a model cannot be chosen for it. Leave out the model." . $note];
             }
+            $versionError = self::featureVersionError($agentId, $profile['model'], $installedVersion);
+            if ($versionError !== null) return ['error' => $versionError];
             if (preg_match(self::MODEL_PATTERN, $model) !== 1) {
                 return ['error' => 'The model name may use letters, digits and the characters . _ : / - only, up to 80 characters.'];
             }
@@ -218,6 +311,8 @@ class AgentLaunchProfile
             if (!is_string($rule) || strpos($rule, '{effort}') === false) {
                 return ['error' => "The agent '$agentId' has no effort flag in its launch profile, so an effort cannot be chosen for it. Leave out the effort."];
             }
+            $versionError = self::featureVersionError($agentId, $profile['effort'], $installedVersion);
+            if ($versionError !== null) return ['error' => $versionError];
             $allowed = is_array($profile['effort']['values'] ?? null) ? $profile['effort']['values'] : [];
             if (!in_array($effort, $allowed, true)) {
                 return ['error' => "The effort '$effort' is not one of: " . implode(', ', $allowed) . '.'];
@@ -230,10 +325,14 @@ class AgentLaunchProfile
             if (!is_string($flags) || trim($flags) === '') {
                 return ['error' => "The agent '$agentId' has no unattended flags in its launch profile. Leave out the unattended request."];
             }
+            $versionError = self::featureVersionError($agentId, $profile['unattended'], $installedVersion);
+            if ($versionError !== null) return ['error' => $versionError];
             $parts[] = trim($flags);
         }
 
         if ($readOnly) {
+            $versionError = self::versionError($agentId, $installedVersion, $profile);
+            if ($versionError !== null) return ['error' => $versionError];
             $flags = $profile['readonly']['flags'] ?? null;
             if (!is_string($flags) || trim($flags) === '') {
                 return ['error' => "The agent '$agentId' has no read-only mode in its launch profile, so it cannot run read-only. Use another agent, or ask for may-change (a person must approve it)."];
@@ -267,7 +366,8 @@ class AgentLaunchProfile
             // The folder of the run holds the settings files of a person (hooks, statusLine, apiKeyHelper run commands
             // as root). Only the user's own settings are read, and the restricted mode ignores the files of the folder,
             // removes the tools that run code and keeps the file tools inside the working folders (finding B1).
-            // Claude Code 2.1.302 has both options.
+            // The 2.1.302 threshold is policy; its tagged release notes do not
+            // verify these options: https://github.com/anthropics/claude-code/releases/tag/v2.1.302
             if (is_string($ro['setting_sources'] ?? null) && preg_match('/^[a-z,]+$/D', $ro['setting_sources']) === 1) {
                 $parts[] = '--setting-sources=' . $ro['setting_sources'];
             }
@@ -292,5 +392,15 @@ class AgentLaunchProfile
             return ['error' => 'The launch flags hold characters that are not allowed: ' . implode(', ', $bad) . '.'];
         }
         return ['args' => $args];
+    }
+
+    /** @param array<string,mixed> $profileEntry */
+    private static function featureVersionError(string $agentId, array $profileEntry, ?string $installedVersion): ?string
+    {
+        $capability = trim((string)($profileEntry['capability'] ?? ''));
+        if ($capability === '') return null;
+        $installedVersion = $installedVersion ?? AgentRegistry::getInstalledVersion($agentId);
+        $decision = AgentCapabilityVersions::evaluate($agentId, $capability, $installedVersion);
+        return $decision['supported'] ? null : $decision['reason'];
     }
 }

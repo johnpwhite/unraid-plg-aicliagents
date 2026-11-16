@@ -3,7 +3,7 @@
 /**
  * Plugin Management CLI fallback for an already-running agent workspace
  * (docs/specs/PLUGIN_MANAGEMENT_TOOLS.md). This is what serves pi-coder —
- * which is HubProjector::MCP_EXEMPT and will never read an MCP config — and
+ * which has no verified CLI-readable MCP config surface — and
  * any agent's own script that wants the same answers/actions without an MCP
  * host in the loop. Identity is the launch-injected AICLI_SESSION_ID; callers
  * never supply one.

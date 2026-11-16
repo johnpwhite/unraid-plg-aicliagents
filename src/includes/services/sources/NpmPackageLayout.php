@@ -30,15 +30,54 @@ final class NpmPackageLayout {
         return $out;
     }
 
-    /** Current package first, then the replaced ones. @return string[] */
-    public static function packageNames(array $agent): array {
+    /** Current package first, then the replaced ones; an install can prefer its selected package. @return string[] */
+    public static function packageNames(array $agent, ?string $preferredPackage = null): array {
         $cur = self::currentPackage($agent);
-        return array_values(array_filter(array_merge([$cur], self::replacedPackages($agent)), static fn($p) => $p !== ''));
+        $names = array_values(array_unique(array_filter(array_merge([$cur], self::replacedPackages($agent)), static fn($p) => $p !== '')));
+        if ($preferredPackage !== null && in_array($preferredPackage, $names, true)) {
+            $names = array_values(array_unique(array_merge([$preferredPackage], $names)));
+        }
+        return $names;
     }
 
-    /** The shell command that removes the replaced packages, or null when there are none. */
-    public static function uninstallCommand(array $agent, string $agentDir, string $pluginDir, string $npmCache): ?string {
+    /** The configured full binary path for one package, or empty when the registry has no path for it. */
+    public static function binaryPathForPackage(array $agent, string $package): string {
+        if ($package === self::currentPackage($agent)) return (string)($agent['binary'] ?? '');
+        if (in_array($package, self::replacedPackages($agent), true)) return (string)($agent['binary_fallback'] ?? '');
+        return '';
+    }
+
+    /** Configured binary paths that belong to this package, primary first. @return string[] */
+    public static function binaryPathsForPackage(array $agent, string $package): array {
+        $paths = [];
+        $primary = self::binaryPathForPackage($agent, $package);
+        if ($primary !== '') $paths[] = $primary;
+        foreach ([(string)($agent['binary'] ?? ''), (string)($agent['binary_fallback'] ?? '')] as $path) {
+            $marker = '/node_modules/' . $package . '/';
+            if ($path !== '' && strpos($path, $marker) !== false) $paths[] = $path;
+        }
+        if ($package === self::currentPackage($agent)) {
+            $primary = (string)($agent['binary'] ?? '');
+            $marker = '/node_modules/' . $package . '/';
+            $position = strpos($primary, $marker);
+            if ($position !== false) {
+                $nodeModules = substr($primary, 0, $position) . '/node_modules';
+                $fallback = (string)($agent['binary_fallback'] ?? '');
+                if (strpos($fallback, $nodeModules . '/.bin/') === 0) $paths[] = $fallback;
+            }
+        }
+        return array_values(array_unique($paths));
+    }
+
+    /** The shell command that removes replaced packages, but never the package just installed. */
+    public static function uninstallCommand(array $agent, string $agentDir, string $pluginDir, string $npmCache, ?string $installedPackage = null): ?string {
         $old = self::replacedPackages($agent);
+        $current = self::currentPackage($agent);
+        if ($installedPackage !== null && $installedPackage !== '' && $installedPackage !== $current
+            && preg_match(self::NAME_RE, $current) === 1) {
+            $old[] = $current;
+        }
+        $old = array_values(array_unique(array_filter($old, static fn(string $package): bool => $package !== $installedPackage)));
         if ($old === []) return null;
         return "export PATH=$pluginDir/bin:\$PATH; cd " . escapeshellarg($agentDir)
              . ' && npm uninstall ' . implode(' ', array_map('escapeshellarg', $old))
@@ -53,8 +92,8 @@ final class NpmPackageLayout {
     }
 
     /** The installed version, from the first package name that has a package.json. */
-    public static function installedVersion(string $installDir, array $agent): ?string {
-        foreach (self::packageNames($agent) as $pkg) {
+    public static function installedVersion(string $installDir, array $agent, ?string $preferredPackage = null): ?string {
+        foreach (self::packageNames($agent, $preferredPackage) as $pkg) {
             $v = self::manifest($installDir, $pkg)['version'] ?? null;
             if (is_string($v) && $v !== '') return $v;
         }
@@ -66,8 +105,8 @@ final class NpmPackageLayout {
      * the entry for the command name, else the first one). '' when no such file exists.
      * Only a path inside the package folder is accepted.
      */
-    public static function entryPoint(string $installDir, array $agent): string {
-        foreach (self::packageNames($agent) as $pkg) {
+    public static function entryPoint(string $installDir, array $agent, ?string $preferredPackage = null): string {
+        foreach (self::packageNames($agent, $preferredPackage) as $pkg) {
             $m = self::manifest($installDir, $pkg);
             $bin = $m['bin'] ?? null;
             if (is_array($bin)) $bin = reset($bin) ?: null;

@@ -2,32 +2,42 @@
 /**
  * <module_context>
  *     <name>NpmSource</name>
- *     <description>NPM-registry-backed install source. Preserves the pre-#54 behavior: npm install into AGENT_BASE/$id, read node_modules/$pkg/package.json for version, resolve channels via npm dist-tags cached by VersionCheckService. An agent that moved to a new package (`replaces_npm_packages`) has the old package removed after the install; the start file and the version come from the INSTALLED package (NpmPackageLayout).</description>
- *     <dependencies>UtilityService, LogService, VersionCheckService, AgentRegistry, NpmPackageLayout</dependencies>
- *     <constraints>Under 150 lines (package-layout helpers live in NpmPackageLayout). The only source type backed by a persistent cache service.</constraints>
+ *     <description>NPM-registry-backed install source. Installs the package selected from the registry entry, captures npm output for a plain failure reason, discovers the installed package version and start file, and uses package-specific binary fallbacks when packages have moved.</description>
+ *     <dependencies>UtilityService, LogService, VersionCheckService, AgentRegistry, NpmPackageLayout, AgentCapabilityVersions</dependencies>
+ *     <constraints>Under 200 lines. The only source type backed by a persistent cache service.</constraints>
  * </module_context>
  */
 
 namespace AICliAgents\Services\Sources;
 
 use AICliAgents\Services\AgentRegistry;
+use AICliAgents\Services\AgentCapabilityVersions;
 use AICliAgents\Services\LogService;
 use AICliAgents\Services\UtilityService;
 use AICliAgents\Services\VersionCheckService;
 
 class NpmSource implements AgentSource {
-    private static string $lastError = '';
+    /** @var callable|null Test-only streaming seam. */
+    public static $execStreamingForTests = null;
 
-    /** The plain reason of the last failed fetch ('' when npm gave no known cause). */
-    public function lastError(): string { return self::$lastError; }
+    /** @var array<string,string> The package selected by this source's fetch, used to locate the staged binary. */
+    private array $packagesByAgent = [];
+    private string $lastError = '';
 
     public function fetch(string $agentId, array $agent, ?string $targetVersion, $progress): bool {
-        self::$lastError = '';
-        $package = NpmPackageLayout::currentPackage($agent);
+        $this->lastError = '';
+        $packageResult = self::packageForTarget($agentId, $agent, $targetVersion);
+        if ($packageResult['error'] !== null) {
+            $this->lastError = $packageResult['error'];
+            LogService::log("NpmSource::fetch: " . $this->lastError, LogService::LOG_ERROR, "NpmSource");
+            return false;
+        }
+        $package = $packageResult['package'];
         if ($package === '') {
             LogService::log("NpmSource::fetch: agent $agentId has no npm package specified.", LogService::LOG_ERROR, "NpmSource");
             return false;
         }
+        $this->packagesByAgent[$agentId] = $package;
 
         $agentDir  = AgentRegistry::agentInstallPath($agentId);
         $pluginDir = "/usr/local/emhttp/plugins/unraid-aicliagents";
@@ -41,8 +51,8 @@ class NpmSource implements AgentSource {
 
         $currentProgress = 20;
         $tail = [];
-        $res = UtilityService::execStreaming($cmd, function($line, $isError) use (&$currentProgress, $progress, &$tail) {
-            $tail[] = $line;
+        $res = self::execStreaming($cmd, function($line, $isError) use (&$currentProgress, $progress, &$tail) {
+            $tail[] = (string)$line;
             if (count($tail) > 200) array_shift($tail);
             if (strpos($line, 'npm http fetch') !== false || strpos($line, 'npm WARN') !== false || $isError) {
                 LogService::log("[NPM] $line", LogService::LOG_INFO, "NpmSource");
@@ -61,44 +71,52 @@ class NpmSource implements AgentSource {
             }
         });
         if ($res === 0) {
-            // #957: remove the package that this agent used to install, so its tree (and its
-            // known-bad dependencies) does not stay. A failure is logged and does not fail the
-            // install: the new package is already in place.
-            $uninstall = NpmPackageLayout::uninstallCommand($agent, $agentDir, $pluginDir, $npmCache);
+            // #957: the agent moved to a new npm package. Remove the old package, so its tree
+            // (and its known-bad dependencies) does not stay in the install. A failure here
+            // is logged and does not fail the install: the new package is already in place.
+            $uninstall = NpmPackageLayout::uninstallCommand($agent, $agentDir, $pluginDir, $npmCache, $package);
             if ($uninstall !== null) {
                 $ures = UtilityService::execStreaming($uninstall, function($line, $isError) {
                     LogService::log("[NPM-uninstall] $line", LogService::LOG_INFO, "NpmSource");
                 });
-                if ($ures !== 0) LogService::log("NpmSource::fetch: could not remove the replaced package of $agentId (exit=$ures)", LogService::LOG_WARN, "NpmSource");
+                if ($ures !== 0) {
+                    LogService::log("NpmSource::fetch: could not remove the replaced package of $agentId (exit=$ures)", LogService::LOG_WARN, "NpmSource");
+                }
             }
         }
         UtilityService::removeNpmCacheDir($npmCache);
 
         if ($res !== 0) {
-            self::$lastError = NpmPackageLayout::failureReason($tail);
-            LogService::log("NpmSource::fetch: npm install failed for $agentId (exit=$res)" . (self::$lastError !== '' ? ': ' . self::$lastError : ''), LogService::LOG_ERROR, "NpmSource");
+            $this->lastError = NpmPackageLayout::failureReason($tail);
+            LogService::log("NpmSource::fetch: npm install failed for $agentId (exit=$res)" . ($this->lastError !== '' ? ': ' . $this->lastError : ''), LogService::LOG_ERROR, "NpmSource");
             return false;
         }
         return true;
     }
 
-    /**
-     * The start file of the install, or '' when none exists (the install then fails clearly, #618).
-     * The registry `binary`, then `binary_fallback`, then the `bin` of the installed package.json:
-     * the package layout can differ between versions (pi-coder, #957).
-     */
     public function stage(string $agentId, array $agent): string {
-        foreach (['binary', 'binary_fallback'] as $key) {
-            $path = (string)($agent[$key] ?? '');
-            if ($path !== '' && is_file(AgentRegistry::installBinaryPath($agentId, $path))) return $path;
+        $package = $this->packagesByAgent[$agentId] ?? NpmPackageLayout::currentPackage($agent);
+        foreach (NpmPackageLayout::binaryPathsForPackage($agent, $package) as $binary) {
+            if (is_file(AgentRegistry::installBinaryPath($agentId, $binary))) return $binary;
         }
-        return NpmPackageLayout::entryPoint(AgentRegistry::agentInstallPath($agentId), $agent);
+        return NpmPackageLayout::entryPoint(AgentRegistry::agentInstallPath($agentId), $agent, $package);
+    }
+
+    private static function execStreaming(string $command, callable $callback): int
+    {
+        if (defined('AICLI_TEST_TMP') && is_callable(self::$execStreamingForTests)) {
+            return (int)(self::$execStreamingForTests)($command, $callback);
+        }
+        return (int)UtilityService::execStreaming($command, $callback);
     }
 
     public function discoverVersion(string $agentId, array $agent): ?string {
-        // The installed package decides: the current name first, then each replaced name,
-        // so a kept version from before a package move still shows its version.
-        return NpmPackageLayout::installedVersion(AgentRegistry::agentInstallPath($agentId), $agent);
+        $preferredPackage = $this->packagesByAgent[$agentId] ?? '';
+        return NpmPackageLayout::installedVersion(
+            AgentRegistry::agentInstallPath($agentId),
+            $agent,
+            $preferredPackage !== '' ? $preferredPackage : null
+        );
     }
 
     public function checkUpdates(string $agentId, array $agent, string $channel): ?array {
@@ -132,5 +150,14 @@ class NpmSource implements AgentSource {
             'has_downgrade'     => ($cmp < 0),
             'version_mismatch'  => ($cmp !== 0),
         ];
+    }
+
+    /** @return array{package:string,error:?string} */
+    public static function packageForTarget(string $agentId, array $agent, ?string $targetVersion): array {
+        return AgentCapabilityVersions::npmPackageForTarget($agentId, $targetVersion, $agent);
+    }
+
+    public function lastError(): string {
+        return $this->lastError;
     }
 }

@@ -511,6 +511,14 @@ class TerminalService {
         ]);
     }
 
+    /** Extract the saved-flag refusal from the headless launcher log for the Activity tray. */
+    public static function launchCapabilityRefusalFromLog(string $logFile): ?string
+    {
+        $text = @file_get_contents($logFile);
+        if (!is_string($text) || preg_match('/^AICLI_LAUNCH_REFUSED: (.+)$/m', $text, $match) !== 1) return null;
+        return trim($match[1]) !== '' ? trim($match[1]) : null;
+    }
+
     /**
      * UX_POLISH_2026_11.md R7: the sentence for an agent that has no installed copy. It uses the agent's name
      * and the label of the tab as the person sees it (Agent Store), and says what is unchanged.
@@ -1045,6 +1053,9 @@ class TerminalService {
 
         $env = [
             'AICLI_SESSION_ID'  => $id,
+            // Read by root before the restricted run enters its namespace.
+            // The run user cannot read the host's versions.json under /boot.
+            'AICLI_INSTALLED_VERSION' => AgentRegistry::getInstalledVersion($agentId),
             'AICLI_USER'        => $username,
             'AGENT_ID'          => $agentId,
             'AGENT_NAME'        => $agent['name'],
@@ -1276,6 +1287,12 @@ class TerminalService {
                 // #972: the hidden view could not be built, so no agent runs outside it.
                 self::recordStartFailure($actId, $agentName, 'The private disk view of this helper workspace could not be built (' . $vm[1] . '), so it was not started.', self::START_RECOVERY, $startMeta);
                 return ['ok' => false, 'reason' => 'shfs_view_failed', 'viewReason' => trim($vm[1])];
+            }
+            $capabilityRefusal = self::launchCapabilityRefusalFromLog($ensureLog);
+            if ($capabilityRefusal !== null) {
+                $sentence = "Saved launch flags were refused: $capabilityRefusal";
+                self::recordStartFailure($actId, $agentName, $sentence, self::START_RECOVERY, $startMeta, $sentence);
+                return ['ok' => false, 'reason' => 'launch_capability_refused'];
             }
             if ($runUserView) {
                 // R17: when the private disk view cannot be made, no agent starts (nothing runs outside the view).

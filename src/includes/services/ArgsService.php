@@ -92,16 +92,27 @@ class ArgsService {
         return is_array($data) ? (string)($data['prompt_mode'] ?? '') : '';
     }
 
+    /** Version-gated profile features stored with a helper's launch flags. */
+    public static function getIdCapabilities(string $workspaceId): array {
+        if (!self::hasIdArgs($workspaceId)) return [];
+        $data = json_decode((string)@file_get_contents(self::getIdArgsPath($workspaceId)), true);
+        if (!is_array($data) || !is_array($data['capabilities'] ?? null)) return [];
+        return array_values(array_filter($data['capabilities'], static fn($v): bool => is_string($v) && preg_match('/^[a-z][a-z0-9_.-]{0,63}$/D', $v) === 1));
+    }
+
     /**
      * Save the flags of one workspace id. The file is written even when $args is empty, because the file
      * itself marks the id as a helper whose flags win over the folder file. Returns false on a bad id or a
      * failed write. The caller has already run validateArgs().
      */
-    public static function saveIdArgs(string $workspaceId, string $args, ?string $promptMode = null): bool {
+    public static function saveIdArgs(string $workspaceId, string $args, ?string $promptMode = null, ?array $capabilities = null): bool {
         if (self::safeWorkspaceId($workspaceId) === '') return false;
         $data = ['args' => $args];
         $mode = $promptMode ?? self::getIdPromptMode($workspaceId);
         if ($mode !== '') $data['prompt_mode'] = $mode;
+        $capabilities = $capabilities ?? self::getIdCapabilities($workspaceId);
+        $capabilities = array_values(array_unique(array_filter($capabilities, static fn($v): bool => is_string($v) && preg_match('/^[a-z][a-z0-9_.-]{0,63}$/D', $v) === 1)));
+        if ($capabilities !== []) $data['capabilities'] = $capabilities;
         ConfigService::makeStateDir(dirname(self::getIdArgsPath($workspaceId)));
         return AtomicWriteService::writeJson(self::getIdArgsPath($workspaceId), $data);
     }

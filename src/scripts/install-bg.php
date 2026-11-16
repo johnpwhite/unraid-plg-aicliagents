@@ -252,6 +252,10 @@ try {
             }
         }
 
+        // The layer is now live. Save its version before loading services or
+        // attempting a relaunch, so a later exception cannot leave stale metadata.
+        \AICliAgents\Services\InstallerService::recordLiveInstalledVersion($agentId, $layerLive, $result);
+
         // R4: relaunch EXACTLY the sessions we closed for this upgrade (resumed),
         // independent of the autoLaunch flag. Falls back cleanly (no-op) when no
         // sessions were open. Replaces the autoLaunch-keyed launchAllPending here.
@@ -337,7 +341,7 @@ try {
                 @file_put_contents($statusFile, json_encode($statusJson));
             }
             \AICliAgents\Services\UpgradeRelaunchService::markActivationPending(
-                $agentId, (string)($newest ?? ''), $hasClosedSet);
+                $agentId, (string)($newest ?? ''), $hasClosedSet, (string)($result['installedVersion'] ?? ''));
             \AICliAgents\Services\ActivityService::wait("install_$agentId", $trayWaitStep);
             \AICliAgents\Services\UpgradeRelaunchService::schedulePendingActivation($agentId);
             \AICliAgents\Services\LifecycleLogService::log(

@@ -804,15 +804,17 @@ class SpawnService
             $model = trim((string)($p['model'] ?? ''));
             $effort = trim((string)($p['effort'] ?? ''));
             $profile = AgentLaunchProfile::profileFor($agentId);
+            $installedVersion = (string)($registry[$agentId]['version'] ?? AgentRegistry::getInstalledVersion($agentId));
             $readOnly = $isRun && !empty($run['readOnly']);
             if ($readOnly) {
                 // An older agent stops with "unknown option" for the read-only flags. Say which flag and which version.
-                $versionError = AgentLaunchProfile::versionError($agentId, (string)($registry[$agentId]['version'] ?? ''), $profile);
+                $versionError = AgentLaunchProfile::versionError($agentId, $installedVersion, $profile);
                 if ($versionError !== null) return ['error' => $versionError];
             }
-            $flags =AgentLaunchProfile::flags($agentId, $model, $effort, $unattended, $profile, $readOnly, (string)($run["mcpConfig"] ?? ""), (string)($run["dataDir"] ?? ""), $runAs === RunUserService::USER);
+            $flags = AgentLaunchProfile::flags($agentId, $model, $effort, $unattended, $profile, $readOnly, (string)($run["mcpConfig"] ?? ""), (string)($run["dataDir"] ?? ""), $runAs === RunUserService::USER, $installedVersion);
             if (isset($flags['error'])) return $flags;
-            $promptMode = AgentLaunchProfile::promptMode($agentId, $profile);
+            $promptDecision = AgentLaunchProfile::promptModeDecision($agentId, $profile, $installedVersion);
+            $promptMode = $promptDecision['mode'];
 
             // Resolve the place before any side effect.
             $worktree = null;
@@ -921,7 +923,10 @@ class SpawnService
                 return ['error' => ($lockBusy ? 'The workspace list is busy with another save, so this change was not saved. Retry in a moment.' : (ConfigService::lastWorkspaceSaveMessage() ?? 'Could not save the sub-agent workspace.')) . ' ' . self::undoWithoutRecord($id, $madeWorktree)];
             }
             $recordSaved = true;
-            if (!ArgsService::saveIdArgs($id, (string)$flags['args'], $promptMode)) {
+            $savedCapabilities = AgentLaunchProfile::savedCapabilitiesForSpawn(
+                $agentId, $model, $effort, $unattended, $readOnly, $profile, $promptMode
+            );
+            if (!ArgsService::saveIdArgs($id, (string)$flags['args'], $promptMode, $savedCapabilities)) {
                 return ['error' => 'The flags of the sub-agent workspace could not be written. ' . self::rollbackSpawn($id, $worktree)];
             }
             // R18: the first line of a run as the run user names the private task file and the report command.
@@ -1003,6 +1008,9 @@ class SpawnService
                 'state' => (string)($created['spawn']['state'] ?? 'starting'),
                 'trust' => $trust, 'relayEnv' => $relayEnv, 'maxMinutes' => $maxMinutes,
             ];
+            if ($promptDecision['reason'] !== '') {
+                $result['capabilityNotes'] = [$promptDecision['reason'] . ' The task was sent through workspace input instead.'];
+            }
             if ($worktree !== null) $result['worktree'] = ['path' => $worktree['path'], 'branch' => $worktree['branch'], 'base' => $worktree['base'], 'sparse' => $worktree['sparse'] ?? []];
             if (!empty($filesNote['note'])) $result['note'] = $filesNote['note'];
             if ($deliveryNote !== '') $result['deliveryNote'] = $deliveryNote;

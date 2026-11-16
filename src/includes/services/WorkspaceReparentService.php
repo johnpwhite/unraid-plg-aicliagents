@@ -236,7 +236,7 @@ final class WorkspaceReparentService
             $args = ArgsService::getIdArgs($id);
             $new = self::cutFlagWords($args, $flags);
             if ($new === $args) return 'none';
-            return ArgsService::saveIdArgs($id, $new) ? 'removed' : 'failed';
+            return ArgsService::saveIdArgs($id, $new, null, []) ? 'removed' : 'failed';
         } catch (\Throwable $e) {
             return 'failed';
         }

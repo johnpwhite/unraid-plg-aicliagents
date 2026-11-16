@@ -349,7 +349,7 @@ class UpgradeRelaunchService
         return self::baseDir() . "/pending-activation-$safe.json";
     }
 
-    public static function markActivationPending(string $agentId, string $layer, bool $hasClosedSet): bool
+    public static function markActivationPending(string $agentId, string $layer, bool $hasClosedSet, ?string $installedVersion = null): bool
     {
         if (!preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D', $agentId)) return false;
         @mkdir(self::baseDir(), 0755, true);
@@ -359,6 +359,9 @@ class UpgradeRelaunchService
             'closed_set'    => $hasClosedSet,
             'written_at'    => time(),
         ];
+        if ($installedVersion !== null && trim($installedVersion) !== '') {
+            $payload['installed_version'] = trim($installedVersion);
+        }
         return @file_put_contents(self::pendingActivationPath($agentId), json_encode($payload)) !== false;
     }
 
@@ -422,6 +425,12 @@ class UpgradeRelaunchService
     {
         if (!preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D', $agentId)) return;
         $record = self::readPendingActivation($agentId);
+        $installedVersion = trim((string)($record['installed_version'] ?? ''));
+        if ($installedVersion !== '' && AgentRegistry::isSafeVersionString($installedVersion)) {
+            // The worker records a candidate only after the supervisor confirms
+            // that its layer is live. While parked, versions.json stays active-old.
+            AgentRegistry::saveVersion($agentId, $installedVersion);
+        }
         if ($publishComplete === null) {
             $publishComplete = static function (string $id): void {
                 if (function_exists('setInstallStatus')) {

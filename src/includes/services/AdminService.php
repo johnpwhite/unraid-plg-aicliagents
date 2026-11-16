@@ -1473,7 +1473,7 @@ class AdminService {
         // AGENT_SPAWN_WORKSPACE.md R5: a helper workspace keeps its flags in a file named by its id, and that
         // file wins over the folder file. Save the new flags there, or the change would have no effect.
         if (ArgsService::hasIdArgs($id)) {
-            $ok = ArgsService::saveIdArgs($id, $args);
+            $ok = ArgsService::saveIdArgs($id, $args, null, []);
         } else {
             $ok = ArgsService::saveWorkspaceArgs($path, $agentId, $args);
         }

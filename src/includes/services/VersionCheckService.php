@@ -529,7 +529,15 @@ class VersionCheckService {
         if ($r['target'] !== null && $r['error'] === null && ($r['explicit'] || $r['channel'] === 'pinned')) {
             try {
                 $agent = AgentRegistry::getDefaultAgents()[$agentId] ?? null;
-                $pkg = is_array($agent) ? self::npmPackageOf($agent) : '';
+                $selection = is_array($agent)
+                    ? \AICliAgents\Services\AgentCapabilityVersions::npmPackageForTarget($agentId, (string)$r['target'], $agent)
+                    : ['package' => '', 'error' => null];
+                if (($selection['error'] ?? null) !== null) {
+                    $r['target'] = null;
+                    $r['error'] = $selection['error'];
+                    return $r;
+                }
+                $pkg = (string)($selection['package'] ?? '');
                 $refusal = $pkg !== '' ? self::pinRefusal((string)$r['target'], self::getCachedResults()[$agentId] ?? null, $pkg) : null;
                 if ($refusal !== null) { $r['target'] = null; $r['error'] = $refusal; }
             } catch (\Throwable $e) { /* the install goes on; npm answers */ }

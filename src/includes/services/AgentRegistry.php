@@ -453,13 +453,13 @@ class AgentRegistry {
         $allSqshBasenames = array_map('basename', $allSqsh ?: []);
 
         foreach ($registry as $id => &$agent) {
-            $bin = $agent['binary'] ?? '';
-            $fallback = $agent['binary_fallback'] ?? '';
-            
             // D-206: Include version in the agent data for UI rendering
             $agent['version'] = self::getInstalledVersion($id);
             $agent['channel'] = self::getChannel($id);
             $agent['pinned'] = self::getPinned($id);
+
+            $bin = $agent['binary'] ?? '';
+            $fallback = $agent['binary_fallback'] ?? '';
 
             $hasVersion = !empty($agent['version']) && $agent['version'] !== '0.0.0' && $agent['version'] !== 'unknown';
             $binExists = (empty($bin) || file_exists($bin)) || (!empty($fallback) && file_exists($fallback));
@@ -639,7 +639,7 @@ class AgentRegistry {
                     // and the Relay tools that send or change things. See AgentLaunchProfile::denyList().
                     // run_user_flags (finding 8): a read-only run as the restricted user has no shell and no root report tool. It reports with
                     // the one tool of scripts/run-report-mcp.php, which writes the checked RESULT.json as the run user.
-                    'readonly'   => ['flags' => '--allowedTools=Read,Grep,Glob,mcp__aicli-admin__aicli_finish_task --permission-mode dontAsk', 'run_user_flags' => '--allowedTools=Read,Grep,Glob,mcp__aicli-run-report__report --permission-mode dontAsk', 'tools' => 'Read,Grep,Glob', 'mcp_servers' => true, 'setting_sources' => 'user', 'restricted' => true, 'min_version' => '2.1.302', 'deny_tools' => ['Edit', 'Write', 'NotebookEdit', 'Bash'], 'deny_plugin_tools' => true],
+                    'readonly'   => ['flags' => '--allowedTools=Read,Grep,Glob,mcp__aicli-admin__aicli_finish_task --permission-mode dontAsk', 'run_user_flags' => '--allowedTools=Read,Grep,Glob,mcp__aicli-run-report__report --permission-mode dontAsk', 'tools' => 'Read,Grep,Glob', 'mcp_servers' => true, 'setting_sources' => 'user', 'restricted' => true, 'deny_tools' => ['Edit', 'Write', 'NotebookEdit', 'Bash'], 'deny_plugin_tools' => true],
                     'prompt'     => ['mode' => 'positional'],
                     // R20 (#967, #981): Claude Code asks "Is this a project you trust?" for a new folder and highlights "No, exit".
                     // The spawn tool sets projects[<worktree>].hasTrustDialogAccepted in ~/.claude.json of the overlay home
@@ -731,15 +731,17 @@ class AgentRegistry {
                 'changelog_url' => 'https://github.com/anomalyco/opencode/releases',
                 // Same variable as OpenCode 1. The string is in the 2.2.0 binary (grep, 27 Oct 2026); the effect is not run.
                 'default_envs' => ['OPENCODE_DISABLE_AUTOUPDATE' => 'true'],
-                // #946: the interactive start of 2.2.6 has `--auto` and `--prompt` and NO model flag (`opencode --help`
-                // on prod01, 9 Nov 2026; only `opencode run` has -m). Run on prod01 in a private tmux pane:
+                // The interactive start first has `--auto` and `--prompt` in 2.0.0
+                // (https://github.com/anomalyco/opencode/blob/v2.0.0/packages/cli/src/commands/commands.ts).
+                // The installed 2.2.6 build was also checked with `opencode --help` on prod01, 9 Nov 2026;
+                // only `opencode run` has -m. Run on prod01 in a private tmux pane:
                 // `--standalone --auto --prompt "<task>"` sent the task at once and wrote a file with no permission
                 // question. The model comes from the `model` key of $XDG_CONFIG_HOME/opencode/opencode.json, so
                 // the profile has no model flag; `model.note` tells a caller where to set it instead.
                 'launch_profile' => [
                     'model'      => ['note' => 'OpenCode 2 takes its model from the "model" key in ~/.local/share/opencode2-xdg/config/opencode/opencode.json.'],
-                    'unattended' => ['flags' => '--auto', 'needs_setting' => 'spawn_allow_unattended'],
-                    'prompt'     => ['mode' => 'flag:--prompt'],
+                    'unattended' => ['flags' => '--auto', 'needs_setting' => 'spawn_allow_unattended', 'capability' => 'launch.unattended'],
+                    'prompt'     => ['mode' => 'flag:--prompt', 'capability' => 'launch.prompt'],
                 ],
             ],
             'kilocode' => [

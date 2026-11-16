@@ -733,8 +733,38 @@ _load_args_with_warn() {
     [ "$_errfile" = /dev/null ] || rm -f "$_errfile"
     [ -n "$_err" ] && log_aicli "WARN" 1 "Failed to load args from $_path: $_err — proceeding with empty args"
 }
+_ARGS_LOADED_ARGS=""
+_ARGS_CAPABILITY_ERROR=""
+_load_id_args_with_capabilities() {
+    local _path="$1" _result _rc _errfile _error
+    _errfile="$(mktemp "${MOUNT_ROOT}/.launch-capability-error.XXXXXX" 2>/dev/null)" || {
+        _ARGS_CAPABILITY_ERROR="Saved launch flags could not be checked because temporary error storage is unavailable. Start a new workspace to rebuild them safely."
+        _ARGS_LOADED_ARGS=""
+        return 2
+    }
+    _result=$(php "$PLUGIN_SRC/scripts/launch-capability-check.php" "$_path" "$AGENT_ID" "${AICLI_INSTALLED_VERSION:-}" "${AICLI_SESSION_ID:-}" 2>"$_errfile")
+    _rc=$?
+    _error="$(cat "$_errfile" 2>/dev/null)"
+    rm -f "$_errfile"
+    if [ "$_rc" -ne 0 ]; then
+        _ARGS_CAPABILITY_ERROR="${_error:-$_result}"
+        [ -n "$_ARGS_CAPABILITY_ERROR" ] || _ARGS_CAPABILITY_ERROR="Saved launch flags could not be checked (exit $_rc). Start a new workspace to rebuild them safely."
+        _ARGS_LOADED_ARGS=""
+        return "$_rc"
+    fi
+    [ -z "$_error" ] || log_aicli "WARN" 1 "Warnings while checking saved launch flags: $_error"
+    _ARGS_CAPABILITY_ERROR=""
+    _ARGS_LOADED_ARGS="$_result"
+    return 0
+}
 if [ -n "$_ARGS_ID_FILE" ] && [ -f "$_ARGS_ID_FILE" ]; then
-    frozen_effective_args=$(_load_args_with_warn "$_ARGS_ID_FILE")
+    _load_id_args_with_capabilities "$_ARGS_ID_FILE"
+    if [ -n "$_ARGS_CAPABILITY_ERROR" ]; then
+        log_aicli "WARN" 1 "Refusing saved launch flags: $_ARGS_CAPABILITY_ERROR"
+        printf 'AICLI_LAUNCH_REFUSED: %s\n' "$_ARGS_CAPABILITY_ERROR" >&2
+        exit 1
+    fi
+    frozen_effective_args="$_ARGS_LOADED_ARGS"
 elif [ "${AICLI_RESTRICTED_RUN:-}" = "1" ]; then
     log_aicli "WARN" 1 "Restricted run $ID has no flags file; it starts without flags only if the profile has none."
 elif [ -f "$_ARGS_WS_FILE" ]; then
@@ -924,7 +954,9 @@ if ! tmux has-session -t "$SESSION" 2>/dev/null; then
     printf 'export AICLI_FLASH_ROOT=%q\n' "$AICLI_FLASH_ROOT" >> "$RUN_SCRIPT"
     printf 'CONFIG_FILE=%q\n' "$CONFIG_FILE" >> "$RUN_SCRIPT"
     printf '_AICLI_LOG_CTX=SHELL-CHILD\n' >> "$RUN_SCRIPT"
-    declare -f _aicli_php_cache_init php _aicli_read_log_cfg log_aicli >> "$RUN_SCRIPT"
+    printf '_ARGS_LOADED_ARGS=%q\n' "$_ARGS_LOADED_ARGS" >> "$RUN_SCRIPT"
+    printf '_ARGS_CAPABILITY_ERROR=%q\n' "$_ARGS_CAPABILITY_ERROR" >> "$RUN_SCRIPT"
+    declare -f _aicli_php_cache_init php _aicli_read_log_cfg log_aicli _load_id_args_with_capabilities >> "$RUN_SCRIPT"
     printf '_aicli_read_log_cfg\n' >> "$RUN_SCRIPT"
     cat << 'FUNCOEF' >> "$RUN_SCRIPT"
 perf_log() {
@@ -1005,6 +1037,7 @@ PRIOEOF
     # OPENCODE2_XDG end
 
     printf 'export AICLI_SESSION_ID=%q\n' "$ID" >> "$RUN_SCRIPT"
+    printf 'export AICLI_INSTALLED_VERSION=%q\n' "${AICLI_INSTALLED_VERSION:-}" >> "$RUN_SCRIPT"
     # R-005 (#583): the exit recorder reads BRIDGE_SCRIPT and ID. The run script starts under a
     # fresh tmux server, so plain variables of this wrapper do not reach it. Export them.
     printf 'export BRIDGE_SCRIPT=%q\n' "$BRIDGE_SCRIPT" >> "$RUN_SCRIPT"
@@ -1020,8 +1053,8 @@ PRIOEOF
     # A restricted run gets neither command (R18, finding 13): PHP removed them, and a default value must not bring them back.
     [ "${AICLI_RESTRICTED_RUN:-}" = "1" ] || printf 'export AICLI_RELAY_COMMAND=%q\n' "${AICLI_RELAY_COMMAND:-$PLUGIN_SRC/scripts/relay-agent.php}" >> "$RUN_SCRIPT"
     # Plugin management (read-only) self-service, pinned the same way and for the
-    # same reason. This is the fallback for an agent with no MCP support — pi-coder
-    # is HubProjector::MCP_EXEMPT (the plugin projects no MCP config for it) — and it is
+    # same reason. This is the fallback for an agent with no MCP support (Pi older than 1.0
+    # gets no MCP projection, see the hub.mcp range in AgentCapabilityVersions) — and it is
     # also what a user's own script calls. Spec: docs/specs/PLUGIN_MANAGEMENT_TOOLS.md
     [ "${AICLI_RESTRICTED_RUN:-}" = "1" ] || printf 'export AICLI_ADMIN_COMMAND=%q\n' "${AICLI_ADMIN_COMMAND:-$PLUGIN_SRC/scripts/admin-agent.php}" >> "$RUN_SCRIPT"
     # (Relay 'watch' mode retired 2026-08-22: every agent now receives the
@@ -1676,7 +1709,18 @@ while true; do
     _refresh_args=""
     if [ -n "${AICLI_ARGS_ID_FILE:-}" ] && [ -f "$AICLI_ARGS_ID_FILE" ]; then
         # Per-workspace-id flags of a helper workspace win over the folder file.
-        _refresh_args=$(php -r "\$d=json_decode(file_get_contents('$AICLI_ARGS_ID_FILE'),true);echo is_array(\$d)?(\$d['args']??''):'';" 2>/dev/null)
+        _load_id_args_with_capabilities "$AICLI_ARGS_ID_FILE"
+        if [ -n "$_ARGS_CAPABILITY_ERROR" ]; then
+            log_aicli "WARN" 1 "Refusing saved launch flags: $_ARGS_CAPABILITY_ERROR"
+            printf 'AICLI_LAUNCH_REFUSED: %s\n' "$_ARGS_CAPABILITY_ERROR" >&2
+            if [ -r /dev/tty ]; then
+                printf 'Saved launch flags were refused: %s\n' "$_ARGS_CAPABILITY_ERROR" > /dev/tty
+                printf 'Press Enter after you have read this message.\n' > /dev/tty
+                read -r _ignored < /dev/tty || true
+            fi
+            exit 1
+        fi
+        _refresh_args="$_ARGS_LOADED_ARGS"
     elif [ -n "$AICLI_ARGS_WS_FILE" ] && [ -f "$AICLI_ARGS_WS_FILE" ]; then
         _refresh_args=$(php -r "\$d=json_decode(file_get_contents('$AICLI_ARGS_WS_FILE'),true);echo is_array(\$d)?(\$d['args']??''):'';" 2>/dev/null)
     elif [ -n "$AICLI_ARGS_AGENT_FILE" ] && [ -f "$AICLI_ARGS_AGENT_FILE" ]; then
