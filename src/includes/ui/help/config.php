@@ -270,6 +270,27 @@ HTML,
     'notebook-quiet-hours' => <<<'HTML'
 <p>No Notebook notice is spoken in these hours, in the server's local time. The window may cross midnight. Leave it empty for none. Write it as HH:MM-HH:MM, for example 22:00-07:00.</p>
 HTML,
+    'notebook-draft-expiry-enabled' => <<<'HTML'
+<p>With On, a page in the Working area that has been idle for the number of days below moves to the Archive. With Off, no page moves by itself. Nothing is ever deleted. On by default.</p>
+HTML,
+    'notebook-saved-searches-enabled' => <<<'HTML'
+<p>With On, you can save a search in a notebook and run it again with one click. With Off, the saved-search tools refuse and the saved list is hidden. The saved searches are kept. On by default.</p>
+HTML,
+    'notebook-share-enabled' => <<<'HTML'
+<p>With On, you and your agents can copy a page into another workspace's notebook. The copy shows where it came from and warns when the source changed. With Off, sharing refuses. On by default.</p>
+HTML,
+    'notebook-history-diff-enabled' => <<<'HTML'
+<p>With On, the history of a page can show the difference between any two saved versions. With Off, only the plain list of versions shows. On by default.</p>
+HTML,
+    'notebook-draft-expiry' => <<<'HTML'
+<p>A page in the Working area that nobody has touched for this many days moves to the Archive by itself. Nothing is deleted: you can restore the page. Pinned, kept and locked pages never move. 0 turns it off. A notebook can set its own choice in the Notebook drawer. Default 14.</p>
+HTML,
+    'notebook-preview-mode' => <<<'HTML'
+<p>Chooses which addresses a link card in the Notebook may show and check. "Own network and the list" allows your own network, this server and .local names, plus the hosts in the allow-list. "Only the list" allows only the hosts you list. "Off" shows no web previews. A notebook can set its own choice in the Notebook drawer.</p>
+HTML,
+    'notebook-preview-allow' => <<<'HTML'
+<p>Extra hosts a link card may show. Write host names, *.example.com, IP addresses or ranges like 10.1.0.0/16, separated by commas. A wrong entry is not saved.</p>
+HTML,
     'notebook-journal' => <<<'HTML'
 <p>With On, an agent may add short "what I did and why" lines to a page called Agent journal. The page keeps the newest 500 lines. Older lines move to the archive. Off by default.</p>
 HTML,

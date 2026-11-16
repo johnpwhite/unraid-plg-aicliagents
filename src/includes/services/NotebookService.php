@@ -57,6 +57,14 @@ class NotebookService {
     public static $speakSink = null;
     /** @var callable|null Receives [opId, tool, short question, params, caller, full statement] instead of ActivityService::propose(). */
     public static $activitySink = null;
+    /** Test seam: replaces the Relay direct message of a share: fn(string $sender, string $recipient, string $text): array. */
+    public static $relaySink = null;
+    /** Test seam: the current time (unix seconds) for the expiry sweep. Null = time(). */
+    public static ?int $nowOverride = null;
+    /** Test seam: workspace id => notebook root. When set, contextFor() uses it instead of the registry (a share test needs two notebooks). */
+    public static ?array $rootMap = null;
+    /** Per-request cache of the source notebooks that shared copies point at: workspace id => [note id => info] or null. */
+    private static array $shareCache = [];
 
     // ----- Limits (contract section 6) -----
     public const MAX_FILE_BYTES    = 1048576;   // 1 MB per file (docs/specs/ARTEFACTS_CONTRACT.md)
@@ -67,7 +75,9 @@ class NotebookService {
         if ($bytes % 1048576 === 0) return intdiv($bytes, 1048576) . ' MB';
         return intdiv($bytes, 1024) . ' KB';
     }
-    public const MAX_ARTEFACTS     = 2000;
+    public const MAX_ARTEFACTS     = 5000;   // raised from 2000 on 2026-11-16 (docs/specs/NOTEBOOK_BACKEND_2026_11.md A3)
+    public const MAX_SAVED_SEARCHES = 50;
+    public const EXPIRY_SWEEP_GAP  = 21600; // the lazy expiry sweep runs at most once in 6 hours for each notebook
     public const MAX_ASSET_BYTES   = 5242880;
     public const MAX_ASSETS_TOTAL  = 104857600;
     public const MAX_READ_BYTES    = 1048576;
@@ -131,7 +141,11 @@ class NotebookService {
             $scope = $workspaceId === 'global' ? 'global' : 'notebook';
             $project = '';
             $wsName = '';
-            if (self::$rootOverride !== null) {
+            if (self::$rootMap !== null) {
+                if (!isset(self::$rootMap[$workspaceId])) return ['error' => "There is no workspace '$workspaceId'."];
+                $root = rtrim(self::$rootMap[$workspaceId], '/');
+                $project = dirname($root);
+            } elseif (self::$rootOverride !== null) {
                 $root = rtrim(self::$rootOverride, '/');
                 $project = dirname($root);
             } elseif (defined('AICLI_TEST_TMP') && $scope === 'global') {
@@ -236,7 +250,7 @@ class NotebookService {
                 'available' => true, 'root' => $ctx['root'], 'notebookId' => $ctx['notebookId'], 'name' => $ctx['name'],
                 'scope' => $ctx['scope'], 'exists' => $exists, 'counts' => $counts, 'attention' => $att,
                 'git' => ['repo' => (bool)($view['git']['repo'] ?? false)],
-                'settings' => ['enabled' => $ctx['settings']['enabled'] === '1', 'autoOpen' => $ctx['settings']['autoOpen'] === '1', 'journal' => $ctx['settings']['journal'] === '1', 'changeNotices' => $ctx['settings']['changeNotices']],
+                'settings' => ['enabled' => $ctx['settings']['enabled'] === '1', 'autoOpen' => $ctx['settings']['autoOpen'] === '1', 'journal' => $ctx['settings']['journal'] === '1', 'changeNotices' => $ctx['settings']['changeNotices']] + ['effective' => self::effectiveSettings($ctx), 'features' => ['draftExpiry' => $ctx['settings']['draftExpiryEnabled'] === '1', 'savedSearches' => $ctx['settings']['savedSearchesEnabled'] === '1', 'share' => $ctx['settings']['shareEnabled'] === '1', 'historyDiff' => $ctx['settings']['historyDiffEnabled'] === '1', 'preview' => $ctx['settings']['previewMode']]],
             ];
         } catch (\Throwable $e) {
             self::log('info failed: ' . $e->getMessage());
@@ -250,6 +264,13 @@ class NotebookService {
             if (!is_dir($ctx['root'])) return ['artefacts' => []];
             $recs = self::scanLean($ctx);
             $view = self::makeView($ctx, $recs);
+            if (!empty($filters['savedSearch'])) {
+                if (($ctx['settings']['savedSearchesEnabled'] ?? '1') !== '1') return ['error' => 'Saved searches are turned off. A person turns them on in Settings > Notebook.'];
+                $found = null;
+                foreach (self::nbFileSettings($ctx)['savedSearches'] as $ss) if ($ss['id'] === (string)$filters['savedSearch']) $found = $ss;
+                if ($found === null) return ['error' => 'There is no saved search with that id.'];
+                $filters = array_filter($filters, static fn($v) => $v !== null && $v !== '') + $found['query'];
+            }
             $since = null;
             if (!empty($filters['changedSince'])) {
                 $cs = (string)$filters['changedSince'];
@@ -432,7 +453,15 @@ class NotebookService {
         }
     }
 
-    public static function history(array $ctx, string $id): array {
+    /**
+     * The git history of one artefact (docs/specs/ARTEFACTS.md "History", #418). There is no revision store: git is the history.
+     * Optional: $opts['limit'] (1 to 50, default 10) commits; $opts['from'] and $opts['to'] (a commit hash of 7 to 40 hex
+     * characters, or 'working' for the saved file on disk) give `compare`, the diff between any two revisions;
+     * $opts['revision'] gives `revision`, the text of the file at that commit (so a diagram can be drawn at both ends).
+     * @param array<string,mixed> $opts
+     * @return array<string,mixed>
+     */
+    public static function history(array $ctx, string $id, array $opts = []): array {
         if (isset($ctx['error'])) return $ctx;
         try {
             $rec = self::findRecord($ctx, $id);
@@ -441,7 +470,12 @@ class NotebookService {
                 'reason' => 'This notebook is not in a git repository, so there is no history.'];
             $g = self::gitInfo($ctx);
             if (!$g['repo']) return $none;
-            $log = self::git($ctx['root'], ['log', '-n', '10', '--format=%H%x1f%an%x1f%aI%x1f%s', '--', $rec['rel']]);
+            // The diff switch (Settings > Notebook) off: only the plain history answers, with a plain reason when a diff was asked for.
+            if (($ctx['settings']['historyDiffEnabled'] ?? '1') !== '1' && (!empty($opts['from']) || !empty($opts['revision']))) {
+                return ['error' => 'Comparing revisions is turned off. A person turns it on in Settings > Notebook.'];
+            }
+            $limit = max(1, min(50, (int)($opts['limit'] ?? 10)));
+            $log = self::git($ctx['root'], ['log', '-n', (string)$limit, '--format=%H%x1f%an%x1f%aI%x1f%s', '--', $rec['rel']]);
             $commits = [];
             if ($log !== null && $log[0] === 0) {
                 foreach (explode("\n", trim($log[1])) as $line) {
@@ -455,13 +489,53 @@ class NotebookService {
                 if ($d !== null && $d[0] === 0) $diff = $d[1];
             }
             $cmd = $commits !== [] ? 'git checkout ' . $commits[0]['hash'] . ' -- ' . $ctx['name'] . '/' . $rec['rel'] : '';
-            return [
+            foreach ($commits as $i => $c) $commits[$i]['checkoutCommand'] = 'git checkout ' . $c['hash'] . ' -- ' . $ctx['name'] . '/' . $rec['rel'];
+            $out = [
                 'repo' => true, 'committed' => !isset($g['dirty'][$rec['rel']]),
                 'commits' => $commits, 'diff' => $diff, 'checkoutCommand' => $cmd,
             ];
+            if (isset($opts['revision']) && (string)$opts['revision'] !== '') {
+                $r = self::fileAtRevision($ctx, $rec, (string)$opts['revision']);
+                if (isset($r['error'])) return $r;
+                $out['revision'] = $r;
+            }
+            if (isset($opts['from']) && (string)$opts['from'] !== '') {
+                $c = self::compareRevisions($ctx, $rec, (string)$opts['from'], (string)($opts['to'] ?? 'working') ?: 'working');
+                if (isset($c['error'])) return $c;
+                $out['compare'] = $c;
+            }
+            return $out;
         } catch (\Throwable $e) {
             return ['error' => 'The history could not be read.'];
         }
+    }
+
+    /** A revision is a commit hash (7 to 40 hex characters) or the word `working`. */
+    private static function validRevision(string $r): bool {
+        return $r === 'working' || preg_match('/^[0-9a-f]{7,40}$/D', $r) === 1;
+    }
+
+    /** @return array{hash:string,content:string,truncated:bool}|array{error:string} the file as it was in one commit */
+    private static function fileAtRevision(array $ctx, array $rec, string $rev): array {
+        if (!self::validRevision($rev) || $rev === 'working') return ['error' => 'A revision must be a commit hash of 7 to 40 characters.'];
+        $r = self::git($ctx['root'], ['show', $rev . ':./' . $rec['rel']], 3000, 200000);
+        if ($r === null) return ['error' => 'Git did not answer in time.'];
+        if ($r[0] !== 0) return ['error' => 'That revision does not hold this page.'];
+        return ['hash' => $rev, 'content' => $r[1], 'truncated' => strlen($r[1]) >= 200000];
+    }
+
+    /** @return array{from:string,to:string,diff:string,truncated:bool,identical:bool}|array{error:string} the diff between two revisions of the page */
+    private static function compareRevisions(array $ctx, array $rec, string $from, string $to): array {
+        if (!self::validRevision($from) || !self::validRevision($to)) return ['error' => 'A revision must be a commit hash of 7 to 40 characters, or the word working.'];
+        if ($from === 'working') return ['error' => "'from' must be a commit hash. Use 'working' only for 'to'."];
+        $args = ['diff', '--no-color', '--no-ext-diff', $from];
+        if ($to !== 'working') $args[] = $to;
+        $args[] = '--';
+        $args[] = $rec['rel'];
+        $d = self::git($ctx['root'], $args, 3000, 200000);
+        if ($d === null) return ['error' => 'Git did not answer in time.'];
+        if ($d[0] !== 0) return ['error' => 'One of the two revisions was not found in this repository.'];
+        return ['from' => $from, 'to' => $to, 'diff' => $d[1], 'truncated' => strlen($d[1]) >= 200000, 'identical' => trim($d[1]) === ''];
     }
 
     // ======================================================================
@@ -542,7 +616,7 @@ class NotebookService {
 
             $res = self::withLock($ctx, function () use ($ctx, $p, $author, $type, $ext, $area, $title, $tags, $body, $prefix, $extras, $confirm, $source, $runOfId, $tpl) {
                 if ($err = self::ensureNotebook($ctx)) return ['error' => $err];
-                $recs = self::scan($ctx);
+                $recs = self::scanLean($ctx); // the indexed scan: the limit check and the id list need no body
                 if (count($recs) >= self::MAX_ARTEFACTS) return ['error' => 'This notebook holds ' . self::MAX_ARTEFACTS . ' artefacts, which is the limit. Archive or move some out first.'];
                 $used = [];
                 foreach ($recs as $r) $used[$r['id']] = true;
@@ -816,6 +890,7 @@ class NotebookService {
         if ($field === 'title') { $t = trim((string)$value); if ($t === '' || mb_strlen($t) > 200) return 'The title must be 1 to 200 characters.'; $meta['title'] = $t; return null; }
         if ($field === 'tags') { $t = self::cleanTags($value); if ($t === null) return 'tags must be a list of short words.'; $meta['tags'] = $t; return null; }
         if ($field === 'pinned' || $field === 'needsYou') { $meta[$field] = (bool)filter_var($value, FILTER_VALIDATE_BOOLEAN); return null; }
+        if ($field === 'keep') { if (filter_var($value, FILTER_VALIDATE_BOOLEAN)) $meta['keep'] = true; else unset($meta['keep']); return null; }
         if ($type === 'connection') {
             switch ($field) {
                 case 'username': $meta['username'] = mb_substr((string)$value, 0, 200); return null;
@@ -895,6 +970,7 @@ class NotebookService {
                     $name = self::uniqueName($ctx, $base, $ext, $id);
                 }
                 if (!@rename($rec['abs'], $dir . '/' . $name)) return ['error' => 'The file could not be moved. The project folder may be read-only.'];
+                if ($area === 'working') @touch($dir . '/' . $name); // a page moved into working starts its idle clock again (draft expiry)
                 self::$gitCache = [];
                 return ['id' => $id, 'from' => $rec['area'], 'to' => $area, 'version' => $rec['version'], 'title' => $rec['meta']['title']];
             });
@@ -1541,12 +1617,13 @@ class NotebookService {
             $host = (string)($parts['host'] ?? '');
             if (!in_array($scheme, ['http', 'https'], true) || $host === '') return ['error' => 'Only http and https addresses can be checked.'];
             $port = (int)($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
-            $ip = self::resolvePrivate(trim($host, '[]'));
-            if ($ip === null) return ['error' => 'Only addresses on your own network (private, localhost or .local) can be checked.'];
+            $dec = self::previewDecision(self::effectiveSettings($ctx), trim($host, '[]'));
+            if ($dec['error'] !== null) return ['error' => $dec['error']];
+            $ip = (string)$dec['ip'];
             if (!function_exists('curl_init')) return ['error' => 'This server has no curl support, so it cannot check addresses.'];
-            $status = 0; $ms = 0; $headerLines = [];
-            foreach (['HEAD', 'GET'] as $method) {
-                $headerLines = [];
+            $status = 0; $ms = 0; $hdrs = []; $page = '';
+            foreach ($rec['type'] === 'link' ? ['GET'] : ['HEAD', 'GET'] as $method) { // a link card reads the page, so the title and the framing headers come back
+                $hdrs = []; $page = '';
                 $ch = curl_init($url);
                 curl_setopt_array($ch, [
                     CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 5, CURLOPT_CONNECTTIMEOUT => 3,
@@ -1554,8 +1631,8 @@ class NotebookService {
                     CURLOPT_NOBODY => $method === 'HEAD', CURLOPT_CUSTOMREQUEST => $method,
                     CURLOPT_RESOLVE => [$host . ':' . $port . ':' . $ip],
                     CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS, CURLOPT_MAXFILESIZE => 1048576,
-                    CURLOPT_WRITEFUNCTION => static fn($c, $d) => strlen($d) > 65536 ? 0 : strlen($d),
-                    CURLOPT_HEADERFUNCTION => static function ($c, $h) use (&$headerLines) { if (count($headerLines) < 100) $headerLines[] = $h; return strlen($h); },
+                    CURLOPT_WRITEFUNCTION => static function ($c, $d) use (&$page) { $page .= $d; return strlen($page) > 65536 ? 0 : strlen($d); },
+                    CURLOPT_HEADERFUNCTION => static function ($c, $h) use (&$hdrs) { if (count($hdrs) < 100) $hdrs[] = rtrim($h); return strlen($h); },
                 ]);
                 $t0 = microtime(true);
                 @curl_exec($ch);
@@ -1583,7 +1660,7 @@ class NotebookService {
                     return ['meta' => $meta, 'body' => $body, 'prefix' => $r['prefix'], 'keepEditedBy' => true];
                 });
             }
-            return ['ok' => $ok, 'httpStatus' => $status, 'ms' => $ms, 'framing' => $status > 0 ? (self::framingBlocked($headerLines) ? 'blocked' : 'allowed') : 'unknown'];
+            return ['ok' => $ok, 'httpStatus' => $status, 'ms' => $ms, 'title' => self::pageTitle($page), 'frameBlocked' => self::framingBlocked($hdrs), 'framing' => $status > 0 ? (self::framingBlocked($hdrs) ? 'blocked' : 'allowed') : 'unknown'];
         } catch (\Throwable $e) {
             return ['error' => 'The address could not be checked.'];
         }
@@ -1607,24 +1684,6 @@ class NotebookService {
             }
         }
         return false;
-    }
-
-    /** The IP to pin for $host when it is private, loopback or .local; null otherwise. */
-    private static function resolvePrivate(string $host): ?string {
-        $lower = strtolower($host);
-        $ips = [];
-        if (filter_var($host, FILTER_VALIDATE_IP)) {
-            $ips = [$host];
-        } else {
-            if ($lower === 'localhost') $ips = ['127.0.0.1'];
-            else {
-                $r = @gethostbynamel($host);
-                if (is_array($r)) $ips = $r;
-            }
-        }
-        if ($ips === []) return null;
-        foreach ($ips as $ip) if (!self::isPrivateIp($ip)) return null;
-        return $ips[0];
     }
 
     private static function isPrivateIp(string $ip): bool {
@@ -1828,7 +1887,7 @@ class NotebookService {
         if (!$confirm && ($hit = NotebookSecretGuard::scan($data)) !== null) return "looks like $hit";
         $res = self::withLock($ctx, function () use ($ctx, $area, $fname, $ext, $data, &$existing) {
             if ($e = self::ensureNotebook($ctx)) return ['error' => $e];
-            if (count(self::scan($ctx)) >= self::MAX_ARTEFACTS) return ['error' => 'the notebook is full'];
+            if (count(self::scanLean($ctx)) >= self::MAX_ARTEFACTS) return ['error' => 'the notebook is full'];
             $p = NotebookFormat::parse($data, $ext);
             $now = NotebookFormat::now();
             $meta = $p['meta'];
@@ -1862,9 +1921,16 @@ class NotebookService {
         return isset($res['error']) ? (string)$res['error'] : null;
     }
 
-    /** Copy an artefact into another notebook's inbox with meta sharedFrom. Secrets are not copied. */
+    /**
+     * Copy an artefact into another notebook's inbox with meta sharedFrom. Secrets are not copied.
+     * The copy remembers where it came from (sharedFromWorkspace, sharedFromId) and the source version it copied
+     * (sharedVersion), so a later change of the source shows as `share.stale` (docs/specs/NOTEBOOK_BACKEND_2026_11.md, #416).
+     * The target gets one `artefact.shared` event. When both projects are in the same git repository, the target
+     * workspace also gets a Relay message: "new commits, run git pull". The reply says what happened in `relay`.
+     */
     public static function share(array $ctx, string $id, string $targetWorkspaceId, array $author): array {
         if (isset($ctx['error'])) return $ctx;
+        if (($ctx['settings']['shareEnabled'] ?? '1') !== '1') return ['error' => 'Sharing pages between workspaces is turned off. A person turns it on in Settings > Notebook.'];
         try {
             $rec = self::findRecord($ctx, $id);
             if ($rec === null) return ['error' => "There is no artefact with id '$id' in this notebook."];
@@ -1874,10 +1940,15 @@ class NotebookService {
             if ($e = self::rateCheck($target, $author)) return ['error' => $e];
             $meta = $rec['meta'];
             $meta['sharedFrom'] = ($ctx['scope'] === 'global' ? 'global' : $ctx['name']) . '#' . $id;
+            $meta['sharedFromWorkspace'] = $ctx['scope'] === 'global' ? 'global' : (string)$ctx['workspaceId'];
+            $meta['sharedFromId'] = $id;
+            $meta['sharedVersion'] = $rec['version'];
+            $meta['sharedAt'] = NotebookFormat::now();
+            unset($meta['keep'], $meta['expiredAt'], $meta['expiredFrom']);
             $newId = '';
             $res = self::withLock($target, function () use ($target, $rec, &$meta, &$newId) {
                 if ($e = self::ensureNotebook($target)) return ['error' => $e];
-                $recs = self::scan($target);
+                $recs = self::scanLean($target);
                 if (count($recs) >= self::MAX_ARTEFACTS) return ['error' => 'The target notebook is full.'];
                 $used = [];
                 foreach ($recs as $r) $used[$r['id']] = true;
@@ -1897,10 +1968,113 @@ class NotebookService {
                 return ['ok' => true];
             });
             if (isset($res['error'])) return $res;
-            self::publish($target, $newId, 'created', ['title' => (string)$meta['title'], 'by' => self::byLabel($author), 'area' => 'inbox', 'shared' => true]);
-            return ['ok' => true, 'id' => $newId, 'note' => $rec['type'] === 'connection' ? 'The secrets were not copied. Enter them again in the target card.' : ''];
+            self::publish($target, $newId, 'created', [
+                'title' => (string)$meta['title'], 'by' => self::byLabel($author), 'area' => 'inbox', 'shared' => true,
+                'from' => $ctx['scope'] === 'global' ? 'the global notebook' : (string)($ctx['workspaceName'] ?: $ctx['name']),
+                'fromWorkspaceId' => $meta['sharedFromWorkspace'], 'sourceId' => $id,
+            ]);
+            $out = ['ok' => true, 'id' => $newId, 'note' => $rec['type'] === 'connection' ? 'The secrets were not copied. Enter them again in the target card.' : ''];
+            $out['relay'] = self::shareRelayNotice($ctx, $target, (string)$meta['title'], $newId);
+            return $out;
         } catch (\Throwable $e) {
             return ['error' => 'The artefact could not be shared.'];
+        }
+    }
+
+    /**
+     * The git repository of a project folder: the real path of its common git folder, or its origin address.
+     * @return array{common:string,origin:string}|null null when the folder is not in a repository
+     */
+    private static function repoKey(string $dir): ?array {
+        if ($dir === '' || !is_dir($dir) || !self::mayBeInGitRepo($dir)) return null;
+        $c = self::git($dir, ['rev-parse', '--git-common-dir']);
+        if ($c === null || $c[0] !== 0) return null;
+        $p = trim($c[1]);
+        if ($p === '') return null;
+        if ($p[0] !== '/') $p = rtrim($dir, '/') . '/' . $p;
+        $real = realpath($p);
+        $o = self::git($dir, ['config', '--get', 'remote.origin.url']);
+        return ['common' => $real === false ? $p : $real, 'origin' => ($o !== null && $o[0] === 0) ? trim($o[1]) : ''];
+    }
+
+    /** True when two project folders belong to the same git repository (same common folder, or the same origin address). */
+    public static function sameRepo(string $dirA, string $dirB): bool {
+        $a = self::repoKey($dirA); $b = self::repoKey($dirB);
+        if ($a === null || $b === null) return false;
+        return $a['common'] === $b['common'] || ($a['origin'] !== '' && $a['origin'] === $b['origin']);
+    }
+
+    /** @return array{sent:bool,reason:string} the Relay message to the target workspace when both notebooks are in one repository */
+    private static function shareRelayNotice(array $src, array $target, string $title, string $newId): array {
+        try {
+            $from = (string)($src['workspaceId'] ?? ''); $to = (string)($target['workspaceId'] ?? '');
+            if ($src['scope'] === 'global' || $target['scope'] === 'global' || $from === '' || $to === '') return ['sent' => false, 'reason' => 'not-a-workspace-pair'];
+            if (!self::sameRepo((string)($src['projectPath'] ?? ''), (string)($target['projectPath'] ?? ''))) return ['sent' => false, 'reason' => 'different-repository'];
+            $t = trim((string)preg_replace('/[\x00-\x1f\x7f]+/', ' ', $title));
+            $text = 'A Notebook page was shared with you: "' . mb_substr($t, 0, 120) . '" (it is in your Notebook inbox, id ' . $newId . '). '
+                . 'Your project and the sender project are in the same git repository, so the sender may have new commits. Run "git pull" to get them.';
+            if (self::$relaySink !== null) $r = (self::$relaySink)($from, $to, $text);
+            else {
+                if (!class_exists('AICliAgents\Services\AgentRelayService', false)) require_once __DIR__ . '/AgentRelayService.php';
+                $r = AgentRelayService::directMessage($from, $to, $text);
+            }
+            if (is_array($r) && (($r['status'] ?? '') === 'error' || isset($r['error']))) return ['sent' => false, 'reason' => (string)($r['message'] ?? $r['error'] ?? 'refused')];
+            return ['sent' => true, 'reason' => ''];
+        } catch (\Throwable $e) {
+            return ['sent' => false, 'reason' => 'relay-failed'];
+        }
+    }
+
+    /**
+     * Is a shared copy out of date? Reads the source notebook once for each request (see makeView).
+     * @return array{workspaceId:string,id:string,sharedAt:string,sourceFound:bool,stale:bool,sourceUpdatedAt:string}
+     */
+    private static function shareStatus(array $rec): array {
+        $m = $rec['meta'];
+        $ws = (string)($m['sharedFromWorkspace'] ?? ''); $sid = (string)($m['sharedFromId'] ?? '');
+        $out = ['workspaceId' => $ws, 'id' => $sid, 'sharedAt' => (string)($m['sharedAt'] ?? ''), 'sourceFound' => false, 'stale' => false, 'sourceUpdatedAt' => ''];
+        if ($ws === '' || !preg_match('/^a_[0-9a-f]{12}$/D', $sid)) return $out;
+        if (!array_key_exists($ws, self::$shareCache)) {
+            $map = null;
+            $sc = self::contextFor($ws);
+            if (!isset($sc['error']) && is_dir($sc['root'])) {
+                $map = [];
+                foreach (self::scanLean($sc) as $r) $map[$r['id']] = ['version' => $r['version'], 'updatedAt' => (string)$r['meta']['updatedAt']];
+            }
+            self::$shareCache[$ws] = $map;
+        }
+        $src = self::$shareCache[$ws][$sid] ?? null;
+        if ($src === null) return $out;
+        $out['sourceFound'] = true;
+        $out['sourceUpdatedAt'] = $src['updatedAt'];
+        $out['stale'] = $src['version'] !== (string)($m['sharedVersion'] ?? '');
+        return $out;
+    }
+
+    /** notebook_share_refresh: replace a shared copy's text with the source's current text. Secrets are never copied. */
+    public static function shareRefresh(array $ctx, string $id, array $author): array {
+        if (isset($ctx['error'])) return $ctx;
+        if (($ctx['settings']['shareEnabled'] ?? '1') !== '1') return ['error' => 'Sharing pages between workspaces is turned off. A person turns it on in Settings > Notebook.'];
+        try {
+            $cur = self::findRecord($ctx, $id);
+            if ($cur === null) return ['error' => "There is no artefact with id '$id' in this notebook."];
+            $ws = (string)($cur['meta']['sharedFromWorkspace'] ?? ''); $sid = (string)($cur['meta']['sharedFromId'] ?? '');
+            if ($ws === '' || $sid === '') return ['error' => 'This artefact is not a shared copy.'];
+            $sc = self::contextFor($ws);
+            if (isset($sc['error'])) return ['error' => 'The source notebook is not available: ' . $sc['error']];
+            $src = self::findRecord($sc, $sid);
+            if ($src === null) return ['error' => 'The source page no longer exists.'];
+            if ($src['type'] !== $cur['type']) return ['error' => 'The source page changed its type. Share it again.'];
+            return self::mutate($ctx, $id, null, $author, 'updated', [], false, function (array $rec) use ($src) {
+                $meta = $rec['meta'];
+                $meta['title'] = $src['meta']['title'];
+                $meta['tags'] = $src['meta']['tags'];
+                $meta['sharedVersion'] = $src['version'];
+                $meta['sharedAt'] = NotebookFormat::now();
+                return ['meta' => $meta, 'body' => $src['body'], 'prefix' => $src['prefix']];
+            });
+        } catch (\Throwable $e) {
+            return ['error' => 'The shared copy could not be refreshed.'];
         }
     }
 
@@ -2288,6 +2462,7 @@ class NotebookService {
         $meta['pinned'] = !empty($meta['pinned']);
         if (!empty($meta['needsYou'])) $meta['needsYou'] = true; else unset($meta['needsYou']);
         if (isset($meta['secrets']) && !is_array($meta['secrets'])) unset($meta['secrets']);
+        if (!empty($meta['keep'])) $meta['keep'] = true; else unset($meta['keep']);
         if (!empty($meta['locked'])) { $meta['locked'] = true; $meta['lockedBy'] = mb_substr((string)($meta['lockedBy'] ?? ''), 0, 100); if ($meta['lockedBy'] === '') unset($meta['lockedBy']); }
         else unset($meta['locked'], $meta['lockedBy']);
         if (isset($meta['editedBy']) && !in_array($meta['editedBy'], ['human', 'agent', 'both'], true)) unset($meta['editedBy']);
@@ -2534,7 +2709,9 @@ class NotebookService {
 
     /** @return array{seen:array,git:array,agentComments:array<string,int>} */
     private static function makeView(array $ctx, array $recs): array {
+        self::$shareCache = [];
         return [
+            'expiryDays' => self::effectiveSettings($ctx)['draftExpiryDays'],
             'seen' => self::readState($ctx)['seen'],
             'git' => self::gitInfo($ctx),
             'agentComments' => self::unresolvedAgentComments($ctx),
@@ -2571,6 +2748,10 @@ class NotebookService {
         if ($rec['type'] === 'checklist') $out['progress'] = isset($rec['lean']) ? $rec['lean']['progress'] : NotebookFormat::parseChecklist($rec['body'])['counts'];
         if (isset($m['runOf'])) $out['runOf'] = (string)$m['runOf'];
         if (isset($m['sharedFrom'])) $out['sharedFrom'] = (string)$m['sharedFrom'];
+        if (!empty($m['sharedFromId'])) $out['share'] = self::shareStatus($rec);
+        $out['keep'] = !empty($m['keep']);
+        $out['expiresAt'] = self::expiresAtFor($rec, (int)($view['expiryDays'] ?? 0));
+        if ($rec['area'] === 'archive' && !empty($m['expiredAt'])) $out['expiredAt'] = (string)$m['expiredAt'];
         // Wiki layer (contract section 10).
         $out['locked'] = !empty($m['locked']);
         if (!empty($m['locked']) && !empty($m['lockedBy'])) $out['lockedBy'] = (string)$m['lockedBy'];
@@ -2733,6 +2914,407 @@ class NotebookService {
         if ($dirty) { $aux['files'] = $new; self::indexSave($ctx, 'comments', $aux); }
         return $out;
     }
+    // ======================================================================
+    // Notebook settings file, saved searches, draft expiry, web preview
+    // (docs/specs/NOTEBOOK_BACKEND_2026_11.md, issues #407 #410 #413)
+    // ======================================================================
+
+    private const OVERRIDE_VALUES = ['inherit', 'on', 'off'];
+    private const PREVIEW_MODES = ['lan', 'list', 'off'];
+    private const DEFAULT_EXPIRY_DAYS = 14;
+    private const SEARCH_KEYS = ['q', 'area', 'type', 'tag', 'madeBy', 'changedSince'];
+
+    /** Server setting notebook_draft_expiry_days: 0 = off, else 1 to 365. A bad value gives the default (14). */
+    public static function normaliseExpiryDays($v): int {
+        if (is_array($v)) return self::DEFAULT_EXPIRY_DAYS;
+        $s = trim((string)$v);
+        if ($s === '' || !preg_match('/^\d{1,3}$/D', $s)) return self::DEFAULT_EXPIRY_DAYS;
+        return min(365, (int)$s);
+    }
+
+    /** Server setting notebook_preview_mode: lan (default), list or off. */
+    public static function normalisePreviewMode($v): string {
+        $v = is_string($v) ? strtolower(trim($v)) : '';
+        return in_array($v, self::PREVIEW_MODES, true) ? $v : 'lan';
+    }
+
+    /**
+     * The web-preview allow-list. Input: text (split at spaces, commas, semicolons and new lines) or a list.
+     * An entry is a host name, `*.suffix`, an IP address or an IPv4 range `a.b.c.d/n`.
+     * @return array{list:list<string>,bad:list<string>}
+     */
+    public static function parsePreviewAllow($v): array {
+        $items = is_array($v) ? $v : (preg_split('/[\s,;]+/', (string)$v, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+        $list = []; $bad = [];
+        foreach ($items as $it) {
+            if (!is_scalar($it)) continue;
+            $e = strtolower(trim((string)$it));
+            if ($e === '') continue;
+            $ok = false;
+            if (preg_match('/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/D', $e, $m)) $ok = filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && (int)$m[2] <= 32;
+            elseif (filter_var($e, FILTER_VALIDATE_IP)) $ok = true;
+            elseif (preg_match('/^(\*\.)?[a-z0-9]([a-z0-9.\-]{0,200}[a-z0-9])?$/D', $e)) $ok = strpos($e, '..') === false;
+            if ($ok) { if (!in_array($e, $list, true)) $list[] = $e; } else $bad[] = mb_substr($e, 0, 60);
+        }
+        if (count($list) > 50) { $bad[] = 'more than 50 entries'; $list = array_slice($list, 0, 50); }
+        return ['list' => $list, 'bad' => $bad];
+    }
+
+    /** Does one allow-list entry cover this host (and its resolved address)? */
+    private static function allowEntryMatches(string $entry, string $host, ?string $ip): bool {
+        $host = strtolower($host);
+        if (strpos($entry, '/') !== false) {
+            if ($ip === null || !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) return false;
+            [$net, $bits] = explode('/', $entry, 2);
+            $bits = (int)$bits;
+            $mask = $bits === 0 ? 0 : (~0 << (32 - $bits)) & 0xFFFFFFFF;
+            return (ip2long($ip) & $mask) === (ip2long($net) & $mask);
+        }
+        if (strncmp($entry, '*.', 2) === 0) { $suffix = substr($entry, 1); return strlen($host) > strlen($suffix) && substr($host, -strlen($suffix)) === $suffix; }
+        return $entry === $host || ($ip !== null && $entry === $ip);
+    }
+
+    /** The override block stored in the notebook's own settings file (.notebook.json, key `settings`). */
+    private static function nbFileSettings(array $ctx): array {
+        $m = is_dir((string)($ctx['root'] ?? '')) ? self::readMarker((string)$ctx['root']) : [];
+        $s = is_array($m['settings'] ?? null) ? $m['settings'] : [];
+        $exp = (string)($s['draftExpiry'] ?? 'inherit');
+        $pm = (string)($s['previewMode'] ?? 'inherit');
+        return [
+            'draftExpiry' => in_array($exp, self::OVERRIDE_VALUES, true) ? $exp : 'inherit',
+            'previewMode' => ($pm === 'inherit' || in_array($pm, self::PREVIEW_MODES, true)) ? $pm : 'inherit',
+            'previewAllow' => self::parsePreviewAllow($s['previewAllow'] ?? [])['list'],
+            'savedSearches' => self::cleanSearches($s['savedSearches'] ?? []),
+        ];
+    }
+
+    /** @return array{draftExpiryDays:int,previewMode:string,previewAllow:list<string>} what applies to this notebook now */
+    public static function effectiveSettings(array $ctx): array {
+        $srv = $ctx['settings'] ?? self::settings();
+        $ov = self::nbFileSettings($ctx);
+        $days = (int)($srv['draftExpiryDays'] ?? self::DEFAULT_EXPIRY_DAYS);
+        if ($ov['draftExpiry'] === 'off') $days = 0;
+        elseif ($ov['draftExpiry'] === 'on' && $days <= 0) $days = self::DEFAULT_EXPIRY_DAYS;
+        $mode = $ov['previewMode'] === 'inherit' ? (string)($srv['previewMode'] ?? 'lan') : $ov['previewMode'];
+        $allow = array_values(array_unique(array_merge((array)($srv['previewAllow'] ?? []), $ov['previewAllow'])));
+        return ['draftExpiryDays' => $days, 'previewMode' => $mode, 'previewAllow' => $allow];
+    }
+
+    /** notebook_settings_get. @return array<string,mixed> */
+    public static function notebookSettings(array $ctx): array {
+        if (isset($ctx['error'])) return $ctx;
+        try {
+            $ov = self::nbFileSettings($ctx);
+            unset($ov['savedSearches']);
+            $srv = $ctx['settings'];
+            return [
+                'override' => $ov,
+                'effective' => self::effectiveSettings($ctx),
+                'server' => ['draftExpiryDays' => $srv['draftExpiryDays'], 'previewMode' => $srv['previewMode'], 'previewAllow' => $srv['previewAllow']],
+            ];
+        } catch (\Throwable $e) {
+            self::log('notebookSettings failed: ' . $e->getMessage());
+            return ['error' => 'The notebook settings could not be read.'];
+        }
+    }
+
+    /**
+     * notebook_settings_set. Only a person changes these (design principle: only a person loosens a protection).
+     * Keys: draftExpiry (inherit|on|off), previewMode (inherit|lan|list|off), previewAllow (text or list).
+     * @param array<string,mixed> $changes
+     */
+    public static function setNotebookSettings(array $ctx, array $changes, array $author): array {
+        if (isset($ctx['error'])) return $ctx;
+        try {
+            if (($author['kind'] ?? 'human') === 'agent') return ['error' => 'Only a person changes a Notebook setting.'];
+            $new = [];
+            if (array_key_exists('draftExpiry', $changes)) {
+                $v = (string)$changes['draftExpiry'];
+                if (!in_array($v, self::OVERRIDE_VALUES, true)) return ['error' => 'draftExpiry must be inherit, on or off.'];
+                $new['draftExpiry'] = $v;
+            }
+            if (array_key_exists('previewMode', $changes)) {
+                $v = (string)$changes['previewMode'];
+                if ($v !== 'inherit' && !in_array($v, self::PREVIEW_MODES, true)) return ['error' => 'previewMode must be inherit, lan, list or off.'];
+                $new['previewMode'] = $v;
+            }
+            if (array_key_exists('previewAllow', $changes)) {
+                $p = self::parsePreviewAllow($changes['previewAllow']);
+                if ($p['bad'] !== []) return ['error' => 'These allow-list entries are not valid: ' . implode(', ', $p['bad']) . '. Use a host name, *.suffix, an IP address or a range like 10.0.0.0/8.'];
+                $new['previewAllow'] = $p['list'];
+            }
+            if ($new === []) return ['error' => 'No setting was given.'];
+            $res = self::nbFileUpdate($ctx, static function (array $s) use ($new) { return $new + $s; });
+            if (isset($res['error'])) return $res;
+            return self::notebookSettings($ctx);
+        } catch (\Throwable $e) {
+            self::log('setNotebookSettings failed: ' . $e->getMessage());
+            return ['error' => 'The notebook settings could not be saved.'];
+        }
+    }
+
+    /** Read-modify-write of the `settings` block of .notebook.json under the notebook lock. $fn(array $settings): array|string (string = error). */
+    private static function nbFileUpdate(array $ctx, callable $fn): array {
+        return self::withLock($ctx, static function () use ($ctx, $fn) {
+            if ($e = self::ensureNotebook($ctx)) return ['error' => $e];
+            $f = $ctx['root'] . '/.notebook.json';
+            if (is_link($f)) return ['error' => 'The notebook was not used because a link is in its folder. Remove the link and try again.'];
+            $m = self::readMarker((string)$ctx['root']);
+            if ($m === []) return ['error' => 'The notebook marker could not be read.'];
+            $s = is_array($m['settings'] ?? null) ? $m['settings'] : [];
+            $out = $fn($s);
+            if (is_string($out)) return ['error' => $out];
+            $m['settings'] = $out;
+            if (!AtomicWriteService::writeJson($f, $m)) return ['error' => self::writeError($f)];
+            return ['ok' => true];
+        });
+    }
+
+    // ---------- saved searches (A4) ----------
+
+    /** @return list<array{id:string,name:string,query:array<string,string>}> */
+    private static function cleanSearches($raw): array {
+        $out = [];
+        foreach ((array)$raw as $s) {
+            if (!is_array($s) || !preg_match('/^s_[0-9a-f]{8}$/D', (string)($s['id'] ?? ''))) continue;
+            $q = self::cleanQuery($s['query'] ?? []);
+            $name = trim((string)preg_replace('/[\x00-\x1f\x7f]+/', ' ', (string)($s['name'] ?? '')));
+            if ($name === '' || $q === []) continue;
+            $out[] = ['id' => (string)$s['id'], 'name' => mb_substr($name, 0, 60), 'query' => $q];
+            if (count($out) >= self::MAX_SAVED_SEARCHES) break;
+        }
+        return $out;
+    }
+
+    /** @return array<string,string> only the known filter keys, each a short non-empty text */
+    private static function cleanQuery($q): array {
+        $out = [];
+        foreach (self::SEARCH_KEYS as $k) {
+            if (!is_array($q) || !isset($q[$k]) || !is_scalar($q[$k])) continue;
+            $v = trim((string)preg_replace('/[\x00-\x1f\x7f]+/', ' ', (string)$q[$k]));
+            if ($v === '') continue;
+            if ($k === 'area' && !in_array($v, NotebookFormat::AREAS, true)) continue;
+            if ($k === 'type' && !NotebookFormat::isType($v)) continue;
+            $out[$k] = mb_substr($v, 0, 100);
+        }
+        return $out;
+    }
+
+    /** notebook_saved_searches. */
+    public static function savedSearches(array $ctx): array {
+        if (isset($ctx['error'])) return $ctx;
+        if (($ctx['settings']['savedSearchesEnabled'] ?? '1') !== '1') return ['error' => 'Saved searches are turned off. A person turns them on in Settings > Notebook.'];
+        try {
+            return ['searches' => self::nbFileSettings($ctx)['savedSearches']];
+        } catch (\Throwable $e) {
+            return ['error' => 'The saved searches could not be read.'];
+        }
+    }
+
+    /** notebook_saved_search_save: a new search, or the same name again to replace its query. */
+    public static function saveSearch(array $ctx, string $name, array $query, array $author): array {
+        if (isset($ctx['error'])) return $ctx;
+        if (($ctx['settings']['savedSearchesEnabled'] ?? '1') !== '1') return ['error' => 'Saved searches are turned off. A person turns them on in Settings > Notebook.'];
+        try {
+            if ($e = self::rateCheck($ctx, $author)) return ['error' => $e];
+            $name = mb_substr(trim((string)preg_replace('/[\x00-\x1f\x7f]+/', ' ', $name)), 0, 60);
+            if ($name === '') return ['error' => 'A saved search needs a name of 1 to 60 characters.'];
+            $q = self::cleanQuery($query);
+            if ($q === []) return ['error' => 'A saved search needs at least one filter: q, area, type, tag, madeBy or changedSince.'];
+            $savedId = '';
+            $res = self::nbFileUpdate($ctx, static function (array $s) use ($name, $q, &$savedId) {
+                $list = self::cleanSearches($s['savedSearches'] ?? []);
+                foreach ($list as $i => $it) {
+                    if (mb_strtolower($it['name']) === mb_strtolower($name)) { $list[$i] = ['id' => $it['id'], 'name' => $name, 'query' => $q]; $savedId = $it['id']; break; }
+                }
+                if ($savedId === '') {
+                    if (count($list) >= self::MAX_SAVED_SEARCHES) return 'This notebook has ' . self::MAX_SAVED_SEARCHES . ' saved searches, which is the limit. Delete one first.';
+                    $savedId = 's_' . bin2hex(random_bytes(4));
+                    $list[] = ['id' => $savedId, 'name' => $name, 'query' => $q];
+                }
+                $s['savedSearches'] = array_values($list);
+                return $s;
+            });
+            if (isset($res['error'])) return $res;
+            return ['search' => ['id' => $savedId, 'name' => $name, 'query' => $q], 'searches' => self::nbFileSettings($ctx)['savedSearches']];
+        } catch (\Throwable $e) {
+            self::log('saveSearch failed: ' . $e->getMessage());
+            return ['error' => 'The search could not be saved.'];
+        }
+    }
+
+    public static function deleteSearch(array $ctx, string $searchId, array $author): array {
+        if (isset($ctx['error'])) return $ctx;
+        if (($ctx['settings']['savedSearchesEnabled'] ?? '1') !== '1') return ['error' => 'Saved searches are turned off. A person turns them on in Settings > Notebook.'];
+        try {
+            if (!preg_match('/^s_[0-9a-f]{8}$/D', $searchId)) return ['error' => "'$searchId' is not a saved search id."];
+            if ($e = self::rateCheck($ctx, $author)) return ['error' => $e];
+            $found = false;
+            $res = self::nbFileUpdate($ctx, static function (array $s) use ($searchId, &$found) {
+                $keep = [];
+                foreach (self::cleanSearches($s['savedSearches'] ?? []) as $it) { if ($it['id'] === $searchId) $found = true; else $keep[] = $it; }
+                $s['savedSearches'] = $keep;
+                return $s;
+            });
+            if (isset($res['error'])) return $res;
+            if (!$found) return ['error' => 'There is no saved search with that id.'];
+            return ['deleted' => $searchId, 'searches' => self::nbFileSettings($ctx)['savedSearches']];
+        } catch (\Throwable $e) {
+            return ['error' => 'The search could not be deleted.'];
+        }
+    }
+
+    // ---------- working-draft expiry (A2) ----------
+
+    private static function nowTs(): int { return self::$nowOverride ?? time(); }
+
+    /** Pinned, kept, locked, the agent journal and wiki pages never expire. Only the working area expires. */
+    private static function expirable(array $rec): bool {
+        if (($rec['area'] ?? '') !== 'working') return false;
+        $m = $rec['meta'];
+        if (!empty($m['pinned']) || !empty($m['keep']) || !empty($m['locked'])) return false;
+        if (($m['kind'] ?? '') === 'journal' || strtolower((string)$m['title']) === strtolower(self::JOURNAL_TITLE)) return false;
+        if (self::isWikiPage($rec)) return false;
+        return true;
+    }
+
+    /** The idle clock: the later of the saved update time and the file time. */
+    private static function idleSince(array $rec): int {
+        $u = strtotime((string)($rec['meta']['updatedAt'] ?? '')) ?: 0;
+        return max($u, (int)($rec['mtime'] ?? 0));
+    }
+
+    /** ISO time when a working draft moves to the archive, or null (not a working draft, excluded, or expiry off). */
+    private static function expiresAtFor(array $rec, int $days): ?string {
+        if ($days <= 0 || !self::expirable($rec)) return null;
+        return gmdate('Y-m-d\TH:i:s\Z', self::idleSince($rec) + $days * 86400);
+    }
+
+    /**
+     * Move every expired working draft to the archive. Nothing is deleted: the file keeps its body and its
+     * metadata, and gets `expiredAt` and `expiredFrom` in its metadata. $dryRun lists what would move.
+     * @return array<string,mixed> ['enabled','days','checked','expired'=>[{id,title}]] or ['error']
+     */
+    public static function expireDrafts(array $ctx, bool $dryRun = false): array {
+        if (isset($ctx['error'])) return $ctx;
+        try {
+            $days = self::effectiveSettings($ctx)['draftExpiryDays'];
+            $empty = ['enabled' => $days > 0, 'days' => $days, 'checked' => 0, 'expired' => []];
+            if ($days <= 0 || !is_dir($ctx['root'])) return $empty;
+            $cutoff = self::nowTs() - $days * 86400;
+            $res = self::withLock($ctx, function () use ($ctx, $cutoff, $dryRun, $empty) {
+                $out = $empty;
+                foreach (self::scanLean($ctx) as $lean) { // candidates come from the index; only a draft that expires is read in full
+                    $rec = $lean;
+                    if (!self::expirable($rec)) continue;
+                    $out['checked']++;
+                    if (self::idleSince($rec) > $cutoff) continue;
+                    $row = ['id' => $rec['id'], 'title' => (string)$rec['meta']['title']];
+                    if ($dryRun) { $out['expired'][] = $row; continue; }
+                    $rawNow = @file_get_contents($lean['abs']);
+                    if ($rawNow === false) continue;
+                    $rec = self::record($lean['area'], $lean['name'], $lean['abs'], $rawNow, $lean['ext'], (int)@filemtime($lean['abs']));
+                    if ($rec['id'] !== $lean['id']) continue; // the file changed since the index was read
+                    $dir = $ctx['root'] . '/archive';
+                    if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) continue;
+                    $name = $rec['name'];
+                    if (file_exists($dir . '/' . $name)) $name = self::uniqueName($ctx, substr($name, 0, -(strlen($rec['ext']) + 1)), $rec['ext'], $rec['id']);
+                    $dest = $dir . '/' . $name;
+                    if (!@rename($rec['abs'], $dest)) continue;
+                    // The file is safe in the archive now. Add the expiry note; if that fails, the content is still intact.
+                    if (!$rec['derived']) {
+                        $meta = $rec['meta'];
+                        $meta['expiredAt'] = gmdate('Y-m-d\TH:i:s\Z', self::nowTs());
+                        $meta['expiredFrom'] = 'working';
+                        $final = NotebookFormat::build(NotebookFormat::orderMeta($meta), $rec['body'], $rec['ext'], $rec['prefix']);
+                        $cur = @file_get_contents($dest);
+                        if (strlen($final) <= self::MAX_FILE_BYTES && $cur === $rec['raw']) self::put($dest, $final);
+                    }
+                    $out['expired'][] = $row;
+                }
+                if ($out['expired'] !== [] && !$dryRun) self::$gitCache = [];
+                return $out;
+            });
+            if (isset($res['error'])) return $res;
+            if (!$dryRun) {
+                foreach (array_slice($res['expired'], 0, 50) as $row) {
+                    self::publish($ctx, $row['id'], 'archived', ['title' => $row['title'], 'by' => 'system', 'area' => 'archive', 'reason' => 'expired']);
+                }
+            }
+            return $res;
+        } catch (\Throwable $e) {
+            self::log('expireDrafts failed: ' . $e->getMessage());
+            return ['error' => 'The expired drafts could not be archived.'];
+        }
+    }
+
+    /** The lazy sweep. The handler calls it when the drawer reads the list or info. At most once every EXPIRY_SWEEP_GAP seconds for each notebook. Never throws. */
+    public static function maybeExpire(array $ctx): void {
+        try {
+            if (isset($ctx['error']) || !is_dir((string)$ctx['root'])) return;
+            if (self::effectiveSettings($ctx)['draftExpiryDays'] <= 0) return;
+            $dir = self::stateDir();
+            if (self::unsafeInTest($dir)) return;
+            $f = $dir . '/' . preg_replace('/[^A-Za-z0-9_\-]/', '', (string)$ctx['notebookId']) . '.expiry';
+            if (is_file($f) && (time() - (int)@filemtime($f)) < self::EXPIRY_SWEEP_GAP) return;
+            if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) return;
+            @touch($f); // first, so a second request in the same moment does not run it again
+            self::expireDrafts($ctx);
+        } catch (\Throwable $e) {
+            // Best effort.
+        }
+    }
+
+    /** notebook_keep: a kept page never expires. */
+    public static function keep(array $ctx, string $id, bool $keep, array $author): array {
+        if (isset($ctx['error'])) return $ctx;
+        return self::mutate($ctx, $id, null, $author, 'updated', ['keep' => $keep], false, function (array $rec) use ($keep) {
+            $meta = $rec['meta'];
+            if ($keep) $meta['keep'] = true; else unset($meta['keep']);
+            return ['meta' => $meta, 'body' => $rec['body'], 'prefix' => $rec['prefix'], 'keepEditedBy' => true];
+        });
+    }
+
+    // ---------- web preview policy (#413) ----------
+
+    /** @return list<string> every IP address of a host (an IP literal gives itself) */
+    private static function hostIps(string $host): array {
+        $lower = strtolower($host);
+        if (filter_var($host, FILTER_VALIDATE_IP)) return [$host];
+        if ($lower === 'localhost') return ['127.0.0.1'];
+        $r = @gethostbynamel($host);
+        return is_array($r) ? array_values($r) : [];
+    }
+
+    /**
+     * May this host be previewed or checked? Returns the address to pin, or an error text.
+     * @param array{previewMode:string,previewAllow:list<string>} $eff
+     * @param ?list<string> $ips test seam: the resolved addresses (null = look them up)
+     * @return array{ip:?string,error:?string}
+     */
+    public static function previewDecision(array $eff, string $host, ?array $ips = null): array {
+        if ($eff['previewMode'] === 'off') return ['ip' => null, 'error' => 'Web previews are turned off for this notebook. A person turns them on in Settings > Notebook.'];
+        $ips = $ips ?? self::hostIps($host);
+        $deny = ['ip' => null, 'error' => 'Only addresses on your own network (private, localhost or .local), and hosts on the web-preview allow-list in Settings > Notebook, can be checked.'];
+        if ($ips === []) return $deny;
+        $listed = true; $private = true;
+        foreach ($ips as $ip) {
+            $hit = false;
+            foreach ($eff['previewAllow'] as $entry) if (self::allowEntryMatches($entry, $host, $ip)) { $hit = true; break; }
+            if (!$hit) $listed = false;
+            if (!self::isPrivateIp($ip)) $private = false;
+        }
+        if ($listed || ($eff['previewMode'] === 'lan' && $private)) return ['ip' => $ips[0], 'error' => null];
+        return $deny;
+    }
+
+    /** The text of the <title> element, or ''. */
+    public static function pageTitle(string $html): string {
+        if (!preg_match('/<title[^>]*>(.*?)<\/title>/is', substr($html, 0, 65536), $m)) return '';
+        $t = trim((string)preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($m[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+        return mb_substr($t, 0, 200);
+    }
+
 
     // ======================================================================
     // Notebook folder, marker, lock, state, rate limit
@@ -3279,7 +3861,7 @@ class NotebookService {
         return $level === 'all' || ($level === 'needs_you' && $needsYou);
     }
 
-    /** @return array{enabled:string,autoOpen:string,folder:string,allowProdSecrets:string,spokenNotice:string,journal:string,quietHours:string,changeNotices:string} */
+    /** @return array{enabled:string,autoOpen:string,folder:string,allowProdSecrets:string,spokenNotice:string,journal:string,quietHours:string,changeNotices:string,draftExpiryEnabled:string,savedSearchesEnabled:string,shareEnabled:string,historyDiffEnabled:string,draftExpiryDays:int,previewMode:string,previewAllow:list<string>} */
     private static function settings(): array {
         $c = [];
         try {
@@ -3301,6 +3883,12 @@ class NotebookService {
             'allowProdSecrets' => $flag('notebook_allow_prod_secrets', '0'), 'spokenNotice' => $flag('notebook_spoken_notice', '0'),
             'journal' => $flag('notebook_journal', '0'), 'quietHours' => $quiet,
             'changeNotices' => self::normaliseNoticeLevel($c['notebook_change_notices'] ?? 'all'),
+            'draftExpiryEnabled' => $flag('notebook_draft_expiry_enabled', '1'), 'savedSearchesEnabled' => $flag('notebook_saved_searches_enabled', '1'),
+            'shareEnabled' => $flag('notebook_share_enabled', '1'), 'historyDiffEnabled' => $flag('notebook_history_diff_enabled', '1'),
+            // the switch off = no server default expiry (a notebook may still set its own override to on)
+            'draftExpiryDays' => $flag('notebook_draft_expiry_enabled', '1') === '1' ? self::normaliseExpiryDays($c['notebook_draft_expiry_days'] ?? self::DEFAULT_EXPIRY_DAYS) : 0,
+            'previewMode' => self::normalisePreviewMode($c['notebook_preview_mode'] ?? 'lan'),
+            'previewAllow' => self::parsePreviewAllow($c['notebook_preview_allow'] ?? '')['list'],
         ];
     }
 

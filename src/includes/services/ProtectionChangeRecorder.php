@@ -92,10 +92,18 @@ final class ProtectionChangeRecorder {
         'spawn_allow_nested'            => 'Let a sub-agent start its own sub-agents',
         'guard_extra_folders'           => 'Extra folders for the share guard',
         'guard_ignore_folders'          => 'Folders the share guard leaves alone',
+        'notebook_draft_expiry_enabled' => 'Draft expiry in the Notebook',
+        'notebook_saved_searches_enabled' => 'Saved searches in the Notebook',
+        'notebook_share_enabled'        => 'Sharing Notebook pages between workspaces',
+        'notebook_history_diff_enabled' => 'Revision diff in the Notebook',
+        'notebook_draft_expiry_days'    => 'Days before an idle working draft moves to the archive',
+        'notebook_preview_mode'         => 'Web previews in the Notebook',
+        'notebook_preview_allow'        => 'Web-preview allow-list',
     ];
 
     /** Plain words for the values of a key. key => [value => words]. A flag key reads On or Off. */
     private const WORDS = [
+        'notebook_preview_mode' => ['lan' => 'Own network only', 'list' => 'Allow-list only', 'off' => 'Off'],
         'notebook_change_notices' => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
         'transient_error_continue' => ['recommended' => 'Recommended agents', 'all' => 'All agents', 'off' => 'Off'],
         'backup_quiesce' => ['cold' => 'Cold (sessions close first)', 'warm' => 'Warm (live copy)'],

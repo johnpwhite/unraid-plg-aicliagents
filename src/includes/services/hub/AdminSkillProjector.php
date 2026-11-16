@@ -979,7 +979,7 @@ lines move to `archive/agent-journal-<yyyy-mm>.md`. Nothing is deleted.
 - **Keep it tidy.** Archive your own stale working items when you finish. Do not
   make a new artefact when you can update the old one. Do not archive or move a
   person's own artefacts unless they ask.
-- **Limits:** 1 MB a file, 2,000 artefacts a notebook, 60 changes a minute. A
+- **Limits:** 1 MB a file, 5,000 artefacts a notebook, 60 changes a minute. A
   call over a limit is refused with one sentence. Do not retry in a loop.
 - **Commit the notebook.** Git keeps the history only of files that you commit. If
   the project is a git repo, commit `notebook/` with your other work and push it

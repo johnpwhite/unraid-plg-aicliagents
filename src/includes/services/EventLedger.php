@@ -260,7 +260,7 @@ final class EventLedger {
             // action=revealed; setting or clearing a secret is an ordinary update. No payload ever
             // carries a secret value, a file's content or a comment's text.
             switch ((string)($payload['kind'] ?? '')) {
-                case 'created':  return 'artefact.created';
+                case 'created':  return !empty($payload['shared']) ? 'artefact.shared' : 'artefact.created';
                 case 'moved':    return 'artefact.moved';
                 case 'archived': return 'artefact.archived';
                 case 'restored': return 'artefact.restored';
@@ -354,6 +354,7 @@ final class EventLedger {
                     $who = $by === '' ? 'Someone' : ($by === 'human' ? 'A person' : (strncmp($by, 'agent:', 6) === 0 ? substr($by, 6) : $by));
                     switch ($kind) {
                         case 'artefact.created':       return "$who added $what to the notebook";
+                        case 'artefact.shared':        return "$who shared $what from " . ((string)($payload['from'] ?? '') ?: 'another notebook') . ' with this workspace';
                         case 'artefact.moved':         return "$who moved $what to " . ((string)($payload['area'] ?? '') ?: 'another area');
                         case 'artefact.archived':      return !empty($payload['purged']) ? "$what was removed from the notebook after approval" : "$who archived $what";
                         case 'artefact.restored':      return "$who restored $what from the archive";

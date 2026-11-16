@@ -1433,6 +1433,57 @@ $stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
                             </select>
                             <?=aicli_help_panel('notebook-journal')?>
                         </dd>
+                        <dt>Draft expiry <?=aicli_help_btn('notebook-draft-expiry-enabled', 'Draft expiry')?></dt>
+                        <dd>
+                            <select name="notebook_draft_expiry_enabled" aria-label="Draft expiry" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['notebook_draft_expiry_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['notebook_draft_expiry_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('notebook-draft-expiry-enabled')?>
+                        </dd>
+                        <dt>Saved searches <?=aicli_help_btn('notebook-saved-searches-enabled', 'Saved searches')?></dt>
+                        <dd>
+                            <select name="notebook_saved_searches_enabled" aria-label="Saved searches" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['notebook_saved_searches_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['notebook_saved_searches_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('notebook-saved-searches-enabled')?>
+                        </dd>
+                        <dt>Share pages between workspaces <?=aicli_help_btn('notebook-share-enabled', 'Share pages between workspaces')?></dt>
+                        <dd>
+                            <select name="notebook_share_enabled" aria-label="Share pages between workspaces" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['notebook_share_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['notebook_share_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('notebook-share-enabled')?>
+                        </dd>
+                        <dt>Compare two versions of a page <?=aicli_help_btn('notebook-history-diff-enabled', 'Compare two versions of a page')?></dt>
+                        <dd>
+                            <select name="notebook_history_diff_enabled" aria-label="Compare two versions of a page" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['notebook_history_diff_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['notebook_history_diff_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('notebook-history-diff-enabled')?>
+                        </dd>
+                        <dt>Days before an idle draft moves to the archive <?=aicli_help_btn('notebook-draft-expiry', 'Days before an idle draft moves to the archive')?></dt>
+                        <dd>
+                            <input type="number" name="notebook_draft_expiry_days" aria-label="Days before an idle draft moves to the archive" value="<?=htmlspecialchars((string)($config['notebook_draft_expiry_days'] ?? '14'), ENT_QUOTES, 'UTF-8')?>" min="0" max="365" step="1" style="width: 100%;" <?=$autoSave?>>
+                            <?=aicli_help_panel('notebook-draft-expiry')?>
+                        </dd>
+                        <dt>Web previews <?=aicli_help_btn('notebook-preview-mode', 'Web previews')?></dt>
+                        <dd>
+                            <select name="notebook_preview_mode" aria-label="Web previews" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['notebook_preview_mode'] ?? 'lan', "lan", _('Own network and the list (default)'))?>
+                                <?=mk_option($config['notebook_preview_mode'] ?? 'lan', "list", _('Only the list'))?>
+                                <?=mk_option($config['notebook_preview_mode'] ?? 'lan', "off", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('notebook-preview-mode')?>
+                        </dd>
+                        <dt>Web-preview allow-list <?=aicli_help_btn('notebook-preview-allow', 'Web-preview allow-list')?></dt>
+                        <dd>
+                            <input type="text" name="notebook_preview_allow" aria-label="Web-preview allow-list" value="<?=htmlspecialchars((string)($config['notebook_preview_allow'] ?? ''), ENT_QUOTES, 'UTF-8')?>" maxlength="1000" placeholder="app.example.com, *.lab.example.com, 10.1.0.0/16" style="width: 100%;" <?=$autoSave?>>
+                            <?=aicli_help_panel('notebook-preview-allow')?>
+                        </dd>
                     </dl>
             <?=aicli_adv_close()?>
             <?=aicli_card_close()?>

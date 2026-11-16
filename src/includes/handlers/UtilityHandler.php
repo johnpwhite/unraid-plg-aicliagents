@@ -172,7 +172,7 @@ class UtilityHandler {
     private static function save() {
         // ARTEFACTS.md: normalise the five Notebook settings (a person's form post).
         // A bad folder name keeps the stored one; the rest of the form still saves.
-        foreach (['notebook_enabled', 'wiki_page_enabled', 'notebook_auto_open', 'notebook_allow_prod_secrets', 'notebook_spoken_notice', 'notebook_journal', 'notebook_notify_agent'] as $nbKey) {
+        foreach (['notebook_enabled', 'wiki_page_enabled', 'notebook_auto_open', 'notebook_allow_prod_secrets', 'notebook_spoken_notice', 'notebook_journal', 'notebook_notify_agent', 'notebook_draft_expiry_enabled', 'notebook_saved_searches_enabled', 'notebook_share_enabled', 'notebook_history_diff_enabled'] as $nbKey) {
             if (array_key_exists($nbKey, $_POST)) $_POST[$nbKey] = ((string)$_POST[$nbKey] === '1') ? '1' : '0';
         }
         // NOTEBOOK_CHANGE_NOTICES.md: the notice level posts all, needs_you or none. A person changes it in the UI; ConfigService::saveConfig records the change (ProtectionChangeRecorder).
@@ -186,6 +186,13 @@ class UtilityHandler {
         // R18: each protection default posts only 1 or 0 (a missing value keeps the stored one).
         foreach (\AICliAgents\Services\GuardPolicy::serverKeys() as $guardKey) {
             if (array_key_exists($guardKey, $_POST)) $_POST[$guardKey] = ((string)$_POST[$guardKey] === '0') ? '0' : '1';
+        }
+        // NOTEBOOK_BACKEND_2026_11.md: draft expiry days (0-365), web-preview mode (lan|list|off) and allow-list. A bad allow-list keeps the stored one.
+        if (array_key_exists('notebook_draft_expiry_days', $_POST)) $_POST['notebook_draft_expiry_days'] = (string)\AICliAgents\Services\NotebookService::normaliseExpiryDays(is_array($_POST['notebook_draft_expiry_days']) ? '' : $_POST['notebook_draft_expiry_days']);
+        if (array_key_exists('notebook_preview_mode', $_POST)) $_POST['notebook_preview_mode'] = \AICliAgents\Services\NotebookService::normalisePreviewMode(is_array($_POST['notebook_preview_mode']) ? '' : $_POST['notebook_preview_mode']);
+        if (array_key_exists('notebook_preview_allow', $_POST)) {
+            $nbAllow = \AICliAgents\Services\NotebookService::parsePreviewAllow(is_array($_POST['notebook_preview_allow']) ? '' : (string)$_POST['notebook_preview_allow']);
+            $_POST['notebook_preview_allow'] = $nbAllow['bad'] === [] ? implode(',', $nbAllow['list']) : (string)(\AICliAgents\Services\ConfigService::getConfig()['notebook_preview_allow'] ?? '');
         }
         // Quiet hours: HH:MM-HH:MM (may wrap midnight) or empty. A bad value keeps the stored one.
         if (array_key_exists('notebook_quiet_hours', $_POST)) {

@@ -263,6 +263,14 @@ class ConfigService {
             // NOTEBOOK_CHANGE_NOTICES.md: which Notebook changes tell the person (all | needs_you | none).
             'notebook_change_notices'               => 'all',
             'notebook_quiet_hours'                 => '',
+            // NOTEBOOK_BACKEND_2026_11.md: working drafts idle for this many days move to the archive (0 = off); web-preview mode (lan|list|off) and extra allowed hosts.
+            'notebook_draft_expiry_enabled'        => '1',
+            'notebook_saved_searches_enabled'      => '1',
+            'notebook_share_enabled'               => '1',
+            'notebook_history_diff_enabled'        => '1',
+            'notebook_draft_expiry_days'           => '14',
+            'notebook_preview_mode'                => 'lan',
+            'notebook_preview_allow'               => '',
             // BOOT_DISK_SPACE.md R6: "Folder for moved sessions". Empty, or a folder under
             // /mnt/<pool>. Old conversation sessions move there from the home (Storage tab,
             // Boot disk space, Move old sessions).

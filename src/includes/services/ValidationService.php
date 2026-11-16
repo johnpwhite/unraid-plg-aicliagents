@@ -67,6 +67,7 @@ class ValidationService {
         // Notebook.
         'notebook_info', 'notebook_list', 'notebook_get', 'notebook_search', 'notebook_history', 'notebook_comments',
         'notebook_backlinks', 'notebook_templates', 'notebook_wiki_index', 'notebook_wiki_projects',
+        'notebook_settings_get', 'notebook_saved_searches', 'notebook_expire_preview',
         // Run scripts.
         'run_scripts_list', 'run_scripts_user_scripts',
         // Storage status and previews.

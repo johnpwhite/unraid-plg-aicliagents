@@ -58,15 +58,23 @@ class NotebookHandler
             switch ($action) {
                 // ---- reads ----
                 case 'notebook_info':
+                    NotebookService::maybeExpire($ctx); // the lazy draft-expiry sweep: at most once in 6 hours, it only moves pages to the archive
                     return ['status' => 'ok'] + NotebookService::info($ctx);
                 case 'notebook_list':
+                    NotebookService::maybeExpire($ctx);
                     return self::reply(NotebookService::listArtefacts($ctx, [
+                        'savedSearch' => self::str('savedSearch'),
                         'area' => self::str('area'), 'type' => self::str('type'), 'tag' => self::str('tag'),
                         'q' => self::str('q'), 'madeBy' => self::str('madeBy'), 'changedSince' => self::str('changedSince'),
                     ]));
                 case 'notebook_get':       return self::reply(NotebookService::get($ctx, $aid));
                 case 'notebook_search':    return self::reply(NotebookService::search($ctx, self::str('q')));
-                case 'notebook_history':   return self::reply(NotebookService::history($ctx, $aid));
+                case 'notebook_history':   return self::reply(NotebookService::history($ctx, $aid, [
+                    'limit' => (int)($_REQUEST['limit'] ?? 10), 'from' => self::str('from'), 'to' => self::str('to'), 'revision' => self::str('revision'),
+                ]));
+                case 'notebook_settings_get':   return self::reply(NotebookService::notebookSettings($ctx));
+                case 'notebook_saved_searches': return self::reply(NotebookService::savedSearches($ctx));
+                case 'notebook_expire_preview': return self::reply(NotebookService::expireDrafts($ctx, true));
                 case 'notebook_comments':  return self::reply(NotebookService::comments($ctx, $aid));
                 case 'notebook_backlinks': return self::reply(NotebookService::backlinks($ctx, $aid));
                 case 'notebook_templates': return self::reply(NotebookService::templates());
@@ -98,6 +106,21 @@ class NotebookHandler
                 }
                 case 'notebook_move':      return self::reply(NotebookService::move($ctx, $aid, self::str('area'), $author));
                 case 'notebook_pin':       return self::reply(NotebookService::pin($ctx, $aid, self::flag('pinned'), $author));
+                case 'notebook_keep':      return self::reply(NotebookService::keep($ctx, $aid, self::flag('keep'), $author));
+                case 'notebook_settings_set': {
+                    $changes = [];
+                    foreach (['draftExpiry', 'previewMode', 'previewAllow'] as $k) {
+                        if (array_key_exists($k, $_REQUEST)) $changes[$k] = is_array($_REQUEST[$k]) ? $_REQUEST[$k] : (string)$_REQUEST[$k];
+                    }
+                    return self::reply(NotebookService::setNotebookSettings($ctx, $changes, $author));
+                }
+                case 'notebook_saved_search_save': {
+                    $q = self::json('query');
+                    return self::reply(NotebookService::saveSearch($ctx, self::str('name'), is_array($q) ? $q : [], $author));
+                }
+                case 'notebook_saved_search_delete': return self::reply(NotebookService::deleteSearch($ctx, self::str('searchId'), $author));
+                case 'notebook_expire_run':   return self::reply(NotebookService::expireDrafts($ctx, false));
+                case 'notebook_share_refresh': return self::reply(NotebookService::shareRefresh($ctx, $aid, $author));
                 case 'notebook_lock':      return self::reply(NotebookService::lock($ctx, $aid, self::flag('locked'), $author));
                 case 'notebook_archive':   return self::reply(NotebookService::archive($ctx, $aid, $author));
                 case 'notebook_remove': {
@@ -187,6 +210,8 @@ class NotebookHandler
             'notebook_mark_read', 'notebook_secret_set', 'notebook_secret_reveal', 'notebook_secret_clear',
             'notebook_check_url', 'notebook_asset_upload', 'notebook_import', 'notebook_share', 'notebook_read_aloud',
             'notebook_read_plan', 'notebook_read_clip', 'notebook_request_refresh', 'notebook_wiki_projects',
+            'notebook_keep', 'notebook_settings_get', 'notebook_settings_set', 'notebook_saved_searches', 'notebook_saved_search_save',
+            'notebook_saved_search_delete', 'notebook_expire_preview', 'notebook_expire_run', 'notebook_share_refresh',
         ];
     }
 
