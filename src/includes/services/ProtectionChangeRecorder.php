@@ -106,11 +106,43 @@ final class ProtectionChangeRecorder {
         'notebook_draft_expiry_days'    => 'Days before an idle working draft moves to the archive',
         'notebook_preview_mode'         => 'Web previews in the Notebook',
         'notebook_preview_allow'        => 'Web-preview allow-list',
+        // FEATURE_SWITCHES.md (#1010): one switch for each non-core feature.
+        'relay_enabled'                 => 'Agent Relay',
+        'hub_enabled'                   => 'Config Hub',
+        'hub_git_enabled'               => 'Config Hub backup in git',
+        'wiki_page_enabled'             => 'Wiki page',
+        'dictation_enabled'             => 'Dictation',
+        'voicemail_enabled'             => 'Voice mail',
+        'autocontinue_patterns_enabled' => 'Own continue patterns',
+        'scheduled_continue_enabled'    => 'Scheduled continue',
+        'quota_detection_enabled'       => 'Usage limit detection',
+        'ssh_links_enabled'             => 'Ssh launch links',
+        'file_editor_enabled'           => 'File editor',
+        'upload_enabled'                => 'Upload',
+        'favourites_enabled'            => 'Favourites',
+        'workspace_bundle_enabled'      => 'Workspace export and import',
+        'backup_enabled'                => 'Home backup',
+        'boot_cleanup_enabled'          => 'Boot disk clean-up',
+        'health_checks_enabled'         => 'Health checks',
+        'version_checks_enabled'        => 'Agent version checks',
+        'welcome_guide_enabled'         => 'Welcome guide',
+    ];
+
+    /**
+     * FEATURE_SWITCHES.md (#1010): the switches that live in the Relay settings file (settings.json), not in the plugin config.
+     * AgentRelayService writes each change through recordChange(). key => label for the tray sentence.
+     */
+    public const RELAY_FILE_KEYS = [
+        'relay_tools_enabled'           => 'Relay tools for agents',
+        'relay_http_listener_enabled'   => 'Relay HTTPS listener',
+        'relay_peer_links_enabled'      => 'Relay linked boxes',
+        'relay_notifications_mirrored'  => 'Relay notification mirror',
     ];
 
     /** Plain words for the values of a key. key => [value => words]. A flag key reads On or Off. */
     private const WORDS = [
         'notebook_preview_mode' => ['lan' => 'Own network only', 'list' => 'Allow-list only', 'off' => 'Off'],
+        'relay_notifications_mirrored' => ['0' => 'Off', '1' => 'On'],
         'notebook_change_notices' => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
         'transient_error_continue' => ['recommended' => 'Recommended agents', 'all' => 'All agents', 'off' => 'Off'],
         'backup_quiesce' => ['cold' => 'Cold (sessions close first)', 'warm' => 'Warm (live copy)'],
@@ -152,7 +184,7 @@ final class ProtectionChangeRecorder {
      * permission). Same ledger event and tray record as record(). Best effort: never throws.
      * $key must end in _enabled so the words read On or Off; $from and $to are '0' or '1'.
      */
-    public static function recordChange(string $key, string $label, string $from, string $to): void {
+    public static function recordChangeLabelled(string $key, string $label, string $from, string $to): void {
         if ($from === $to) return;
         try {
             self::recordOne($key, $label, $from, $to);
@@ -160,6 +192,26 @@ final class ProtectionChangeRecorder {
             if (class_exists(LogService::class)) {
                 LogService::log('protection change record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'ProtectionChangeRecorder');
             }
+        }
+    }
+
+    /**
+     * Record one change of a switch that is not in the plugin config (the Relay settings file). It writes the same tray
+     * record as record(). An unchanged value, and a key that is in neither list, write nothing. Best effort: never throws.
+     * @param string $from '0' or '1'
+     * @param string $to   '0' or '1'
+     */
+    public static function recordChange(string $key, string $from, string $to): bool {
+        $label = self::KEYS[$key] ?? self::RELAY_FILE_KEYS[$key] ?? null;
+        if ($label === null || $from === $to) return false;
+        try {
+            self::recordOne($key, $label, $from, $to);
+            return true;
+        } catch (\Throwable $e) {
+            if (class_exists(LogService::class)) {
+                LogService::log('protection change record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'ProtectionChangeRecorder');
+            }
+            return false;
         }
     }
 

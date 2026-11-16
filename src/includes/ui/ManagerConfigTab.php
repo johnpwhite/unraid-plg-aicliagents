@@ -46,6 +46,14 @@ $stVoice = $cardOnOff($config['voice_enabled'] ?? null, '0')
 $stNotebook = $cardOnOff($config['notebook_enabled'] ?? null, '1') . ' · wiki page ' . $cardOnOff($config['wiki_page_enabled'] ?? null, '0');
 $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' . (string)($config['spawn_max_total'] ?? '16') . ' in total';
 $stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
+// FEATURE_SWITCHES.md (#1010): the status lines of the cards that hold the switches of the non-core features.
+$stRelayFeature = $cardOnOff($config['relay_enabled'] ?? null, '1');
+$stConfigHub = $cardOnOff($config['hub_enabled'] ?? null, '1');
+$stWorkspaceTools = 'Files ' . $cardOnOff($config['file_editor_enabled'] ?? null, '1') . ' · upload ' . $cardOnOff($config['upload_enabled'] ?? null, '1')
+    . ' · favourites ' . $cardOnOff($config['favourites_enabled'] ?? null, '1') . ' · export ' . $cardOnOff($config['workspace_bundle_enabled'] ?? null, '1');
+$stBackups = 'Backups ' . $cardOnOff($config['backup_enabled'] ?? null, '1') . ' · boot clean-up ' . $cardOnOff($config['boot_cleanup_enabled'] ?? null, '1');
+$stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1') . ' · versions ' . $cardOnOff($config['version_checks_enabled'] ?? null, '1')
+    . ' · guide ' . $cardOnOff($config['welcome_guide_enabled'] ?? null, '1');
 ?>
 <!-- TAB 1: CONFIGURATION -->
 <div id="tab-config" class="aicli-tab-content active aicli-layout">
@@ -615,6 +623,30 @@ $stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
             <?=aicli_card_open('continue', 'fa-repeat', 'Automatic continue', $stContinue, 'card-continue', '',
                 ['format' => 'After a restart: {auto_continue_on_restart} · After a model error: {transient_error_continue}'])?>
                     <dl>
+                        <dt>Use my own continue patterns <?=aicli_help_btn('autocontinue-patterns-enabled', 'Use my own continue patterns')?></dt>
+                        <dd>
+                            <select name="autocontinue_patterns_enabled" aria-label="Use my own continue patterns" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['autocontinue_patterns_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['autocontinue_patterns_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('autocontinue-patterns-enabled')?>
+                        </dd>
+                        <dt>Allow scheduled continues <?=aicli_help_btn('scheduled-continue-enabled', 'Allow scheduled continues')?></dt>
+                        <dd>
+                            <select name="scheduled_continue_enabled" aria-label="Allow scheduled continues" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['scheduled_continue_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['scheduled_continue_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('scheduled-continue-enabled')?>
+                        </dd>
+                        <dt>Watch for usage limit messages <?=aicli_help_btn('quota-detection-enabled', 'Watch for usage limit messages')?></dt>
+                        <dd>
+                            <select name="quota_detection_enabled" aria-label="Watch for usage limit messages" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['quota_detection_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['quota_detection_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('quota-detection-enabled')?>
+                        </dd>
                         <!-- CONTINUE_ON_RESTART.md (2026-09-09): relocated from the Agent Relay
                              tab (Relay messaging never owned this). Saves through the same
                              autoSaveConfig()/`save` path as every other select on this tab. -->
@@ -654,7 +686,8 @@ $stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
                     </dl>
             <?=aicli_adv_open('continue', 'Automatic continue')?>
                     <!-- AUTO_CONTINUE_PATTERNS.md: the operator's own auto-continue patterns. Rendered by ManagerAutoContinueScripts.php through its own AJAX actions (AutoContinueHandler), like the Agent voice card. No control here has a `name`, so the settings form never saves them. -->
-                    <div id="acp-card" class="acp-body" data-testid="acp-section">
+                    <?php /* FEATURE_SWITCHES.md (#1010): with the switch off the pattern list is hidden and a note says why. */ $acpOff = !\AICliAgents\Services\FeatureSwitches::enabled("patterns", $config); ?><?php if ($acpOff) { ?><p class="aicli-feature-off-note" data-testid="acp-off-note">Your own continue patterns are turned off. Turn them on with the switch at the top of this card.</p><?php } ?>
+                    <div id="acp-card" class="acp-body" data-testid="acp-section"<?= $acpOff ? ' style="display:none"' : '' ?>>
                     <div class="acp-toolbar">
                         <h3 class="acp-h" id="acp-mine-h">Your patterns</h3>
                         <button type="button" class="aicli-btn-slim" id="acp-add"><i class="fa fa-plus" aria-hidden="true"></i> Add pattern</button>
@@ -708,6 +741,21 @@ $stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
             <?=aicli_adv_close()?>
             <?=aicli_card_close()?>
 
+
+            <?php /* FEATURE_SWITCHES.md: the Relay switch. The other Relay switches (tools, remote access, linked boxes) are on the Agent Relay tab. */ ?>
+            <?=aicli_card_open('relay-feature', 'fa-exchange', 'Agent Relay', $stRelayFeature, 'card-relay-feature', '',
+                ['format' => '{relay_enabled}', 'domId' => 'relay-feature-settings-card'])?>
+                    <dl>
+                        <dt>Let workspaces use the Relay <?=aicli_help_btn('relay-enabled', 'Let workspaces use the Relay')?></dt>
+                        <dd>
+                            <select name="relay_enabled" aria-label="Let workspaces use the Relay" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['relay_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['relay_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('relay-enabled')?>
+                        </dd>
+                    </dl>
+            <?=aicli_card_close()?>
             <?=aicli_card_open('relay-notices', 'fa-envelope-o', 'Relay notices', $stRelayNotices, 'card-relay-notices', '',
                 ['format' => '{relay_notice_style} · resend after {relay_notice_resend_minutes} min'])?>
                     <!-- RELAY_NOTICE_WORDING.md (#461): the wording of the notices the plugin types into an agent. RELAY_TOKEN_SAVINGS.md R15: how long an unread notice blocks a second one. -->
@@ -829,6 +877,14 @@ $stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
 
             <?=aicli_card_open('voice', 'fa-volume-up', 'Agent voice', $stVoice, 'card-voice', '')?>
                     <dl>
+                        <dt>Keep spoken messages as voice mail <?=aicli_help_btn('voicemail-enabled', 'Keep spoken messages as voice mail')?></dt>
+                        <dd>
+                            <select name="voicemail_enabled" aria-label="Keep spoken messages as voice mail" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['voicemail_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['voicemail_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('voicemail-enabled')?>
+                        </dd>
                         <?php /* AGENT_VOICE.md "#323 guided setup": the "Set up natural voice" row. */ require __DIR__ . '/VoiceSetupCard.php'; ?>
                         <dt>Agents may speak <?=aicli_help_btn('voice-toggle', 'Voice on or off')?></dt>
                         <dd>
@@ -925,6 +981,14 @@ $stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
 
             <?=aicli_card_open('dictation', 'fa-microphone', 'Dictation', 'Loading…', 'card-dictation', '')?>
                     <dl>
+                        <dt>Speak to type into a workspace <?=aicli_help_btn('dictation-enabled', 'Speak to type into a workspace')?></dt>
+                        <dd>
+                            <select name="dictation_enabled" aria-label="Speak to type into a workspace" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['dictation_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['dictation_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('dictation-enabled')?>
+                        </dd>
                         <?php /* VOICE_ENGINE_SETUP.md #381 #382: the "Set up local dictation" row. */ require __DIR__ . '/VoiceSttSetupCard.php'; ?>
 
                         <dt>Transcription server address <?=aicli_help_btn('stt-url', 'Transcription server address')?></dt>
@@ -1350,6 +1414,21 @@ $stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
                  checks notebook_folder). Only a person changes these: none of the five
                  keys is on AdminService::SETTINGS_ALLOWLIST, so an agent cannot. -->
 
+
+            <?php /* FEATURE_SWITCHES.md: the Config Hub switch. The git backup switch is on the Config Hub tab. */ ?>
+            <?=aicli_card_open('confighub', 'fa-plug', 'Config Hub', $stConfigHub, 'card-confighub', '',
+                ['format' => '{hub_enabled}', 'domId' => 'confighub-settings-card'])?>
+                    <dl>
+                        <dt>Share servers, rules and skills with agents <?=aicli_help_btn('hub-enabled', 'Share servers, rules and skills with agents')?></dt>
+                        <dd>
+                            <select name="hub_enabled" aria-label="Share servers, rules and skills with agents" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['hub_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['hub_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('hub-enabled')?>
+                        </dd>
+                    </dl>
+            <?=aicli_card_close()?>
             <?=aicli_card_open('notebook', 'fa-book', 'Notebook', $stNotebook, 'card-notebook', '',
                 ['format' => '{notebook_enabled} · wiki page {wiki_page_enabled}', 'domId' => 'notebook-settings-card'])?>
                     <dl>
@@ -1583,9 +1662,111 @@ $stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
                     </dl>
             <?=aicli_card_close()?>
 
+            <?php /* FEATURE_SWITCHES.md: the file editor, upload, favourites and workspace export. */ ?>
+            <?=aicli_card_open('workspace-tools', 'fa-wrench', 'Workspace tools', $stWorkspaceTools, 'card-workspace-tools', '',
+                ['format' => 'Files {file_editor_enabled} · upload {upload_enabled} · favourites {favourites_enabled} · export {workspace_bundle_enabled}', 'domId' => 'workspace-tools-settings-card'])?>
+                    <dl>
+                        <dt>Open and edit files <?=aicli_help_btn('file-editor-enabled', 'Open and edit files')?></dt>
+                        <dd>
+                            <select name="file_editor_enabled" aria-label="Open and edit files" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['file_editor_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['file_editor_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('file-editor-enabled')?>
+                        </dd>
+                        <dt>Upload files and paste images <?=aicli_help_btn('upload-enabled', 'Upload files and paste images')?></dt>
+                        <dd>
+                            <select name="upload_enabled" aria-label="Upload files and paste images" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['upload_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['upload_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('upload-enabled')?>
+                        </dd>
+                        <dt>Keep favourite workspaces <?=aicli_help_btn('favourites-enabled', 'Keep favourite workspaces')?></dt>
+                        <dd>
+                            <select name="favourites_enabled" aria-label="Keep favourite workspaces" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['favourites_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['favourites_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('favourites-enabled')?>
+                        </dd>
+                        <dt>Export and import workspaces <?=aicli_help_btn('workspace-bundle-enabled', 'Export and import workspaces')?></dt>
+                        <dd>
+                            <select name="workspace_bundle_enabled" aria-label="Export and import workspaces" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['workspace_bundle_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['workspace_bundle_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('workspace-bundle-enabled')?>
+                        </dd>
+                    </dl>
+            <?=aicli_card_close()?>
+
+            <?php /* FEATURE_SWITCHES.md: the home backup and the boot disk clean-up. */ ?>
+            <?=aicli_card_open('backups', 'fa-archive', 'Backups and clean-up', $stBackups, 'card-backups', '',
+                ['format' => 'Backups {backup_enabled} · boot clean-up {boot_cleanup_enabled}', 'domId' => 'backups-settings-card'])?>
+                    <dl>
+                        <dt>Back up homes <?=aicli_help_btn('backup-enabled', 'Back up homes')?></dt>
+                        <dd>
+                            <select name="backup_enabled" aria-label="Back up homes" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['backup_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['backup_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('backup-enabled')?>
+                        </dd>
+                        <dt>Clean up the boot disk <?=aicli_help_btn('boot-cleanup-enabled', 'Clean up the boot disk')?></dt>
+                        <dd>
+                            <select name="boot_cleanup_enabled" aria-label="Clean up the boot disk" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['boot_cleanup_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['boot_cleanup_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('boot-cleanup-enabled')?>
+                        </dd>
+                    </dl>
+            <?=aicli_card_close()?>
+
+            <?php /* FEATURE_SWITCHES.md: the health checks, the agent version checks and the welcome guide. */ ?>
+            <?=aicli_card_open('checks', 'fa-stethoscope', 'Checks and guide', $stChecks, 'card-checks', '',
+                ['format' => 'Health {health_checks_enabled} · versions {version_checks_enabled} · guide {welcome_guide_enabled}', 'domId' => 'checks-settings-card'])?>
+                    <dl>
+                        <dt>Run health checks <?=aicli_help_btn('health-checks-enabled', 'Run health checks')?></dt>
+                        <dd>
+                            <select name="health_checks_enabled" aria-label="Run health checks" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['health_checks_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['health_checks_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('health-checks-enabled')?>
+                        </dd>
+                        <dt>Allow agent version checks <?=aicli_help_btn('version-checks-enabled', 'Allow agent version checks')?></dt>
+                        <dd>
+                            <select name="version_checks_enabled" aria-label="Allow agent version checks" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['version_checks_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['version_checks_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('version-checks-enabled')?>
+                        </dd>
+                        <dt>Show the welcome guide <?=aicli_help_btn('welcome-guide-enabled', 'Show the welcome guide')?></dt>
+                        <dd>
+                            <select name="welcome_guide_enabled" aria-label="Show the welcome guide" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['welcome_guide_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['welcome_guide_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('welcome-guide-enabled')?>
+                        </dd>
+                    </dl>
+            <?=aicli_card_close()?>
             <?=aicli_card_open('ssh', 'fa-key', 'SSH keys', 'Loading…', 'card-ssh',
                 '<button type="button" onclick="aicliShowSshHelp()" class="aicli-btn-slim" title="How to generate an SSH public key" style="font-size:10px;">'
                 . '<i class="fa fa-question-circle"></i> Help</button>')?>
+                    <dl>
+                        <dt>Allow ssh launch links <?=aicli_help_btn('ssh-links-enabled', 'Allow ssh launch links')?></dt>
+                        <dd>
+                            <select name="ssh_links_enabled" aria-label="Allow ssh launch links" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['ssh_links_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['ssh_links_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('ssh-links-enabled')?>
+                        </dd>
+                    </dl>
                     <div id="aicli-ssh-keys-list" style="margin-bottom:12px; min-height:40px;">
                         <!-- populated by aicliLoadSshKeys() -->
                     </div>

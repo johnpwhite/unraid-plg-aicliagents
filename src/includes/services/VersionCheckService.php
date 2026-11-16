@@ -85,6 +85,8 @@ class VersionCheckService {
      * @return array Version data keyed by agent ID
      */
     public static function checkAllAgents(bool $force = false, array $seams = []): array {
+        // FEATURE_SWITCHES.md (#1010): with the Agent version checks switch off, no registry is asked. The last result stays.
+        if (!FeatureSwitches::enabled('versions')) return self::getCachedResults();
         $config = ConfigService::getConfig();
         $maxAge = 3600; // 1 hour default TTL
         $now = $seams['now'] ?? static fn(): int => time();
@@ -727,6 +729,7 @@ class VersionCheckService {
      * Called by cron script and can be called manually.
      */
     public static function checkAndNotify(): void {
+        if (!FeatureSwitches::enabled('versions')) return; // FEATURE_SWITCHES.md (#1010)
         $cache = self::checkAllAgents(true);
         $registry = AgentRegistry::getRegistry();
         $notifyScript = '/usr/local/emhttp/webGui/scripts/notify';

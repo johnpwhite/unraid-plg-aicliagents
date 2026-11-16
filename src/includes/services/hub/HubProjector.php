@@ -27,6 +27,7 @@ namespace AICliAgents\Services\Hub;
 use AICliAgents\Services\AgentCapabilityVersions;
 use AICliAgents\Services\AgentRegistry;
 use AICliAgents\Services\ConfigService;
+use AICliAgents\Services\FeatureSwitches;
 use AICliAgents\Services\LogService;
 use AICliAgents\Services\SecretService;
 use AICliAgents\Services\StorageMountService;
@@ -749,6 +750,12 @@ class HubProjector {
             return ['status' => 'error', 'reason' => 'store_corrupt', 'message' => $problem, 'drift' => []];
         }
         $servers = HubStore::getMcp()['servers'];
+        // FEATURE_SWITCHES.md (#1010): with the Config Hub switch off, only the plugin's own servers are written (the user's own
+        // servers, instructions, skills and commands are withdrawn). With the Relay switch off, the Relay server goes too.
+        $hubOn = FeatureSwitches::enabled('confighub');
+        $relayOn = FeatureSwitches::enabled('relay');
+        if (!$hubOn) $servers = array_intersect_key($servers, ['aicli-admin' => true, 'aicli-relay' => true]);
+        if (!$relayOn) unset($servers['aicli-relay']);
         $state = HubStore::getState();
         $runUserLedger = '';
         if ($restrictedRunUser) {
@@ -794,7 +801,7 @@ class HubProjector {
         // Instruction-file pass (H-02) — same ledger/drift surface, second set of
         // vendor files. A file is reconciled when ANY agent that reads it is in
         // scope; the fence is desired only when one of them is instruction-targeted.
-        $instructionTargets = $state['instructions_enabledFor'] ?? [];
+        $instructionTargets = $hubOn ? ($state['instructions_enabledFor'] ?? []) : [];
         $content = HubStore::getInstructions();
         foreach (self::instructionVendors() as $projector) {
             $serving = array_values(array_intersect($projector->servedAgentIds(), $targets));
@@ -849,7 +856,7 @@ class HubProjector {
         foreach (self::relayInstructionVendors() as $projector) {
             $serving = array_values(array_intersect($projector->servedAgentIds(), $targets));
             if (empty($serving)) continue;
-            $desired = $restrictedRunUser ? [] : $projector->desired([]);
+            $desired = ($restrictedRunUser || !$relayOn) ? [] : $projector->desired([]);
             $r = self::reconcileVendor($projector, $home, $desired, $state, true, true);
             $results[$projector->ledgerKey()] = ['agentId' => $projector->agentId(), 'written' => $r['written'], 'removed' => $r['removed'], 'drift' => $r['drift']];
             foreach ($r['drift'] as $d) $driftAll[] = $d;
@@ -864,7 +871,7 @@ class HubProjector {
             $serving = array_values(array_intersect($projector->servedAgentIds(), $targets));
             if (empty($serving)) continue;
             // R18: the run user gets no Relay skill (an empty desired set also removes one that was projected before).
-            $r = self::reconcileVendor($projector, $home, $restrictedRunUser ? [] : $projector->desired([]), $state, true, true);
+            $r = self::reconcileVendor($projector, $home, ($restrictedRunUser || !$relayOn) ? [] : $projector->desired([]), $state, true, true);
             $results[$projector->ledgerKey()] = ['agentId' => $projector->agentId(), 'written' => $r['written'], 'removed' => $r['removed'], 'drift' => $r['drift']];
             foreach ($r['drift'] as $d) $driftAll[] = $d;
             if (!empty($r['written']) || !empty($r['removed'])) foreach ($serving as $id) if (!in_array($id, $writtenAgents, true)) $writtenAgents[] = $id;
@@ -1048,6 +1055,8 @@ class HubProjector {
             return ['status' => 'error', 'reason' => 'store_corrupt', 'message' => $problem, 'drift' => []];
         }
         $servers = HubStore::getMcp()['servers'];
+        if (!FeatureSwitches::enabled('confighub')) $servers = array_intersect_key($servers, ['aicli-admin' => true, 'aicli-relay' => true]);
+        if (!FeatureSwitches::enabled('relay')) unset($servers['aicli-relay']);
         $state = HubStore::getState();
         $installed = $installedOverride ?? self::installedSupportedAgentIds();
 
@@ -1067,7 +1076,7 @@ class HubProjector {
         }
 
         // Instruction-file pass (H-02) — read-only, same drift surface.
-        $instructionTargets = $state['instructions_enabledFor'] ?? [];
+        $instructionTargets = FeatureSwitches::enabled('confighub') ? ($state['instructions_enabledFor'] ?? []) : [];
         $content = HubStore::getInstructions();
         foreach (self::instructionVendors() as $projector) {
             $serving = array_values(array_intersect($projector->servedAgentIds(), $installed));
@@ -1137,7 +1146,8 @@ class HubProjector {
             $serving = array_values(array_intersect($projector->servedAgentIds(), $scope));
             if (empty($serving)) continue;
             $surface = $projector->surface();
-            $surfaceTargets = $state[$surface . '_enabledFor'] ?? [];
+            // FEATURE_SWITCHES.md (#1010): the Config Hub switch off targets no agent, so no skill or command is desired.
+            $surfaceTargets = FeatureSwitches::enabled('confighub') ? ($state[$surface . '_enabledFor'] ?? []) : [];
             $targeted = array_values(array_intersect($projector->servedAgentIds(), $installed, $surfaceTargets));
             $files = [];
             if (!empty($targeted)) {

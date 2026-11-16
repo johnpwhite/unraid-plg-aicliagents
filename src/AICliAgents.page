@@ -82,6 +82,8 @@ require_once "$ui_path/EventStream.php";
       // loads that as a SECOND copy of the bundle, which boots the whole app again (a new React root: the page
       // re-initialises and falls back to the server's last-used workspace). The map makes both URLs one module.
       // Spec: docs/specs/NOTEBOOK_TESTING.md (R7). ?>
+<?php // FEATURE_SWITCHES.md (#1010): the on/off state of each non-core feature, for the parts of the page that hide a control. ?>
+<script>window.AICLI_FEATURES = <?= json_encode(\AICliAgents\Services\FeatureSwitches::states(\AICliAgents\Services\ConfigService::getConfig()), JSON_HEX_TAG | JSON_HEX_AMP) ?>;</script>
 <script type="importmap">{"imports":{"/plugins/unraid-aicliagents/assets/ui/index.js":"/plugins/unraid-aicliagents/assets/ui/index.js?v=<?= htmlspecialchars($asset_ver) ?>"}}</script>
 <script type="module" src="/plugins/unraid-aicliagents/assets/ui/index.js?v=<?= htmlspecialchars($asset_ver) ?>"></script>
 <!-- T-08 (ACTIVITY_TRAY.md): activity tray web component — self-mounts to body -->

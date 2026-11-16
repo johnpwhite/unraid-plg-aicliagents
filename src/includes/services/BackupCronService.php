@@ -99,6 +99,9 @@ class BackupCronService {
             self::usersWithHome()
         ), static fn(string $u): bool => $u !== ''));
 
+        // FEATURE_SWITCHES.md (#1010): with the Home backup switch off, no home keeps a schedule (the cron file goes).
+        if (!FeatureSwitches::enabled('backup')) $users = [];
+
         $lines = self::cronLines($users, static function (string $user): string {
             return (string)(HomeBackupSettingsService::get($user)['schedule'] ?? 'off');
         });

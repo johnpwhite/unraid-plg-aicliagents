@@ -22,7 +22,7 @@ class VoiceMailNotebookService
     {
         try {
             $c = self::$settingsOverride ?? ConfigService::getConfig();
-            return (string)($c['voice_enabled'] ?? '0') === '1' && (string)($c['notebook_enabled'] ?? '1') === '1';
+            return (string)($c['voice_enabled'] ?? '0') === '1' && (string)($c['notebook_enabled'] ?? '1') === '1' && FeatureSwitches::enabled('voicemail', $c);
         } catch (\Throwable $e) {
             return false;
         }

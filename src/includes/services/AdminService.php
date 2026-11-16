@@ -687,7 +687,7 @@ class AdminService {
             'notebook_preview_allow'      => ['group' => 'notebook', 'description' => 'Extra hosts a link card may preview: host names, *.suffix, IP addresses or ranges like 10.0.0.0/8, separated by commas. Changes only on the Settings page, Notebook.'],
             'notebook_journal'            => ['group' => 'notebook', 'description' => 'The agent journal: 1 lets agents add short "what I did and why" lines to the page Agent journal with aicli_journal_artefact. 0 is off (default) and the tool refuses. Changes only on the Settings page, Notebook.'],
             'notebook_quiet_hours'        => ['group' => 'notebook', 'description' => 'Quiet hours for the spoken notice, written HH:MM-HH:MM in server local time, for example 22:00-07:00 (it may cross midnight). Empty means no quiet hours. During quiet hours no notebook notice is spoken. Changes only on the Settings page, Notebook.'],
-        ];
+        ] + FeatureSwitches::settingDescriptions(); // FEATURE_SWITCHES.md (#1010): the switches of the non-core features
     }
 
     /**

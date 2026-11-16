@@ -298,4 +298,55 @@ HTML,
     'notebook-journal' => <<<'HTML'
 <p>With On, an agent may add short "what I did and why" lines to a page called Agent journal. The page keeps the newest 500 lines. Older lines move to the archive. Off by default.</p>
 HTML,
+    'relay-enabled' => <<<'HTML'
+<p>Lets workspaces send messages and requests to each other through the Relay. Off stops the Relay tools, the Relay notices and the background work of the Relay. Nothing is deleted. The remote access and linked box switches are on the Agent Relay tab.</p>
+HTML,
+    'hub-enabled' => <<<'HTML'
+<p>Lets the Config Hub write your own servers, instructions, skills and commands into each agent. Off withdraws them from the agent files at the next start. Your saved Hub content stays. The servers of the plugin itself keep their own switches.</p>
+HTML,
+    'dictation-enabled' => <<<'HTML'
+<p>Lets you speak to a workspace from the microphone icon. Off hides the microphone and refuses the transcription requests. Your server settings stay.</p>
+HTML,
+    'voicemail-enabled' => <<<'HTML'
+<p>Keeps each spoken message so you can hear it later. Off keeps no new message, and a workspace that sent its speech to voice mail speaks it again. Kept messages stay.</p>
+HTML,
+    'autocontinue-patterns-enabled' => <<<'HTML'
+<p>Uses the screen texts that you added to start an automatic continue or a quota wait. Off uses only the built-in texts. Your patterns stay and the pattern list is hidden.</p>
+HTML,
+    'scheduled-continue-enabled' => <<<'HTML'
+<p>Lets the plugin type a Continue into a workspace at a time that you or an agent set. Off sends nothing and refuses new schedules. Saved schedules stay.</p>
+HTML,
+    'quota-detection-enabled' => <<<'HTML'
+<p>Lets the plugin read each running terminal for a usage limit message, and plan a Continue for the reset time. Off stops the reading.</p>
+HTML,
+    'ssh-links-enabled' => <<<'HTML'
+<p>Lets you connect to a workspace terminal from your own computer with an ssh key. Off hides the ssh link and refuses new keys. Saved keys are not removed.</p>
+HTML,
+    'file-editor-enabled' => <<<'HTML'
+<p>Lets you open a file from a terminal link or the file list, and edit it. Off refuses the file editor and hides its buttons.</p>
+HTML,
+    'upload-enabled' => <<<'HTML'
+<p>Lets you send a file to a workspace, or paste an image into it. Off refuses uploads and hides the upload buttons. The size limit is in General.</p>
+HTML,
+    'favourites-enabled' => <<<'HTML'
+<p>Lets you save a workspace setup as a favourite and start it with one click. Off hides favourites and refuses the favourite tools. Saved favourites stay.</p>
+HTML,
+    'workspace-bundle-enabled' => <<<'HTML'
+<p>Lets you export a workspace to a file and import it on another server. Off hides both buttons and refuses the requests.</p>
+HTML,
+    'backup-enabled' => <<<'HTML'
+<p>Lets you copy a home to a backup target, by hand or on a schedule. Off removes the schedules and refuses new backups and restores. Saved snapshots stay.</p>
+HTML,
+    'boot-cleanup-enabled' => <<<'HTML'
+<p>Lets you measure the boot disk and archive or remove old agent data. Off hides the Boot disk space card and refuses the clean-up requests and tools.</p>
+HTML,
+    'health-checks-enabled' => <<<'HTML'
+<p>Runs the health check of the plugin on its schedule, and shows the health chip. Off removes the schedule and the chip, and sends no health notice.</p>
+HTML,
+    'version-checks-enabled' => <<<'HTML'
+<p>Lets the plugin ask the registries for new agent versions, on a schedule and when you press Check. Off removes the schedule and refuses the checks.</p>
+HTML,
+    'welcome-guide-enabled' => <<<'HTML'
+<p>Shows the welcome guide to a person who opens the plugin for the first time. Off never shows it.</p>
+HTML,
 ];

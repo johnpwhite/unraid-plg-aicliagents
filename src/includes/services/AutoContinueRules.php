@@ -463,6 +463,8 @@ final class AutoContinueRules
     /** True when the operator added an error or quota pattern for exactly this agent. */
     public static function agentOptedIn(string $agentId): bool
     {
+        // FEATURE_SWITCHES.md (#1010): with the Own continue patterns switch off, only the built-in patterns count.
+        if (!FeatureSwitches::enabled('patterns')) return false;
         foreach (self::load()['patterns'] as $p) {
             if (!empty($p['enabled']) && $p['agent'] === $agentId && in_array($p['kind'], ['error', 'quota'], true)) return true;
         }
@@ -476,6 +478,8 @@ final class AutoContinueRules
      */
     public static function mergeInto(array $base): array
     {
+        // FEATURE_SWITCHES.md (#1010): with the Own continue patterns switch off, only the built-in patterns count.
+        if (!FeatureSwitches::enabled('patterns')) return $base;
         $kindKey = ['error' => 'errors', 'busy' => 'busy', 'chrome' => 'chrome'];
         foreach (self::load()['patterns'] as $p) {
             if (empty($p['enabled']) || !isset($kindKey[$p['kind']])) continue;
@@ -497,6 +501,8 @@ final class AutoContinueRules
      */
     public static function quotaDetect(string $agentId, string $raw, int $now): ?array
     {
+        // FEATURE_SWITCHES.md (#1010): with the Own continue patterns switch off, only the built-in patterns count.
+        if (!FeatureSwitches::enabled('patterns')) return null;
         $patterns = self::forAgent($agentId)['quota'];
         if ($patterns === [] || trim($raw) === '') return null;
         $lines = array_slice(preg_split('/\R/u', TmuxService::plainPaneText(rtrim($raw, "\r\n"))) ?: [], -TransientErrorService::TAIL_LINES);

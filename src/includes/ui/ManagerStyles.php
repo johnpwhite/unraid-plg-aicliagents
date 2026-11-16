@@ -2519,6 +2519,7 @@
     .aicli-card--moving { transition: transform 200ms ease-out; }
     .aicli-settings-toolbar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 12px; }
     .aicli-settings-note { font-size: 12px; color: var(--aicli-text, var(--text-color, #1c1b1b)); }
+    .aicli-feature-off-note { font-size: 13px; padding: 10px 12px; margin: 8px 0; border: 1px solid var(--aicli-border, var(--border-color, #bbb)); border-radius: 6px; color: var(--aicli-text, var(--text-color, #1c1b1b)); }
     /* UX_POLISH_2026_11.md R13: the search field of the Configuration tab, and the rows and cards that it hides. */
     .aicli-settings-search { margin-right: auto; display: inline-flex; }
     .aicli-settings-search input { min-width: 220px; max-width: 100%; min-height: 32px; box-sizing: border-box; }

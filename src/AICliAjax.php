@@ -225,6 +225,18 @@ if (isset($_GET['action'])) {
             aicli_ensure_init(!in_array($action, $mustMountActions));
         }
 
+        // FEATURE_SWITCHES.md (#1010): an action of a feature that a person switched off on the Settings page is refused here,
+        // for every handler, with one plain sentence. The lean Notebook read has its own switch (notebook_enabled).
+        if (!$aicliLean) {
+            $featureRefusal = \AICliAgents\Services\FeatureSwitches::refusalForAction((string)$action);
+            if ($featureRefusal !== null) {
+                ob_end_clean();
+                header('Content-Type: application/json');
+                echo json_encode(['status' => 'error', 'message' => $featureRefusal, 'feature_off' => true]);
+                exit;
+            }
+        }
+
         // Route to handler - raw output actions first
         if ($action === 'filetree') {
             ob_end_clean();

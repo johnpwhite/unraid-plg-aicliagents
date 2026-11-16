@@ -100,6 +100,8 @@ final class VoiceMailService {
         if ($workspace === null) return self::MODE_SPEAK;
         $explicit = (string)($workspace['voice_mode'] ?? '');
         if (in_array($explicit, [self::MODE_SPEAK, self::MODE_MAIL, self::MODE_OFF], true)) {
+            // FEATURE_SWITCHES.md (#1010): with the Voice mail switch off, a workspace that sends its speech to voice mail speaks it.
+            if ($explicit === self::MODE_MAIL && !FeatureSwitches::enabled('voicemail')) return self::MODE_SPEAK;
             return $explicit;
         }
         return (($workspace['voice'] ?? true) === false) ? self::MODE_OFF : self::MODE_SPEAK;
@@ -269,6 +271,7 @@ final class VoiceMailService {
         $text = trim($text);
         if ($workspaceId === '' || $text === '') return null;
         if ($mode !== self::MODE_SPEAK && $mode !== self::MODE_MAIL) return null;
+        if (!FeatureSwitches::enabled('voicemail')) return null; // FEATURE_SWITCHES.md (#1010): nothing new is kept
 
         if (mb_strlen($text) > self::MAX_TEXT_CHARS) {
             $text = mb_substr($text, 0, self::MAX_TEXT_CHARS) . '…';

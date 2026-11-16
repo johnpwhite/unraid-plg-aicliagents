@@ -267,6 +267,8 @@ final class QuotaDetectionService
     /** Run the live poll for every currently running session. */
     public static function pollAll(): array
     {
+        // FEATURE_SWITCHES.md (#1010): with the Usage limit detection switch off, no terminal is read.
+        if (!FeatureSwitches::enabled('quota')) return ['polled' => 0, 'detected' => 0, 'native_owned' => 0, 'scheduled' => 0, 'cleared' => 0, 'detections' => []];
         $interval = self::POLL_INTERVAL_SECONDS;
         $last = self::readState()['last_poll_at'] ?? 0;
         $now = time();
@@ -337,6 +339,7 @@ final class QuotaDetectionService
     {
         $now ??= time();
         if ($agentId === '') return null;
+        if (!FeatureSwitches::enabled('quota')) return null; // FEATURE_SWITCHES.md (#1010)
         if ($agentBySession === null) {
             $agentBySession = [];
             foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $s) {

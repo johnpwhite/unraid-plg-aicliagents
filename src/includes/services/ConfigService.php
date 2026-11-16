@@ -373,6 +373,8 @@ class ConfigService {
             'home_cache_path'                       => '',
             'home_cache_ram_mb'                     => '1024',
         ];
+        // FEATURE_SWITCHES.md (#1010): one on/off switch for each non-core feature. A feature that is on today has default 1.
+        $defaults = array_merge($defaults, ['hub_git_enabled' => '0'], FeatureSwitches::newDefaults());
 
         if (!file_exists(self::configPath())) {
             return self::withStorageKinds($defaults, []);
@@ -780,6 +782,11 @@ class ConfigService {
             HumanIdentity::reset();
         }
 
+        // FEATURE_SWITCHES.md (#1010): each feature switch is 0 or 1. A bad value becomes the default of the feature.
+        foreach (FeatureSwitches::keys() as $featureKey) {
+            if (array_key_exists($featureKey, $newConfig)) $newConfig[$featureKey] = FeatureSwitches::normalise($featureKey, $newConfig[$featureKey]);
+        }
+
         // UX_SAFETY_AND_RECOVERY.md R1: confirm_close_busy is 0 or 1. A bad value keeps the safe default (ask).
         if (array_key_exists('confirm_close_busy', $newConfig)) {
             $newConfig['confirm_close_busy'] = ((string)$newConfig['confirm_close_busy'] === '0') ? '0' : '1';
@@ -819,6 +826,8 @@ class ConfigService {
         $oldVoiceEnabled    = (string)($config['voice_enabled'] ?? '0');
         $oldNotebookEnabled = (string)($config['notebook_enabled'] ?? '1');
         $oldResponsive      = (string)($config['responsive_priority'] ?? '0');
+        // FEATURE_SWITCHES.md (#1010): the switches whose change needs more than a stored value.
+        $oldFeatureStates   = FeatureSwitches::states($config);
 
         $changedKeys = [];
         foreach ($newConfig as $key => $val) {
@@ -861,14 +870,20 @@ class ConfigService {
 
         // Update cron job if version check schedule changed
         $newSchedule = $config['version_check_schedule'] ?? '';
-        if ($newSchedule !== $oldVersionSchedule) {
+        $featureStates = FeatureSwitches::states($config);
+        $featureMoved = static fn(string $key): bool => ($featureStates[$key] ?? '') !== ($oldFeatureStates[$key] ?? '');
+        if ($newSchedule !== $oldVersionSchedule || $featureMoved('version_checks_enabled')) {
             self::updateVersionCheckCron($newSchedule);
         }
 
         // R-09: update cron job if health check schedule changed
         $newHealthSchedule = $config['health_check_schedule'] ?? '';
-        if ($newHealthSchedule !== $oldHealthSchedule) {
+        if ($newHealthSchedule !== $oldHealthSchedule || $featureMoved('health_checks_enabled')) {
             self::updateHealthCheckCron($newHealthSchedule);
+        }
+        // The Home backup switch removes or restores the backup schedules.
+        if ($featureMoved('backup_enabled')) {
+            try { BackupCronService::sync($config); } catch (\Throwable $e) { LogService::log('Backup schedule sync after a switch change failed: ' . $e->getMessage(), LogService::LOG_WARN, 'ConfigService'); }
         }
 
         // PLUGIN_MANAGEMENT_TOOLS.md: keep the plugin-management MCP server and
@@ -900,6 +915,8 @@ class ConfigService {
         // switch writes them (on) or removes them (off) at once.
         $shfsGuardChanged = (string)($config['shfs_guard'] ?? '1') !== $oldShfsGuard;
         $guidanceChanged = ($newAdminTools !== $oldAdminTools)
+            || $featureMoved('relay_enabled')
+            || $featureMoved('hub_enabled')
             || $shfsGuardChanged
             || ((string)($config['voice_enabled'] ?? '0') !== $oldVoiceEnabled)
             || ($newNotebookEnabled !== $oldNotebookEnabled);
@@ -908,6 +925,26 @@ class ConfigService {
                 \AICliAgents\Services\Hub\HubProjector::projectPolicy();
             } catch (\Throwable $e) {
                 LogService::log("HubProjector::projectPolicy() failed after config save: " . $e->getMessage(), LogService::LOG_WARN, "ConfigService");
+            }
+        }
+
+        // FEATURE_SWITCHES.md (#1010): the Relay switch and the Config Hub switch change what the Hub writes into each agent,
+        // so a real change projects again at once (on: the entries come back; off: the plugin withdraws them from the agent files).
+        if ($featureMoved('relay_enabled') || $featureMoved('hub_enabled')) {
+            try {
+                \AICliAgents\Services\Hub\HubProjector::projectAll();
+            } catch (\Throwable $e) {
+                LogService::log("HubProjector::projectAll() failed after a feature switch change: " . $e->getMessage(), LogService::LOG_WARN, "ConfigService");
+            }
+        }
+
+        // FEATURE_SWITCHES.md (#1010): the Relay HTTPS listener follows the Relay switch. Off: it stops now (by pid file and identity check).
+        // On: it starts again when the listener's own consent is on. The supervisor audit does the same every 30 seconds.
+        if ($featureMoved('relay_enabled') && \class_exists(AgentRelayService::class)) {
+            try {
+                AgentRelayService::ensureHttpListener();
+            } catch (\Throwable $e) {
+                LogService::log("AgentRelayService::ensureHttpListener() failed after the Relay switch moved: " . $e->getMessage(), LogService::LOG_WARN, "ConfigService");
             }
         }
 
@@ -1007,6 +1044,8 @@ class ConfigService {
     }
 
     public static function updateVersionCheckCron(string $schedule): void {
+        // FEATURE_SWITCHES.md (#1010): with the switch off the schedule is empty, and the cron file goes.
+        if (!FeatureSwitches::enabled('versions')) $schedule = '';
         $script = '/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/agentcheck';
 
         if ($schedule !== '' && self::safeCronSchedule($schedule) === '') {
@@ -1030,6 +1069,8 @@ class ConfigService {
      * Mirrors updateVersionCheckCron — empty schedule removes the cron file.
      */
     public static function updateHealthCheckCron(string $schedule): void {
+        // FEATURE_SWITCHES.md (#1010): with the switch off the schedule is empty, and the cron file goes.
+        if (!FeatureSwitches::enabled('health')) $schedule = '';
         $script = '/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/healthcheck.php';
 
         if ($schedule !== '' && self::safeCronSchedule($schedule) === '') {

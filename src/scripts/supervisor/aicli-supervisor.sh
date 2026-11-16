@@ -4580,6 +4580,17 @@ _check_saved_workspace_restarts() {
 # reap now all run with no browser open at all. Rate-limited with a last-run
 # epoch, like _relay_drain_tick; bounded with `timeout` so it can never stall
 # the work tick.
+# FEATURE_SWITCHES.md (#1010): is a feature switch of the plugin config on? A switch that is on today stays on when its key is
+# absent or anything but 0, so an older config file keeps today's behaviour. It reads the config file on each call (a tick that
+# is rate-limited calls this only after its rate check). Usage: _feature_switch_on relay_enabled
+_feature_switch_on() {
+    local key="$1" cfg="${AICLI_CONFIG_FILE:-${PLUGIN_BASE}/unraid-aicliagents.cfg}" v=""
+    [ -r "$cfg" ] || return 0
+    v="$(grep -E "^${key}=" "$cfg" 2>/dev/null | tail -1)"
+    v="${v#*=}"; v="${v//[\"\' ]/}"; v="${v%$'\r'}"
+    [ "$v" != "0" ]
+}
+
 _ACTIVITY_SWEEP_LAST=0
 _activity_sweep_tick() {
     [ "$(command -v php)" ] || return 0
@@ -4601,6 +4612,7 @@ _activity_sweep_tick() {
 _SCHEDULED_CONTINUE_LAST=0
 _scheduled_continue_tick() {
     [ "$(command -v php)" ] || return 0
+    _feature_switch_on scheduled_continue_enabled || return 0   # FEATURE_SWITCHES.md (#1010)
     local now; now=$(date +%s)
     [ $(( now - _SCHEDULED_CONTINUE_LAST )) -ge 30 ] || return 0
     _SCHEDULED_CONTINUE_LAST="$now"
@@ -4658,6 +4670,7 @@ _spawn_sweep_tick() {
 _QUOTA_DETECT_LAST=0
 _quota_detect_tick() {
     [ "$(command -v php)" ] || return 0
+    _feature_switch_on quota_detection_enabled || return 0   # FEATURE_SWITCHES.md (#1010)
     local now; now=$(date +%s)
     [ $(( now - _QUOTA_DETECT_LAST )) -ge 30 ] || return 0
     _QUOTA_DETECT_LAST="$now"
@@ -4805,6 +4818,7 @@ _relay_pending_exists() {
 _RELAY_DRAIN_LAST=0
 _relay_drain_tick() {
     [ "$(command -v php)" ] || return 0
+    _feature_switch_on relay_enabled || return 0   # FEATURE_SWITCHES.md (#1010)
     local now interval; now=$(date +%s); interval=30
     _relay_pending_exists && interval=5
     [ $(( now - _RELAY_DRAIN_LAST )) -ge "$interval" ] || return 0
@@ -4825,6 +4839,7 @@ _RELAY_PEER_LAST=0
 _RELAY_PEER_PID=""
 _relay_peer_tick() {
     [ "$(command -v php)" ] || return 0
+    _feature_switch_on relay_enabled || return 0   # FEATURE_SWITCHES.md (#1010)
     local peers="${AICLI_RELAY_PEERS_FILE:-${PLUGIN_BASE}/relay-peers.json}"
     [ -s "$peers" ] || return 0
     grep -q '"peer_' "$peers" 2>/dev/null || return 0

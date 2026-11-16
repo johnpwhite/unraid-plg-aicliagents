@@ -1064,7 +1064,7 @@ class RelayPeerService {
         if ($row === null) return ['status' => 'error', 'message' => 'Could not save the permissions.'];
         if ($wantsMove !== $wasMove) {
             RelayPeerStore::audit($peerId, 'move_receive_changed', ['on' => $wantsMove]);
-            ProtectionChangeRecorder::recordChange('move_receive_enabled', 'Receive moved workspaces from ' . RelayPeerStore::displayName($row), $wasMove ? '1' : '0', $wantsMove ? '1' : '0');
+            ProtectionChangeRecorder::recordChangeLabelled('move_receive_enabled', 'Receive moved workspaces from ' . RelayPeerStore::displayName($row), $wasMove ? '1' : '0', $wantsMove ? '1' : '0');
         }
         RelayPeerStore::audit($peerId, 'grants_changed', ['grants' => $clean, 'rate_per_min' => $rate]);
         return ['status' => 'ok', 'peer' => self::peerView($row)];

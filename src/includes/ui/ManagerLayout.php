@@ -8,6 +8,27 @@
  */
 ?>
 <?php require_once __DIR__ . '/SettingsCard.php'; // aicli_help_btn(), aicli_help_panel(): the Health chip (i). ?>
+<?php
+// FEATURE_SWITCHES.md (#1010): a control of a feature that a person switched off is hidden, and a note says why. The rules follow the
+// switches of the Settings page (Configuration tab). The refusal in the AJAX dispatcher stays the real stop: this only hides the control.
+$aicliOffRules = [
+    'health' => '#aicli-health-chip, [data-testid="help-btn-health-chip"], #aicli-help-health-chip',
+    'versions' => '#version-check-btn, #version-check-status',
+    'backup' => '[data-testid="home-backup-strip"], .se-backup-btn, #aicli-home-backup-backdrop',
+    'bootcleanup' => '[data-aicli-card="boot-space"]',
+    'confighub' => '[data-aicli-cards="hub"]',
+    'relay' => '[data-aicli-card="relay"]',
+];
+$aicliOffCss = '';
+$aicliOffNotes = [];
+foreach ($aicliOffRules as $aicliFeature => $aicliSelector) {
+    if (!\AICliAgents\Services\FeatureSwitches::enabled($aicliFeature)) {
+        $aicliOffCss .= $aicliSelector . ' { display: none !important; }' . "\n";
+        $aicliOffNotes[$aicliFeature] = \AICliAgents\Services\FeatureSwitches::refusal($aicliFeature);
+    }
+}
+if ($aicliOffCss !== '') echo '<style id="aicli-feature-off-style">' . $aicliOffCss . '</style>' . "\n";
+?>
 <?php /* Epic #307: body.aicli-mgr scopes the phone-size sweet-alert rules in
    ManagerStyles.php to this page, so Unraid's shared dialog is not restyled
    anywhere else. */ ?>

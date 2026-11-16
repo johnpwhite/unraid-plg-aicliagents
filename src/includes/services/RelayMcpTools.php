@@ -78,6 +78,8 @@ class RelayMcpTools {
 
     /** @return array<int,array<string,mixed>> MCP tool declarations, optionally narrowed to $only. */
     public static function definitions(?array $only = null): array {
+        // FEATURE_SWITCHES.md (#1010): with the Relay switch off, the Relay server lists no tool.
+        if (!FeatureSwitches::enabled('relay')) return [];
         $str = ['type' => 'string']; $int = ['type' => 'integer'];
         $tools = [
             ['name'=>'relay_list_topics','description'=>'List active Relay topics available to this workspace.','inputSchema'=>['type'=>'object','properties'=>new \stdClass()]],
@@ -171,6 +173,8 @@ class RelayMcpTools {
      */
     public static function call(string $name, array $args, string $session, ?array $allowed = null, ?array $principal = null, string $surface = 'relay-mcp'): array {
         $tier = in_array($name, self::READ_ONLY_TOOLS, true) || $name === 'relay_cli_subscriptions' ? 'read' : 'relay';
+        // FEATURE_SWITCHES.md (#1010): with the Relay switch off, every Relay tool, local and remote, refuses with one plain sentence.
+        if (!FeatureSwitches::enabled('relay')) return ['status' => 'error', 'message' => FeatureSwitches::refusal('relay')];
         try {
             $result = self::dispatch($name, $args, $session, $allowed, $principal, $surface);
         } catch (\Throwable $e) {

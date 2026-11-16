@@ -138,12 +138,15 @@
     // grace (in case the drag re-enters, e.g. crossing an iframe boundary)
     // the overlay closes itself.
     // ------------------------------------------------------------------
+    // FEATURE_SWITCHES.md (#1010): upload_enabled off (window.AICLI_FEATURES) — no drag overlay, no drop, no paste upload.
+    function uploadSwitchOn() { var f = window.AICLI_FEATURES; return !(f && String(f.upload_enabled) === "0"); }
     var dragDepth = 0;
     var dragLeaveTimer = null;
 
     $(document).on('dragover', function(e) { e.preventDefault(); e.stopPropagation(); });
     $(document).on('dragenter', function(e) {
         e.preventDefault(); e.stopPropagation();
+        if (!uploadSwitchOn()) return;
         if (!(e.originalEvent.dataTransfer && e.originalEvent.dataTransfer.types.includes('Files'))) return;
         if (dragLeaveTimer) { clearTimeout(dragLeaveTimer); dragLeaveTimer = null; }
         dragDepth++;
@@ -166,6 +169,7 @@
         e.preventDefault(); e.stopPropagation();
         dragDepth = 0;
         if (dragLeaveTimer) { clearTimeout(dragLeaveTimer); dragLeaveTimer = null; }
+        if (!uploadSwitchOn()) return;
         // The overlay is a full-viewport backdrop while shown, so any drop
         // anywhere on the page while it is open IS a drop "on the overlay".
         if (!overlay.is(':visible')) return;
@@ -182,6 +186,7 @@
 
     document.addEventListener('paste', function(e) {
         if (e.target.id === 'upload-filename') return;
+        if (!uploadSwitchOn()) return;
         const items = (e.clipboardData || window.clipboardData).items;
         for (let i = 0; i < items.length; i++) {
             if (items[i].type.indexOf('image') !== -1 || items[i].kind === 'file') {
@@ -206,7 +211,7 @@
         }
     });
 
-    window.aicli_trigger_upload = function(path) { _openReason = 'drawer'; showUpload(path); };
+    window.aicli_trigger_upload = function(path) { if (!uploadSwitchOn()) return; _openReason = 'drawer'; showUpload(path); };
 
     // ------------------------------------------------------------------
     // R2: pending-file list — render, add, remove.

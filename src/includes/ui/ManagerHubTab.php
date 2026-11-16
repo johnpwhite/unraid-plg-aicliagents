@@ -51,6 +51,7 @@ if ($hubCmpVer === '0') { $hubCmpVer = (string) \AICliAgents\Services\ConfigServ
             Nothing is ever written to an unmounted home.
         </div>
 
+<?php if (!\AICliAgents\Services\FeatureSwitches::enabled('confighub')) { ?><p class="aicli-feature-off-note" data-testid="feature-off-confighub" role="status"><?= htmlspecialchars(\AICliAgents\Services\FeatureSwitches::refusal('confighub'), ENT_QUOTES, 'UTF-8') ?></p><?php } ?>
         <div data-aicli-cards="hub">
 
         <!-- Drift card (populated when hub_get_drift / hub_project report conflicts). It is hidden until a drift shows, and then it opens itself. -->

@@ -186,6 +186,8 @@ class HealthService {
      */
     public static function checkAndNotify(): array {
         $result = self::get(true);
+        // FEATURE_SWITCHES.md (#1010): with the Health checks switch off, nothing is announced (no notice, no Relay event).
+        if (!FeatureSwitches::enabled('health')) return $result;
         self::maybeNotify($result);
         try { AgentRelayService::publishHostHealth($result); } catch (\Throwable $e) { /* Relay must never affect health checks. */ }
         return $result;

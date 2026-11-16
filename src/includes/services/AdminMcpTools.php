@@ -300,7 +300,8 @@ class AdminMcpTools {
     public static function listed(): array {
         $out = [];
         foreach (self::definitions() as $def) {
-            if (self::enabledFor((string)($def['name'] ?? ''))) $out[] = $def;
+            // FEATURE_SWITCHES.md (#1010): a tool of a feature that a person switched off is not listed.
+            if (self::enabledFor((string)($def['name'] ?? '')) && FeatureSwitches::toolRefusal((string)($def['name'] ?? '')) === null) $out[] = $def;
         }
         return $out;
     }
@@ -542,6 +543,10 @@ class AdminMcpTools {
             $levelRefusal = self::levelRefusal($name);
             if ($levelRefusal !== null) return ['status'=>'error','message'=>$levelRefusal];
         }
+
+        // FEATURE_SWITCHES.md (#1010): a tool of a feature that a person switched off refuses with one plain sentence.
+        $featureRefusal = FeatureSwitches::toolRefusal($name);
+        if ($featureRefusal !== null) return ['status'=>'error','message'=>$featureRefusal];
 
         try {
             // AGENT_SELF_SERVICE.md R2: an empty id means "my own workspace" on

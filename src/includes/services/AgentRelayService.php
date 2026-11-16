@@ -247,12 +247,14 @@ class AgentRelayService {
     /** Destination when mirroring is on, else '' — keeps existing callers working. */
     public static function notificationTopic(): string { return self::notificationsMirrored() ? self::NOTIFICATION_TOPIC : ''; }
     public static function setNotificationsMirrored(bool $enabled): array {
+        $was = self::notificationsMirrored();
         $saved = self::withSettingsLock(static function () use ($enabled): bool {
             $settings=self::settings(); $settings['notifications_mirrored']=$enabled;
             unset($settings['notification_topic']);   // retire the old free-choice key
             return AtomicWriteService::writeJson(self::path('settings.json'), $settings);
         }, null);
         if ($saved === null) return self::busy();
+        if ($saved) self::recordSwitch('relay_notifications_mirrored', $was, $enabled);
         return $saved
             ?['status'=>'ok','enabled'=>$enabled,'topic'=>self::NOTIFICATION_TOPIC]
             : ['status'=>'error','message'=>'Could not save the notification mirroring setting.'];
@@ -273,12 +275,14 @@ class AgentRelayService {
         if ($enabled && !self::httpListenerConsented()) {
             return ['status'=>'error','message'=>'Turn on "Allow other machines to connect" and apply it first. Linked boxes use the same listener.'];
         }
+        $was = self::peerLinksSwitch();
         $saved = self::withSettingsLock(static function () use ($enabled): bool {
             $settings = self::settings(); $settings['peer_links_enabled'] = $enabled;
             return AtomicWriteService::writeJson(self::path('settings.json'), $settings);
         }, null);
         if ($saved === null) return self::busy();
         if (!$saved) return ['status'=>'error','message'=>'Could not save the linked-boxes setting.'];
+        self::recordSwitch('relay_peer_links_enabled', $was, $enabled);
         if ($enabled) RelayPeerStore::boxId();   // mint the box identity at first use (spec §1)
         return ['status'=>'ok','enabled'=>$enabled];
     }
@@ -298,6 +302,13 @@ class AgentRelayService {
         $raw = self::readJson(self::path('settings.json'), []);
         return array_key_exists('auto_continue_on_restart', $raw) ? (bool)$raw['auto_continue_on_restart'] : null;
     }
+    /**
+     * FEATURE_SWITCHES.md (#1010): a change of a switch in the Relay settings file is one tray record (person, old -> new). Best effort.
+     */
+    private static function recordSwitch(string $key, bool $from, bool $to): void {
+        if ($from === $to || !class_exists(ProtectionChangeRecorder::class)) return;
+        ProtectionChangeRecorder::recordChange($key, $from ? '1' : '0', $to ? '1' : '0');
+    }
     /** Persist the tools preference only. Use setMcpEnabled() to also (de)register and project. */
     public static function setMcpEnabledSetting(bool $enabled): bool {
         return (bool)self::withSettingsLock(static function () use ($enabled): bool {
@@ -314,6 +325,7 @@ class AgentRelayService {
      * Idempotent and safe to call on every boot; an explicit opt-out is honoured.
      */
     public static function ensureMcpRegistered(): array {
+        if (!FeatureSwitches::enabled('relay')) return ['status'=>'skipped','reason'=>'relay_switched_off'];
         if (!self::mcpEnabled()) return ['status'=>'skipped','reason'=>'disabled_by_administrator'];
         $mcp = \AICliAgents\Services\Hub\HubStore::getMcp();
         $existing = $mcp['servers']['aicli-relay'] ?? null;
@@ -744,7 +756,7 @@ class AgentRelayService {
      */
     public static function httpListenerRunning(): bool {
         $s = self::httpListenerSettings();
-        if (!$s['enabled']) return false;
+        if (!$s['enabled'] || !self::relaySwitchOn()) return false;
         $host = ($s['bind'] === '0.0.0.0' || $s['bind'] === '') ? '127.0.0.1' : (($s['bind'] === '::') ? '::1' : $s['bind']);
         $ctx = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true]]);
         $errno = 0; $err = '';
@@ -776,6 +788,7 @@ class AgentRelayService {
         if ($validBind === null) return ['status'=>'error','message'=>'Enter a valid IP address to listen on, or 0.0.0.0 for every interface.'];
 
         $previous = [];
+        $wasListener = !empty(self::settings()['http_listener_enabled']);
         $mine = ['http_listener_enabled' => $enabled, 'http_listener_consent' => $enabled, 'http_listener_port' => $validPort, 'http_listener_bind' => $validBind];
         $saved = self::withSettingsLock(static function () use ($enabled, $validPort, $validBind, $mine, &$previous): bool {
             $settings = self::settings();
@@ -802,7 +815,10 @@ class AgentRelayService {
             $applied = self::applyHttpListener();
             if (($applied['status'] ?? '') !== 'ok') $fail = $applied;
         }
-        if ($fail === null) return ['status'=>'ok','enabled'=>$enabled,'port'=>$validPort,'bind'=>$validBind];
+        if ($fail === null) {
+            self::recordSwitch('relay_http_listener_enabled', $wasListener, $enabled);
+            return ['status'=>'ok','enabled'=>$enabled,'port'=>$validPort,'bind'=>$validBind];
+        }
 
         if (self::$beforeRestoreHook !== null) (self::$beforeRestoreHook)();
         $restore = self::withSettingsLock(static function () use ($mine, $previous): string {
@@ -826,14 +842,20 @@ class AgentRelayService {
         $fail['restore'] = $restore;
         return $fail;
     }
+    /** FEATURE_SWITCHES.md (#1010): the Relay switch (plugin config relay_enabled). On when the key is missing. */
+    public static function relaySwitchOn(): bool { return FeatureSwitches::enabled('relay'); }
     /** Start or stop the listener to match the stored settings. Idempotent. */
     public static function applyHttpListener(): array {
         $settings = self::httpListenerSettings();
         $script = self::httpListenerScriptPath();
         if (!is_file($script)) return ['status'=>'error','message'=>'Relay HTTP listener bring-up script is missing from this plugin generation.'];
 
+        // FEATURE_SWITCHES.md (#1010): with the Relay switched off no listener runs. "pause" stops it and keeps the wanted state, so
+        // a later switch-on (and the supervisor audit) brings it back while the listener consent is still on.
+        $relayOn = self::relaySwitchOn();
         $cmd = $settings['enabled']
-            ? sprintf('%s start %s %d', escapeshellarg($script), escapeshellarg($settings['bind']), $settings['port'])
+            ? ($relayOn ? sprintf('%s start %s %d', escapeshellarg($script), escapeshellarg($settings['bind']), $settings['port'])
+            : sprintf('%s pause', escapeshellarg($script)))
             : sprintf('%s stop', escapeshellarg($script));
         $output = []; $code = 0;
         @exec('bash ' . $cmd . ' 2>&1', $output, $code);
@@ -856,7 +878,7 @@ class AgentRelayService {
      * from any generation, so running it when off costs one /proc scan.
      */
     public static function ensureHttpListener(): array {
-        if (self::httpListenerSettings()['enabled']) self::ensureHttpClient();
+        if (self::httpListenerSettings()['enabled'] && self::relaySwitchOn()) self::ensureHttpClient();
         return self::applyHttpListener();
     }
     /**
@@ -911,12 +933,14 @@ class AgentRelayService {
     }
     /** Register the fixed local Relay MCP server through the global Config Hub. */
     public static function setMcpEnabled(bool $enabled): array {
+        $was = self::mcpEnabled();
         $saved = self::withSettingsLock(static function () use ($enabled): bool {
             $settings=self::settings(); $settings['mcp_enabled']=$enabled;
             return AtomicWriteService::writeJson(self::path('settings.json'), $settings);
         }, null);
         if ($saved === null) return self::busy();
         if (!$saved) return ['status'=>'error','message'=>'Could not save Relay MCP setting.'];
+        self::recordSwitch('relay_tools_enabled', $was, $enabled);
         $name='aicli-relay'; $mcp=\AICliAgents\Services\Hub\HubStore::getMcp();
         if ($enabled) {
             $errors=[]; $definition=['transport'=>'stdio','command'=>'php','args'=>[self::mcpScriptPath()],'env'=>[],'enabledFor'=>array_keys(\AICliAgents\Services\Hub\HubProjector::supportedVendors()),'toolsApprovalMode'=>'auto'];
@@ -1500,6 +1524,8 @@ class AgentRelayService {
         }, false);
     }
     public static function publish(string $topic, string $severity, string $summary, string $source = 'manager-test', string $excludeSessionId = ''): array {
+        // FEATURE_SWITCHES.md (#1010): with the Relay switch off nothing new is sent.
+        if (!FeatureSwitches::enabled('relay')) return ['status' => 'error', 'message' => FeatureSwitches::refusal('relay')];
         if (!in_array($topic, self::activeTopics(), true) || !in_array($severity, self::SEVERITIES, true)) return ['status'=>'error','message'=>'Invalid or archived topic, or invalid severity'];
         $summary = trim($summary); if ($summary === '' || strlen($summary) > self::MAX_SUMMARY) return ['status'=>'error','message'=>'Summary must be 1–2048 bytes'];
         if (self::actorFor($topic) !== '' && !self::ensureActorSubscription($topic)) return ['status'=>'error','message'=>'Could not prepare the topic actor subscription'];
@@ -1560,6 +1586,8 @@ class AgentRelayService {
      * sender_name). Never sender-controlled text.
      */
     public static function request(string $sender, string $topic, string $summary, int $ackSeconds = 300, int $resolveSeconds = 1800, string $clientRequestId = '', array $origin = []): array {
+        // FEATURE_SWITCHES.md (#1010): with the Relay switch off nothing new is sent.
+        if (!FeatureSwitches::enabled('relay')) return ['status' => 'error', 'message' => FeatureSwitches::refusal('relay')];
         $sender=self::cleanId($sender); $actor=self::actorFor($topic);
         if ($sender==='' || $actor==='') return ['status'=>'error','message'=>'This topic has no assigned actor.'];
         // An archived topic keeps its actor record; a request to it must still be refused
@@ -2217,6 +2245,8 @@ class AgentRelayService {
     }
 
     public static function directMessage(string $sender, string $recipient, string $summary, string $threadId = '', string $clientKey = ''): array {
+        // FEATURE_SWITCHES.md (#1010): with the Relay switch off nothing new is sent.
+        if (!FeatureSwitches::enabled('relay')) return ['status' => 'error', 'message' => FeatureSwitches::refusal('relay')];
         $sender=self::cleanId($sender); $recipient=self::cleanId($recipient); $summary=trim($summary);
         if (empty(self::settings()['direct_messages_enabled'])) return ['status'=>'error','message'=>'Private Relay messages are disabled by the administrator.'];
         // One message per failure mode: an argument error must not read as a workspace error (#145).

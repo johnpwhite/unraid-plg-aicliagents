@@ -36,6 +36,9 @@ use AICliAgents\Services\TransientErrorService;
 use AICliAgents\Services\QuotaDetectionService;
 use AICliAgents\Services\AutoLaunchSuppression;
 
+// FEATURE_SWITCHES.md (#1010): with the Scheduled continue switch off, nothing is typed. The saved schedules stay.
+if (!\AICliAgents\Services\FeatureSwitches::enabled('scheduled')) exit(0);
+
 const STALE_S = 21600; // 6 h — an occurrence older than this fires nothing.
 
 if (class_exists('\AICliAgents\Services\EventActor')) {

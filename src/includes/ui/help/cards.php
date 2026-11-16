@@ -74,4 +74,19 @@ HTML,
     'card-codex-remote' => <<<'HTML'
 <p>Let the ChatGPT app on your iPhone direct Codex on this server. Each phone gets its own key, and you can remove one phone without the others. A phone key can run only the Codex commands that the app needs. It cannot open a shell.</p>
 HTML,
+    'card-relay-feature' => <<<'HTML'
+<p>Turn the Agent Relay on or off for the whole server. The Relay lets workspaces talk to each other. The notice style, the tools and the linked boxes have their own settings.</p>
+HTML,
+    'card-confighub' => <<<'HTML'
+<p>Turn the Config Hub on or off. The Config Hub writes your own servers, instructions, skills and commands into every agent from one place.</p>
+HTML,
+    'card-workspace-tools' => <<<'HTML'
+<p>Turn the helper tools of a workspace on or off: the file editor, upload, favourites, and export and import. Each one is on by default.</p>
+HTML,
+    'card-backups' => <<<'HTML'
+<p>Turn the home backup and the boot disk clean-up on or off. Each one is on by default. Turning one off keeps what you saved.</p>
+HTML,
+    'card-checks' => <<<'HTML'
+<p>Turn the health checks, the agent version checks and the welcome guide on or off. Each one is on by default.</p>
+HTML,
 ];

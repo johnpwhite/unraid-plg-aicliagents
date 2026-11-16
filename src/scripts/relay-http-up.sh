@@ -173,6 +173,16 @@ _wanted_keeper() {
     return 1
 }
 
+# FEATURE_SWITCHES.md (#1010): the Relay switch (relay_enabled in the plugin config) gates the listener. A missing key or any value
+# but 0 is on (an older config keeps today's behaviour). The switch is read on each call; the file is small.
+_relay_switch_on() {
+    local cfg="${AICLI_CONFIG_FILE:-${CONFIG_FILE:-}}" v=""
+    [ -n "$cfg" ] && [ -r "$cfg" ] || return 0
+    v="$(grep -E "^relay_enabled=" "$cfg" 2>/dev/null | tail -1)"
+    v="${v#*=}"; v="${v//[\"\' ]/}"; v="${v%$'\r'}"
+    [ "$v" != "0" ]
+}
+
 _stop_everything() {
     local why="$1" p
     if _alive; then
@@ -192,12 +202,23 @@ case "$ACTION" in
     fi
     echo "stopped"; exit 1
     ;;
+  pause)
+    # The Relay switch is off: stop every listener of this plugin, but keep the wanted state ("on ...") so the audit
+    # starts the listener again when the switch is on and the listener consent is still on. Identity-checked stops only.
+    _stop_everything "Relay is switched off"
+    exit 0
+    ;;
   stop)
     echo "off" > "$WANTFILE" 2>/dev/null
     _stop_everything "listener turned off"
     exit 0
     ;;
   audit)
+    if ! _relay_switch_on; then
+        # Relay off: no listener may run. Nothing is started; the wanted state stays as it is.
+        [ -z "$(_plugin_listener_pids)" ] && ! _alive || _stop_everything "Relay is switched off"
+        exit 0
+    fi
     # Cheap supervisor check: one /proc scan and no PHP.
     pids=$(_plugin_listener_pids)
     want=$(cat "$WANTFILE" 2>/dev/null) || want=""
@@ -247,12 +268,18 @@ case "$ACTION" in
     exit 4
     ;;
   start) ;;
-  *) echo "usage: relay-http-up.sh start|stop|status|audit [bind] [port]" >&2; exit 2 ;;
+  *) echo "usage: relay-http-up.sh start|stop|pause|status|audit [bind] [port]" >&2; exit 2 ;;
 esac
 
 # Record the wanted state first, so a failed start still tells the audit what
 # to retry (with back-off) instead of asking PHP to reconcile on every tick.
 echo "on $BIND $PORT" > "$WANTFILE" 2>/dev/null
+# FEATURE_SWITCHES.md (#1010): with the Relay switched off the listener does not start. The wanted state is kept.
+if ! _relay_switch_on; then
+    _stop_everything "Relay is switched off"
+    echo "relay-http: the Relay is switched off, so the listener is not started" >&2
+    exit 0
+fi
 [ -f "$SERVER" ] || { echo "relay-http: server missing: $SERVER" >&2; exit 1; }
 # A start resets the audit's restart back-off; a failed audit restart sets it again.
 rm -f "$RESTART_FAIL" 2>/dev/null

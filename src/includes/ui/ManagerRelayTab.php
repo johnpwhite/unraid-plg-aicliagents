@@ -14,6 +14,7 @@
 require_once __DIR__ . '/SettingsCard.php'; // aicli_card_open: the shared card header.
 ?>
 <div id="tab-relay" class="aicli-tab-content aicli-layout">
+  <?php if (!\AICliAgents\Services\FeatureSwitches::enabled('relay')) { ?><p class="aicli-feature-off-note" data-testid="feature-off-relay" role="status"><?= htmlspecialchars(\AICliAgents\Services\FeatureSwitches::refusal('relay'), ENT_QUOTES, 'UTF-8') ?></p><?php } ?>
   <div data-aicli-cards="relay" style="width:100%;max-width:1100px;">
   <?=aicli_card_open('relay', 'fa-exchange', 'Agent Relay', 'Checking…', 'relay-intro', '', ['bodyClass' => 'relay-card-body'])?>
     <div style="padding:16px; display:grid; grid-template-columns:minmax(0,1fr); gap:18px;">
