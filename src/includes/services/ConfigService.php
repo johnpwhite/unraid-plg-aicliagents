@@ -189,6 +189,8 @@ class ConfigService {
             // docs/specs/WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982, #1010): the server switch for moving workspaces to another
             // server. On by default; a person sets it on Settings (not on the agent allow-list). Off refuses the move calls.
             'move_enabled'                         => '1',
+            // #982 "Carry chat history": server default on. Off: a moved workspace gets no history, only the hand-over note.
+            'move_carry_history'                    => '1',
             'spawn_enabled'                        => '0',
             'spawn_max_children'                   => '8',
             'spawn_max_total'                      => '16',
@@ -668,7 +670,7 @@ class ConfigService {
 
         // AGENT_SPAWN_WORKSPACE.md: the helper-workspace settings. The two switches are 0 or 1. Each cap is a
         // whole number inside its range; a bad value becomes the default, never a stored odd number.
-        foreach (['spawn_enabled', 'spawn_allow_unattended', 'move_enabled'] as $spawnFlag) {
+        foreach (['spawn_enabled', 'spawn_allow_unattended', 'move_enabled', 'move_carry_history'] as $spawnFlag) {
             if (array_key_exists($spawnFlag, $newConfig)) {
                 $newConfig[$spawnFlag] = ((string)$newConfig[$spawnFlag] === '1') ? '1' : '0';
             }

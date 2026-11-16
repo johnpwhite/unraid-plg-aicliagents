@@ -37,6 +37,7 @@ final class ProtectionChangeRecorder {
         'admin_tools_enabled'           => 'Plugin management tools for agents',
         // Sub-agent workspaces (AGENT_SPAWN_WORKSPACE.md).
         'move_enabled'                  => 'Moving workspaces to another server',
+        'move_carry_history'             => 'Carry chat history when a workspace moves',
         'spawn_enabled'                 => 'Sub-agent workspaces',
         'spawn_max_children'            => 'Sub-agent limit for each parent',
         'spawn_max_total'               => 'Sub-agent limit for the server',

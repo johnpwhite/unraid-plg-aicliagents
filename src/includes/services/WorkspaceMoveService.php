@@ -228,7 +228,8 @@ final class WorkspaceMoveService {
      * Start a move (source side) and run phases 1 to 4. A person starts it (the dialog, a later slice); an
      * agent actor is refused. There is no agent tool for it.
      *
-     * @param array<string,mixed> $opts target_folder (required), sessions, config, workspaces_stopped, carry_secrets
+     * @param array<string,mixed> $opts target_folder (required), sessions, config, workspaces_stopped, carry_secrets,
+     *        allow_without_history (go on although some workspaces cannot carry their chat history; default false)
      * @return array<string,mixed> {status:'ok'|'error', move_id?, state?, error?, message?}
      */
     public static function startMove(string $peerId, string $workspaceId, array $opts = []): array {
@@ -257,7 +258,7 @@ final class WorkspaceMoveService {
 
     /** The state without anything private (it holds none, but the view is explicit). */
     public static function publicState(array $s): array {
-        return array_intersect_key($s, array_flip(['move_id', 'role', 'peer_id', 'phase', 'status', 'error', 'workspace_id', 'workspace_ids', 'target_folder', 'transfer', 'install', 'created_at', 'updated_at']));
+        return array_intersect_key($s, array_flip(['move_id', 'role', 'peer_id', 'phase', 'status', 'error', 'workspace_id', 'workspace_ids', 'target_folder', 'transfer', 'install', 'history_carry', 'created_at', 'updated_at']));
     }
 
     /** Fail a source move: restart what was stopped, tell the target, mark the state. */
@@ -298,11 +299,24 @@ final class WorkspaceMoveService {
         $est = self::buildManifest($readRoot, false);
         $agents = [];
         foreach ($plan['workspaces'] as $w) $agents[(string)($w['agentId'] ?? '')] = true;
-        $r = RelayPeerService::call($peer, 'move/precheck', [
+        // Chat history (slices 2+3 joined): one pre-check line for each workspace that has a conversation.
+        $carryOn = WorkspaceMoveHistory::carryHistory(is_array($config) ? $config : []);
+        $hEntries = $carryOn ? WorkspaceMoveHistory::precheckEntries($plan['workspaces']) : [];
+        $req = [
             'move_id' => $id, 'source_box' => $state['source_box'], 'target_folder' => $state['target_folder'],
             'files_bytes' => $est['files_bytes'], 'agents' => array_keys($agents), 'protocol' => self::PROTOCOL,
-        ], 30);
+        ];
+        if ($hEntries !== []) $req['history'] = $hEntries;
+        $r = RelayPeerService::call($peer, 'move/precheck', $req, 30);
         if (!$r['ok'] || empty($r['data']['ok'])) return self::end($state, 'failed', 'precheck:' . ($r['data']['error'] ?? $r['error'] ?: 'refused'));
+        $ev = WorkspaceMoveHistory::evaluate($plan['workspaces'], $hEntries, (array)($r['data']['history'] ?? []));
+        $allow = !empty($opts['allow_without_history']);
+        $state['history_carry'] = ['enabled' => $carryOn, 'carry' => $ev['carry'], 'blocked' => $ev['blocked'], 'allowed_without' => $allow, 'extracted' => [], 'extract_failed' => []];
+        if ($ev['blocked'] !== [] && !$allow) {
+            // The move stops and says which workspaces cannot carry. The dialog of a later slice asks the person to tick.
+            self::writeState($state);
+            return self::end($state, 'failed', 'history_cannot_carry:' . implode(',', array_column($ev['blocked'], 'workspace_id')));
+        }
 
         // ---- 2 quiesce ----
         $state = self::transition($state, 'quiesce') ?? $state;
@@ -314,8 +328,10 @@ final class WorkspaceMoveService {
 
         // ---- 3 package ----
         $state = self::transition($state, 'package') ?? $state;
-        $pkg = self::buildPackage($state, $plan, $readRoot, $peer);
+        $pkg = self::buildPackage($state, $plan, $readRoot, $peer, is_array($config) ? $config : []);
         if (!$pkg['ok']) return self::failSource($state, $peer, 'package:' . $pkg['error'], true);
+        $state['history_carry']['extracted'] = $pkg['history_extracted'];
+        $state['history_carry']['extract_failed'] = $pkg['history_failed'];
         $state['manifest_hash'] = $pkg['manifest_hash'];
         $state['files_bytes'] = $pkg['files_bytes'];
         $state['file_count'] = $pkg['file_count'];
@@ -358,7 +374,7 @@ final class WorkspaceMoveService {
      *
      * @return array<string,mixed>
      */
-    private static function buildPackage(array $state, array $plan, string $readRoot, array $peer): array {
+    private static function buildPackage(array $state, array $plan, string $readRoot, array $peer, array $config = []): array {
         $id = (string)$state['move_id'];
         $m = self::buildManifest($readRoot, true);
         $dir = self::packageDir($id);
@@ -389,15 +405,31 @@ final class WorkspaceMoveService {
                 if ($secretsBlob === '') return ['ok' => false, 'error' => 'secrets_not_encrypted'];   // never send them in clear
             }
         }
+        // Chat history parts: one folder for each carried workspace, in the package folder, never in the project folder.
+        $hist = ['extracted' => [], 'failed' => []];
+        $carryIds = array_map('strval', (array)($state['history_carry']['carry'] ?? []));
+        if ($carryIds !== []) {
+            WorkspaceMoveHistory::rmrf($dir . '/' . WorkspaceMoveHistory::DIR);
+            $hist = WorkspaceMoveHistory::extractAll($dir, $plan['workspaces'], $carryIds, $config);
+            if ($hist['failed'] !== [] && empty($state['history_carry']['allowed_without'])) {
+                return ['ok' => false, 'error' => 'history_extract:' . $hist['failed'][0]['agent_id'] . ':' . $hist['failed'][0]['error']];
+            }
+        }
+        $members = WorkspaceMoveHistory::memberList($dir);
+        if ($members !== '' && !AtomicWriteService::write($dir . '/history.list', $members, 0600)) return ['ok' => false, 'error' => 'package_dir_not_writable'];
         $tar = ['tar', '--create', '--file=-', '--numeric-owner', '--no-recursion', '--null',
-            '-C', $dir, 'manifest.json', '-C', $readRoot, '-T', $dir . '/files.list'];
+            '-C', $dir, 'manifest.json'];
+        if ($members !== '') { $tar[] = '-T'; $tar[] = $dir . '/history.list'; }   // the parts come right after manifest.json
+        array_push($tar, '-C', $readRoot, '-T', $dir . '/files.list');
         return [
+            'history_extracted' => $hist['extracted'], 'history_failed' => $hist['failed'],
             'ok' => true, 'manifest_hash' => $m['hash'], 'files_bytes' => $m['files_bytes'], 'file_count' => $m['count'],
             'path_map' => $map->all(), 'dir' => $dir, 'tar_command' => $tar,
             'begin' => [
                 'move_id' => $id, 'source_box' => $state['source_box'], 'target_folder' => $state['target_folder'],
                 'manifest_hash' => $m['hash'], 'files_bytes' => $m['files_bytes'], 'file_count' => $m['count'],
                 'records' => $records, 'path_map' => $map->all(), 'secrets_blob' => $secretsBlob,
+                'history' => $hist['extracted'],
             ],
         ];
     }
@@ -591,7 +623,8 @@ final class WorkspaceMoveService {
             try { $v = (string)AgentRegistry::getInstalledVersion($a); } catch (\Throwable $e) { $v = ''; }
             $agents[] = ['agent_id' => $a, 'installed_version' => $v];
         }
-        return [200, ['ok' => true, 'plugin_version' => self::pluginVersion(), 'protocol' => self::PROTOCOL, 'free_bytes' => $free === false ? null : (int)$free, 'agents' => $agents]];
+        $history = is_array($req['history'] ?? null) ? WorkspaceMoveHistory::targetAnswer($req['history']) : [];
+        return [200, ['ok' => true, 'plugin_version' => self::pluginVersion(), 'protocol' => self::PROTOCOL, 'free_bytes' => $free === false ? null : (int)$free, 'agents' => $agents, 'history' => $history]];
     }
 
     private static function pluginVersion(): string {
@@ -615,6 +648,14 @@ final class WorkspaceMoveService {
         $map = is_array($req['path_map'] ?? null) ? $req['path_map'] : [];
         $okw = AtomicWriteService::writeJson($dir . '/records.json', ['records' => (array)($req['records'] ?? [])])
             && AtomicWriteService::writeJson($dir . '/path_map.json', $map);
+        // The workspaces whose history part is in the stream (the install unpacks them to the staging folder).
+        $hist = [];
+        foreach (array_slice((array)($req['history'] ?? []), 0, 100) as $h) {
+            $oid = is_array($h) ? (string)($h['old_id'] ?? '') : '';
+            $aid = is_array($h) ? (string)($h['agent_id'] ?? '') : '';
+            if (WorkspaceMoveHistory::validWorkspaceId($oid) && preg_match('/^[a-z0-9._-]{1,40}$/D', $aid) === 1) $hist[] = ['old_id' => $oid, 'agent_id' => $aid];
+        }
+        if ($okw && $hist !== []) $okw = AtomicWriteService::writeJson($dir . '/history.json', ['parts' => $hist]);
         $blob = (string)($req['secrets_blob'] ?? '');
         if ($okw && $blob !== '') {
             $secrets = WorkspaceMoveCrypto::open(RelayPeerStore::linkKey($row['id']), $id, $row['box_id'], RelayPeerStore::boxId(), $mh, $blob);

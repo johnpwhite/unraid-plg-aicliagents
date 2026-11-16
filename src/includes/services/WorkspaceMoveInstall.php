@@ -8,13 +8,13 @@
  *     workspace records), runs `git worktree repair`, creates the workspace records with NEW ids (children
  *     linked to the new parent id, marked "arrived, not started"), writes the staged secrets into the target
  *     vault (a name that exists with another value is a conflict: kept, listed by name), and calls
- *     HistoryCarry for the chat history. Any failure removes what was placed.</description>
+ *     MoveHistoryStep for the chat history. Any failure removes what was placed.</description>
  *     <dependencies>WorkspaceMoveStaging, WorkspaceMovePathMap, WorkspaceMoveService (manifest hash), PoolPathService,
- *     ConfigService, SecretService, AutoLaunchSuppression, AtomicWriteService, HistoryCarry</dependencies>
+ *     ConfigService, SecretService, AutoLaunchSuppression, AtomicWriteService, MoveHistoryStep</dependencies>
  *     <constraints>Never writes through /mnt/user (the folder resolves to its pool path; a folder that has only
  *     the FUSE name is refused). Refuses a folder that exists. Creates a missing parent only below an existing
  *     share. An error code never holds a secret value; a conflict names the secret only. The staged
- *     secrets.json is deleted after use and on failure. Test seams: $git, $historyCarry, $configForTests.</constraints>
+ *     secrets.json is deleted after use and on failure. Test seams: $git, $historyStep, $configForTests.</constraints>
  * </module_context>
  */
 
@@ -23,15 +23,18 @@ namespace AICliAgents\Services;
 final class WorkspaceMoveInstall {
     const MAX_REWRITE_BYTES = 4194304;   // a text file above 4 MiB is not rewritten
 
-    /** Test seam: a HistoryCarry. Slice 3 returns the real adapters from historyCarry(). */
-    public static ?HistoryCarry $historyCarry = null;
+    /** Test seam: a MoveHistoryStep. historyStep() returns RegistryMoveHistoryStep (setting on) or NoMoveHistoryStep (off). */
+    public static ?MoveHistoryStep $historyStep = null;
     /** Test seam: callable(list<string> $args, string $cwd): array{code:int,out:string}. Replaces `git`. */
     public static $git = null;
     /** Test seam: replaces the plugin config. */
     public static ?array $configForTests = null;
 
-    public static function historyCarry(): HistoryCarry {
-        return self::$historyCarry ?? new NoHistoryCarry();
+    public static function historyStep(): MoveHistoryStep {
+        if (self::$historyStep !== null) return self::$historyStep;
+        // Setting "Carry chat history" (move_carry_history, server default on): off = no history, a hand-over note only.
+        $config = self::$configForTests ?? (function_exists('getAICliConfig') ? getAICliConfig() : []);
+        return WorkspaceMoveHistory::carryHistory(is_array($config) ? $config : null) ? new RegistryMoveHistoryStep() : new NoMoveHistoryStep();
     }
 
     /**
@@ -116,8 +119,8 @@ final class WorkspaceMoveInstall {
                 @unlink($secretsFile);   // used: never keep it
             }
 
-            // ---- chat history, only through HistoryCarry ----
-            $carry = self::historyCarry();
+            // ---- chat history, only through MoveHistoryStep ----
+            $carry = self::historyStep();
             $oldById = [];
             foreach ($records as $r) if (is_array($r) && isset($r['id'])) $oldById[(string)$r['id']] = $r;
             $patches = [];
@@ -203,8 +206,14 @@ final class WorkspaceMoveInstall {
     private static function extract(array $chunks, string $dest, string $stagingDir): ?string {
         $r = self::runTar($chunks, ['--extract', '--file=-', '--occurrence=1', '-C', $stagingDir, 'manifest.json'], $stagingDir);
         if ($r !== null) return 'unpack_failed';
-        $r = self::runTar($chunks, ['--extract', '--file=-', '--numeric-owner', '--same-permissions', '-C', $dest], $stagingDir);
-        return $r === null ? null : 'unpack_failed';
+        // The history parts are not part of the project: pass 2 skips them, pass 3 puts them in the staging folder.
+        $r = self::runTar($chunks, ['--extract', '--file=-', '--numeric-owner', '--same-permissions', '--exclude=' . WorkspaceMoveHistory::DIR, '--exclude=' . WorkspaceMoveHistory::DIR . '/*', '-C', $dest], $stagingDir);
+        if ($r !== null) return 'unpack_failed';
+        if (is_file($stagingDir . '/history.json')) {
+            $r = self::runTar($chunks, ['--extract', '--file=-', '--same-permissions', '--wildcards', '-C', $stagingDir, WorkspaceMoveHistory::DIR . '/*'], $stagingDir);
+            if ($r !== null) return 'unpack_failed';
+        }
+        return null;
     }
 
     /** @return string|null null on success */
@@ -348,7 +357,7 @@ final class WorkspaceMoveInstall {
             $n['path'] = $path;
             if (isset($n['spawn']) && is_array($n['spawn']) && isset($n['spawn']['parent']) && isset($ids[(string)$n['spawn']['parent']])) $n['spawn']['parent'] = $ids[(string)$n['spawn']['parent']];
             if (isset($n['createdBy']) && isset($ids[(string)$n['createdBy']])) $n['createdBy'] = $ids[(string)$n['createdBy']];
-            // The conversation id is written by HistoryCarry, never copied from the source.
+            // The conversation id is written by MoveHistoryStep, never copied from the source.
             unset($n['chatSessionId']);
             $n['lastActive'] = null;
             $n['autoLaunch'] = false;

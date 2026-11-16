@@ -1572,6 +1572,14 @@ $stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
                             </select>
                             <?=aicli_help_panel('move-enabled')?>
                         </dd>
+                        <dt>Carry chat history <?=aicli_help_btn('move-carry-history', 'Carry chat history')?></dt>
+                        <dd>
+                            <select name="move_carry_history" aria-label="Carry chat history" data-testid="move-carry-history" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['move_carry_history'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['move_carry_history'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('move-carry-history')?>
+                        </dd>
                     </dl>
             <?=aicli_card_close()?>
 

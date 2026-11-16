@@ -231,6 +231,10 @@ HTML,
 <p>When it is off, this server starts no move. It also refuses every move request from a linked box.</p>
 <p>A linked box can move a workspace here only after you turn on <b>Receive moved workspaces</b> for that box. Find it under Agent Relay, Linked boxes, Permissions. An agent cannot change either setting.</p>
 HTML,
+    'move-carry-history' => <<<'HTML'
+<p>When a workspace moves to another server, its chat history moves with it, so the agent resumes the same conversation there. On by default.</p>
+<p>When it is off, the workspace arrives with no history. The agent gets a hand-over note and starts a new conversation. An agent that keeps its history in a database needs the same agent version on both servers. An agent cannot change this setting.</p>
+HTML,
     'human-display-name' => <<<'HTML'
 <p>The name that follows your Unraid login in the Activity tray, the event list and the log. For example, "root (John)". The login always shows, so this name only adds to it. Leave it empty to show the login only.</p>
 HTML,
