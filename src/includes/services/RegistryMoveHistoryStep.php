@@ -78,6 +78,8 @@ final class RegistryMoveHistoryStep implements MoveHistoryStep {
             return ['ok' => false, 'error' => 'resume_not_written'];
         }
         $this->items[$token]['resume'] = true;
+        // Keep the exact file written now: the undo removes this path even if the state folder moves meanwhile.
+        $this->items[$token]['sessionFile'] = ConfigService::sessionResumeFile($newId);
         $note = $adapter->verify($tctx) ? 'history_carried' : 'history_placed_not_verified';
         return ['ok' => true, 'placed' => [$token], 'record_patch' => ['chatSessionId' => $chat], 'note' => $note];
     }
@@ -93,6 +95,7 @@ final class RegistryMoveHistoryStep implements MoveHistoryStep {
                     $newId = substr((string)$token, strlen('history:'));
                     if (self::$clearResume !== null) (self::$clearResume)($it['path'], $it['agent'], $newId);
                     else ConfigService::clearResumeId($it['path'], $it['agent'], $newId);
+                    if (!empty($it['sessionFile']) && is_file($it['sessionFile'])) @unlink($it['sessionFile']);
                 }
             } catch (\Throwable $e) {
                 // best effort

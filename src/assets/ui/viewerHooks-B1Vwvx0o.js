@@ -1,0 +1,1 @@
+import{r as c}from"./react-DqsFzLrZ.js";import{u as i,c as n}from"./index.js";function y(){const{toast:e,show:t}=i(),o=c.useCallback((s,a="Copied")=>{n(s).then(r=>{r?t(a):t("Copy failed. Select the text and copy it by hand.","err")})},[t]);return{toast:e,say:t,copy:o}}export{y as u};
