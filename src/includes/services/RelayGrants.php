@@ -30,8 +30,14 @@ class RelayGrants {
     /** Grants that Phase 1 accepts on a row, per principal kind. Anything else is dropped. */
     const PHASE1_GRANTS = [
         self::KIND_REMOTE => ['inbox.read', 'contacts.read', 'dm.send'],
-        self::KIND_PEER   => ['contacts.read', 'dm.send'],
+        self::KIND_PEER   => ['contacts.read', 'dm.send', self::MOVE_RECEIVE],
     ];
+
+    /**
+     * docs/specs/WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982): the linked box may move a workspace TO this box.
+     * Peers only. Never in defaults(): off until a person turns it on, on the target box, in the UI.
+     */
+    const MOVE_RECEIVE = 'move.receive';
 
     /** Prefix of a per-topic request grant (#299). Remotes only. */
     const REQUEST_PREFIX = 'request:';
@@ -210,6 +216,7 @@ class RelayGrants {
     public static function summary(array $grants): string {
         $parts = [];
         $parts[] = !empty($grants['dm.send']) ? 'DM on' : 'DM off';
+        if (!empty($grants[self::MOVE_RECEIVE])) $parts[] = 'receives moved workspaces';
         $scope = $grants['contacts.read'] ?? null;
         if (!is_array($scope)) $parts[] = 'no contacts';
         elseif (($scope['scope'] ?? '') === 'all') $parts[] = 'all workspaces';

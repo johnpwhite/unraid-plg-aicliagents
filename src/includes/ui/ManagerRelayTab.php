@@ -139,6 +139,8 @@ require_once __DIR__ . '/SettingsCard.php'; // aicli_card_open: the shared card 
           <p class="relay-peer-note" id="relay-perm-intro"></p>
           <div id="relay-perm-peer-fields" class="relay-perm-fields">
             <label class="relay-peer-check"><input type="checkbox" id="relay-perm-dm"> Allow private messages to this box's workspaces</label>
+            <label class="relay-peer-check"><input type="checkbox" id="relay-perm-move"> Receive moved workspaces</label>
+            <p class="relay-peer-note">Off by default. When on, this box can move a workspace, its sub-agents and its project folder to this box. Only you can turn it on, here. Logins of the agents never move.</p>
             <fieldset class="relay-perm-set">
               <legend class="relay-peer-note">Workspaces the other box can see</legend>
               <label class="relay-peer-check"><input type="radio" name="relay-perm-scope" value="all"> All saved workspaces</label>

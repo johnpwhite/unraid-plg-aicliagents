@@ -45,6 +45,7 @@ $stVoice = $cardOnOff($config['voice_enabled'] ?? null, '0')
     . ($cardTtsHost !== '' ? ' · voice server ' . $cardTtsHost : ((string)($config['voice_enabled'] ?? '0') === '1' ? ' · browser voice' : ''));
 $stNotebook = $cardOnOff($config['notebook_enabled'] ?? null, '1') . ' · wiki page ' . $cardOnOff($config['wiki_page_enabled'] ?? null, '0');
 $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' . (string)($config['spawn_max_total'] ?? '16') . ' in total';
+$stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
 ?>
 <!-- TAB 1: CONFIGURATION -->
 <div id="tab-config" class="aicli-tab-content active aicli-layout">
@@ -1504,6 +1505,21 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                         <dd>
                             <select name="spawn_allow_nested" aria-label="Let a sub-agent start its own sub-agents" data-testid="spawn-allow-nested" style="width: 100%;" <?=$autoSave?>><?=mk_option($config['spawn_allow_nested'] ?? '0', '1', _('On'))?><?=mk_option($config['spawn_allow_nested'] ?? '0', '0', _('Off (default)'))?></select>
                             <?=aicli_help_panel('spawn-allow-nested')?>
+                        </dd>
+                    </dl>
+            <?=aicli_card_close()?>
+
+            <?php /* WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982, #1010): the Move workspaces card. One server switch. The permission of each linked box (Receive moved workspaces) is in the Agent Relay tab, Linked boxes. A person sets both; neither is on the agent allow-list. */ ?>
+            <?=aicli_card_open('move', 'fa-exchange', 'Move workspaces', $stMove, 'card-move', '',
+                ['format' => '{move_enabled}', 'domId' => 'move-settings-card'])?>
+                    <dl>
+                        <dt>Allow moving workspaces to another server <?=aicli_help_btn('move-enabled', 'Allow moving workspaces to another server')?></dt>
+                        <dd>
+                            <select name="move_enabled" aria-label="Allow moving workspaces to another server" data-testid="move-enabled" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['move_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['move_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('move-enabled')?>
                         </dd>
                     </dl>
             <?=aicli_card_close()?>

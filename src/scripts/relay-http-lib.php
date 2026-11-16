@@ -33,8 +33,16 @@ function relayHttpNewConn($sock, string $peer, bool $tls, int $now): array {
 }
 
 /** Largest request the loop reads: headers plus the biggest accepted body, with room to spare. */
-function relayHttpReadCap(): int {
-    return \AICliAgents\Services\RelayHttpService::MAX_BODY_BYTES * 2 + 8192;
+function relayHttpReadCap(string $raw = ''): int {
+    $limit = relayHttpBodyLimit($raw);
+    // Only a signed move chunk is bigger than the default; its cap has no doubling (#982).
+    return $limit > \AICliAgents\Services\RelayHttpService::MAX_BODY_BYTES ? $limit + 16384 : $limit * 2 + 8192;
+}
+
+/** The body limit for the request whose first bytes are in $raw (read from the request line). */
+function relayHttpBodyLimit(string $raw): int {
+    $path = preg_match('#^POST (/peer/v1/move/[a-z]{1,16})[ ?]#', $raw, $m) ? $m[1] : '/';
+    return \AICliAgents\Services\RelayHttpService::bodyLimit($path);
 }
 
 /**
@@ -45,7 +53,7 @@ function relayHttpReadCap(): int {
  * @return array{0:string,1:string,2:array<string,string>,3:string}|null [method, path, headers, body]
  */
 function relayHttpParse(string $raw, bool $force = false): ?array {
-    $max = \AICliAgents\Services\RelayHttpService::MAX_BODY_BYTES;
+    $max = relayHttpBodyLimit($raw);
     if (!str_contains($raw, "\r\n\r\n") && !$force && strlen($raw) <= $max * 2) return null;
     [$head, $body] = array_pad(explode("\r\n\r\n", $raw, 2), 2, '');
     $lines = explode("\r\n", $head);
@@ -107,13 +115,13 @@ function relayHttpAdvance(array &$conns, $key, callable $handle): void {
     }
     if ($c['phase'] === 'read') {
         $eof = false;
-        while (strlen($c['buf']) < relayHttpReadCap()) {
+        while (strlen($c['buf']) < relayHttpReadCap($c['buf'])) {
             $chunk = @fread($sock, 8192);
             if ($chunk === false) { $eof = true; break; }
             if ($chunk === '') { $eof = feof($sock); break; }
             $c['buf'] .= $chunk;
         }
-        $req = relayHttpParse($c['buf'], strlen($c['buf']) >= relayHttpReadCap());
+        $req = relayHttpParse($c['buf'], strlen($c['buf']) >= relayHttpReadCap($c['buf']));
         if ($req === null) {
             if ($eof) { unset($c); relayHttpClose($conns, $key); }   // the client left before it finished
             return;

@@ -36,6 +36,7 @@ final class ProtectionChangeRecorder {
         // Agent tools and agent write rights.
         'admin_tools_enabled'           => 'Plugin management tools for agents',
         // Sub-agent workspaces (AGENT_SPAWN_WORKSPACE.md).
+        'move_enabled'                  => 'Moving workspaces to another server',
         'spawn_enabled'                 => 'Sub-agent workspaces',
         'spawn_max_children'            => 'Sub-agent limit for each parent',
         'spawn_max_total'               => 'Sub-agent limit for the server',
@@ -129,6 +130,22 @@ final class ProtectionChangeRecorder {
             }
         }
         return $done;
+    }
+
+    /**
+     * Record one change of a protection that is NOT a server-wide config key (for example a per-linked-box
+     * permission). Same ledger event and tray record as record(). Best effort: never throws.
+     * $key must end in _enabled so the words read On or Off; $from and $to are '0' or '1'.
+     */
+    public static function recordChange(string $key, string $label, string $from, string $to): void {
+        if ($from === $to) return;
+        try {
+            self::recordOne($key, $label, $from, $to);
+        } catch (\Throwable $e) {
+            if (class_exists(LogService::class)) {
+                LogService::log('protection change record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'ProtectionChangeRecorder');
+            }
+        }
     }
 
     private static function text($v): string {

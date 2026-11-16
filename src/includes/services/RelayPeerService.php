@@ -435,7 +435,8 @@ class RelayPeerService {
         $req = json_decode($body, true);
         if (!is_array($req)) return self::fail($ip, 400, 'malformed_json');
         if ($action === 'pair') return self::handlePair($req, $ip);
-        if (!in_array($action, ['hello', 'contacts', 'deliver', 'rekey', 'unlink'], true)) return self::reply(404, ['error' => 'unknown_endpoint']);
+        $isMove = strpos($action, 'move/') === 0 && in_array(substr($action, 5), WorkspaceMoveService::PEER_VERBS, true);
+        if (!$isMove && !in_array($action, ['hello', 'contacts', 'deliver', 'rekey', 'unlink'], true)) return self::reply(404, ['error' => 'unknown_endpoint']);
 
         // ---- authenticate: the signing box, not anything in the body ----
         $box = (string)($headers['x-aicli-box'] ?? '');
@@ -478,6 +479,10 @@ class RelayPeerService {
             case 'contacts': [$status, $payload] = [200, ['contacts' => self::exportContacts($row), 'granted' => RelayGrants::allows(RelayGrants::principal(RelayGrants::KIND_PEER, $row), 'contacts.read')]]; break;
             case 'deliver':  [$status, $payload] = self::handleDeliver($row, $req); break;
             case 'rekey':    [$status, $payload] = self::handleRekey($row, $req, $verifyKey, $nonce); break;
+            // docs/specs/WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982): the move calls. The grant move.receive is checked inside.
+            case 'move/precheck': case 'move/begin': case 'move/chunk': case 'move/status':
+            case 'move/commit': case 'move/abort': case 'move/confirm': case 'move/rollback':
+                [$status, $payload] = WorkspaceMoveService::handlePeer($row, substr($action, 5), $req); break;
             case 'unlink':
                 [$status, $payload] = [200, ['unlinked' => true]];
                 $after = static function () use ($row): void { self::markUnlinked($row['id'], 'unlinked_by_peer'); };
@@ -1047,8 +1052,20 @@ class RelayPeerService {
         if ($row === null) return ['status' => 'error', 'message' => 'Unknown linked box.'];
         $clean = RelayGrants::normalise(RelayGrants::KIND_PEER, $grants);
         $rate = RelayGrants::normaliseRate(RelayGrants::KIND_PEER, $rate);
+        // #982 (design principle): only a person loosens a protection. Turning move.receive ON needs a person in the UI;
+        // an agent, a script or a bare CLI call may only leave it off or turn it off.
+        $wasMove = !empty($row['grants'][RelayGrants::MOVE_RECEIVE]);
+        $wantsMove = !empty($clean[RelayGrants::MOVE_RECEIVE]);
+        if ($wantsMove && !$wasMove) {
+            try { $type = (string)(EventActor::current()['type'] ?? ''); } catch (\Throwable $e) { $type = ''; }
+            if ($type !== 'human') return ['status' => 'error', 'message' => 'Only a person can allow this box to receive moved workspaces, in Settings, Linked boxes.'];
+        }
         $row = RelayPeerStore::update($peerId, ['grants' => $clean, 'rate_per_min' => $rate]);
         if ($row === null) return ['status' => 'error', 'message' => 'Could not save the permissions.'];
+        if ($wantsMove !== $wasMove) {
+            RelayPeerStore::audit($peerId, 'move_receive_changed', ['on' => $wantsMove]);
+            ProtectionChangeRecorder::recordChange('move_receive_enabled', 'Receive moved workspaces from ' . RelayPeerStore::displayName($row), $wasMove ? '1' : '0', $wantsMove ? '1' : '0');
+        }
         RelayPeerStore::audit($peerId, 'grants_changed', ['grants' => $clean, 'rate_per_min' => $rate]);
         return ['status' => 'ok', 'peer' => self::peerView($row)];
     }

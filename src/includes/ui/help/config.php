@@ -226,6 +226,11 @@ HTML,
     'spawn-enabled' => <<<'HTML'
 <p>Lets an agent start a sub-agent workspace with one tool call. The sub-agent gets its own folder, task and agent. Each start shows in the Activity tray and names the agent that asked. Off by default. An agent can still start a workspace that already exists when this is off.</p>
 HTML,
+    'move-enabled' => <<<'HTML'
+<p>Lets a person move a workspace to another Unraid server. The sub-agents and the project folder move with it. The other server must run this plugin and be linked to this one. On by default.</p>
+<p>When it is off, this server starts no move. It also refuses every move request from a linked box.</p>
+<p>A linked box can move a workspace here only after you turn on <b>Receive moved workspaces</b> for that box. Find it under Agent Relay, Linked boxes, Permissions. An agent cannot change either setting.</p>
+HTML,
     'human-display-name' => <<<'HTML'
 <p>The name that follows your Unraid login in the Activity tray, the event list and the log. For example, "root (John)". The login always shows, so this name only adds to it. Leave it empty to show the login only.</p>
 HTML,

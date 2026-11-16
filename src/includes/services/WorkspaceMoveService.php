@@ -1,0 +1,665 @@
+<?php
+/**
+ * <module_context>
+ *     <name>WorkspaceMoveService</name>
+ *     <description>docs/specs/WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982), slice 1: move a workspace and its
+ *     sub-agents to another linked Unraid box. This class holds both sides. SOURCE side: plan, pre-check,
+ *     quiesce (through WorkspaceMoveQuiesceHook), package (manifest, records, path map, encrypted secrets),
+ *     transfer in signed 8 MiB chunks. TARGET side: handlePeer() answers the signed `/peer/v1/move/*`
+ *     calls (precheck, begin, chunk, status, commit, abort) and keeps the staging copy. Each side keeps one
+ *     state file `moves/&lt;move_id&gt;.json`, written atomically after each step. Phases 5 to 7 (install, start and
+ *     confirm, retire) are NOT built in slice 1: confirm and rollback refuse with `not_built_yet`.</description>
+ *     <dependencies>RelayPeerService, RelayPeerStore, RelayGrants, RelayPeerCrypto, WorkspaceMoveStaging,
+ *     WorkspaceMoveCrypto, WorkspaceMovePathMap, WorkspaceMoveQuiesceHook, ConfigService, SecretService,
+ *     AgentRegistry, EventActor, AtomicWriteService</dependencies>
+ *     <constraints>The grant `move.receive` (default off) gates every target call except status and abort of a
+ *     move that this peer started. No agent tool, CLI verb or API for an agent starts a move: startMove()
+ *     refuses an agent actor. The source stays the owner until phase 7. A secret value never goes to the
+ *     state file, a log or an audit line. The project folder is read through its pool path, never /mnt/user.</constraints>
+ * </module_context>
+ */
+
+namespace AICliAgents\Services;
+
+final class WorkspaceMoveService {
+    const PROTOCOL = 1;
+    /** Phases of the spec table, in order. */
+    const PHASES = ['precheck', 'quiesce', 'package', 'transfer', 'install', 'start', 'retire'];
+    /** Statuses. `transferred` is the end of slice 1: the target holds a verified copy in staging. */
+    const STATUSES = ['running', 'waiting', 'transferred', 'done', 'failed', 'aborted'];
+    const TERMINAL = ['done', 'failed', 'aborted'];
+    const TRANSFER_DEADLINE = 86400;     // 24 h
+    const CHUNK_TIMEOUT = 60;
+    const MAX_ATTEMPTS = 5;
+    const BACKOFF = [2, 5, 15, 30, 60];
+
+    /** Test seam: replaces the quiesce hook. */
+    public static ?WorkspaceMoveQuiesceHook $quiesce = null;
+    /** Test seam: replaces sleep(). */
+    public static $sleep = null;
+    /** Test seam: replaces time(). */
+    public static ?int $now = null;
+    /** Test seam: a callable(int $skipChunks): resource|null that gives the package stream instead of tar. */
+    public static $streamOpener = null;
+
+    /** Test seam: replaces the plugin config for enabled(). */
+    public static ?array $configForTests = null;
+
+    private static function now(): int { return self::$now ?? time(); }
+
+    /**
+     * The server switch "Allow moving workspaces to another server" (config key move_enabled, default on; #1010).
+     * Only a person sets it, on Settings. Off: no move starts here and every /peer/v1/move/* call is refused.
+     */
+    public static function enabled(): bool {
+        $config = self::$configForTests;
+        if ($config === null) {
+            try { $config = ConfigService::getConfig(); } catch (\Throwable $e) { $config = []; }
+        }
+        return (string)($config['move_enabled'] ?? '1') !== '0';
+    }
+
+    // =====================================================================
+    // State file
+    // =====================================================================
+
+    public static function validId(string $id): bool { return WorkspaceMoveStaging::validMoveId($id); }
+
+    public static function newMoveId(): string { return 'mv_' . bin2hex(random_bytes(8)); }
+
+    /** `~/.aicli/moves`. Test seam: env AICLI_MOVE_STATE_DIR. */
+    public static function stateDir(): string {
+        $e = getenv('AICLI_MOVE_STATE_DIR');
+        return ($e !== false && $e !== '') ? rtrim($e, '/') : ConfigService::getUserStatePath() . '/moves';
+    }
+
+    public static function stateFile(string $id): string { return self::stateDir() . '/' . $id . '.json'; }
+
+    /** @return array<string,mixed>|null */
+    public static function readState(string $id): ?array {
+        if (!self::validId($id)) return null;
+        $f = self::stateFile($id);
+        $s = is_file($f) ? json_decode((string)@file_get_contents($f), true) : null;
+        return is_array($s) ? $s : null;
+    }
+
+    /** Atomic write. The state never holds a secret value or a key. */
+    public static function writeState(array $state): bool {
+        $id = (string)($state['move_id'] ?? '');
+        if (!self::validId($id)) return false;
+        $state['updated_at'] = self::now();
+        $ok = AtomicWriteService::writeJson(self::stateFile($id), $state);
+        if ($ok) @chmod(self::stateFile($id), 0600);
+        return $ok;
+    }
+
+    /** @return array<string,mixed> */
+    public static function newState(string $role, string $moveId, string $peerId, array $extra = []): array {
+        return $extra + [
+            'schema' => 1, 'move_id' => $moveId, 'role' => $role, 'peer_id' => $peerId,
+            'phase' => '', 'status' => 'running', 'error' => '', 'created_at' => self::now(), 'updated_at' => self::now(),
+            'history' => [],
+        ];
+    }
+
+    /** Is the step from $from to $to allowed? The first phase is `precheck`; a phase may repeat or go one step on. */
+    public static function canMove(string $from, string $to): bool {
+        $t = array_search($to, self::PHASES, true);
+        if ($t === false) return false;
+        if ($from === '') return $t === 0;
+        $f = array_search($from, self::PHASES, true);
+        return $f !== false && ($t === $f || $t === $f + 1);
+    }
+
+    /**
+     * Move the state to a phase and save it. Refuses a step that skips or goes back, and any change after a
+     * terminal status. Returns the new state, or null when refused (the file is unchanged).
+     *
+     * @return array<string,mixed>|null
+     */
+    public static function transition(array $state, string $phase, string $status = 'running', array $patch = []): ?array {
+        if (in_array((string)($state['status'] ?? ''), self::TERMINAL, true)) return null;
+        if (!in_array($status, self::STATUSES, true)) return null;
+        if (!self::canMove((string)($state['phase'] ?? ''), $phase)) return null;
+        $state = $patch + $state;
+        $state['phase'] = $phase;
+        $state['status'] = $status;
+        $state['history'][] = ['at' => self::now(), 'phase' => $phase, 'status' => $status];
+        if (count($state['history']) > 200) $state['history'] = array_slice($state['history'], -200);
+        return self::writeState($state) ? $state : null;
+    }
+
+    /** End a move as failed or aborted (allowed from any non-terminal state). */
+    public static function end(array $state, string $status, string $error = ''): array {
+        if (in_array((string)($state['status'] ?? ''), self::TERMINAL, true)) return $state;
+        $state['status'] = $status;
+        $state['error'] = $error;
+        $state['history'][] = ['at' => self::now(), 'phase' => (string)($state['phase'] ?? ''), 'status' => $status, 'error' => $error];
+        self::writeState($state);
+        return $state;
+    }
+
+    // =====================================================================
+    // SOURCE side
+    // =====================================================================
+
+    /**
+     * What moves: the workspace and each sub-agent below it (spawn.parent), children first, parent last.
+     *
+     * @param list<array<string,mixed>>|null $sessions saved workspaces (test seam; default the live list)
+     * @return array{ok:bool,error?:string,parent?:array,workspaces?:list<array>,order?:list<string>}
+     */
+    public static function plan(string $workspaceId, ?array $sessions = null): array {
+        $sessions = $sessions ?? (array)(ConfigService::getWorkspaces()['sessions'] ?? []);
+        $by = [];
+        foreach ($sessions as $s) if (is_array($s) && isset($s['id'])) $by[(string)$s['id']] = $s;
+        if (!isset($by[$workspaceId])) return ['ok' => false, 'error' => 'unknown_workspace'];
+        $parent = $by[$workspaceId];
+        if (trim((string)($parent['path'] ?? '')) === '') return ['ok' => false, 'error' => 'no_project_folder'];
+        if ((string)($parent['spawn']['parent'] ?? '') !== '') {
+            return ['ok' => false, 'error' => 'is_a_sub_agent'];   // a sub-agent moves with its parent, never alone
+        }
+        $order = [];
+        $walk = static function (string $id) use (&$walk, &$order, $by): void {
+            foreach ($by as $cid => $c) {
+                if ((string)($c['spawn']['parent'] ?? '') === $id && !in_array($cid, $order, true)) { $walk((string)$cid); }
+            }
+            $order[] = $id;
+        };
+        $walk($workspaceId);
+        $ws = [];
+        foreach ($order as $id) $ws[] = $by[$id];
+        return ['ok' => true, 'parent' => $parent, 'workspaces' => $ws, 'order' => $order];
+    }
+
+    /** Worktrees of the git folder that live outside it (refused in the pre-check). @return list<string> */
+    public static function outsideWorktrees(string $folder): array {
+        $out = [];
+        foreach (glob(rtrim($folder, '/') . '/.git/worktrees/*/gitdir') ?: [] as $f) {
+            $p = trim((string)@file_get_contents($f));
+            if ($p === '') continue;
+            $wt = dirname($p);
+            if ($wt !== rtrim($folder, '/') && strpos($wt . '/', rtrim($folder, '/') . '/') !== 0) $out[] = $wt;
+        }
+        return $out;
+    }
+
+    /**
+     * Walk the folder. $hash false gives sizes only (the quick estimate for the pre-check). Symlinks are
+     * recorded, never followed. Entries are sorted by path.
+     *
+     * @return array{entries:list<array<string,mixed>>,files_bytes:int,count:int,hash:string}
+     */
+    public static function buildManifest(string $root, bool $hash = true): array {
+        $root = rtrim($root, '/');
+        $entries = []; $bytes = 0;
+        if (is_dir($root)) {
+            $it = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::SELF_FIRST
+            );
+            foreach ($it as $info) {
+                /** @var \SplFileInfo $info */
+                $rel = substr($info->getPathname(), strlen($root) + 1);
+                if ($info->isLink()) { $entries[] = ['p' => $rel, 't' => 'l', 's' => 0, 'h' => '', 'm' => 0, 'l' => (string)@readlink($info->getPathname())]; continue; }
+                $perm = ((int)@fileperms($info->getPathname())) & 07777;
+                if ($info->isDir()) { $entries[] = ['p' => $rel, 't' => 'd', 's' => 0, 'h' => '', 'm' => $perm, 'l' => '']; continue; }
+                if (!$info->isFile()) continue;   // sockets and pipes do not move
+                $size = (int)$info->getSize();
+                $bytes += $size;
+                $entries[] = ['p' => $rel, 't' => 'f', 's' => $size, 'h' => $hash ? (string)hash_file('sha256', $info->getPathname()) : '', 'm' => $perm, 'l' => ''];
+            }
+        }
+        usort($entries, static fn($a, $b) => strcmp($a['p'], $b['p']));
+        return ['entries' => $entries, 'files_bytes' => $bytes, 'count' => count($entries), 'hash' => $hash ? self::manifestHash($entries) : ''];
+    }
+
+    public static function manifestHash(array $entries): string {
+        return hash('sha256', (string)json_encode($entries, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    }
+
+    /** True when an actor is an agent tool call. */
+    private static function agentActor(): bool {
+        try { return (string)(EventActor::current()['type'] ?? '') === 'agent'; } catch (\Throwable $e) { return false; }
+    }
+
+    /**
+     * Start a move (source side) and run phases 1 to 4. A person starts it (the dialog, a later slice); an
+     * agent actor is refused. There is no agent tool for it.
+     *
+     * @param array<string,mixed> $opts target_folder (required), sessions, config, workspaces_stopped, carry_secrets
+     * @return array<string,mixed> {status:'ok'|'error', move_id?, state?, error?, message?}
+     */
+    public static function startMove(string $peerId, string $workspaceId, array $opts = []): array {
+        if (self::agentActor()) return ['status' => 'error', 'error' => 'agent_cannot_start_move', 'message' => 'Only a person starts a move. An agent can only propose one.'];
+        if (!self::enabled()) return ['status' => 'error', 'error' => 'move_disabled', 'message' => 'Moving workspaces to another server is off. Turn it on in Settings, Move workspaces.'];
+        $peer = RelayPeerStore::find($peerId);
+        if ($peer === null || $peer['state'] !== 'linked') return ['status' => 'error', 'error' => 'unknown_peer', 'message' => 'The target box is not linked.'];
+        $folder = rtrim((string)($opts['target_folder'] ?? ''), '/');
+        if ($folder === '' || $folder[0] !== '/' || strpos($folder, '..') !== false) return ['status' => 'error', 'error' => 'bad_target_folder', 'message' => 'Choose a full folder path on the target.'];
+        $plan = self::plan($workspaceId, $opts['sessions'] ?? null);
+        if (!$plan['ok']) return ['status' => 'error', 'error' => $plan['error'], 'message' => 'This workspace cannot move: ' . $plan['error'] . '.'];
+        $hook = self::$quiesce ?? new WorkspaceMoveNoQuiesce();
+        if ($hook instanceof WorkspaceMoveNoQuiesce && empty($opts['workspaces_stopped'])) {
+            return ['status' => 'error', 'error' => 'quiesce_not_built', 'message' => 'Stopping the agents for a move is not built yet. Stop the workspaces by hand first.'];
+        }
+        $state = self::newState('source', self::newMoveId(), $peerId, [
+            'workspace_id' => $workspaceId, 'workspace_ids' => $plan['order'], 'target_folder' => $folder,
+            'source_folder' => (string)$plan['parent']['path'],
+            'source_box' => RelayPeerStore::boxId(), 'target_box' => $peer['box_id'],
+            'carry_secrets' => ($opts['carry_secrets'] ?? true) !== false,
+        ]);
+        if (!self::writeState($state)) return ['status' => 'error', 'error' => 'state_not_writable', 'message' => 'The move state could not be saved.'];
+        $state = self::runSource($state, $plan, $opts);
+        return ['status' => in_array($state['status'], ['failed', 'aborted'], true) ? 'error' : 'ok', 'move_id' => $state['move_id'], 'state' => self::publicState($state), 'error' => (string)$state['error']];
+    }
+
+    /** The state without anything private (it holds none, but the view is explicit). */
+    public static function publicState(array $s): array {
+        return array_intersect_key($s, array_flip(['move_id', 'role', 'peer_id', 'phase', 'status', 'error', 'workspace_id', 'workspace_ids', 'target_folder', 'transfer', 'created_at', 'updated_at']));
+    }
+
+    /** Fail a source move: restart what was stopped, tell the target, mark the state. */
+    private static function failSource(array $state, array $peer, string $error, bool $quiesced): array {
+        if ($quiesced) {
+            $hook = self::$quiesce ?? new WorkspaceMoveNoQuiesce();
+            try { $hook->restart((array)($state['stopped'] ?? [])); } catch (\Throwable $e) { /* best effort */ }
+        }
+        if (!empty($state['target_begun'])) RelayPeerService::call($peer, 'move/abort', ['move_id' => $state['move_id'], 'reason' => $error], 15);
+        self::removePackage((string)$state['move_id']);
+        return self::end($state, 'failed', $error);
+    }
+
+    private static function packageDir(string $id): string { return self::stateDir() . '/' . $id . '.pkg'; }
+
+    private static function removePackage(string $id): void {
+        $d = self::packageDir($id);
+        foreach (glob($d . '/*') ?: [] as $f) if (is_file($f)) @unlink($f);
+        @rmdir($d);
+    }
+
+    /** Phases 1 to 4 on the source. @return array<string,mixed> the final state */
+    private static function runSource(array $state, array $plan, array $opts): array {
+        $peer = RelayPeerStore::find((string)$state['peer_id']);
+        if ($peer === null) return self::end($state, 'failed', 'unknown_peer');
+        $id = (string)$state['move_id'];
+        $config = $opts['config'] ?? (function_exists('getAICliConfig') ? getAICliConfig() : []);
+        $readRoot = PoolPathService::launchDirectory((string)$state['source_folder'], is_array($config) ? $config : []);
+        if (strpos($readRoot, '/mnt/user/') === 0 || $readRoot === '/mnt/user') {
+            // Not cache-only: the only name is the FUSE path. The copy refuses it (R10) instead of reading through shfs.
+            return self::end($state, 'failed', 'source_only_on_user_share');
+        }
+
+        // ---- 1 pre-check ----
+        $state = self::transition($state, 'precheck') ?? $state;
+        $outside = self::outsideWorktrees($readRoot);
+        if ($outside !== []) return self::end($state, 'failed', 'worktree_outside_project:' . $outside[0]);
+        $est = self::buildManifest($readRoot, false);
+        $agents = [];
+        foreach ($plan['workspaces'] as $w) $agents[(string)($w['agentId'] ?? '')] = true;
+        $r = RelayPeerService::call($peer, 'move/precheck', [
+            'move_id' => $id, 'source_box' => $state['source_box'], 'target_folder' => $state['target_folder'],
+            'files_bytes' => $est['files_bytes'], 'agents' => array_keys($agents), 'protocol' => self::PROTOCOL,
+        ], 30);
+        if (!$r['ok'] || empty($r['data']['ok'])) return self::end($state, 'failed', 'precheck:' . ($r['data']['error'] ?? $r['error'] ?: 'refused'));
+
+        // ---- 2 quiesce ----
+        $state = self::transition($state, 'quiesce') ?? $state;
+        $hook = self::$quiesce ?? new WorkspaceMoveNoQuiesce();
+        $q = $hook->quiesce($plan['order']);
+        $state['stopped'] = $q['stopped'] ?? [];
+        if (empty($q['ok'])) return self::failSource($state, $peer, 'quiesce:' . ($q['error'] ?? 'failed'), true);
+        self::writeState($state);
+
+        // ---- 3 package ----
+        $state = self::transition($state, 'package') ?? $state;
+        $pkg = self::buildPackage($state, $plan, $readRoot, $peer);
+        if (!$pkg['ok']) return self::failSource($state, $peer, 'package:' . $pkg['error'], true);
+        $state['manifest_hash'] = $pkg['manifest_hash'];
+        $state['files_bytes'] = $pkg['files_bytes'];
+        $state['file_count'] = $pkg['file_count'];
+        $state['path_map'] = $pkg['path_map'];
+        self::writeState($state);
+
+        // ---- 4 transfer ----
+        $state = self::transition($state, 'transfer') ?? $state;
+        $b = RelayPeerService::call($peer, 'move/begin', $pkg['begin'], 30);
+        if (!$b['ok'] || empty($b['data']['ok'])) return self::failSource($state, $peer, 'begin:' . ($b['data']['error'] ?? $b['error'] ?: 'refused'), true);
+        $state['target_begun'] = true;
+        $state['transfer'] = ['next_index' => (int)($b['data']['next_index'] ?? 0), 'started_at' => self::now(), 'sent_bytes' => 0];
+        self::writeState($state);
+        $sent = self::sendStream($state, $peer, $pkg['tar_command'], $pkg['dir']);
+        if (!$sent['ok']) return self::failSource($state, $peer, 'transfer:' . $sent['error'], true);
+        $c = RelayPeerService::call($peer, 'move/commit', ['move_id' => $id, 'chunks' => $sent['chunks'], 'stream_bytes' => $sent['bytes'], 'stream_sha256' => $sent['sha256']], 120);
+        if (!$c['ok'] || empty($c['data']['ok'])) return self::failSource($state, $peer, 'commit:' . ($c['data']['error'] ?? $c['error'] ?: 'refused'), true);
+        $state['transfer'] = ['chunks' => $sent['chunks'], 'bytes' => $sent['bytes'], 'sha256' => $sent['sha256']] + (array)$state['transfer'];
+        self::removePackage($id);
+        // The target holds a verified copy. Phases 5 to 7 (install, start and confirm, retire) come in a later slice.
+        // The source stays the owner and keeps its agents stopped until then; the move waits for the next slice.
+        return self::transition($state, 'transfer', 'transferred') ?? $state;
+    }
+
+    /**
+     * Build the package: manifest, records, path map, encrypted secrets, and the `begin` payload. The tar stream
+     * (manifest.json first, then every file in manifest order) is made on the fly by sendStream().
+     *
+     * @return array<string,mixed>
+     */
+    private static function buildPackage(array $state, array $plan, string $readRoot, array $peer): array {
+        $id = (string)$state['move_id'];
+        $m = self::buildManifest($readRoot, true);
+        $dir = self::packageDir($id);
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) return ['ok' => false, 'error' => 'package_dir_not_writable'];
+        $list = '';
+        foreach ($m['entries'] as $e) $list .= $e['p'] . "\0";
+        $ok = AtomicWriteService::writeJson($dir . '/manifest.json', ['version' => 1, 'entries' => $m['entries']], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+            && AtomicWriteService::write($dir . '/files.list', $list, 0600);
+        if (!$ok) return ['ok' => false, 'error' => 'package_dir_not_writable'];
+
+        // Path map: the project folder (both names). Each moved workspace is inside the project folder.
+        $map = new WorkspaceMovePathMap();
+        $map->addFolder((string)$state['source_folder'], (string)$state['target_folder']);
+        $records = [];
+        foreach ($plan['workspaces'] as $w) $records[] = $w;
+
+        $secretsBlob = '';
+        if (!empty($state['carry_secrets'])) {
+            $secrets = [];
+            foreach ($plan['workspaces'] as $w) {
+                try {
+                    $vals = SecretService::getWorkspaceSecrets((string)($w['path'] ?? ''), (string)($w['agentId'] ?? ''));
+                } catch (\Throwable $e) { $vals = []; }
+                if ($vals) $secrets[(string)$w['id']] = $vals;
+            }
+            if ($secrets !== []) {
+                $secretsBlob = WorkspaceMoveCrypto::seal(RelayPeerStore::linkKey($peer['id']), $id, (string)$state['source_box'], (string)$state['target_box'], $m['hash'], $secrets);
+                if ($secretsBlob === '') return ['ok' => false, 'error' => 'secrets_not_encrypted'];   // never send them in clear
+            }
+        }
+        $tar = ['tar', '--create', '--file=-', '--numeric-owner', '--no-recursion', '--null',
+            '-C', $dir, 'manifest.json', '-C', $readRoot, '-T', $dir . '/files.list'];
+        return [
+            'ok' => true, 'manifest_hash' => $m['hash'], 'files_bytes' => $m['files_bytes'], 'file_count' => $m['count'],
+            'path_map' => $map->all(), 'dir' => $dir, 'tar_command' => $tar,
+            'begin' => [
+                'move_id' => $id, 'source_box' => $state['source_box'], 'target_folder' => $state['target_folder'],
+                'manifest_hash' => $m['hash'], 'files_bytes' => $m['files_bytes'], 'file_count' => $m['count'],
+                'records' => $records, 'path_map' => $map->all(), 'secrets_blob' => $secretsBlob,
+            ],
+        ];
+    }
+
+    /**
+     * Open the package stream, skipping $skipChunks chunks (those are read and hashed but not sent). Returns
+     * [resource, process|null] or null.
+     *
+     * @return array{0:resource,1:resource|null}|null
+     */
+    private static function openStream(array $tar, int $skip): ?array {
+        if (self::$streamOpener !== null) {
+            $h = (self::$streamOpener)($skip);
+            return is_resource($h) ? [$h, null] : null;
+        }
+        $cmd = implode(' ', array_map('escapeshellarg', $tar));
+        $proc = @proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'a']], $pipes);
+        return is_resource($proc) ? [$pipes[1], $proc] : null;
+    }
+
+    /**
+     * Send the stream in 8 MiB chunks. The target answers the next index it needs; a gap or a mismatch reopens
+     * the stream at that index (resume). A failed call is retried with a back-off; the transfer ends after 24
+     * hours. Returns {ok, chunks, bytes, sha256} or {ok:false, error}.
+     *
+     * @return array<string,mixed>
+     */
+    private static function sendStream(array &$state, array $peer, array $tar, string $dir): array {
+        $id = (string)$state['move_id'];
+        $deadline = (int)$state['transfer']['started_at'] + self::TRANSFER_DEADLINE;
+        $target = (int)$state['transfer']['next_index'];   // the next index the target needs
+        $attempt = 0;
+        for ($round = 0; $round < self::MAX_ATTEMPTS * 4; $round++) {
+            $opened = self::openStream($tar, $target);
+            if ($opened === null) return ['ok' => false, 'error' => 'stream_not_opened'];
+            [$h, $proc] = $opened;
+            $ctx = hash_init('sha256');
+            $index = 0; $total = 0; $restart = false;
+            while (!feof($h)) {
+                $buf = self::readChunk($h, WorkspaceMoveStaging::CHUNK_BYTES);
+                if ($buf === '') break;
+                hash_update($ctx, $buf);
+                $total += strlen($buf);
+                if ($index >= $target) {
+                    $res = self::sendChunk($peer, $id, $index, $buf, $attempt, $deadline);
+                    if (!$res['ok']) {
+                        if (isset($res['restart_at'])) { $target = (int)$res['restart_at']; $restart = true; break; }
+                        self::closeStream($h, $proc);
+                        return ['ok' => false, 'error' => (string)$res['error']];
+                    }
+                    $target = $index + 1;
+                    $state['transfer']['next_index'] = $target;
+                    $state['transfer']['sent_bytes'] = $total;
+                    self::writeState($state);
+                }
+                $index++;
+            }
+            self::closeStream($h, $proc);
+            if ($restart) continue;
+            if ($index < 1) return ['ok' => false, 'error' => 'empty_stream'];
+            return ['ok' => true, 'chunks' => $index, 'bytes' => $total, 'sha256' => hash_final($ctx)];
+        }
+        return ['ok' => false, 'error' => 'transfer_restarts_exceeded'];
+    }
+
+    /** Read exactly $len bytes unless the stream ends (a pipe returns short reads). */
+    private static function readChunk($h, int $len): string {
+        $buf = '';
+        while (strlen($buf) < $len && !feof($h)) {
+            $part = fread($h, $len - strlen($buf));
+            if ($part === false || $part === '') break;
+            $buf .= $part;
+        }
+        return $buf;
+    }
+
+    private static function closeStream($h, $proc): void {
+        if (is_resource($h)) @fclose($h);
+        if (is_resource($proc)) @proc_close($proc);
+    }
+
+    /**
+     * One chunk with retries. Returns {ok:true}, {ok:false, restart_at:N} (the target needs another index), or
+     * {ok:false, error}.
+     */
+    private static function sendChunk(array $peer, string $id, int $index, string $bytes, int &$attempt, int $deadline): array {
+        $payload = ['move_id' => $id, 'index' => $index, 'sha256' => hash('sha256', $bytes), 'data' => base64_encode($bytes)];
+        $tries = 0;
+        while (true) {
+            $r = RelayPeerService::call($peer, 'move/chunk', $payload, self::CHUNK_TIMEOUT);
+            if ($r['ok'] && !empty($r['data']['ok'])) { $attempt = 0; return ['ok' => true]; }
+            $err = (string)($r['data']['error'] ?? $r['error']);
+            if (isset($r['data']['next_index']) && in_array($err, ['gap', 'chunk_conflict'], true)) return ['ok' => false, 'restart_at' => (int)$r['data']['next_index'], 'error' => $err];
+            // A refusal that retrying cannot change.
+            if (in_array($err, ['move_not_permitted', 'moves_disabled', 'unknown_move', 'no_space', 'over_declared_size', 'not_receiving', 'bad_chunk_size'], true)) return ['ok' => false, 'error' => $err];
+            $tries++;
+            if ($tries >= self::MAX_ATTEMPTS || self::now() >= $deadline) return ['ok' => false, 'error' => $tries >= self::MAX_ATTEMPTS ? ($err ?: 'unreachable') : 'transfer_deadline'];
+            $wait = self::BACKOFF[min($tries - 1, count(self::BACKOFF) - 1)];
+            if (self::$sleep !== null) (self::$sleep)($wait); else sleep($wait);
+        }
+    }
+
+    /** Abort a move from the source side (a person, or the supervisor after a crash). */
+    public static function abortSource(string $moveId, string $reason = 'aborted'): array {
+        $state = self::readState($moveId);
+        if ($state === null || ($state['role'] ?? '') !== 'source') return ['status' => 'error', 'error' => 'unknown_move'];
+        $peer = RelayPeerStore::find((string)$state['peer_id']);
+        if ($peer !== null) RelayPeerService::call($peer, 'move/abort', ['move_id' => $moveId, 'reason' => $reason], 15);
+        $hook = self::$quiesce ?? new WorkspaceMoveNoQuiesce();
+        try { $hook->restart((array)($state['stopped'] ?? [])); } catch (\Throwable $e) { /* best effort */ }
+        self::removePackage($moveId);
+        $state = self::end($state, 'aborted', $reason);
+        return ['status' => 'ok', 'state' => self::publicState($state)];
+    }
+
+    // =====================================================================
+    // TARGET side: the signed /peer/v1/move/* calls
+    // =====================================================================
+
+    /** Verbs this class answers. confirm and rollback refuse in slice 1. */
+    const PEER_VERBS = ['precheck', 'begin', 'chunk', 'status', 'commit', 'abort', 'confirm', 'rollback'];
+
+    /**
+     * Handle one signed call from a linked box. The caller (RelayPeerService::handle) has checked the signature,
+     * the nonce and the rate. Returns [http status, payload].
+     *
+     * @param array<string,mixed> $row the peer row
+     * @return array{0:int,1:array<string,mixed>}
+     */
+    public static function handlePeer(array $row, string $verb, array $req): array {
+        if (!in_array($verb, self::PEER_VERBS, true)) return [404, ['error' => 'unknown_endpoint']];
+        $id = (string)($req['move_id'] ?? '');
+        if (!self::validId($id)) return [400, ['error' => 'bad_move_id']];
+        $principal = RelayGrants::principal(RelayGrants::KIND_PEER, $row);
+        $owns = ($state = self::readState($id)) !== null && ($state['role'] ?? '') === 'target' && ($state['peer_id'] ?? '') === $row['id'];
+        // The server switch is off: refuse every move call. Only the abort of a move that this peer started stays open,
+        // so the staging copy can be cleaned up.
+        if (!self::enabled() && !($verb === 'abort' && $owns)) {
+            RelayPeerStore::audit($row['id'], 'move_refused', ['verb' => $verb, 'move_id' => $id, 'reason' => 'moves_disabled']);
+            return [403, ['error' => 'moves_disabled']];
+        }
+        // status and abort of this peer's own move stay open when the grant is turned off: the target must be able to clean up.
+        $always = in_array($verb, ['status', 'abort'], true) && $owns;
+        if (!$always && !RelayGrants::allows($principal, RelayGrants::MOVE_RECEIVE)) {
+            RelayPeerStore::audit($row['id'], 'move_refused', ['verb' => $verb, 'move_id' => $id, 'reason' => 'no_move_receive_grant']);
+            return [403, ['error' => 'move_not_permitted']];
+        }
+        if ($verb === 'confirm' || $verb === 'rollback') return [501, ['error' => 'not_built_yet']];
+        try {
+            switch ($verb) {
+                case 'precheck': $out = self::targetPrecheck($row, $id, $req); break;
+                case 'begin':    $out = self::targetBegin($row, $id, $req); break;
+                case 'chunk':    $out = self::targetChunk($row, $id, $req, $state); break;
+                case 'status':   $out = self::targetStatus($row, $id, $state); break;
+                case 'commit':   $out = self::targetCommit($row, $id, $req, $state); break;
+                default:         $out = self::targetAbort($row, $id, $state); break;
+            }
+        } catch (\Throwable $e) {
+            $out = [500, ['error' => 'move_failed']];
+        }
+        if ($verb !== 'chunk') RelayPeerStore::audit($row['id'], 'move_' . $verb, ['move_id' => $id, 'http' => $out[0], 'error' => (string)($out[1]['error'] ?? '')]);
+        return $out;
+    }
+
+    /** @return array{0:int,1:array<string,mixed>} */
+    private static function targetPrecheck(array $row, string $id, array $req): array {
+        if ((string)($req['source_box'] ?? '') !== $row['box_id']) return [400, ['error' => 'source_box_mismatch']];
+        if ((int)($req['protocol'] ?? 0) !== self::PROTOCOL) return [409, ['error' => 'protocol_mismatch', 'protocol' => self::PROTOCOL]];
+        $folder = rtrim((string)($req['target_folder'] ?? ''), '/');
+        if ($folder === '' || $folder[0] !== '/' || strpos($folder, '..') !== false) return [400, ['error' => 'bad_target_folder']];
+        $bytes = (int)($req['files_bytes'] ?? 0);
+        $root = WorkspaceMoveStaging::rootFor($folder);
+        if ($root === null) return [200, ['ok' => false, 'error' => 'no_staging_pool']];
+        WorkspaceMoveStaging::sweep($root);
+        // The folder must be free: not there, or there and empty.
+        if (is_dir($folder) && (glob($folder . '/{,.}[!.]*', GLOB_BRACE) ?: []) !== []) return [200, ['ok' => false, 'error' => 'folder_in_use']];
+        if (is_file($folder)) return [200, ['ok' => false, 'error' => 'folder_in_use']];
+        $near = $folder;
+        while ($near !== '/' && !is_dir($near)) $near = dirname($near);
+        $free = @disk_free_space($near);
+        $stageFree = @disk_free_space(is_dir($root) ? $root : dirname(dirname(dirname($root))));
+        $need = $bytes + WorkspaceMoveStaging::FREE_MARGIN;
+        // Staging and the final folder may share a pool: both copies exist at the install step.
+        if (($free !== false && $free < $need) || ($stageFree !== false && $stageFree < $need)) return [200, ['ok' => false, 'error' => 'no_space', 'needed_bytes' => $need]];
+        $agents = [];
+        foreach (array_slice((array)($req['agents'] ?? []), 0, 40) as $a) {
+            $a = (string)$a;
+            if (!preg_match('/^[a-z0-9._-]{1,40}$/D', $a)) continue;
+            $v = '';
+            try { $v = (string)AgentRegistry::getInstalledVersion($a); } catch (\Throwable $e) { $v = ''; }
+            $agents[] = ['agent_id' => $a, 'installed_version' => $v];
+        }
+        return [200, ['ok' => true, 'plugin_version' => self::pluginVersion(), 'protocol' => self::PROTOCOL, 'free_bytes' => $free === false ? null : (int)$free, 'agents' => $agents]];
+    }
+
+    private static function pluginVersion(): string {
+        try { return (string)ConfigService::getVersion(); } catch (\Throwable $e) { return ''; }
+    }
+
+    /** @return array{0:int,1:array<string,mixed>} */
+    private static function targetBegin(array $row, string $id, array $req): array {
+        if ((string)($req['source_box'] ?? '') !== $row['box_id']) return [400, ['error' => 'source_box_mismatch']];
+        $folder = rtrim((string)($req['target_folder'] ?? ''), '/');
+        if ($folder === '' || $folder[0] !== '/' || strpos($folder, '..') !== false) return [400, ['error' => 'bad_target_folder']];
+        $mh = (string)($req['manifest_hash'] ?? '');
+        if (!preg_match('/^[a-f0-9]{64}$/D', $mh)) return [400, ['error' => 'bad_manifest_hash']];
+        $root = WorkspaceMoveStaging::rootFor($folder);
+        if ($root === null) return [409, ['error' => 'no_staging_pool']];
+        WorkspaceMoveStaging::sweep($root);
+        $b = WorkspaceMoveStaging::begin($root, $id, ['peer_id' => $row['id'], 'manifest_hash' => $mh, 'files_bytes' => (int)($req['files_bytes'] ?? -1)]);
+        if (!$b['ok']) return [($b['error'] === 'no_space') ? 507 : 409, $b];
+        // The records, the path map and the decrypted secrets stay in the staging structure. Nothing goes to the vault yet.
+        $dir = (string)$b['dir'];
+        $map = is_array($req['path_map'] ?? null) ? $req['path_map'] : [];
+        $okw = AtomicWriteService::writeJson($dir . '/records.json', ['records' => (array)($req['records'] ?? [])])
+            && AtomicWriteService::writeJson($dir . '/path_map.json', $map);
+        $blob = (string)($req['secrets_blob'] ?? '');
+        if ($okw && $blob !== '') {
+            $secrets = WorkspaceMoveCrypto::open(RelayPeerStore::linkKey($row['id']), $id, $row['box_id'], RelayPeerStore::boxId(), $mh, $blob);
+            if ($secrets === null) { WorkspaceMoveStaging::remove($root, $id); return [422, ['error' => 'secrets_not_decrypted']]; }
+            $okw = AtomicWriteService::writeJson($dir . '/secrets.json', $secrets) ;
+            @chmod($dir . '/secrets.json', 0600);
+        }
+        if (!$okw) { WorkspaceMoveStaging::remove($root, $id); return [507, ['error' => 'staging_not_writable']]; }
+        $state = self::readState($id) ?? self::newState('target', $id, $row['id'], [
+            'source_box' => $row['box_id'], 'target_folder' => $folder, 'staging_root' => $root, 'manifest_hash' => $mh,
+            'files_bytes' => (int)$req['files_bytes'], 'file_count' => (int)($req['file_count'] ?? 0),
+        ]);
+        $state = self::transition($state, 'precheck') ?? $state;
+        $state = self::transition($state, 'transfer') ?? $state;
+        return [200, ['ok' => true, 'next_index' => (int)$b['next_index'], 'chunk_bytes' => WorkspaceMoveStaging::CHUNK_BYTES]];
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function targetRoot(?array $state): ?string {
+        $r = (string)($state['staging_root'] ?? '');
+        return $r !== '' && !WorkspaceMoveStaging::forbidden($r) ? $r : null;
+    }
+
+    /** @return array{0:int,1:array<string,mixed>} */
+    private static function targetChunk(array $row, string $id, array $req, ?array $state): array {
+        $root = self::targetRoot($state);
+        if ($root === null || ($state['peer_id'] ?? '') !== $row['id']) return [404, ['error' => 'unknown_move']];
+        $bytes = base64_decode((string)($req['data'] ?? ''), true);
+        if ($bytes === false) return [400, ['error' => 'bad_chunk_encoding']];
+        $r = WorkspaceMoveStaging::putChunk($root, $id, (int)($req['index'] ?? -1), (string)($req['sha256'] ?? ''), $bytes);
+        if ($r['ok']) return [200, $r];
+        $http = ['checksum_mismatch' => 422, 'gap' => 409, 'chunk_conflict' => 409, 'no_space' => 507, 'over_declared_size' => 413, 'bad_chunk_size' => 413, 'unknown_move' => 404];
+        return [$http[$r['error']] ?? 400, $r];
+    }
+
+    /** @return array{0:int,1:array<string,mixed>} */
+    private static function targetStatus(array $row, string $id, ?array $state): array {
+        $root = self::targetRoot($state);
+        if ($root === null || ($state['peer_id'] ?? '') !== $row['id']) return [404, ['error' => 'unknown_move']];
+        $s = WorkspaceMoveStaging::status($root, $id);
+        return [200, $s + ['phase' => (string)$state['phase'], 'move_status' => (string)$state['status']]];
+    }
+
+    /** @return array{0:int,1:array<string,mixed>} */
+    private static function targetCommit(array $row, string $id, array $req, ?array $state): array {
+        $root = self::targetRoot($state);
+        if ($root === null || ($state['peer_id'] ?? '') !== $row['id']) return [404, ['error' => 'unknown_move']];
+        $r = WorkspaceMoveStaging::commit($root, $id, (int)($req['chunks'] ?? 0), (int)($req['stream_bytes'] ?? -1), (string)($req['stream_sha256'] ?? ''));
+        if (!$r['ok']) return [409, $r];
+        self::transition($state, 'transfer', 'transferred', ['chunks' => $r['chunks'], 'stream_bytes' => $r['stream_bytes']]);
+        return [200, $r];
+    }
+
+    /** @return array{0:int,1:array<string,mixed>} */
+    private static function targetAbort(array $row, string $id, ?array $state): array {
+        $root = self::targetRoot($state);
+        if ($root === null || ($state['peer_id'] ?? '') !== $row['id']) return [200, ['ok' => true, 'unknown' => true]];
+        WorkspaceMoveStaging::remove($root, $id);
+        self::end($state, 'aborted', 'aborted_by_source');
+        return [200, ['ok' => true]];
+    }
+}

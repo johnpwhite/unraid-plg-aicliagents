@@ -905,6 +905,7 @@ function relayPermOpen(id) {
   $('#relay-perm-title').text('Permissions for ' + p.display);
   $('#relay-perm-intro').text('What ' + p.display + ' may do on this box. Anything not allowed here is refused.');
   $('#relay-perm-dm').prop('checked', !!g['dm.send']);
+  $('#relay-perm-move').prop('checked', !!g['move.receive']);
   $('input[name="relay-perm-scope"][value="' + scope + '"]').prop('checked', true);
   var chosen = (g['contacts.read'] && g['contacts.read'].sessions) || [];
   var list = $('#relay-perm-list').empty();
@@ -963,6 +964,7 @@ function relayPermSave() {
   if (relayPermKind === 'remote') { relayPermSaveRemote(); return; }
   var grants = {}, scope = $('input[name="relay-perm-scope"]:checked').val();
   if ($('#relay-perm-dm').is(':checked')) grants['dm.send'] = true;
+  if ($('#relay-perm-move').is(':checked')) grants['move.receive'] = true;
   if (scope === 'all') grants['contacts.read'] = { scope: 'all' };
   if (scope === 'list') grants['contacts.read'] = { scope: 'list', sessions: $('.relay-perm-ws:checked').map(function () { return this.value; }).get() };
   relayPost('relay_set_grants', { kind: 'peer', id: relayPermPeer.id, grants: JSON.stringify(grants), rate_per_min: $('#relay-perm-rate').val() }, function (r) {

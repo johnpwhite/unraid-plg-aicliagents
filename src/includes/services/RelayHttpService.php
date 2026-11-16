@@ -16,6 +16,18 @@ namespace AICliAgents\Services;
 class RelayHttpService {
     /** Bodies above this are refused before any JSON parsing. */
     const MAX_BODY_BYTES = 65536;
+    /** #982: one move chunk is 8 MiB of data as base64 (about 11.2 MiB) plus a few fields. */
+    const MAX_MOVE_CHUNK_BODY_BYTES = 12582912;
+    /** #982: the other move calls carry records and a path map, never file data. */
+    const MAX_MOVE_BODY_BYTES = 1048576;
+
+    /** Body limit for one path. Only the signed move calls get more than the default. */
+    public static function bodyLimit(string $path): int {
+        $path = (string)(parse_url($path, PHP_URL_PATH) ?? '/');
+        if ($path === RelayPeerService::PREFIX . 'move/chunk') return self::MAX_MOVE_CHUNK_BODY_BYTES;
+        if (strpos($path, RelayPeerService::PREFIX . 'move/') === 0) return self::MAX_MOVE_BODY_BYTES;
+        return self::MAX_BODY_BYTES;
+    }
     /** FAILED pre-authentication requests permitted per address per RATE_WINDOW seconds. Mirrors Unraid's own authlimit rate. */
     const RATE_LIMIT = 30;
     const RATE_WINDOW = 60;
@@ -91,7 +103,7 @@ class RelayHttpService {
     public static function handleRequest(string $method, array $headers, string $body, string $peer, string $path = '/'): array {
         $path = (string)(parse_url($path, PHP_URL_PATH) ?? '/');
         if (strpos($path, RelayPeerService::PREFIX) === 0) {
-            if (strlen($body) > self::MAX_BODY_BYTES) return self::reply(413, ['error'=>'request too large']);
+            if (strlen($body) > self::bodyLimit($path)) return self::reply(413, ['error'=>'request too large']);
             return RelayPeerService::handle($method, $path, $headers, $body, $peer);
         }
         // The address check precedes authentication on purpose (see addressBlocked).
