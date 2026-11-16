@@ -1484,7 +1484,7 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                         </dd>
                         <dt>Production keys on connection cards <?=aicli_help_btn('notebook-prod-secrets', 'Production keys on connection cards')?></dt>
                         <dd>
-                            <select name="notebook_allow_prod_secrets" aria-label="Production keys on connection cards"style="width: 100%;" <?=$autoSave?>>
+                            <select name="notebook_allow_prod_secrets" aria-label="Production keys on connection cards" style="width: 100%;" <?=$autoSave?>>
                                 <?=mk_option($config['notebook_allow_prod_secrets'] ?? '0', "1", _('Allow'))?>
                                 <?=mk_option($config['notebook_allow_prod_secrets'] ?? '0', "0", _('Refuse (default)'))?>
                             </select>
@@ -1801,14 +1801,14 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                                 <option value="0" selected>Off (default)</option>
                                 <option value="1">On</option>
                             </select>
-                            <?=aicli_help_panel('codex-remote-switch', '<p>Off stops the Codex app-server for the phone and refuses every phone command. On lets the ChatGPT app on an iPhone direct Codex on this server, with the permissions of the plugin user. Codex may have full file access and asks for approval on request.</p>')?>
+                            <?=aicli_help_panel('codex-remote-switch')?>
                         </dd>
                     </dl>
                     <div id="aicli-cr-body" hidden>
                         <div id="aicli-cr-revoked" style="margin-bottom:10px;"></div>
                         <div id="aicli-cr-devices" style="margin-bottom:12px; min-height:30px;"></div>
                         <div style="display:flex; gap:8px; flex-direction:column; margin-bottom:12px;">
-                            <input id="aicli-cr-label" type="text" placeholder="Device label (for example My iPhone)" style="width:100%; padding:6px;"
+                            <input id="aicli-cr-label" type="text" placeholder="Device name (for example My iPhone)" style="width:100%; padding:6px;"
                                    onkeydown="if(event.key==='Enter'){event.preventDefault();aicliCrAddDevice();}">
                             <button type="button" class="aicli-btn-slim" onclick="aicliCrAddDevice()" style="align-self:flex-start;" data-testid="codex-remote-add">
                                 <i class="fa fa-plus"></i> Add device

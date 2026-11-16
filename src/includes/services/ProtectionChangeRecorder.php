@@ -223,7 +223,8 @@ final class ProtectionChangeRecorder {
 
     /** The words that the tray and the ledger show for a value. Never a secret value. */
     public static function show(string $key, string $value): string {
-        if (preg_match(self::SECRET_NAME, $key) === 1) return '(hidden)';
+        // A 0/1 switch ABOUT secrets (notebook_allow_prod_secrets) holds no secret: show On or Off.
+        if ($key !== 'notebook_allow_prod_secrets' && preg_match(self::SECRET_NAME, $key) === 1) return '(hidden)';
         if (isset(self::WORDS[$key][$value])) return self::WORDS[$key][$value];
         if ($value === '') return 'empty';
         if (($value === '0' || $value === '1') && self::isFlag($key)) return $value === '1' ? 'On' : 'Off';

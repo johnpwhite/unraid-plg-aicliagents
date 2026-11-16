@@ -184,7 +184,7 @@ HTML,
 <p>On: the docker command in the hidden view refuses a mount of a share, / or /mnt. Off: docker mounts anything. This applies only to a workspace with the hidden view. On by default.</p>
 HTML,
     'guard-view-caps' => <<<'HTML'
-<p>On: the hidden view drops the admin powers that could undo it or reach past it: mounts, other processes, kernel modules, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It also keeps the boot disk (/boot), the cron folders and the web folder of the server (/usr/local/emhttp) read-only, and in the plugin's own folder on the boot disk the files that the server runs at start. Off: the powers stay and these folders stay writable. This applies only to a workspace with the hidden view. On by default.</p>
+<p>On: the hidden view drops the admin powers that could undo it or reach past it. These are: mounts, other processes, kernel modules, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It also keeps the boot disk (/boot), the cron folders and the web folder of the server (/usr/local/emhttp) read-only. In the plugin's own folder on the boot disk, the files that the server runs at start are read-only too. Off: the powers stay and these folders stay writable. This applies only to a workspace with the hidden view. On by default.</p>
 <p>The workspace is still root. It can still stop programs, and it can still add a new file to the plugin's folder on the boot disk. Only a restricted run is a real boundary.</p>
 HTML,
     'screen-read' => <<<'HTML'
@@ -356,5 +356,8 @@ HTML,
 HTML,
     'welcome-guide-enabled' => <<<'HTML'
 <p>Shows the welcome guide to a person who opens the plugin for the first time. Off never shows it.</p>
+HTML,
+    'codex-remote-switch' => <<<'HTML'
+<p>Off stops the Codex app-server for the phone and refuses every phone command. On lets the ChatGPT app on an iPhone direct Codex on this server, with the permissions of the plugin user. Codex may have full file access and asks for approval on request.</p>
 HTML,
 ];

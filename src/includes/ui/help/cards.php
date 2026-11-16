@@ -66,7 +66,7 @@ HTML,
 <p>Let an agent hand one task to another agent in its own workspace, so work runs in parallel while you stay in control. A sub-agent workspace is a workspace that an agent starts for one task. Each start shows in the Activity tray and names the agent that asked. The limits keep too many sub-agents from running at once. Everything is off by default.</p>
 HTML,
     'card-move' => <<<'HTML'
-<p>Move a workspace, its sub-agents and its project folder to another Unraid server that runs this plugin. One switch turns the feature on or off for this server. A linked box also needs your permission, set for each box under Agent Relay, Linked boxes. Logins of the agents never move.</p>
+<p>Let a person move a workspace, its sub-agents and its project folder to another Unraid server that runs this plugin. One switch turns the feature on or off for this server. A linked box also needs your permission, set for each box under Agent Relay, Linked boxes. Logins of the agents never move.</p>
 HTML,
     'card-ssh' => <<<'HTML'
 <p>Open an agent's terminal straight from your own computer with ssh, with no browser. Add your public key, then run <code>ssh &lt;user&gt; aicli-agent-&lt;name&gt;</code>. The key can run only that command.</p>
@@ -75,18 +75,18 @@ HTML,
 <p>Let the ChatGPT app on your iPhone direct Codex on this server. Each phone gets its own key, and you can remove one phone without the others. A phone key can run only the Codex commands that the app needs. It cannot open a shell.</p>
 HTML,
     'card-relay-feature' => <<<'HTML'
-<p>Turn the Agent Relay on or off for the whole server. The Relay lets workspaces talk to each other. The notice style, the tools and the linked boxes have their own settings.</p>
+<p>Let workspaces talk to each other through the Agent Relay. One switch turns it on or off for the whole server. The notice style, the tools and the linked boxes have their own settings.</p>
 HTML,
     'card-confighub' => <<<'HTML'
-<p>Turn the Config Hub on or off. The Config Hub writes your own servers, instructions, skills and commands into every agent from one place.</p>
+<p>Keep your own servers, instructions, skills and commands the same in every agent, from one place. One switch turns the Config Hub on or off.</p>
 HTML,
     'card-workspace-tools' => <<<'HTML'
-<p>Turn the helper tools of a workspace on or off: the file editor, upload, favourites, and export and import. Each one is on by default.</p>
+<p>Get the helper tools of a workspace: the file editor, upload, favourites, and export and import. Each one has a switch and is on by default.</p>
 HTML,
     'card-backups' => <<<'HTML'
-<p>Turn the home backup and the boot disk clean-up on or off. Each one is on by default. Turning one off keeps what you saved.</p>
+<p>Keep your homes safe with the home backup, and keep the boot disk tidy with the clean-up. Each one has a switch and is on by default. Turning one off keeps what you saved.</p>
 HTML,
     'card-checks' => <<<'HTML'
-<p>Turn the health checks, the agent version checks and the welcome guide on or off. Each one is on by default.</p>
+<p>Get the health checks, the agent version checks and the welcome guide. Each one has a switch and is on by default.</p>
 HTML,
 ];

@@ -501,7 +501,8 @@ class AdminMcpTools {
             if ($caller === '') return null;
             $record = SpawnService::findRecord($caller);
             if ($record === null) return null;
-            $level = WorkspaceOverrides::adminLevel($record);
+            // Read the switch the same way enabled() does, so both agree on one config source.
+            $level = WorkspaceOverrides::adminLevel($record, \function_exists('getAICliConfig') ? getAICliConfig() : null);
         } catch (\Throwable $e) {
             return null;
         }

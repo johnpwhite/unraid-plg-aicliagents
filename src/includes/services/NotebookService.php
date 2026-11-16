@@ -2924,11 +2924,11 @@ class NotebookService {
     private const DEFAULT_EXPIRY_DAYS = 14;
     private const SEARCH_KEYS = ['q', 'area', 'type', 'tag', 'madeBy', 'changedSince'];
 
-    /** Server setting notebook_draft_expiry_days: 0 = off, else 1 to 365. A bad value gives the default (14). */
+    /** Server setting notebook_draft_expiry_days: 0 = off, else 1 to 365; a larger number gives 365. A value that is not a whole number gives the default (14). */
     public static function normaliseExpiryDays($v): int {
         if (is_array($v)) return self::DEFAULT_EXPIRY_DAYS;
         $s = trim((string)$v);
-        if ($s === '' || !preg_match('/^\d{1,3}$/D', $s)) return self::DEFAULT_EXPIRY_DAYS;
+        if ($s === '' || !preg_match('/^\d{1,6}$/D', $s)) return self::DEFAULT_EXPIRY_DAYS;
         return min(365, (int)$s);
     }
 
