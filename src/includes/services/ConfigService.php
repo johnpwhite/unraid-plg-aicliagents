@@ -673,12 +673,17 @@ class ConfigService {
         // D-405: Storage path migration is now handled by the dedicated execute_migrate AJAX action
         // with progress tracking. saveConfig only saves the config file — no file moves here.
 
+        $configBefore = $config;
         $config = array_merge($config, $newConfig);
 
         if (!self::writeConfigFile($config)) {
             LogService::log("Error saving configuration to " . self::configPath(), LogService::LOG_ERROR, "ConfigService");
             return false;
         }
+
+        // ACTIVITY_TRAY.md (2026-11-16, #999): every save path ends here, so this is the one place that records a change
+        // of a protection or limit (Activity tray and event ledger). An unchanged value or an unlisted key writes nothing.
+        ProtectionChangeRecorder::record($configBefore, $config);
 
         if ($notify) {
             if (empty($changedKeys)) {

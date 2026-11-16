@@ -1,0 +1,166 @@
+<?php
+/**
+ * <module_context>
+ *     <name>ProtectionChangeRecorder</name>
+ *     <description>One diff-and-record step for the server-wide protections and limits (docs/specs/
+ *     ACTIVITY_TRAY.md, 2026-11-16 note, issue #999). ConfigService::saveConfig() calls it after each
+ *     successful write. For each key of KEYS whose value really changed, it writes one `setting.changed`
+ *     ledger event and one finished Activity tray record that says old and new value and who changed it.</description>
+ *     <dependencies>EventLedger, ActivityService, EventActor, LogService (all optional and guarded).</dependencies>
+ *     <constraints>Best effort: never throws, never fails a save. A key whose name looks like a secret shows
+ *     no value, old or new. An unchanged value or a key that is not in KEYS writes nothing.</constraints>
+ * </module_context>
+ */
+
+namespace AICliAgents\Services;
+
+final class ProtectionChangeRecorder {
+
+    /**
+     * The protections and limits that a change records. key => label for the sentence in the tray.
+     * A new protection or limit key in the plugin config is added here (guard test:
+     * ProtectionChangeRecorderTest::testEveryKeyIsAConfigKeyWithALabel).
+     */
+    public const KEYS = [
+        // Share guard (SHFS_RECURSIVE_READ_GUARD.md).
+        'shfs_guard'                    => 'Share guard',
+        'guard_shell'                   => 'Share guard: shell wrappers',
+        'guard_hooks'                   => 'Share guard: agent hooks',
+        'guard_view_helpers'            => 'Share guard: view helpers',
+        'guard_view_parents'            => 'Share guard: parent folders',
+        'guard_view_ssh'                => 'Share guard: ssh',
+        'guard_view_docker'             => 'Share guard: docker',
+        'guard_view_caps'               => 'Share guard: capabilities',
+        // Agent tools and agent write rights.
+        'admin_tools_enabled'           => 'Plugin management tools for agents',
+        'write_protect_agents'          => 'Write protection of agent files',
+        // Sub-agent workspaces (AGENT_SPAWN_WORKSPACE.md).
+        'spawn_enabled'                 => 'Sub-agent workspaces',
+        'spawn_max_children'            => 'Sub-agent limit for each parent',
+        'spawn_max_total'               => 'Sub-agent limit for the server',
+        'spawn_max_per_agent'           => 'Sub-agent limit for each agent kind',
+        'spawn_close_wait_minutes'      => 'Wait before a sub-agent workspace closes (minutes)',
+        'spawn_allow_unattended'        => 'Unattended launch of sub-agents',
+        // Script runs (AGENT_RUN_ENTRY_POINT.md).
+        'run_enabled'                   => 'Script runs',
+        'run_max_concurrent'            => 'Script runs open at one time',
+        'run_daily_budget'              => 'Script runs in 24 hours',
+        'run_cooldown_hours'            => 'Wait before one key runs again (hours)',
+        'run_approval_hours'            => 'Time to approve a script run (hours)',
+        'run_max_minutes'               => 'Script run time limit (minutes)',
+        'run_notify_routine'            => 'Notices for script runs',
+        'run_temp_root'                 => 'Folder for temporary run folders',
+        'run_temp_keep_hours'           => 'Time a temporary run folder stays (hours)',
+        // Upload and backups.
+        'upload_max_bytes'              => 'Upload size limit (bytes)',
+        'backup_target'                 => 'Backup target',
+        'backup_quiesce'                => 'Backup mode',
+        'backup_keep'                   => 'Backups to keep',
+        'backup_schedule'               => 'Backup schedule',
+        'keep_previous_version'         => 'Keep the previous agent version',
+        // Automatic continue.
+        'auto_continue_on_restart'      => 'Continue after a restart',
+        'transient_error_continue'      => 'Continue after a temporary error',
+        'transient_error_backoff_minutes' => 'Wait before an automatic continue (minutes)',
+        'transient_error_max_continues' => 'Automatic continues for each incident',
+        // Voice, Relay, Notebook.
+        'voice_enabled'                 => 'Voice',
+        'voicemail_max_per_workspace'   => 'Voice mail kept for each workspace',
+        'voicemail_max_age_days'        => 'Voice mail age limit (days)',
+        'relay_gate_sampling_enabled'   => 'Relay pane samples',
+        'notebook_enabled'              => 'Notebook',
+        'notebook_allow_prod_secrets'   => 'Production secrets in the Notebook',
+        'notebook_change_notices'       => 'Notices about Notebook changes',
+    ];
+
+    /** Plain words for the values of a key. key => [value => words]. A flag key reads On or Off. */
+    private const WORDS = [
+        'notebook_change_notices' => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
+        'transient_error_continue' => ['recommended' => 'Recommended agents', 'all' => 'All agents', 'off' => 'Off'],
+        'backup_quiesce' => ['cold' => 'Cold (sessions close first)', 'warm' => 'Warm (live copy)'],
+    ];
+
+    /** A key whose name looks like a secret never shows a value. */
+    private const SECRET_NAME = '/token|secret|password|passwd|credential|api_?key|_key$/i';
+
+    /** Set by a test: replaces EventActor::current(). */
+    public static ?array $actorForTests = null;
+
+    /**
+     * Record each real change between $old and $new (both are full config arrays; $new holds the stored values).
+     * @param array<string,mixed> $old
+     * @param array<string,mixed> $new
+     * @return list<string> the keys that were recorded
+     */
+    public static function record(array $old, array $new): array {
+        $done = [];
+        try {
+            foreach (self::KEYS as $key => $label) {
+                if (!array_key_exists($key, $new)) continue;
+                $from = self::text($old[$key] ?? '');
+                $to = self::text($new[$key]);
+                if ($from === $to) continue;
+                self::recordOne($key, $label, $from, $to);
+                $done[] = $key;
+            }
+        } catch (\Throwable $e) {
+            if (class_exists(LogService::class)) {
+                LogService::log('protection change record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'ProtectionChangeRecorder');
+            }
+        }
+        return $done;
+    }
+
+    private static function text($v): string {
+        return is_scalar($v) ? (string)$v : '';
+    }
+
+    /** The words that the tray and the ledger show for a value. Never a secret value. */
+    public static function show(string $key, string $value): string {
+        if (preg_match(self::SECRET_NAME, $key) === 1) return '(hidden)';
+        if (isset(self::WORDS[$key][$value])) return self::WORDS[$key][$value];
+        if ($value === '') return 'empty';
+        if (($value === '0' || $value === '1') && self::isFlag($key)) return $value === '1' ? 'On' : 'Off';
+        return strlen($value) > 120 ? substr($value, 0, 117) . '...' : $value;
+    }
+
+    private static function isFlag(string $key): bool {
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(shfs_guard|guard_.*|write_protect_agents|keep_previous_version)$/D', $key);
+    }
+
+    /** @return array{who:string,by:array<string,string>} */
+    private static function who(): array {
+        try {
+            $actor = self::$actorForTests ?? (class_exists(EventActor::class) ? EventActor::current() : ['type' => 'system']);
+        } catch (\Throwable $e) {
+            $actor = ['type' => 'system'];
+        }
+        $type = (string)($actor['type'] ?? 'system');
+        if ($type === 'agent') {
+            $name = (string)($actor['agentId'] ?? '') !== '' ? 'agent ' . $actor['agentId'] : 'an agent';
+            return ['who' => $name . ' (agent tool)', 'by' => ['agentName' => $name]];
+        }
+        if ($type === 'human') return ['who' => 'a person on the Settings page', 'by' => ['agentName' => 'You']];
+        return ['who' => 'the plugin', 'by' => ['agentName' => 'Plugin']];
+    }
+
+    private static function recordOne(string $key, string $label, string $from, string $to): void {
+        $fromShown = self::show($key, $from);
+        $toShown = self::show($key, $to);
+        $who = self::who();
+        $title = $label . ' changed';
+        $detail = $label . ' is now ' . $toShown . ' (was ' . $fromShown . '). Changed by ' . $who['who'] . '.';
+        if (class_exists(EventLedger::class)) {
+            EventLedger::append('setting.changed', [], $title, [
+                'setting' => $key, 'from' => $fromShown, 'to' => $toShown, 'by' => $who['who'],
+            ]);
+        }
+        if (class_exists(ActivityService::class)) {
+            $opId = 'setting_' . preg_replace('/[^A-Za-z0-9_]/', '', $key) . '_' . bin2hex(random_bytes(3));
+            ActivityService::register($opId, 'admin', $title, ['meta' => [
+                'tool' => $key, 'kind' => 'record', 'by' => $who['by'],
+            ]]);
+            ActivityService::finish($opId, $detail);
+        }
+    }
+}
