@@ -34,6 +34,11 @@ log "Array disks mounted. Checking for deferred storage restoration..."
 # Forgejo #558: the array is started again, so starts on the array or a pool
 # are allowed. Remove the flag FIRST, before anything below starts a session.
 rm -f "${MOUNT_ROOT}/.array_stopping" 2>/dev/null || true
+# CODEX_REMOTE_APP.md (#974): the array is up. Lift the start block of ChatGPT Remote, then run the self-check at once.
+if command -v php >/dev/null 2>&1 && [ -f "$EMHTTP_DEST/src/scripts/codex-remote-ctl.php" ]; then
+    timeout 20 php -d display_errors=0 "$EMHTTP_DEST/src/scripts/codex-remote-ctl.php" unblock >/dev/null 2>&1 || true
+    timeout 30 php -d display_errors=0 "$EMHTTP_DEST/src/scripts/codex-remote-ctl.php" selfcheck >/dev/null 2>&1 || true
+fi
 # #910: the array is up, so the host is not going down (an aborted shutdown ends here).
 rm -f "${MOUNT_ROOT}/.system_shutdown" "${MOUNT_ROOT}/.system_shutdown.logged" 2>/dev/null || true
 

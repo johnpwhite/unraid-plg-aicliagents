@@ -360,6 +360,20 @@ if [ "$MIGRATION_NEEDED" = "1" ] && [ ! -f "$TMUX_MIGRATED" ] && command -v tmux
 fi
 # --------------------------------------------------------------------------
 
+# CODEX_REMOTE_APP.md R10 (#974): the ChatGPT Remote app-server holds the Codex layer open. Stop it BEFORE the hot-swap
+# branch returns and before the full teardown below, with one bounded stop (block new starts, ask it to stop, wait for
+# the recorded processes to exit, verify). A stop that fails is logged and the upgrade does not claim a clean result:
+# the layer stays held, and the plugin's busy-mount handling defers that agent's swap. Never pkill codex.
+_CR_CTL="${EMHTTP_DEST:-/usr/local/emhttp/plugins/unraid-aicliagents}/src/scripts/codex-remote-ctl.php"
+if [ -f "$_CR_CTL" ] && command -v php >/dev/null 2>&1; then
+    if _CR_OUT="$(timeout 40 php -d display_errors=0 "$_CR_CTL" stop upgrade 2>&1)"; then
+        log_status "    > ChatGPT Remote app-server stopped for the upgrade."
+    else
+        log_status "    > WARNING: ChatGPT Remote app-server did not stop: ${_CR_OUT}. The Codex layer may stay busy; the upgrade of Codex is deferred, not clean."
+        lifecycle_log "error" "installer_cleanup" "codex_remote_stop_failed" "{}" 2>/dev/null || true
+    fi
+fi
+
 if [ "$MIGRATION_NEEDED" = "0" ] && [ "$UPGRADE_MODE" = "1" ]; then
     log_status "    > Hot-swap upgrade: sessions, overlays, and agent processes stay up."
 

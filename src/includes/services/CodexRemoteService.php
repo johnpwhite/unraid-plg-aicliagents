@@ -1,0 +1,614 @@
+<?php
+/**
+ * <module_context>
+ *     <name>CodexRemoteService</name>
+ *     <description>ChatGPT Remote for Codex workspaces (docs/specs/CODEX_REMOTE_APP.md, #974). It makes the SSH key pair of a phone (ECDSA P-384, PKCS#8 PEM, shown once, never kept), writes the Codex Remote key line to authorized_keys with `restrict` and the forced command, keeps one sidecar entry for each device, holds the per-workspace "Show in ChatGPT Remote" choice, and runs the startup self-check that removes a key whose options were lost (R14).</description>
+ *     <dependencies>SshKeyService (authorized_keys path), FileLock, AtomicWriteService, ConfigService, SecretPaths, CodexRemoteProcess, EventLedger, ActivityService, EventActor.</dependencies>
+ *     <constraints>The private key is returned once and is never written to a file, a log or the sidecar. Keys are tagged `# aicli-codex-remote`, a tag that SshKeyService never touches. Only a person loosens a setting: every mutating method refuses an agent actor. The server defaults are config keys that ProtectionChangeRecorder::KEYS records; no key here is on the agent settings allow-list.</constraints>
+ * </module_context>
+ */
+
+namespace AICliAgents\Services;
+
+final class CodexRemoteService {
+
+    public const FORCED_SCRIPT = '/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/codex-remote-command.sh';
+    public const TAG = '# aicli-codex-remote';
+    public const AGENT_ID = 'codex-cli';
+    public const SIDECAR = 'codex_remote.json';
+
+    /** Server default keys (plugin config). All are recorded in the Activity tray by ProtectionChangeRecorder. */
+    public const DEFAULT_KEYS = ['codex_remote_enabled', 'codex_remote_show_default', 'codex_remote_restrict_default', 'codex_remote_ip_pin_default', 'codex_remote_ip_pin_addr'];
+
+    /** Test seam: replaces the list of workspace records. */
+    public static ?array $workspacesForTests = null;
+
+    // ---- who may change a setting -----------------------------------------------------
+
+    /** True when the actor is an agent tool call. Every mutating method refuses it (R12). */
+    private static function agentActor(): bool {
+        try {
+            $a = EventActor::current();
+        } catch (\Throwable $e) {
+            return false;
+        }
+        return (string)($a['type'] ?? '') === 'agent';
+    }
+
+    private static function refuseAgent(): ?array {
+        return self::agentActor() ? ['status' => 'error', 'message' => 'Only a person can change ChatGPT Remote settings, on the Settings page.'] : null;
+    }
+
+    // ---- settings --------------------------------------------------------------------
+
+    /** The master switch (#1010). Off on a fresh install. Only a person turns it on (the Settings card). */
+    public static function enabled(): bool {
+        return (string)(ConfigService::getConfig()['codex_remote_enabled'] ?? '0') === '1';
+    }
+
+    public static function defaults(): array {
+        $c = ConfigService::getConfig();
+        return [
+            'enabled' => (string)($c['codex_remote_enabled'] ?? '0') === '1',
+            'show' => (string)($c['codex_remote_show_default'] ?? '1') !== '0',
+            'restrict' => (string)($c['codex_remote_restrict_default'] ?? '1') !== '0',
+            'ip_pin' => (string)($c['codex_remote_ip_pin_default'] ?? '0') === '1',
+            'ip_addr' => (string)($c['codex_remote_ip_pin_addr'] ?? ''),
+        ];
+    }
+
+    /** A person saves the server defaults. A bad address is refused. The change is recorded by ConfigService::saveConfig(). */
+    public static function setDefaults(array $in): array {
+        if (($r = self::refuseAgent()) !== null) return $r;
+        $save = [];
+        foreach (['enabled' => 'codex_remote_enabled', 'show' => 'codex_remote_show_default', 'restrict' => 'codex_remote_restrict_default', 'ip_pin' => 'codex_remote_ip_pin_default'] as $field => $key) {
+            if (array_key_exists($field, $in)) $save[$key] = ((string)$in[$field] === '1') ? '1' : '0';
+        }
+        if (array_key_exists('ip_addr', $in)) {
+            $addr = self::cleanFrom((string)$in['ip_addr']);
+            if ($addr === null) return ['status' => 'error', 'message' => 'The address is not valid. Use an IP address or a range like 192.168.1.0/24. Separate more than one with a comma.'];
+            $save['codex_remote_ip_pin_addr'] = $addr;
+        }
+        $merged = $save + ['codex_remote_ip_pin_default' => (string)(ConfigService::getConfig()['codex_remote_ip_pin_default'] ?? '0'),
+            'codex_remote_ip_pin_addr' => (string)(ConfigService::getConfig()['codex_remote_ip_pin_addr'] ?? '')];
+        if ($merged['codex_remote_ip_pin_default'] === '1' && $merged['codex_remote_ip_pin_addr'] === '') {
+            return ['status' => 'error', 'message' => 'Turn the address restriction on only with an address.'];
+        }
+        $wasOn = self::enabled();
+        if ($save !== [] && !ConfigService::saveConfig($save)) return ['status' => 'error', 'message' => 'Could not save the settings.'];
+        // Off stops the managed app-server at once (no start block: the switch itself refuses a start).
+        if ($wasOn && !self::enabled()) CodexRemoteProcess::stop('disabled');
+        // A device that follows the server default gets its key line again, so the line and the new default agree.
+        // Without this, the self-check would take a tighter default for a lost option and remove the key.
+        self::withLock(static function (): bool {
+            $side = self::readSidecar();
+            foreach ((array)($side['devices'] ?? []) as $d) {
+                self::removeLines(self::body((string)$d['pubkey']));
+                self::installLine($d);
+            }
+            return true;
+        });
+        return ['status' => 'ok'];
+    }
+
+    /** One safe list of IP addresses or ranges for an OpenSSH `from=` option, or null when a part is not valid. '' stays ''. */
+    public static function cleanFrom(string $text): ?string {
+        $text = trim($text);
+        if ($text === '') return '';
+        $parts = [];
+        foreach (explode(',', $text) as $p) {
+            $p = trim($p);
+            if ($p === '' || strlen($p) > 64 || !preg_match('/^[0-9A-Fa-f:.]+(\/\d{1,3})?$/D', $p)) return null;
+            [$ip, $bits] = array_pad(explode('/', $p, 2), 2, null);
+            $v6 = str_contains($ip, ':');
+            if (filter_var($ip, FILTER_VALIDATE_IP, $v6 ? FILTER_FLAG_IPV6 : FILTER_FLAG_IPV4) === false) return null;
+            if ($bits !== null && (int)$bits > ($v6 ? 128 : 32)) return null;
+            $parts[] = $p;
+        }
+        return implode(',', $parts);
+    }
+
+    // ---- the workspaces --------------------------------------------------------------
+
+    /** @return array<string,string> workspace id => 'on'|'off' (a missing id uses the server default) */
+    public static function workspaceOverrides(): array {
+        $d = self::readSidecar()['workspaces'] ?? [];
+        return is_array($d) ? array_filter($d, static fn($v) => $v === 'on' || $v === 'off') : [];
+    }
+
+    public static function setWorkspaceOverride(string $id, string $value): array {
+        if (($r = self::refuseAgent()) !== null) return $r;
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $id)) return ['status' => 'error', 'message' => 'Workspace id is required'];
+        if (!in_array($value, ['default', 'on', 'off'], true)) return ['status' => 'error', 'message' => 'The value must be default, on or off.'];
+        $ok = self::withLock(static function () use ($id, $value): bool {
+            $side = self::readSidecar();
+            $was = (string)($side['workspaces'][$id] ?? 'default');
+            if ($was === $value) return true;
+            if ($value === 'default') unset($side['workspaces'][$id]); else $side['workspaces'][$id] = $value;
+            if (empty($side['workspaces'])) unset($side['workspaces']);
+            self::writeSidecar($side);
+            self::record('Show in ChatGPT Remote changed', 'Workspace ' . $id . ': ' . $was . ' is now ' . $value . '. The server default is ' . (self::defaults()['show'] ? 'On' : 'Off') . '.');
+            return true;
+        });
+        return $ok === true ? ['status' => 'ok'] : ['status' => 'error', 'message' => 'Could not save the choice. Try again.'];
+    }
+
+    /** The effective value for one Codex workspace record: server default unless an override says on or off. R13: a restricted run is never shown. */
+    public static function workspaceVisible(array $ws, ?array $overrides = null, ?bool $showDefault = null): bool {
+        if ((string)($ws['agentId'] ?? '') !== self::AGENT_ID) return false;
+        if ((string)($ws['runAs'] ?? '') !== '' && (string)$ws['runAs'] !== 'root') return false;
+        if (is_array($ws['spawn']['run'] ?? null) && (string)($ws['spawn']['run']['runAs'] ?? 'root') !== 'root') return false;
+        $overrides ??= self::workspaceOverrides();
+        $showDefault ??= self::defaults()['show'];
+        $o = $overrides[(string)($ws['id'] ?? '')] ?? 'default';
+        return $o === 'on' ? true : ($o === 'off' ? false : $showDefault);
+    }
+
+    /** @return list<array<string,mixed>> */
+    public static function codexWorkspaces(): array {
+        $all = self::$workspacesForTests ?? (array)(ConfigService::getWorkspaces()['sessions'] ?? []);
+        return array_values(array_filter($all, static fn($w) => is_array($w) && (string)($w['agentId'] ?? '') === self::AGENT_ID && (string)($w['id'] ?? '') !== ''));
+    }
+
+    public static function anyVisible(): bool {
+        $over = self::workspaceOverrides();
+        $def = self::defaults()['show'];
+        foreach (self::codexWorkspaces() as $w) {
+            if (self::workspaceVisible($w, $over, $def)) return true;
+        }
+        return false;
+    }
+
+    // ---- key pair ---------------------------------------------------------------------
+
+    /**
+     * Make a new ECDSA P-384 key pair. Returns the PKCS#8 PEM private key (BEGIN PRIVATE KEY), the OpenSSH public key
+     * line and its SHA256 fingerprint. Nothing is written anywhere here.
+     * @return array{private:string,public:string,fingerprint:string}|null
+     */
+    public static function generateKeyPair(): ?array {
+        if (!function_exists('openssl_pkey_new')) return null;
+        $key = @openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'secp384r1']);
+        if ($key === false) return null;
+        $pem = '';
+        if (!@openssl_pkey_export($key, $pem) || !is_string($pem)) return null;
+        $pem = self::toPkcs8Pem($pem);
+        if ($pem === null) return null;
+        $d = openssl_pkey_get_details($key);
+        if (!is_array($d) || ($d['ec']['curve_name'] ?? '') !== 'secp384r1') return null;
+        $blob = self::sshPublicBlob((string)$d['ec']['x'], (string)$d['ec']['y']);
+        return [
+            'private' => $pem,
+            'public' => 'ecdsa-sha2-nistp384 ' . base64_encode($blob),
+            'fingerprint' => self::fingerprintOfBlob($blob),
+        ];
+    }
+
+    /** The OpenSSH wire blob of a P-384 public key. */
+    public static function sshPublicBlob(string $x, string $y): string {
+        $x = str_pad($x, 48, "\0", STR_PAD_LEFT);
+        $y = str_pad($y, 48, "\0", STR_PAD_LEFT);
+        $s = static fn(string $v): string => pack('N', strlen($v)) . $v;
+        return $s('ecdsa-sha2-nistp384') . $s('nistp384') . $s("\x04" . $x . $y);
+    }
+
+    public static function fingerprintOfBlob(string $blob): string {
+        return 'SHA256:' . rtrim(base64_encode(hash('sha256', $blob, true)), '=');
+    }
+
+    /** Return a PKCS#8 PEM ("BEGIN PRIVATE KEY"). A SEC1 PEM ("BEGIN EC PRIVATE KEY") is wrapped. Anything else gives null. */
+    public static function toPkcs8Pem(string $pem): ?string {
+        if (str_contains($pem, '-----BEGIN PRIVATE KEY-----')) return $pem;
+        if (!preg_match('/-----BEGIN EC PRIVATE KEY-----\s*(.+?)\s*-----END EC PRIVATE KEY-----/s', $pem, $m)) return null;
+        $der = base64_decode(preg_replace('/\s+/', '', $m[1]) ?? '', true);
+        if ($der === false || $der === '') return null;
+        $len = static function (int $n): string {
+            if ($n < 128) return chr($n);
+            $b = ltrim(pack('N', $n), "\0");
+            return chr(0x80 | strlen($b)) . $b;
+        };
+        $algo = "\x06\x07\x2A\x86\x48\xCE\x3D\x02\x01" . "\x06\x05\x2B\x81\x04\x00\x22";
+        $inner = "\x02\x01\x00" . "\x30" . $len(strlen($algo)) . $algo . "\x04" . $len(strlen($der)) . $der;
+        $out = "\x30" . $len(strlen($inner)) . $inner;
+        return "-----BEGIN PRIVATE KEY-----\n" . chunk_split(base64_encode($out), 64, "\n") . "-----END PRIVATE KEY-----\n";
+    }
+
+    // ---- authorized_keys lines ---------------------------------------------------------
+
+    /**
+     * The effective options of a device: restrict (extra channels off) and the from= list, from the server defaults and
+     * the device override. R7, R8. The forced command is always there.
+     * @param array<string,mixed> $device
+     * @return array{restrict:bool,from:string}
+     */
+    public static function effectiveOptions(array $device, ?array $defaults = null): array {
+        $defaults ??= self::defaults();
+        $rm = (string)($device['restrict_mode'] ?? 'default');
+        $restrict = $rm === 'on' ? true : ($rm === 'off' ? false : $defaults['restrict']);
+        $fm = (string)($device['from_mode'] ?? 'default');
+        $from = '';
+        if ($fm === 'on') $from = (string)($device['from_addr'] ?? '');
+        elseif ($fm === 'default' && $defaults['ip_pin']) $from = (string)$defaults['ip_addr'];
+        return ['restrict' => $restrict, 'from' => (string)(self::cleanFrom($from) ?? '')];
+    }
+
+    /** The authorized_keys line for one device: [from="..",]restrict,command="<script>" <type> <body> # aicli-codex-remote */
+    public static function keyLine(string $pubkey, array $opts): string {
+        $parts = [];
+        if (($opts['from'] ?? '') !== '') $parts[] = 'from="' . $opts['from'] . '"';
+        if (!empty($opts['restrict'])) $parts[] = 'restrict';
+        $parts[] = 'command="' . self::FORCED_SCRIPT . '"';
+        $bits = preg_split('/\s+/', trim($pubkey)) ?: [];
+        return implode(',', $parts) . ' ' . ($bits[0] ?? '') . ' ' . ($bits[1] ?? '') . ' ' . self::TAG;
+    }
+
+    /** The base64 body of a public key line. */
+    public static function body(string $pubkey): string {
+        $bits = preg_split('/\s+/', trim($pubkey)) ?: [];
+        return (string)($bits[1] ?? '');
+    }
+
+    /**
+     * Split one authorized_keys line into its options, key type and key body. Options are split on commas that are
+     * outside double quotes. Returns null for a comment, an empty line or a line with no known key type.
+     * @return array{options:array<string,string|true>,type:string,body:string}|null
+     */
+    public static function parseLine(string $line): ?array {
+        $line = trim($line);
+        if ($line === '' || $line[0] === '#') return null;
+        if (!preg_match('/(?:^|\s)((?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com))\s+([A-Za-z0-9+\/]+={0,2})/', $line, $m, PREG_OFFSET_CAPTURE)) return null;
+        $typeAt = $m[1][1];
+        $prefix = trim(substr($line, 0, $typeAt));
+        $options = [];
+        if ($prefix !== '') {
+            $tokens = [];
+            $cur = '';
+            $inQuote = false;
+            $n = strlen($prefix);
+            for ($i = 0; $i < $n; $i++) {
+                $c = $prefix[$i];
+                if ($c === '\\' && $inQuote && $i + 1 < $n) { $cur .= $c . $prefix[++$i]; continue; }
+                if ($c === '"') $inQuote = !$inQuote;
+                if ($c === ',' && !$inQuote) { $tokens[] = $cur; $cur = ''; continue; }
+                $cur .= $c;
+            }
+            $tokens[] = $cur;
+            foreach ($tokens as $t) {
+                $t = trim($t);
+                if ($t === '') continue;
+                if (preg_match('/^([A-Za-z0-9-]+)="(.*)"$/s', $t, $kv)) $options[strtolower($kv[1])] = stripslashes($kv[2]);
+                else $options[strtolower($t)] = true;
+            }
+        }
+        return ['options' => $options, 'type' => $m[1][0], 'body' => $m[2][0]];
+    }
+
+    /**
+     * Does one parsed line carry every option that this device needs? A line that does not is unsafe.
+     * @param array{options:array<string,string|true>,type:string,body:string} $parsed
+     * @param array{restrict:bool,from:string} $need
+     */
+    public static function lineIsSafe(array $parsed, array $need): bool {
+        $o = $parsed['options'];
+        if (($o['command'] ?? null) !== self::FORCED_SCRIPT) return false;
+        if (!empty($need['restrict']) && !isset($o['restrict'])) return false;
+        if (($need['from'] ?? '') !== '' && ($o['from'] ?? null) !== $need['from']) return false;
+        return true;
+    }
+
+    // ---- devices ----------------------------------------------------------------------
+
+    /**
+     * R4, R5: add a device. Makes the key pair, writes the line and the sidecar entry, returns the private key ONCE.
+     * @return array<string,mixed>
+     */
+    public static function addDevice(string $label, string $userAgent = ''): array {
+        if (($r = self::refuseAgent()) !== null) return $r;
+        if (!self::enabled()) return ['status' => 'error', 'message' => 'ChatGPT Remote is off. Turn it on first.'];
+        $label = trim((string)preg_replace('/[^A-Za-z0-9 ._@+-]+/', '_', $label));
+        if ($label === '') $label = 'Phone';
+        $label = substr($label, 0, 60);
+        $pair = self::generateKeyPair();
+        if ($pair === null) return ['status' => 'error', 'message' => 'Could not make a key. The PHP openssl extension must support the P-384 curve.'];
+        $fp = $pair['fingerprint'];
+        $result = self::withLock(static function () use ($pair, $label, $fp): array {
+            $side = self::readSidecar();
+            if (isset($side['devices'][$fp])) return ['status' => 'error', 'message' => 'Key already registered'];
+            $device = ['label' => $label, 'fingerprint' => $fp, 'date' => date('Y-m-d'), 'purpose' => 'codex-remote', 'pubkey' => $pair['public'],
+                'restrict_mode' => 'default', 'from_mode' => 'default', 'from_addr' => ''];
+            $side['devices'][$fp] = $device;
+            self::installLine($device);
+            self::writeSidecar($side);
+            self::record('Device key added', 'ChatGPT Remote device "' . $label . '" (' . $fp . ') was added.');
+            return ['status' => 'ok', 'fingerprint' => $fp];
+        });
+        if (!is_array($result)) return ['status' => 'error', 'message' => 'Could not add the key. Try again.'];
+        if (($result['status'] ?? '') === 'ok') {
+            $result['label'] = $label;
+            $result['private_key'] = $pair['private'];
+            $result['public_key'] = $pair['public'];
+        }
+        unset($pair);
+        return $result;
+    }
+
+    public static function removeDevice(string $fingerprint): array {
+        if (($r = self::refuseAgent()) !== null) return $r;
+        $out = self::withLock(static function () use ($fingerprint): array {
+            $side = self::readSidecar();
+            $d = $side['devices'][$fingerprint] ?? null;
+            if (!is_array($d)) return ['status' => 'error', 'message' => 'Key not found'];
+            self::removeLines(self::body((string)$d['pubkey']));
+            unset($side['devices'][$fingerprint]);
+            if (empty($side['devices'])) unset($side['devices']);
+            self::writeSidecar($side);
+            self::record('Device key removed', 'ChatGPT Remote device "' . (string)$d['label'] . '" (' . $fingerprint . ') was removed.');
+            return ['status' => 'ok'];
+        });
+        return is_array($out) ? $out : ['status' => 'error', 'message' => 'Could not remove the key. Try again.'];
+    }
+
+    /** A person changes the two per-device choices. $mode values: default, on, off. */
+    public static function setDevice(string $fingerprint, string $restrictMode, string $fromMode, string $fromAddr): array {
+        if (($r = self::refuseAgent()) !== null) return $r;
+        foreach ([$restrictMode, $fromMode] as $m) {
+            if (!in_array($m, ['default', 'on', 'off'], true)) return ['status' => 'error', 'message' => 'The value must be default, on or off.'];
+        }
+        $addr = self::cleanFrom($fromAddr);
+        if ($addr === null) return ['status' => 'error', 'message' => 'The address is not valid. Use an IP address or a range like 192.168.1.0/24.'];
+        if ($fromMode === 'on' && $addr === '') return ['status' => 'error', 'message' => 'Turn the address restriction on only with an address.'];
+        $out = self::withLock(static function () use ($fingerprint, $restrictMode, $fromMode, $addr): array {
+            $side = self::readSidecar();
+            $d = $side['devices'][$fingerprint] ?? null;
+            if (!is_array($d)) return ['status' => 'error', 'message' => 'Key not found'];
+            $before = self::effectiveOptions($d);
+            $d['restrict_mode'] = $restrictMode;
+            $d['from_mode'] = $fromMode;
+            $d['from_addr'] = $fromMode === 'on' ? $addr : '';
+            $after = self::effectiveOptions($d);
+            $side['devices'][$fingerprint] = $d;
+            self::removeLines(self::body((string)$d['pubkey']));
+            self::installLine($d);
+            self::writeSidecar($side);
+            self::record('Device key restrictions changed', 'Device "' . (string)$d['label'] . '": extra SSH channels ' . ($before['restrict'] ? 'blocked' : 'allowed') . ' is now '
+                . ($after['restrict'] ? 'blocked' : 'allowed') . '; address ' . ($before['from'] !== '' ? $before['from'] : 'any') . ' is now ' . ($after['from'] !== '' ? $after['from'] : 'any') . '.');
+            return ['status' => 'ok'];
+        });
+        return is_array($out) ? $out : ['status' => 'error', 'message' => 'Could not save. Try again.'];
+    }
+
+    /** A person clears the list of keys that the self-check removed. */
+    public static function dismissRevoked(): array {
+        if (($r = self::refuseAgent()) !== null) return $r;
+        self::withLock(static function (): bool {
+            $side = self::readSidecar();
+            unset($side['revoked']);
+            self::writeSidecar($side);
+            return true;
+        });
+        return ['status' => 'ok'];
+    }
+
+    // ---- authorized_keys file ----------------------------------------------------------
+
+    private static function authFile(): string {
+        return SshKeyService::authorizedKeysFile();
+    }
+
+    private static function installLine(array $device): void {
+        $file = self::authFile();
+        $dir = dirname($file);
+        if (!is_dir($dir)) @mkdir($dir, 0700, true);
+        $existing = file_exists($file) ? (string)file_get_contents($file) : '';
+        if ($existing !== '' && substr($existing, -1) !== "\n") $existing .= "\n";
+        AtomicWriteService::write($file, $existing . self::keyLine((string)$device['pubkey'], self::effectiveOptions($device)) . "\n");
+    }
+
+    /** Remove every line that holds this key body, tagged or not. @return int the lines removed */
+    private static function removeLines(string $body): int {
+        $file = self::authFile();
+        if ($body === '' || !file_exists($file)) return 0;
+        $lines = file($file, FILE_IGNORE_NEW_LINES) ?: [];
+        $keep = [];
+        $gone = 0;
+        foreach ($lines as $l) {
+            $p = self::parseLine($l);
+            if ($p !== null && $p['body'] === $body) { $gone++; continue; }
+            $keep[] = $l;
+        }
+        if ($gone > 0) AtomicWriteService::write($file, $keep === [] ? '' : implode("\n", $keep) . "\n");
+        return $gone;
+    }
+
+    // ---- R14: the self-check ------------------------------------------------------------
+
+    /**
+     * Read the effective authorized_keys of the plugin user. For each device:
+     *  - a line with this key body that lacks `restrict` (when needed), the forced command or the from= pin is REMOVED at once;
+     *  - when no safe line is left, the device is taken off the list, recorded in the Activity tray and kept in `revoked`
+     *    for the Settings page;
+     *  - when no line exists at all, the correct line is written again (the person's own setting, nothing looser).
+     * @return array{checked:int,removed:list<array<string,string>>,reinstalled:list<string>}
+     */
+    public static function selfCheck(): array {
+        $out = ['checked' => 0, 'removed' => [], 'reinstalled' => []];
+        self::withLock(static function () use (&$out): bool {
+            $side = self::readSidecar();
+            $devices = is_array($side['devices'] ?? null) ? $side['devices'] : [];
+            if ($devices === []) return true;
+            $file = self::authFile();
+            $lines = file_exists($file) ? (file($file, FILE_IGNORE_NEW_LINES) ?: []) : [];
+            $defaults = self::defaults();
+            $changedFile = false;
+            $changedSide = false;
+            foreach ($devices as $fp => $d) {
+                $out['checked']++;
+                $body = self::body((string)($d['pubkey'] ?? ''));
+                if ($body === '') continue;
+                $need = self::effectiveOptions($d, $defaults);
+                $safe = 0;
+                $keep = [];
+                $bad = 0;
+                foreach ($lines as $l) {
+                    $p = self::parseLine($l);
+                    if ($p === null || $p['body'] !== $body) { $keep[] = $l; continue; }
+                    if (self::lineIsSafe($p, $need)) { $safe++; $keep[] = $l; } else { $bad++; }
+                }
+                if ($bad > 0) { $lines = $keep; $changedFile = true; }
+                if ($safe > 0) continue;
+                if ($bad > 0) {
+                    unset($side['devices'][$fp]);
+                    $side['revoked'][] = ['label' => (string)$d['label'], 'fingerprint' => (string)$fp, 'time' => date('Y-m-d H:i'),
+                        'reason' => 'The SSH options of this key were lost (no restrict or no forced command). The plugin removed the key.'];
+                    $side['revoked'] = array_slice($side['revoked'], -20);
+                    $out['removed'][] = ['label' => (string)$d['label'], 'fingerprint' => (string)$fp];
+                    $changedSide = true;
+                    self::record('Device key removed: options were lost', 'ChatGPT Remote device "' . (string)$d['label'] . '" (' . $fp . ') had no restrict or no forced command in the SSH key list. The plugin removed it. Add the device again.', 'system');
+                    continue;
+                }
+                // No line at all: write the correct one again.
+                $lines[] = self::keyLine((string)$d['pubkey'], $need);
+                $out['reinstalled'][] = (string)$fp;
+                $changedFile = true;
+            }
+            if ($changedFile) {
+                $dir = dirname($file);
+                if (!is_dir($dir)) @mkdir($dir, 0700, true);
+                AtomicWriteService::write($file, $lines === [] ? '' : implode("\n", $lines) . "\n");
+            }
+            if ($changedSide) {
+                if (empty($side['devices'])) unset($side['devices']);
+                self::writeSidecar($side);
+            }
+            return true;
+        });
+        return $out;
+    }
+
+    // ---- the page --------------------------------------------------------------------
+
+    /** What the Settings section needs. No secret. @return array<string,mixed> */
+    public static function status(): array {
+        $side = self::readSidecar();
+        $defaults = self::defaults();
+        $file = self::authFile();
+        $lines = file_exists($file) ? (file($file, FILE_IGNORE_NEW_LINES) ?: []) : [];
+        $devices = [];
+        foreach ((array)($side['devices'] ?? []) as $fp => $d) {
+            $need = self::effectiveOptions($d, $defaults);
+            $body = self::body((string)$d['pubkey']);
+            $state = 'missing';
+            foreach ($lines as $l) {
+                $p = self::parseLine($l);
+                if ($p === null || $p['body'] !== $body) continue;
+                if (self::lineIsSafe($p, $need)) { $state = 'ok'; } else { $state = 'unsafe'; break; }
+            }
+            $devices[] = ['label' => (string)$d['label'], 'fingerprint' => (string)$fp, 'date' => (string)($d['date'] ?? ''),
+                'restrict_mode' => (string)($d['restrict_mode'] ?? 'default'), 'from_mode' => (string)($d['from_mode'] ?? 'default'),
+                'from_addr' => (string)($d['from_addr'] ?? ''), 'effective_restrict' => $need['restrict'], 'effective_from' => $need['from'], 'state' => $state];
+        }
+        $over = self::workspaceOverrides();
+        $workspaces = [];
+        foreach (self::codexWorkspaces() as $w) {
+            $id = (string)$w['id'];
+            $workspaces[] = ['id' => $id, 'name' => (string)($w['name'] ?? basename((string)($w['path'] ?? $id))), 'override' => $over[$id] ?? 'default',
+                'visible' => self::workspaceVisible($w, $over, $defaults['show'])];
+        }
+        $user = (string)(ConfigService::getConfig()['user'] ?? 'root');
+        return [
+            'status' => 'ok',
+            'enabled' => $defaults['enabled'],
+            'defaults' => $defaults,
+            'devices' => $devices,
+            'revoked' => array_values((array)($side['revoked'] ?? [])),
+            'workspaces' => $workspaces,
+            'server_running' => CodexRemoteProcess::isRunning(),
+            'ssh_user' => $user === '' ? 'root' : $user,
+            'host' => (string)(gethostname() ?: ''),
+        ];
+    }
+
+    // ---- the app-server ----------------------------------------------------------------
+
+    /** The forced command asks for a running server (type 3 and 4). R1. @return array{ok:bool,message:string} */
+    public static function ensureServer(): array {
+        $user = (string)(ConfigService::getConfig()['user'] ?? 'root');
+        if ($user === '') $user = 'root';
+        if (!self::enabled()) return ['ok' => false, 'message' => 'ChatGPT Remote is off.'];
+        if (!self::anyVisible()) return ['ok' => false, 'message' => 'No Codex workspace is shown in ChatGPT Remote.'];
+        $r = CodexRemoteProcess::ensure($user);
+        return ['ok' => (bool)$r['ok'], 'message' => (string)$r['message']];
+    }
+
+    /** The stop for an array stop or an upgrade (R9, R10, R11). */
+    public static function stopServer(string $reason): array {
+        return CodexRemoteProcess::stop($reason === 'upgrade' ? 'upgrade' : 'array-stop');
+    }
+
+    /**
+     * R6: record a refused command. The record holds a short hash and the length, never the text. The tray record is
+     * limited to one a minute, so a scan cannot flood the tray. The ledger and the lifecycle log get every refusal.
+     */
+    public static function recordRefusal(array $verdict, ?int $now = null): void {
+        $now ??= time();
+        $summary = CodexRemoteCommand::refusalSummary($verdict);
+        try {
+            LifecycleLogService::log(LifecycleLogService::LEVEL_WARN, 'codex_remote', 'command_refused',
+                ['hash' => (string)($verdict['hash'] ?? ''), 'length' => (int)($verdict['length'] ?? 0)]);
+            if (class_exists(EventLedger::class)) EventLedger::append('codex_remote.refused', [], 'Codex Remote command refused', ['detail' => $summary]);
+            $marker = CodexRemoteProcess::ensureControlDir() . '/last-refusal-record';
+            $last = (int)@filemtime($marker);
+            if ($now - $last >= 60 && class_exists(ActivityService::class)) {
+                @touch($marker, $now);
+                $opId = 'codexremote_refused_' . bin2hex(random_bytes(3));
+                ActivityService::register($opId, 'admin', 'Codex Remote command refused', ['meta' => ['tool' => 'codex_remote', 'kind' => 'record', 'by' => ['agentName' => 'Plugin']]]);
+                ActivityService::finish($opId, 'A device key sent a command that the plugin does not allow. The plugin did not run it. (' . $summary . ')');
+            }
+        } catch (\Throwable $e) {
+            // Best effort.
+        }
+    }
+
+    // ---- storage -----------------------------------------------------------------------
+
+    private static function sidecarPath(): string {
+        return SecretPaths::flashRoot() . '/' . self::SIDECAR;
+    }
+
+    /** @return array<string,mixed> */
+    private static function readSidecar(): array {
+        $raw = @file_get_contents(self::sidecarPath());
+        $d = is_string($raw) ? json_decode($raw, true) : null;
+        return is_array($d) ? $d : [];
+    }
+
+    private static function writeSidecar(array $data): void {
+        $file = self::sidecarPath();
+        ConfigService::refuseLiveStateInTests($file);
+        if (!is_dir(dirname($file))) @mkdir(dirname($file), 0755, true);
+        AtomicWriteService::writeJson($file, $data);
+        @chmod($file, 0600);
+    }
+
+    /** @return mixed what $fn returns, or null when the lock was busy */
+    private static function withLock(callable $fn) {
+        $busy = false;
+        $r = FileLock::run(rtrim(SecretPaths::stateRoot(), '/') . '/codex-remote-keys.lock', 5.0, $fn, $busy);
+        return $busy ? null : $r;
+    }
+
+    /** One tray record and one ledger event. Never a private key. */
+    private static function record(string $title, string $detail, string $who = ''): void {
+        try {
+            if (class_exists(EventLedger::class)) EventLedger::append('codex_remote.changed', [], $title, ['detail' => $detail]);
+            if (class_exists(ActivityService::class)) {
+                $opId = 'codexremote_' . bin2hex(random_bytes(4));
+                $by = $who === 'system' ? ['agentName' => 'Plugin'] : ['agentName' => 'You'];
+                ActivityService::register($opId, 'admin', $title, ['meta' => ['tool' => 'codex_remote', 'kind' => 'record', 'by' => $by]]);
+                ActivityService::finish($opId, $detail);
+            }
+        } catch (\Throwable $e) {
+            // Best effort: a record never fails the change.
+        }
+    }
+}

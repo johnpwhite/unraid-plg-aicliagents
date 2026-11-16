@@ -1,0 +1,6 @@
+{
+  "_comment": "The captured SSH commands of the ChatGPT iPhone app (docs/specs/CODEX_REMOTE_APP.md). Each list holds exact texts. The POSIX shell probe is built into the plugin. An empty list refuses that command type. Open decision 3 in the spec: paste the captured texts here.",
+  "version_probe": [],
+  "server_check": [],
+  "proxy": []
+}

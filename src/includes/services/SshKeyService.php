@@ -145,6 +145,11 @@ class SshKeyService {
         return isset($sidecar[$fingerprint]);
     }
 
+    /** The authorized_keys file of the plugin user. Codex Remote keys (CodexRemoteService, #974) live in the same file. */
+    public static function authorizedKeysFile(): string {
+        return self::getAuthorizedKeysPath();
+    }
+
     public static function getAttachScript(): string {
         return self::ATTACH_SCRIPT;
     }

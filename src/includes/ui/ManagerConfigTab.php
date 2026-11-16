@@ -1592,6 +1592,194 @@ $stMove = $cardOnOff($config['move_enabled'] ?? null, '1');
                         </button>
                     </div>
             <?=aicli_card_close()?>
+
+            <?=aicli_card_open('codex-remote', 'fa-mobile', 'ChatGPT Remote', 'Off', 'card-codex-remote')?>
+                    <?php /* docs/specs/CODEX_REMOTE_APP.md (#974). No control here has a `name`: the card saves through its own AJAX actions (POST only), and only a person can change it. */ ?>
+                    <dl>
+                        <dt>ChatGPT Remote for Codex <?=aicli_help_btn('codex-remote-switch', 'ChatGPT Remote for Codex')?></dt>
+                        <dd>
+                            <select id="aicli-cr-enabled" aria-label="ChatGPT Remote for Codex" data-testid="codex-remote-enabled" style="width: 100%;">
+                                <option value="0" selected>Off (default)</option>
+                                <option value="1">On</option>
+                            </select>
+                            <?=aicli_help_panel('codex-remote-switch', '<p>Off stops the Codex app-server for the phone and refuses every phone command. On lets the ChatGPT app on an iPhone direct Codex on this server, with the permissions of the plugin user. Codex may have full file access and asks for approval on request.</p>')?>
+                        </dd>
+                    </dl>
+                    <div id="aicli-cr-body" hidden>
+                        <div id="aicli-cr-revoked" style="margin-bottom:10px;"></div>
+                        <div id="aicli-cr-devices" style="margin-bottom:12px; min-height:30px;"></div>
+                        <div style="display:flex; gap:8px; flex-direction:column; margin-bottom:12px;">
+                            <input id="aicli-cr-label" type="text" placeholder="Device label (for example My iPhone)" style="width:100%; padding:6px;"
+                                   onkeydown="if(event.key==='Enter'){event.preventDefault();aicliCrAddDevice();}">
+                            <button type="button" class="aicli-btn-slim" onclick="aicliCrAddDevice()" style="align-self:flex-start;" data-testid="codex-remote-add">
+                                <i class="fa fa-plus"></i> Add device
+                            </button>
+                        </div>
+                        <dl>
+                            <dt>Server defaults</dt>
+                            <dd>
+                                <label>Show Codex workspaces in ChatGPT Remote
+                                    <select id="aicli-cr-show" data-testid="codex-remote-show-default" style="width:100%;"><option value="1">On</option><option value="0">Off</option></select></label>
+                                <label>Block extra SSH channels for Remote keys (no PTY, agent, X11 or port forwarding)
+                                    <select id="aicli-cr-restrict" data-testid="codex-remote-restrict-default" style="width:100%;"><option value="1">On (recommended)</option><option value="0">Off</option></select></label>
+                                <label>Restrict Remote keys to an IP address
+                                    <select id="aicli-cr-ippin" data-testid="codex-remote-ippin-default" style="width:100%;"><option value="0">Off (default)</option><option value="1">On</option></select></label>
+                                <input id="aicli-cr-ipaddr" type="text" placeholder="Address or range, for example 192.168.1.0/24" style="width:100%; padding:6px;" aria-label="Address list for Remote keys">
+                                <button type="button" class="aicli-btn-slim" onclick="aicliCrSaveDefaults()" data-testid="codex-remote-save-defaults">Save defaults</button>
+                            </dd>
+                            <dt>Codex workspaces</dt>
+                            <dd id="aicli-cr-workspaces"></dd>
+                        </dl>
+                    </div>
+            <?=aicli_card_close()?>
+            <script>
+            (function () {
+                'use strict';
+                // The private key of a new device is shown once, in a dialog, and is dropped from the page when the dialog closes.
+                function crAjax(action, body) {
+                    var postBody = Object.assign({}, body || {}, { csrf_token: (window.csrf_token || '') });
+                    return fetch('/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action), {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': (window.csrf_token || '') },
+                        body: new URLSearchParams(postBody).toString()
+                    }).then(function (r) { return r.json(); });
+                }
+                function el(tag, css, text) { var e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; }
+                function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+                function $(id) { return document.getElementById(id); }
+                function option(sel, value, text) { var o = document.createElement('option'); o.value = value; o.textContent = text; sel.appendChild(o); }
+
+                function threeWay(current, onChange) {
+                    var s = document.createElement('select');
+                    option(s, 'default', 'Use server default'); option(s, 'on', 'On'); option(s, 'off', 'Off');
+                    s.value = current; s.addEventListener('change', function () { onChange(s.value); });
+                    return s;
+                }
+
+                function renderDevices(data) {
+                    var list = $('aicli-cr-devices'); clear(list);
+                    if (!data.devices || !data.devices.length) { list.appendChild(el('span', 'opacity:0.75;font-size:11px;', 'No device keys.')); return; }
+                    data.devices.forEach(function (d) {
+                        var row = el('div', 'padding:6px 0;border-bottom:1px solid rgba(128,128,128,0.15);');
+                        row.appendChild(el('div', 'font-size:12px;font-weight:600;', d.label));
+                        row.appendChild(el('div', 'font-size:10px;font-family:monospace;opacity:0.75;word-break:break-all;', d.fingerprint));
+                        if (d.state !== 'ok') row.appendChild(el('div', 'font-size:11px;color:#f87171;', d.state === 'missing' ? 'The key line is not installed.' : 'The key line has lost its restrictions. The plugin removes it at the next check.'));
+                        var line = el('div', 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px;');
+                        line.appendChild(el('span', 'font-size:10px;', 'Extra SSH channels blocked:'));
+                        var rs = threeWay(d.restrict_mode, function (v) { saveDevice(d, v, fromSel.value, addr.value); });
+                        line.appendChild(rs);
+                        line.appendChild(el('span', 'font-size:10px;', 'Address:'));
+                        var fromSel = threeWay(d.from_mode, function (v) { saveDevice(d, rs.value, v, addr.value); });
+                        line.appendChild(fromSel);
+                        var addr = el('input'); addr.type = 'text'; addr.value = d.from_addr || ''; addr.placeholder = 'Address or range'; addr.style.cssText = 'width:160px;padding:3px;';
+                        addr.addEventListener('change', function () { saveDevice(d, rs.value, fromSel.value, addr.value); });
+                        line.appendChild(addr);
+                        var rm = el('button'); rm.type = 'button'; rm.className = 'aicli-btn-slim'; rm.title = 'Remove device';
+                        var ic = document.createElement('i'); ic.className = 'fa fa-trash-o'; rm.appendChild(ic);
+                        rm.addEventListener('click', function () { removeDevice(d); });
+                        line.appendChild(rm);
+                        row.appendChild(line); list.appendChild(row);
+                    });
+                }
+                function saveDevice(d, restrictMode, fromMode, addr) {
+                    crAjax('codex_remote_set_device', { fingerprint: d.fingerprint, restrict_mode: restrictMode, from_mode: fromMode, from_addr: addr }).then(function (r) {
+                        if (r.status !== 'ok') swal('Error', r.message || 'Could not save.', 'error');
+                        window.aicliLoadCodexRemote();
+                    });
+                }
+                function removeDevice(d) {
+                    swal({ title: 'Remove device?', text: 'The phone "' + d.label + '" can no longer connect.', type: 'warning', showCancelButton: true, confirmButtonText: 'Remove' }, function (ok) {
+                        if (!ok) return;
+                        crAjax('codex_remote_remove_device', { fingerprint: d.fingerprint }).then(function (r) {
+                            if (r.status !== 'ok') swal('Error', r.message || 'Could not remove.', 'error');
+                            window.aicliLoadCodexRemote();
+                        });
+                    });
+                }
+                function renderRevoked(data) {
+                    var box = $('aicli-cr-revoked'); clear(box);
+                    if (!data.revoked || !data.revoked.length) return;
+                    var warn = el('div', 'padding:8px;border:1px solid #f87171;border-radius:4px;font-size:11px;');
+                    warn.appendChild(el('strong', '', 'Key removed: options were lost. '));
+                    warn.appendChild(el('span', '', 'The plugin removed these keys because their restrictions were gone. Add the device again.'));
+                    data.revoked.forEach(function (k) { warn.appendChild(el('div', 'font-family:monospace;', k.label + ' ' + k.fingerprint + ' (' + k.time + ')')); });
+                    var ok = el('button', 'margin-top:6px;', 'Dismiss'); ok.type = 'button'; ok.className = 'aicli-btn-slim';
+                    ok.addEventListener('click', function () { crAjax('codex_remote_dismiss_revoked', {}).then(window.aicliLoadCodexRemote); });
+                    warn.appendChild(ok); box.appendChild(warn);
+                }
+                function renderWorkspaces(data) {
+                    var box = $('aicli-cr-workspaces'); clear(box);
+                    if (!data.workspaces || !data.workspaces.length) { box.appendChild(el('span', 'opacity:0.75;font-size:11px;', 'No Codex workspaces.')); return; }
+                    data.workspaces.forEach(function (w) {
+                        var row = el('div', 'display:flex;gap:8px;align-items:center;padding:3px 0;');
+                        row.appendChild(el('span', 'flex:1;font-size:12px;', w.name + (w.visible ? '' : ' (hidden)')));
+                        row.appendChild(el('span', 'font-size:10px;', 'Show in ChatGPT Remote:'));
+                        row.appendChild(threeWay(w.override, function (v) {
+                            crAjax('codex_remote_set_workspace', { workspace: w.id, value: v }).then(function (r) {
+                                if (r.status !== 'ok') swal('Error', r.message || 'Could not save.', 'error');
+                                window.aicliLoadCodexRemote();
+                            });
+                        }));
+                        box.appendChild(row);
+                    });
+                }
+
+                window.aicliLoadCodexRemote = function () {
+                    return crAjax('codex_remote_status', {}).then(function (data) {
+                        if (data.status !== 'ok') return;
+                        $('aicli-cr-enabled').value = data.enabled ? '1' : '0';
+                        // Off hides every device key control (#1010).
+                        $('aicli-cr-body').hidden = !data.enabled;
+                        if (window.aicliCards) window.aicliCards.setStatus('codex-remote', data.enabled ? ((data.devices || []).length + ' device' + ((data.devices || []).length === 1 ? '' : 's')) : 'Off');
+                        if (!data.enabled) return;
+                        $('aicli-cr-show').value = data.defaults.show ? '1' : '0';
+                        $('aicli-cr-restrict').value = data.defaults.restrict ? '1' : '0';
+                        $('aicli-cr-ippin').value = data.defaults.ip_pin ? '1' : '0';
+                        $('aicli-cr-ipaddr').value = data.defaults.ip_addr || '';
+                        renderRevoked(data); renderDevices(data); renderWorkspaces(data);
+                    }).catch(function () {});
+                };
+
+                $('aicli-cr-enabled').addEventListener('change', function () {
+                    var on = $('aicli-cr-enabled').value === '1';
+                    crAjax('codex_remote_set_defaults', { enabled: on ? '1' : '0' }).then(function (r) {
+                        if (r.status !== 'ok') swal('Error', r.message || 'Could not save.', 'error');
+                        window.aicliLoadCodexRemote();
+                    });
+                });
+                window.aicliCrSaveDefaults = function () {
+                    crAjax('codex_remote_set_defaults', { show: $('aicli-cr-show').value, restrict: $('aicli-cr-restrict').value, ip_pin: $('aicli-cr-ippin').value, ip_addr: $('aicli-cr-ipaddr').value }).then(function (r) {
+                        if (r.status !== 'ok') swal('Error', r.message || 'Could not save.', 'error');
+                        window.aicliLoadCodexRemote();
+                    });
+                };
+                window.aicliCrAddDevice = function () {
+                    var label = (($('aicli-cr-label') || {}).value || '').trim() || 'My iPhone';
+                    crAjax('codex_remote_add_device', { label: label }).then(function (r) {
+                        if (r.status !== 'ok') { swal('Error', r.message || 'Could not add the device.', 'error'); return; }
+                        $('aicli-cr-label').value = '';
+                        showKeyOnce(r.private_key || '', r.label || label);
+                        r.private_key = null;
+                        window.aicliLoadCodexRemote();
+                    }).catch(function () { swal('Error', 'Network error. The device was not added.', 'error'); });
+                };
+                // The key is in this dialog only. Closing it drops the text. The server cannot show it again.
+                function showKeyOnce(pem, label) {
+                    var back = el('div', 'position:fixed;inset:0;z-index:999999;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;');
+                    var box = el('div', 'background:var(--background-color,#fff);color:var(--text-color,#222);max-width:560px;width:100%;padding:16px;border-radius:8px;');
+                    box.appendChild(el('h3', '', 'Private key for "' + label + '"'));
+                    box.appendChild(el('p', 'font-size:12px;', 'Copy this key now. The plugin shows it once and keeps no copy. In ChatGPT on your iPhone, add this host, choose Private key and paste the key.'));
+                    var ta = el('textarea', 'width:100%;height:180px;font-family:monospace;font-size:11px;'); ta.readOnly = true; ta.value = pem; ta.setAttribute('data-testid', 'codex-remote-private-key');
+                    box.appendChild(ta);
+                    var copy = el('button', 'margin-right:8px;', 'Copy private key'); copy.type = 'button'; copy.className = 'aicli-btn-slim';
+                    copy.addEventListener('click', function () { ta.select(); try { navigator.clipboard.writeText(ta.value); } catch (e) { document.execCommand('copy'); } });
+                    var close = el('button', '', 'Close'); close.type = 'button'; close.className = 'aicli-btn-slim';
+                    close.addEventListener('click', function () { ta.value = ''; pem = ''; back.remove(); });
+                    box.appendChild(copy); box.appendChild(close); back.appendChild(box); document.body.appendChild(back);
+                }
+                window.aicliLoadCodexRemote();
+            })();
+            </script>
     </div>
 </div>
 </form>

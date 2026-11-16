@@ -71,4 +71,7 @@ HTML,
     'card-ssh' => <<<'HTML'
 <p>Open an agent's terminal straight from your own computer with ssh, with no browser. Add your public key, then run <code>ssh &lt;user&gt; aicli-agent-&lt;name&gt;</code>. The key can run only that command.</p>
 HTML,
+    'card-codex-remote' => <<<'HTML'
+<p>Let the ChatGPT app on your iPhone direct Codex on this server. Each phone gets its own key, and you can remove one phone without the others. A phone key can run only the Codex commands that the app needs. It cannot open a shell.</p>
+HTML,
 ];

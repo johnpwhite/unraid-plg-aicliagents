@@ -4614,6 +4614,25 @@ _scheduled_continue_tick() {
     ) || true
 }
 
+# CODEX_REMOTE_APP.md R14 (#974): the self-check of the ChatGPT Remote device keys. It runs at once when the supervisor
+# starts (the first tick) and then every 60 s. It removes a key whose restrict or forced command is missing, for example
+# after Unraid rebuilt the root key list. Same lock-drop + timeout wrapper as _spawn_sweep_tick.
+_CODEX_REMOTE_SELFCHECK_LAST=0
+_codex_remote_selfcheck_tick() {
+    [ "$(command -v php)" ] || return 0
+    local now; now=$(date +%s)
+    [ $(( now - _CODEX_REMOTE_SELFCHECK_LAST )) -ge 60 ] || return 0
+    _CODEX_REMOTE_SELFCHECK_LAST="$now"
+    local ctl="/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/codex-remote-ctl.php"
+    [ -f "$ctl" ] || return 0
+    (
+        if [ -n "${SUP_LOCK_FD:-}" ]; then
+            exec {SUP_LOCK_FD}>&-
+        fi
+        timeout 30 php -d display_errors=0 "$ctl" selfcheck >/dev/null 2>&1
+    ) || true
+}
+
 # AGENT_SPAWN_WORKSPACE.md R14: close each helper workspace that reported its task, once its pane is idle.
 # Same 30 s cadence and lock-drop + timeout wrapper as _scheduled_continue_tick.
 _SPAWN_SWEEP_LAST=0
@@ -4966,6 +4985,7 @@ _work_tick() {
     _scheduled_continue_tick
     _quota_detect_tick
     _spawn_sweep_tick
+    _codex_remote_selfcheck_tick
 
     # Step 1d2: #392 — keep the system log on flash (acts every 300 s).
     declare -f _syslog_keep_tick >/dev/null 2>&1 && { _syslog_keep_tick || true; }

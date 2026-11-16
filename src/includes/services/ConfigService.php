@@ -195,6 +195,17 @@ class ConfigService {
             'spawn_max_per_agent'                  => '8',
             'spawn_close_wait_minutes'             => '10',
             'spawn_allow_unattended'               => '0',
+            // CODEX_REMOTE_APP.md (#974): ChatGPT Remote for Codex workspaces. A person changes these on Settings, SSH keys,
+            // section Codex Remote, only: none is on the agent allow-list. show_default: Codex workspaces appear in the phone app
+            // unless a workspace says Off. restrict_default: the key blocks PTY, agent, X11 and port forwarding. ip_pin_default and
+            // ip_pin_addr: the key only works from this address list (off by default).
+            // codex_remote_enabled: the master switch of the whole feature (#1010). Off on a fresh install. Off stops the app-server,
+            // refuses the forced command and hides the device key controls.
+            'codex_remote_enabled'                 => '0',
+            'codex_remote_show_default'            => '1',
+            'codex_remote_restrict_default'        => '1',
+            'codex_remote_ip_pin_default'          => '0',
+            'codex_remote_ip_pin_addr'             => '',
             // AGENT_RUN_ENTRY_POINT.md (#745): a script on the server starts an agent run through
             // `aicli-run`. A person changes these on Settings, Script runs only: none is on the agent allow-list.
             // run_enabled is the master switch (off on a fresh install). run_max_concurrent: runs open at one time.
@@ -669,6 +680,16 @@ class ConfigService {
                     && (int)$capRaw >= $capMin && (int)$capRaw <= $capMax;
                 $newConfig[$spawnCap] = (string)($capOk ? (int)$capRaw : $capDefault);
             }
+        }
+
+        // CODEX_REMOTE_APP.md (#974): three flags are 0 or 1; the address list is a clean list of IP addresses or ranges, or empty.
+        foreach (['codex_remote_enabled', 'codex_remote_show_default', 'codex_remote_restrict_default', 'codex_remote_ip_pin_default'] as $crFlag) {
+            if (array_key_exists($crFlag, $newConfig)) {
+                $newConfig[$crFlag] = ((string)$newConfig[$crFlag] === '1') ? '1' : '0';
+            }
+        }
+        if (array_key_exists('codex_remote_ip_pin_addr', $newConfig)) {
+            $newConfig['codex_remote_ip_pin_addr'] = (string)(CodexRemoteService::cleanFrom((string)$newConfig['codex_remote_ip_pin_addr']) ?? '');
         }
 
         // AGENT_RUN_ENTRY_POINT.md: the script-run settings. The two switches are 0 or 1. Each number is inside its

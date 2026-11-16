@@ -1,0 +1,58 @@
+<?php
+/**
+ * <module_context>
+ *     <name>CodexRemoteHandler</name>
+ *     <description>AJAX handler for ChatGPT Remote (Codex) on the Settings page (docs/specs/CODEX_REMOTE_APP.md, #974): the status, the server defaults, the per-workspace choice, and the device keys (add, change, remove).</description>
+ *     <dependencies>CodexRemoteService</dependencies>
+ *     <constraints>Every action is POST only: none is on ValidationService::READ_ACTIONS, so the CSRF token never sits in a URL. No agent tool, MCP verb or admin CLI reaches these actions, and the service refuses an agent actor as well. The private key of a new device is in the answer of codex_remote_add_device only, with a no-store header; it is never logged and never stored.</constraints>
+ * </module_context>
+ */
+
+namespace AICliAgents\Handlers;
+
+use AICliAgents\Services\CodexRemoteService;
+
+class CodexRemoteHandler {
+
+    public static function actions(): array {
+        return ['codex_remote_status', 'codex_remote_add_device', 'codex_remote_remove_device', 'codex_remote_set_defaults',
+            'codex_remote_set_device', 'codex_remote_set_workspace', 'codex_remote_dismiss_revoked'];
+    }
+
+    public static function handle(string $action, string $id): ?array {
+        switch ($action) {
+            case 'codex_remote_status':           return CodexRemoteService::status();
+            case 'codex_remote_add_device':       return self::addDevice();
+            case 'codex_remote_remove_device':    return CodexRemoteService::removeDevice(self::text('fingerprint'));
+            case 'codex_remote_set_defaults':     return CodexRemoteService::setDefaults(self::defaultsFromPost());
+            case 'codex_remote_set_device':
+                return CodexRemoteService::setDevice(self::text('fingerprint'), self::text('restrict_mode'), self::text('from_mode'), self::text('from_addr'));
+            case 'codex_remote_set_workspace':    return CodexRemoteService::setWorkspaceOverride(self::text('workspace'), self::text('value'));
+            case 'codex_remote_dismiss_revoked':  return CodexRemoteService::dismissRevoked();
+            default:                              return null;
+        }
+    }
+
+    private static function text(string $key): string {
+        $v = $_POST[$key] ?? $_GET[$key] ?? '';
+        return is_string($v) ? trim($v) : '';
+    }
+
+    /** @return array<string,string> only the fields that the page sent */
+    private static function defaultsFromPost(): array {
+        $out = [];
+        foreach (['show', 'restrict', 'ip_pin', 'ip_addr'] as $k) {
+            if (array_key_exists($k, $_POST) && is_string($_POST[$k])) $out[$k] = trim($_POST[$k]);
+        }
+        return $out;
+    }
+
+    private static function addDevice(): array {
+        $r = CodexRemoteService::addDevice(self::text('label'), (string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
+        if (isset($r['private_key']) && !headers_sent()) {
+            header('Cache-Control: no-store');
+            header('Pragma: no-cache');
+        }
+        return $r;
+    }
+}

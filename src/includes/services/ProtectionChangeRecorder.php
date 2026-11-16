@@ -43,6 +43,12 @@ final class ProtectionChangeRecorder {
         'spawn_max_per_agent'           => 'Sub-agent limit for each agent kind',
         'spawn_close_wait_minutes'      => 'Wait before a sub-agent workspace closes (minutes)',
         'spawn_allow_unattended'        => 'Unattended launch of sub-agents',
+        // ChatGPT Remote for Codex (CODEX_REMOTE_APP.md, #974).
+        'codex_remote_enabled'          => 'ChatGPT Remote for Codex',
+        'codex_remote_show_default'     => 'Show Codex workspaces in ChatGPT Remote',
+        'codex_remote_restrict_default' => 'Block extra SSH channels for Remote keys',
+        'codex_remote_ip_pin_default'   => 'Restrict Remote keys to an address',
+        'codex_remote_ip_pin_addr'      => 'Address list for Remote keys',
         // Script runs (AGENT_RUN_ENTRY_POINT.md).
         'run_enabled'                   => 'Script runs',
         'run_max_concurrent'            => 'Script runs open at one time',
@@ -170,7 +176,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy)$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|codex_remote_(show|restrict|ip_pin))$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */

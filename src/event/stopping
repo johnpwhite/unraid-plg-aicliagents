@@ -123,6 +123,19 @@ log "Shutdown/Array stop detected."
 # event/disks_mounted removes it; /tmp does not survive a reboot.
 touch "${MOUNT_ROOT}/.array_stopping" 2>/dev/null || true
 
+# CODEX_REMOTE_APP.md R9 (#974): the ChatGPT Remote app-server is not a plugin session, so no later step here ends it.
+# The flag above already refuses a new start. Stop the managed app-server and its proxies NOW, before the resume
+# capture and before any session shutdown. This also runs when the plugin storage is on Flash and the selective stop
+# keeps other workspaces. The stop is bounded (about 25 s) and best effort: a failure is logged and never blocks
+# the shutdown.
+_CR_CTL="$EMHTTP_DEST/src/scripts/codex-remote-ctl.php"
+if [ -f "$_CR_CTL" ] && command -v php >/dev/null 2>&1; then
+    log "Stopping the ChatGPT Remote app-server (bounded)..."
+    _CR_OUT="$(timeout 25 php -d display_errors=0 "$_CR_CTL" stop array-stop 2>&1)" \
+        && log "ChatGPT Remote app-server: ${_CR_OUT}" \
+        || log "ChatGPT Remote app-server did NOT stop cleanly: ${_CR_OUT:-timeout}"
+fi
+
 # Check if this is a full server shutdown vs just array stop.
 # Bug #539: pgrep alone misses shutdowns initiated via systemd or the WebGUI
 # AJAX endpoint (powerdown calls into rc.local and friends, not /sbin/shutdown).
