@@ -10,7 +10,7 @@ The Notebook is a place where your agents leave things for you to read, tick, an
 
 ## Where to find it
 
-- **The terminal page.** A small tab with a book icon sits on the right edge of the page. Press it to open the Notebook drawer. You can also press Ctrl+Shift+N. Drag the tab up or down to move it. The tab remembers its place.
+- **The terminal page.** A small tab with a book icon sits on the right edge of the page. Press it to open the Notebook drawer. You can also press Alt+N. Drag the tab up or down to move it. The tab remembers its place.
 - **Under the book icon.** The tab has more parts: a pin, a magnifier (**Search the Notebook**) and a plus (**New**). A red dot on the book icon means that a note needs your attention.
 - **A phone.** The drawer fills the screen. The tab is short. Press the three dots on the tab to show the search and plus parts for a few seconds.
 - **The wide list.** Drag the left edge of the drawer to make it wider. From 640 pixels the list of notes sits beside the open note.
@@ -79,15 +79,15 @@ The type of a note decides how the Notebook shows it. An agent chooses the type 
 | **Connection** | A card for an app: addresses, a user name and secrets. See the section on secrets below. |
 | **Question** | A card with questions for you and one **Submit** button. |
 | **Slides** | Slides with speaker notes, with previous and next buttons and a print option. |
-| **Diagram** | A Mermaid diagram (a diagram that is written as text). |
+| **Diagram** | A diagram that is written as text: Mermaid, or Graphviz (a source that starts with `digraph` or `graph`). You can zoom, move, copy and download it. A node that links to another note opens that note when you click it. If the text has an error, the Notebook shows the message and the text. |
 | **Drawing** | An SVG picture. |
 | **Page** | A web page. It opens with its scripts off. See "A page with scripts" below. |
 | **Table**, **Chart**, **Status** | Rows and columns, a chart, or a set of status tiles. |
 | **Log**, **Diff**, **Data** | Plain log lines, a unified diff, or JSON data. |
-| **Board** | Columns of cards. You can move, edit and delete cards. |
+| **Board** | Columns of cards. You can move, edit and delete cards. **Make a checklist** in the card menu makes a new checklist in Working from the card. |
 | **Walkthrough** | A tour through places in your code, one stop at a time. |
 | **Media** | Images, video, audio or PDF files from the assets folder. |
-| **Web preview** | A preview of a running web app. |
+| **Web preview** | A preview of a running web app. Choose **Phone**, **Tablet** or **Desktop** for the width, and **Reload** to load it again. If the app does not allow frames, **Check it is up** shows "This page cannot be shown in a frame". Use **Open in new tab** then. |
 | **Progress** | A live progress card for a long job. |
 
 ### Templates
@@ -267,7 +267,7 @@ The button says only that the agent was asked. It does not say that the note is 
 | Limit | Value |
 | :-- | :-- |
 | One note file | 1 MB. A save over the limit is refused with the message "This artefact is larger than 1 MB". |
-| Notes in one notebook | 2,000. |
+| Notes in one notebook | 5,000. |
 | One uploaded file (an asset) | 5 MB. |
 | All assets of one notebook | 100 MB. |
 | Changes by agents | 60 each minute for one notebook. You are never limited. |
@@ -307,6 +307,14 @@ The **More** menu in the drawer header holds these items:
 
 The setting **Agent journal** is **Off** by default. When it is **On**, an agent can add short lines about what it did and why to a note called **Agent journal** in the **Working** area. The list marks that note with a **Journal** chip. Each line has a time and the name of the agent. The note keeps the newest 500 lines. Older lines move to monthly notes in the **Archive**. Nothing is deleted. A person reads the journal like any note. A locked journal refuses agents.
 
+### Idle drafts, saved searches, shared copies and version compare
+
+- **Idle drafts.** A page in the **Working** area that nobody touched for 14 days moves to the **Archive**. The page shows the date when it will move. Nothing is deleted: open the **Archive** and restore the page. A page that you pin, keep or lock never moves. A notebook can turn the expiry off for itself.
+- **Saved searches.** Save a search with a name. Run it again with one click. The searches belong to the notebook of the project.
+- **Shared copies.** A page that you share with another workspace arrives in its **Inbox** and shows where it came from. When the source changes after the copy, the copy shows a warning, and you can refresh it. When both workspaces use the same git repository, the other workspace also gets a message to run `git pull`.
+- **Compare two versions.** The history of a page can show the difference between any two saved versions, not only the last one.
+- **Web previews.** A link card shows only addresses on your own network and on the allow-list in the settings. A page that forbids framing shows a clear message.
+
 ## Choices and settings
 
 These settings are on the **Configuration** tab, in the **Notebook** card. Only a person can change them. An agent cannot.
@@ -318,10 +326,18 @@ These settings are on the **Configuration** tab, in the **Notebook** card. Only 
 | **Open the Notebook when an agent asks** | Opens the drawer when an agent adds a note and asks to show it. | No | Turn it on when you want to see notes at once. With **No**, the tab shows a dot only. |
 | **Folder name** | The folder in each project that holds the notebook. Letters, digits, dot, dash and underscore. Up to 40 characters. | notebook | Change it only before you use the Notebook. A change does not move an existing notebook. |
 | **Production keys on connection cards** | Lets a card hold a value that looks like a live production key. | Refuse | Allow it only when you really store a production key. |
+| **Notices about Notebook changes** | Chooses which agent changes tell you about themselves: the banner, the label on the Notebook tab, the spoken notice and a drawer that opens by itself. **All changes** tells you about every change. **Only items that need me** tells you only about a question, a form or a note marked as needing you. **None** tells you about nothing and opens nothing by itself. | All changes | Choose a quieter level when agents add notes often. The list, the marks on new notes and the dot on the tab stay at every level. |
 | **Tell the agent when I answer** | Types one short line into the terminal when you answer a card, finish a checklist, fail a step, comment or save a login. | Yes | Turn it off when you prefer to tell the agent yourself. |
 | **Speak a notice when a page waits for me** | Speaks one short sentence when an agent adds a note that waits for you. Needs agent voice to be on. | No | Turn it on when you work away from the screen. |
 | **Quiet hours** | A time window, such as 22:00-07:00, in the server's local time. No Notebook notice is spoken in it. The window may cross midnight. | Empty | Set it when you do not want notices at night. |
 | **Agent journal** | Lets agents add lines to the Agent journal note. | Off | Turn it on when you want a timeline of what agents did. |
+| **Draft expiry** | A page in the **Working** area that nobody touched for the number of days below moves to the **Archive** by itself. Nothing is deleted: you can restore the page. Pinned, kept and locked pages never move. | On | Turn it off when you want every draft to stay where it is. |
+| **Days before an idle draft moves to the archive** | The number of idle days for **Draft expiry**. 0 turns it off. | 14 | Raise it for slow projects. |
+| **Saved searches** | Lets you save a search in a notebook and run it again with one click. | On | Turn it off to hide saved searches. The saved ones are kept. |
+| **Share pages between workspaces** | Lets you copy a page into another workspace's notebook. The copy shows where it came from and warns when the source changed. | On | Turn it off when pages must stay in their own notebook. |
+| **Compare two versions of a page** | Shows the difference between any two saved versions of a page in its history. | On | Turn it off to show only the list of versions. |
+| **Web previews** | Chooses which addresses a link card may show: your own network and the list, only the list, or none. | Own network and the list | Choose **Only the list** or **Off** for the strictest rule. |
+| **Web-preview allow-list** | Extra hosts a link card may show: host names, `*.example.com`, IP addresses or ranges like 10.1.0.0/16, separated by commas. | Empty | Add the dev server or dashboard that is not on your own network. |
 
 ## What happens behind the scenes
 
@@ -356,6 +372,10 @@ A notebook is a folder called notebook in the root of the project. It holds one 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-16** — The Notebook key is Alt+N. Chrome and Edge keep Ctrl+Shift+N for a private window. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
+- **2026-11-16** — A diagram can be written in Graphviz. The web preview says when a page cannot be shown in a frame. A board card has **Make a checklist**. Spec `docs/specs/ARTEFACTS.md`, issues #402, #413 and #415.
+- **2026-11-16** — The Notebook settings gain Draft expiry, Saved searches, Share pages between workspaces, Compare two versions of a page and Web previews. The page limit is 5,000. Spec `docs/specs/NOTEBOOK_BACKEND_2026_11.md`.
+- **2026-11-16** — New setting **Notices about Notebook changes**. You choose whether a new or changed note shows a banner and a label on the tab, is spoken and opens the drawer: for all changes, only for items that need you, or never. Spec `docs/specs/NOTEBOOK_CHANGE_NOTICES.md`.
 - **2026-11-03** — Agents now commit Notebook files with their other work when the project is a git repo. Spec: `docs/specs/AGENT_INJECTED_GUIDANCE.md` (#894).
 - **2026-10-28** — The note tabs, the checklist steps, the status colours (green, red, amber, blue) and the chart, data and device buttons are easier to use with a screen reader, a keyboard, a finger and low vision. Text in the state colours is dark enough to read. Spec `docs/specs/NOTEBOOK_ACCESSIBILITY.md`, issue #818.
 - **2026-10-28** — The file editor no longer replaces a note that an agent changed while the editor was open. It keeps your text and offers **Reload**. Spec `docs/specs/NOTEBOOK_EDITOR_VERSION.md`, issue #815.

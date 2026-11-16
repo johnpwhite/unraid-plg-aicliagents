@@ -60,7 +60,7 @@ OpenCode 2 is not in the version list of the **OpenCode** card. It has its own c
 To use a folder with OpenCode 2 in place of OpenCode:
 
 1. Install **OpenCode 2** on the Agent Store.
-2. Close the OpenCode workspace of the folder. Press **New Workspace**, select the tile **OpenCode 2** in the section **Agent**, and select the same folder.
+2. Close the OpenCode workspace of the folder. Press **New workspace**, select the tile **OpenCode 2** in the section **Agent**, and select the same folder.
 3. Sign in inside the agent, or add the API key in the **Variables** panel of **OpenCode 2**.
 
 Expect: the workspace starts a new OpenCode 2 session. The old sessions of OpenCode stay in OpenCode and do not open in OpenCode 2. To go back, start the folder with the tile **OpenCode** again.
@@ -95,6 +95,8 @@ Expect: the card opens itself if it was closed, and a progress bar replaces the 
 
 When the agent has nothing to decide, for example no open workspace, the install starts at once. There is no confirm box.
 
+The plugin checks each download before it uses it. A program file must match the checksum that its maker publishes. When it does not match, or the maker publishes no checksum, the install stops and nothing changes. Some agents install with a script from their maker. The plugin keeps a fingerprint of that script. When the plugin reinstalls a lost agent by itself and the script is different from the last install, the script does not run. An item waits in the Activity tray, for example "The installer of Kimi Code changed since the last install. Approve to run it." Approve runs the script. Reject keeps the current state. When you press **Install** or **Upgrade** yourself, the script runs and its new fingerprint is kept.
+
 ### Check for updates
 
 The status line next to **Check for updates** always tells you where the version numbers come from.
@@ -119,9 +121,9 @@ The plugin also checks on a schedule. When the check finds a newer version of an
 
 The header of a card always shows the version you run in full, for example **v1.4.4**. An agent with a newer version on its channel also shows the new version next to it, with an up arrow, for example **v1.5.0**. A version number is never cut: the name of the agent is cut first.
 
-On a computer with a mouse, the **Upgrade** button shows when you point at the card or move the keyboard focus into its header. On a phone or a tablet there is no pointing. There, the new version is the button, and it is at least 44 pixels high. The **...** menu of the card also has **Update to v1.5.0…** and **Release notes**.
+On a computer, the **Update** button is always there when the agent has a newer version. You do not need to point at the card. The keyboard reaches it with Tab. On a phone or a tablet, the new version is the button, and it is at least 44 pixels high. The **...** menu of the card also has **Update to v1.5.0…** and **Release notes**.
 
-1. Press the new version (or **Upgrade**, or **Update to v1.5.0…** in the **...** menu, or pick a newer version in the version picker). Expect: a dialog called **Update <agent>** opens.
+1. Press the new version (or **Update**, or **Update to v1.5.0…** in the **...** menu, or pick a newer version in the version picker). Expect: a dialog called **Update <agent>** opens.
 2. Read the two versions and the channel at the top. Under **What is new**, read the release notes. Each version has its own part; the newest one is open. When the plugin has no notes for the agent, the dialog says so and shows a link to the notes on the vendor's site. When the plugin could not load the notes, the dialog says "The release notes could not be loaded now" and shows the same link; open the dialog again later to try again. Pre-release versions are not listed.
 3. Read **Your open workspaces**. It says what happens to them. The next sections describe it.
 4. Decide on **Keep a copy**. The section "Keep a copy before an upgrade" describes it.
@@ -211,9 +213,22 @@ The confirm button says **Queue upgrade safely**. If you tick the check box, it 
 > [!WARNING]
 > **Force upgrade now** ends background helpers, monitors and shell tasks that run inside those workspaces. Save your work first. The plugin keeps each workspace and its saved place.
 
+### Update all agents
+
+The button **Update all (N)** sits next to **Check for updates**. It shows only when at least one agent has a newer version. N is the number of such agents.
+
+1. Press **Update all (3)**.
+2. Expect: one question lists each agent with its old and new version. The text says that open workspaces keep running.
+3. Press **Update all**.
+4. Expect: the plugin updates the agents one after the other, in the same way as the **Update** button of each card. It never forces: when an agent has open workspaces, its update waits in the queue and starts when the last workspace of that agent closes. **Cancel** on the card stops a queued update. A card that already updates is skipped.
+
+### Switch the idle workspaces after an update
+
+When an update ends and workspaces still run the old version, a box says so. It has two buttons. **Got it** closes the box. **Switch idle workspaces now** moves the workspaces of that agent whose agent is waiting for input onto the new version, one after the other, and resumes their conversations. It skips a workspace whose agent is working or waits at a question. When it ends, a box lists the workspaces that it switched and the ones that it skipped. A skipped workspace keeps the old version. Use **Switch to** in its row menu later.
+
 ### Cancel a queued upgrade
 
-While an upgrade waits, the status line on the card reads "Upgrade queued safely — waiting for active sessions to close". A **Cancel** button sits next to it.
+While an upgrade waits, the status line on the card reads "Update queued safely — waiting for open workspaces to close". A **Cancel** button sits next to it.
 
 1. Press **Cancel**.
 
@@ -319,6 +334,8 @@ The **Variables** panel sets what the plugin passes to the agent each time it st
 | **Variables** | Your own environment variables, as `NAME = value` rows. The values show as plain text. | In the home. |
 | **Secrets** | Your own secrets, as `NAME = value` rows. The values are masked. | In the secrets file of the plugin, with owner-only access. |
 
+The plugin keeps some secrets for itself: the git token of the agent home and the keys of the voice engines. You can see and change them in the plugin Settings. The plugin never gives them to an agent.
+
 To add a row:
 
 1. Press **Add variable** or **Add secret**.
@@ -341,7 +358,7 @@ For a masked value:
 | Level | Where you set it | Effect |
 | :-- | :-- | :-- |
 | Agent default | This **Variables** panel | Every workspace of the agent gets it. |
-| Workspace override | The **...** menu of a workspace, **Session settings**, tab **ENV** | Only that workspace. A workspace value wins over the agent default for the same name. |
+| Workspace override | The **...** menu of a workspace, **Workspace settings**, tab **Variables** | Only that workspace. A workspace value wins over the agent default for the same name. |
 
 In the workspace tab, a row that differs from the agent default carries the mark **● ws**. The trash icon on such a row sets it back to the agent value. The secrets level works the same way.
 
@@ -370,7 +387,7 @@ The **Start options** panel holds extra flags that the plugin adds to the launch
 2. Type the flags, for example `--max-turns 10`.
 3. Press **Save**.
 
-The plugin rejects the characters `;`, `|`, `&`, `` ` `` and `$`. It also rejects `>`, `<`, `(`, `)`, `*` and a word that starts with `#`, unless they sit inside quotes, and it rejects a quote that is not closed. The new arguments apply the next time the agent starts. A workspace can set its own arguments in **Session settings**. Some agents also get fixed flags from the plugin. You cannot change those.
+The plugin rejects the characters `;`, `|`, `&`, `` ` `` and `$`. It also rejects `>`, `<`, `(`, `)`, `*` and a word that starts with `#`, unless they sit inside quotes, and it rejects a quote that is not closed. The new arguments apply the next time the agent starts. A workspace can set its own arguments in **Workspace settings**. Some agents also get fixed flags from the plugin. You cannot change those.
 
 ### Terminal defaults (Terminal)
 
@@ -456,6 +473,8 @@ The plugin keeps each agent version as an immutable layer. The Agent Store build
 | After a save, a workspace still uses the old key. | A save does not restart workspaces. | Use **Restart them now**, or restart the workspace when it is idle. |
 | The card shows a red tag. | The agent layers have a problem. | Press the repair button on the card. See "Storage health on a card". |
 | An agent works but shows `v?`. | The agent is installed, but the plugin has not read its version yet. | Open a workspace of the agent, or press **Check for updates**. |
+| The install stops with "does not match the checksum" or "publishes no checksum". | The downloaded file is not the file the maker published, or the maker gives no checksum for this version. | Try again later. Pick a newer version. If it stays, tell the plugin author. Do not install the file by hand. |
+| The Activity tray asks, for example, "The installer of Kimi Code changed since the last install. Approve to run it." | The plugin wanted to reinstall the agent by itself, and the maker changed the install script since the last install. | Check that the maker announced a new release. Then press **Approve**. Press **Reject** when you do not expect a change. |
 
 If the problem stays, open the **Debug Console** tab (see [Health, Activity and troubleshooting](health-and-troubleshooting.md)).
 
@@ -473,6 +492,8 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-16** — The **Update** button is always shown when an update exists, the button **Update all (N)** updates every agent with a newer version, and **Switch idle workspaces now** moves idle workspaces after an update. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
+- **2026-11-16** — Each download is checked against the checksum its maker publishes, and a changed install script waits for your Approve when the plugin reinstalls an agent by itself. Spec `docs/specs/NON_NPM_INSTALLER.md`, issue #996.
 - **2026-11-11** — Pi Coder installs from its maintained package. The old package was frozen at version 0.73.1 and never offered an update. The next upgrade of Pi Coder moves your install over to the new package and removes the old files. The (i) button shows the new package name. A kept older version still starts. Spec `docs/specs/PI_CODER_PACKAGE_MOVE.md`, issue #957.
 
 - **2026-11-07** — The release notes of an update load for agents with a long release list, such as Codex. When they cannot load, the dialog now says so instead of saying that there are none. Spec `docs/specs/AGENT_STORE_CARD_HEADER.md`, issue #926.

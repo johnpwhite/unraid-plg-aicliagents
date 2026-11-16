@@ -12,7 +12,7 @@ AI CLI Agents lets you run AI coding assistants inside the Unraid web interface.
 
 The plugin has two places in the Unraid web interface.
 
-- **The AI CLI Agents tab.** It sits in the Unraid top menu. This is the working place. It shows the terminal of your agent. At the left edge it has the drawer (the sliding list of your workspaces). Select **New Workspace** in the drawer to start work.
+- **The AI CLI Agents tab.** It sits in the Unraid top menu. This is the working place. It shows the terminal of your agent. At the left edge it has the drawer (the sliding list of your workspaces). Select **New workspace** in the drawer to start work.
 - **The Settings page.** Open the Unraid **Settings** tab and select **AI CLI Agents**. The address is `/Settings/AICliAgentsManager`. You can also press **Settings** at the bottom of the drawer. The page has six tabs:
 
 | Tab | What you do there |
@@ -70,6 +70,8 @@ Use the buttons at the bottom of the window.
 2. On step 3, press **Finish**.
 3. Expect: the window closes. The plugin saves that you finished, and the window does not open again.
 
+To see the window again, open the drawer and press **Show the welcome guide** under **Help** and **Settings**.
+
 **Don't show again** is a small button at the left of the footer. It is on every step. It closes the window and saves the same choice as **Finish**. Select it if you already know the content.
 
 A click outside the window does not close it. You must press **Finish** or **Don't show again**. The window has no button to open it again. All its content is on this page.
@@ -77,16 +79,16 @@ A click outside the window does not close it. You must press **Finish** or **Don
 On step 1, the link **Agent Settings → Config tab** opens the Settings page on the Configuration tab. The link leaves the wizard unfinished. The wizard opens again the next time you open the AI CLI Agents tab. On a phone the window uses the full width and its buttons are 44 pixels high.
 
 > [!NOTE]
-> Step 2 names the paste controls that exist now. Paste is the clipboard icon on the drawer tab (or in the icon row of a pinned drawer). The page has no Mouse toggle. The mouse behaviour of tmux (the session manager that keeps a terminal alive on the server) is the option **Mouse mode** in the **tmux** tab of **Session settings**. The guide [The terminal](terminal.md) explains copy and paste in full.
+> Step 2 names the paste controls that exist now. Paste is the clipboard icon on the drawer tab (or in the icon row of a pinned drawer). The page has no Mouse toggle. The mouse behaviour of tmux (the session manager that keeps a terminal alive on the server) is the option **Mouse mode** in the **tmux** tab of **Workspace settings**. The guide [The terminal](terminal.md) explains copy and paste in full.
 
 ### Start your first workspace
 
 1. Open the AI CLI Agents tab.
 2. Open the drawer. Press the tab at the left edge of the page.
-3. Press **New Workspace**.
+3. Press **New workspace**.
 4. Select an agent by its icon and name.
 5. Type or browse to a folder. The picker starts in the folder set as **Starting folder** (`/mnt/user` by default).
-6. Press **Start New**. If the agent has a saved conversation for the folder, the button **Resume** is also there.
+6. Press **Start a new conversation**. If the agent has a saved conversation for the folder, the button **Resume last conversation** is also there.
 7. Expect: a row for the workspace appears in the drawer. The page shows "Starting" and the name of the agent. Then the terminal of the agent opens.
 
 The guide [Workspaces](workspaces.md) explains the picker and the drawer in full.
@@ -104,9 +106,9 @@ Each agent needs a sign-in the first time you use it. You do it inside the termi
 | Grok Build | Follow the account-linking steps that the agent shows on the first launch. As an option, add `XAI_API_KEY` in the **Variables** chip. |
 | Kimi Code | The agent may already know your account. If it asks you to sign in, use the login choice inside the agent. |
 
-The other agents show no hint in the wizard. These are OpenCode, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI, NanoCoder, Goose and Qwen Code. Read the documentation of each agent for its sign-in. Most of them read an API key from an environment variable. Add such a key in the **Envs** chip of the agent card. The Secrets section of that chip hides the value and does not show it again after you save it.
+The other agents show no hint in the wizard. These are OpenCode, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI, NanoCoder, Goose and Qwen Code. Read the documentation of each agent for its sign-in. Most of them read an API key from an environment variable. Add such a key in the **Variables** chip of the agent card. The Secrets section of that chip hides the value and does not show it again after you save it.
 
-To add a key for one workspace only, open the row menu of the workspace and select **Session settings**. See [Workspace settings and automation](workspace-settings-and-automation.md).
+To add a key for one workspace only, open the row menu of the workspace and select **Workspace settings**. See [Workspace settings and automation](workspace-settings-and-automation.md).
 
 ## Choices and settings
 
@@ -170,6 +172,7 @@ Each workspace runs a tmux session on the server. The browser terminal attaches 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-16** — The drawer has **Show the welcome guide**, and the guide uses the words **Variables**, **Start a new conversation** and **Resume last conversation**. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
 - **2026-10-23** — The guide uses the labels that the page shows now: the tab **Storage**, the chips **Version**, **Variables**, **Storage**, **Terminal** and **Start options**, the settings **Where homes are stored** and **Where agents are stored**, and the (i) of the Health dot. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.
 - **2026-10-22** — The settings in this guide follow the new labels on the Configuration tab: **Show the AI CLI Agents tab**, **Starting folder**, **Terminal user**, **Colour scheme**, **Text size** and **Save unsaved home changes every** (with a **Save now** button). Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.
 

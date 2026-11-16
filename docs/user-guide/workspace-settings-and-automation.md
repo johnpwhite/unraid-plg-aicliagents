@@ -19,8 +19,8 @@ Words used on this page:
 
 ## Where to find it
 
-- **The "..." button on a workspace row** (or a right-click on the row): **Session settings**, **Config / assets**, **Add to favourites**, **Export bundle** and **Continue**. Some items show only for a running workspace.
-- **The Select Workspace dialog** (**New Workspace** in the drawer): the **Favourites** section, the **Secrets** button in the path bar, and **Import bundle…** in the footer.
+- **The "..." button on a workspace row** (or a right-click on the row): **Workspace settings**, **Config / assets**, **Add to favourites**, **Export bundle** and **Continue**. Some items show only for a running workspace.
+- **the New workspace window** (**New workspace** in the drawer): the **Favourites** section, the **Secrets** button in the path bar, and **Import bundle…** in the footer.
 - **The key icon**: in the icon row of a pinned drawer, or on the tab of an unpinned drawer.
 - **Settings, Agent Store tab**: the chips **Variables**, **Terminal** and **Start options** on each agent card.
 - **Settings, Configuration tab**: the cards **SSH keys**, **Automatic continue**, **Terminal** and **General** (its part **Advanced**).
@@ -30,9 +30,9 @@ On a phone, the menu items, the buttons of the dialogs and the rows of the tree 
 
 ## How to use it
 
-### Session settings of one workspace
+### Workspace settings of one workspace
 
-Session settings hold four things: launch arguments, environment variables, secrets and the tmux profile. The agent has the same four things as agent defaults. When both exist, the workspace value wins. A later row in this table wins over an earlier row.
+Workspace settings hold four things: launch arguments, environment variables, secrets and the tmux profile. The agent has the same four things as agent defaults. When both exist, the workspace value wins. A later row in this table wins over an earlier row.
 
 | Setting | Layers, from lowest to highest |
 | :-- | :-- |
@@ -43,14 +43,14 @@ Session settings hold four things: launch arguments, environment variables, secr
 #### Open the dialog
 
 1. Open the "..." menu of the workspace row.
-2. Choose **Session settings**.
-3. Expect: the dialog **Manage Session** opens. A bar shows the agent and the folder. The tabs are **ENV**, **tmux** and **Args**.
+2. Choose **Workspace settings**.
+3. Expect: the dialog **Workspace settings** opens. A bar shows the agent and the folder. The tabs are **Variables**, **Terminal** and **Start options**.
 
 The footer has **Cancel** and **Apply Now**. The mark "● unsaved" shows when you changed a value. **Apply Now** stays grey until you change something. **Cancel** asks "Discard changes?" when you have unsaved edits.
 
 #### Set a variable for one workspace
 
-1. Open the **ENV** tab. Expect: the rows show the variables of the agent. They come from the **Variables** chip in the Agent Store.
+1. Open the **Variables** tab. Expect: the rows show the variables of the agent. They come from the **Variables** chip in the Agent Store.
 2. Change the value of a row, or press **Add Variable** and type a name and a value.
 3. Expect: each row that differs from the agent shows the badge **● ws** (workspace override).
 4. Press **Apply Now**. Expect: the plugin restarts the session of the workspace. The agent resumes its conversation and starts with the new environment.
@@ -156,7 +156,7 @@ On a phone, **Copy bookmark link**, **Full page** and the secret toggle sit in a
 
 An agent reads its environment variables only when it starts. It can read a file at once. The plugin has a safe place for token files.
 
-1. Open the Select Workspace dialog (**New Workspace**).
+1. Open the New workspace window (**New workspace**).
 2. Press **Secrets** in the path bar. Expect: the list shows the folder `.claude/secrets` in the home of the terminal user. If the home is not mounted, the dialog says so.
 3. Press **New secret file**. Type a name, for example `github-issues`. A name holds letters, digits, dots, underscores and hyphens, up to 64 characters. The plugin adds `.token` when the name has no dot.
 4. Type the value in the **Value** box. Press **Save secret**.
@@ -179,10 +179,10 @@ If a favourite for the same agent and folder exists, the item reads **Update fav
 
 #### Open a favourite
 
-1. Press **New Workspace** in the drawer.
+1. Press **New workspace** in the drawer.
 2. Open the section **Favourites**. It starts closed and shows how many favourites are saved. The dialog remembers if you opened it.
 3. Press a card. Expect: the agent is selected and the path bar shows the folder.
-4. Press **Resume** to continue the saved conversation, or **Start New** for a fresh one. If a saved conversation exists, **Start New** asks "Start a new chat?" with **Cancel**, **Resume Last** and **Yes, Start New**.
+4. Press **Resume last conversation** to continue the saved conversation, or **Start a new conversation** for a fresh one. Neither button asks a second question.
 
 On the cards:
 
@@ -191,7 +191,7 @@ On the cards:
 - The pencil (**Rename this favourite**) asks for a name. The cross (**Remove this favourite**) asks to confirm. Removing a favourite does not touch a workspace. On a computer, they show when you point at the card or tab to it. On a touch screen, they always show.
 - The card shows the whole path. When the path is long, the first folders are cut and the last folder stays.
 
-When no workspace is open, the drawer lists the favourites under **New Workspace**. Press a row. The workspace opens and resumes its saved conversation if one exists. The list shows 8 rows. **More…** opens the Select Workspace dialog. An agent can also list, add and remove favourites. See [Plugin management tools for agents](agent-tools.md).
+When no workspace is open, the drawer lists the favourites under **New workspace**. Press a row. The workspace opens and resumes its saved conversation if one exists. The list shows 8 rows. **More…** opens the New workspace window. An agent can also list, add and remove favourites. See [Plugin management tools for agents](agent-tools.md).
 
 ### Export and import a workspace bundle
 
@@ -211,13 +211,13 @@ The server keeps the bundle until its next restart.
 
 #### Import
 
-1. Open the Select Workspace dialog. Choose the agent tile and browse to the target folder. The import goes to the agent and folder that the dialog shows.
+1. Open the New workspace window. Choose the agent tile and browse to the target folder. The import goes to the agent and folder that the dialog shows.
 2. Press **Import bundle…** in the footer. Choose a `.tar.gz` file that this plugin exported.
 3. Expect: the dialog **Import Workspace Bundle** shows the target path and the agent.
 4. Tick **Apply secrets from bundle (API keys / credentials, if present)** only if you trust the source. The box is off by default.
 5. Press **Apply Bundle**. Expect: the lists **Applied** and **Skipped**, each with reasons. Press **Done**.
 
-The import changes only settings. It starts no workspace. Press **Start New** or **Resume** afterward. If the bundle is from another agent than the one you chose, a warning shows and the tmux defaults of the agent are skipped. The plugin skips each item it cannot accept, for example arguments with a refused character. It refuses a bundle larger than 1 MB.
+The import changes only settings. It starts no workspace. Press **Start a new conversation** or **Resume last conversation** afterward. If the bundle is from another agent than the one you chose, a warning shows and the tmux defaults of the agent are skipped. The plugin skips each item it cannot accept, for example arguments with a refused character. It refuses a bundle larger than 1 MB.
 
 ### Reattach from your own terminal over SSH
 
@@ -294,7 +294,7 @@ Use a schedule when you know the time, for example when a usage quota resets.
 3. Set **Repeat** to **Once**, **Every day** or **Every week**. Press **Schedule**.
 4. Expect: "Scheduled Continue updated. See the Activity tray." The dialog closes after about two seconds. A clock tag shows on the row.
 
-A time in the past is refused ("Pick a future time"). A workspace can hold up to 20 schedules that you add. A new schedule never replaces an old one. Point at the tag to read the next time, the repeat and how many schedules there are. Press the tag to open the dialog. It lists every schedule with its time, its repeat and its reason, if it has one. Press **Remove** to delete one schedule. Press **Edit** on a schedule that you added, change the time or the repeat, and press **Update schedule**. Press **Cancel schedule** (**Cancel all schedules** when there are several) to delete all of them. An agent can add schedules for its own workspace too. When it gives a reason, the text that it types starts with "[Scheduled: reason]".
+A time in the past is refused ("Pick a future time"). A workspace can hold up to 20 schedules that you add. A new schedule never replaces an old one. Point at the tag to read the next time, the repeat and how many schedules there are. Press the tag to open the dialog. It lists every schedule with its time, its repeat and its reason, if it has one. Press **Remove** to delete one schedule. Press **Edit** on a schedule that you added, change the time or the repeat, and press **Update schedule**. Press **Cancel schedule** (**Cancel all schedules** when there are several) to delete all of them. An agent can add schedules for its own workspace and for the sub-agents it started, but not for any other workspace. The dialog marks a schedule from an agent with "set by an agent", and you can remove it like your own. When an agent's schedule fires, the text starts with a tag that names the agent, for example "[from Builder (s1a2b3)]". When it gives a reason, the tag is followed by "[Scheduled: reason]".
 
 When several schedules are due at the same time, the plugin types one for each workspace in each check, the oldest first. The others follow in the next check.
 
@@ -374,7 +374,7 @@ The plugin drops an expression that does not compile, and the built-in rule stay
 
 | Setting | What it does | Default | When to change it |
 | :-- | :-- | :-- | :-- |
-| **ENV**, **Args**, **tmux** tabs (Manage Session) | Values for one workspace. They win over the agent. | Empty. The workspace uses the agent values. | One workspace needs another model, endpoint, key or terminal behaviour. |
+| **Variables**, **Start options**, **Terminal** tabs (Workspace settings) | Values for one workspace. They win over the agent. | Empty. The workspace uses the agent values. | One workspace needs another model, endpoint, key or terminal behaviour. |
 | **Variables**, **Start options**, **Terminal** chips (Agent Store) | Values for every workspace of the agent. | Empty, or the built-in values. | Many workspaces share a value. |
 | **Restart all saved workspaces** | Starts the saved workspaces of the agent after a restart. | On. | You want to start them by hand. |
 | **Start fresh if no resume** | Starts a fresh session when no conversation is saved. | On. | You never want a blank session to start by itself. |
@@ -398,7 +398,7 @@ The plugin saves the values of a workspace in files that belong to the pair of a
 | What you see | What it means | What to do |
 | :-- | :-- | :-- |
 | **Apply Now** is grey. | You changed nothing. | Change a value first. |
-| **Manage Session** shows "Save failed" and the server reason. | The server refused a save. The dialog stays open. | Read the reason, correct the problem and press **Apply Now** again. |
+| **Workspace settings** shows "Save failed" and the server reason. | The server refused a save. The dialog stays open. | Read the reason, correct the problem and press **Apply Now** again. |
 | The **Args** tab refuses the text. | It holds `;`, `|`, `&`, a backtick, `$`, a line break, or `>`, `<`, `(`, `)`, `*` outside quotes, or an open quote. | Remove the character that the text names. |
 | A variable name is refused or changes. | A name holds capital letters, digits and the underscore. The plugin keeps some names for itself. | Choose another name. When one name is refused, nothing is saved and the old values stay. A secret name needs at least two characters. |
 | The agent uses an old value. | The agent did not restart. A busy agent is skipped. | Restart it when it is idle. In the Agent Store, use **Restart them now**. |
@@ -422,7 +422,7 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 ## Related pages
 
 - [User guide](README.md): the index of all guides.
-- [Workspaces](workspaces.md): the drawer, the workspace menu and the Select Workspace dialog.
+- [Workspaces](workspaces.md): the drawer, the workspace menu and the New workspace window.
 - [The terminal](terminal.md): copy, paste, uploads and links in the terminal.
 - [Agent Store](agent-store.md): the agent card with the chips **Variables**, **Terminal** and **Start options**.
 - [Config Hub](config-hub.md): the shared definitions behind the **managed** files.
@@ -435,6 +435,7 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
+- **2026-11-16** — A schedule from an agent shows "set by an agent", is allowed only for its own workspace and its sub-agents, and types a tag that names the agent. Spec `docs/specs/AGENT_CHANGE_SCOPE.md`, issue #992.
 - **2026-11-02** — Two saves of secrets at the same time can no longer lose a key. A save that cannot run says the secret store is busy and keeps the old secrets. A secrets file that cannot be read is kept as a copy next to it, and the save goes on with a note. Spec `docs/specs/SECRET_VAULT_LOCK.md`, issue #890.
 - **2026-10-24** — The secrets folder in the picker lists its files, and a tap opens one. On a phone, the **Reveal** button shows its whole word. An empty value gets a clear message. Spec `docs/specs/FILE_VIEWER_SECRET_DROP.md`, issue #764.
 - **2026-10-23** — The Agent Store chips are called **Variables** and **Start options** in this guide (they were **Envs** and **Args**). The tabs of the dialog **Manage Session** keep the names **ENV**, **tmux** and **Args**. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.

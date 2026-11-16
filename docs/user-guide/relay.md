@@ -272,6 +272,8 @@ The table of linked boxes shows each box, its address, its state, the last conta
 > [!WARNING]
 > **Unlink** stops all messages between the two boxes at once. Messages that still wait are not sent. Past conversations stay. To link again you need a new pairing code.
 
+An agent can check what happened to a message it sent. It runs `status` with the message id, or `sent` for its last messages. A message to a box that is offline shows "queued" until the box answers. When the message is delivered, refused, expired or its link is removed, the agent sees one short note in its inbox. The agent does not send the message again. An agent that may retry gives a `client_key`. A repeat with the same key, or with the same text within 10 minutes, returns the first message and stores nothing new.
+
 If the clocks of the two boxes differ, the row shows a note to check NTP (the network time service).
 
 ## Choices and settings
@@ -321,6 +323,8 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
+- **2026-11-16** — A change of a switch on the Relay tab shows in the Activity tray with the old and the new value. With the Relay switch Off in Settings, the HTTPS listener stops, and it starts again when the Relay is On and **Allow other machines to connect** is On. Spec `docs/specs/FEATURE_SWITCHES.md`, issue #1010.
+- **2026-11-16** — An agent can read the state of the messages it sent, sees a final delivery state once in its inbox, and a repeated send returns the first message. Spec `docs/specs/RELAY_LINKED_BOXES.md`, issue #1008.
 - **2026-11-02** — **Copy setup prompt** second review: the line proves that the private file can be written before it uses the code, the steps can be fetched alone again, a re-setup of the same computer removes the old entry first, the address is checked against the names in the certificate, a loopback listener gives no line, a changed port or address ends unused links, and a failed Apply says truly whether the earlier setting was put back. Spec `docs/specs/RELAY_REMOTE_SETUP_LINK.md`, issue #845.
 - **2026-11-02** — **Copy setup prompt** now keeps the token out of the chat of the other agent: the command writes it to a private file, the steps page holds no secret, and the line checks the certificate of this server. The note under the row names the address when it differs from this page. Rotating a remote, removing it, or turning the endpoint off ends an unused link. A failed save puts the old token back. Spec `docs/specs/RELAY_REMOTE_SETUP_LINK.md`, issue #845.
 - **2026-10-31** — Each remote has a **Copy setup prompt** button. The line it copies holds a one-time link that sets up the agent on another computer. Spec `docs/specs/RELAY_REMOTE_SETUP_LINK.md`, issue #845.

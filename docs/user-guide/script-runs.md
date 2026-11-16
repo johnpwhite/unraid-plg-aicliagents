@@ -166,6 +166,7 @@ The Activity tray keeps a result notice. Press **Open note** on the notice to op
 | **Time to approve a run** | Hours that you have to approve a run that may change files. | 24 | Raise it if you check the tray rarely. |
 | **Time limit for a run** | Minutes before the plugin closes a run that has not reported. | 60 | Raise it for a long check. |
 | **Notify me when a run starts and ends** | An Unraid notice when a run starts or reports done. Warnings always show. | Yes (default) | Turn it off for a script that runs often. |
+| **Stop run-user processes outside a view** | A restricted run works inside its own view. The plugin looks every half minute for a process of the restricted user that runs outside every view. It asks the process to stop, then ends it by force. Each stop shows in the Activity tray. | Yes (default) | Turn it off only to test something by hand as the restricted user. |
 | **Folder for temporary run folders** | The folder that holds the temporary folders of `--temp` runs. Empty means the appdata folder of Unraid on its pool, plus `_tmp/aicliagents-runs`. | Empty (default) | A full path inside a share of a pool, never under `/mnt/user` | Change it only when you want these folders on another pool. | Applies to the next run that asks for a temporary folder. |
 | **Keep a temporary folder after the run for** | Hours that a temporary folder stays after its run closed. | 24 | 1 to 720 | Lower it to free space sooner. | Applies at the next clean-up. |
 
@@ -209,6 +210,7 @@ A run as `aicli-run` cannot write outside its disk view, but the user is still a
 <details>
 <summary>Change history</summary>
 
+- **2026-11-16** — New setting **Stop run-user processes outside a view**. The plugin stops a process of the restricted user that runs outside every view (`docs/specs/AGENT_RUN_ENTRY_POINT.md`, #930).
 - **2026-11-09** — A script approved before restricted runs (its entry allows only root) keeps running as root when its call names no user, so an update does not stop it. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #944.
 - **2026-11-08** — The card of a run as the restricted user says that the result file is in the private folder of the plugin, and a temporary run as the restricted user writes its card to the Global Notebook. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issues #745 and #915.
 - **2026-11-06** — May-change approvals name the protected `.git` and `.claude` directories, and warn when a run uses `/mnt/user` without refusing it. Root starts are blocked only by may-change restricted-run markers; temporary and read-only markers remain usable. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #745.

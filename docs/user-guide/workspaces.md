@@ -6,14 +6,14 @@
 
 ## In plain words
 
-A workspace is one agent working in one folder, with one terminal, under one name. You start a workspace with the **New Workspace** button and its folder picker. Every open workspace has a row in the drawer, the list that slides out at the left side of the page. The workspace keeps running on the server when you close the browser tab. You can open it again from another browser or from your phone. When you close a workspace, the plugin saves its place, and you can resume the same conversation later. This page explains the picker, the drawer, the menu of each row, and what is kept when you close or restart a workspace.
+A workspace is one agent working in one folder, with one terminal, under one name. You start a workspace with the **New workspace** button and its folder picker. Every open workspace has a row in the drawer, the list that slides out at the left side of the page. The workspace keeps running on the server when you close the browser tab. You can open it again from another browser or from your phone. When you close a workspace, the plugin saves its place, and you can resume the same conversation later. This page explains the picker, the drawer, the menu of each row, and what is kept when you close or restart a workspace.
 
 ## Where to find it
 
 - **The AI CLI Agents tab** in the Unraid top menu. See [Getting started](getting-started.md).
 - **The drawer.** It slides out from the left edge of the page. Press the tab at the left edge, which shows a "bars" icon when the drawer is closed, to open it. Press the same tab (it then shows an arrow) to close it. A click outside the drawer, or the Escape key, also closes it, unless the drawer is pinned.
-- **New Workspace.** The button at the top of the drawer. It opens the picker, a window called **Select Workspace**.
-- **Select Workspace.** The same picker opens from this button when you have no workspace open. The page then shows **No Active Workspaces**.
+- **New workspace.** The button at the top of the drawer. It opens the picker, a window with the same name.
+- **New workspace** (page button). The same picker opens from this button when you have no workspace open. The page then shows **No workspace is open**.
 - **The row menu.** Each row has a three-dot icon. Select it to open the menu of that workspace. A right-click on a row opens the same menu. On a keyboard, use the context-menu key or Shift plus F10.
 
 This page does not cover the settings of one workspace (launch arguments, environment variables, secrets), favourites, export and import, or automatic continue. Those are in [Workspace settings and automation](workspace-settings-and-automation.md).
@@ -22,12 +22,12 @@ This page does not cover the settings of one workspace (launch arguments, enviro
 
 ### Start a workspace
 
-1. Open the drawer and press **New Workspace**.
-2. Expect: the window **Select Workspace** opens. It has up to three sections: **Favourites**, **Agent** and **Folder**.
+1. Open the drawer and press **New workspace**.
+2. Expect: the window **New workspace** opens. It has up to three sections: **Favourites**, **Agent** and **Folder**.
 3. In **Agent**, select a tile. Each tile shows the icon and the name of an installed agent. The tile you select gets a tick. The picker remembers your last choice in this browser.
 4. In **Folder**, choose the folder. See the next part.
 5. Look at the bar above the footer. It reads **Will start**, the agent, and the last three folders of the path. This is exactly what the buttons will do.
-6. Press **Start New**, or **Resume** if it is there. See "Resume or Start New".
+6. Press **Start a new conversation**, or **Resume last conversation** if it is there. See "Resume or start a new conversation".
 7. Expect: the window closes. A row for the workspace appears in the drawer and becomes the active workspace. The page shows "Starting" and the name of the agent. The terminal opens.
 
 The row gets the name of the folder (the name **Root** for the folder `/`). You can rename it later.
@@ -47,7 +47,7 @@ The **Folder** section is one panel. It holds a path bar, a filter row, the list
 - **Up one level above the allowed folders.** The picker only lets you work in some folders, such as `/mnt`, `/home` and `/root`. If you go up from one of them, the picker shows `/` with only the folders that lead to an allowed folder, for example **boot** and **tmp**. Other folders, such as `usr` and `etc`, do not appear. You can open a folder that only leads to an allowed folder, but you cannot select it. Its row has a short note on hover. While you look at such a list, **Start New** and **Resume** are off. Open a folder inside to use them.
 - **Folder outside `/mnt`.** A path that does not start with `/mnt/` makes the picker frame and the drawer row glow red. Your array, your pools and your disks are all under `/mnt`.
 - **The target.** A workspace starts in the selected folder. If you selected none, it starts in the folder that the path bar shows.
-- **New folder.** Type a name in the field **New Folder...** and press **Create**. The picker goes into the folder that it created, so the next press of **Start New** starts the workspace there. If a name is typed before the first list loads, the picker keeps it. The picker clears the name when you go to another folder.
+- **New folder.** Type a name in the field **New Folder...** and press **Create**. The picker goes into the folder that it created, so the next press of **Start a new conversation** starts the workspace there. If a name is typed before the first list loads, the picker keeps it. The picker clears the name when you go to another folder.
 - **Show more folders.** The list shows 100 folders at a time. Press **Show more folders** to load the next 100. The picker reads at most 10 such pages in one folder.
 
 #### Hidden folders
@@ -77,18 +77,22 @@ The button **Secrets** is next to the hidden-folder button. It opens the folder 
 
 The **Favourites** section shows only when you have saved a favourite. It is closed by default and shows "N saved". Press the heading to open it. A card shows the agent icon, the name and the folder. Press a card to fill in the agent and the folder, and then press **Resume** or **Start New**. A card with the mark **Open** belongs to a workspace that is already open. Press it to go to that workspace. A dimmed card is for an agent that is not installed. A pencil and a cross appear on a card when you point at it. The pencil renames the favourite. The cross removes it. See [Workspace settings and automation](workspace-settings-and-automation.md) to learn how to save a favourite.
 
-### Resume or Start New
+### Resume or start a new conversation
 
 The footer shows one of two sets of buttons.
 
 | You see | When | What it does |
 | :-- | :-- | :-- |
-| Only **Start New** | The plugin has no saved conversation for this agent and this folder. | Starts the agent with an empty conversation. |
-| **Resume** and **Start New** | The plugin saved a conversation for this agent and this folder when you last closed a workspace there. | **Resume** opens the saved conversation. **Start New** asks first. |
+| Only **Start a new conversation** | The plugin has no saved conversation for this agent and this folder. | Starts the agent with an empty conversation. |
+| **Resume last conversation** and **Start a new conversation** | The plugin saved a conversation for this agent and this folder when you last closed a workspace there. | **Resume last conversation** opens the saved conversation. **Start a new conversation** opens the agent with an empty conversation. It does not delete the saved one. It asks no second question. |
 
-**Start New** with a saved conversation opens the question **Start a new chat?** It says that a saved chat exists. Starting another session does not delete the saved chat, but the agent opens with a blank context. The dialog has three buttons: **Cancel**, **Resume Last** and **Yes, Start New**. Choose **Resume Last** if you pressed the wrong button.
+You choose once, with the two buttons. Both buttons are grey while the picker checks for a saved conversation. A line under them says "Checking for a saved conversation…". When a saved conversation exists, the line says which agent it belongs to.
 
 The picker decides which buttons to show when you select an agent or a folder. The buttons can take a moment to change after you select.
+
+**Which conversation does Resume open?** Under the buttons the picker says it. For Claude Code and Codex CLI it reads: **Resume opens: "{first words or name}", last used 2 days ago.** For the other agents it reads: **Resume opens the last conversation of {agent} in this folder.**
+
+**Choose conversation…** shows for Claude Code and Codex CLI when the folder has earlier conversations. Press it to see up to twelve of them, newest first, with the first words and the age. Select one. The text under the buttons then names it, and **Resume** opens that conversation. If the folder has no saved conversation but has earlier ones, **Resume** shows after you select one. For the other agents the picker shows no list, because the plugin cannot list their conversations for one folder with certainty. Open an older conversation from the agent itself.
 
 ### Use the drawer
 
@@ -112,15 +116,21 @@ Long names. A name that does not fit ends in "...". Point at the row, and the na
 
 Details card. Point at a row for about three quarters of a second. A card opens at the side of the drawer. It shows the status (**Running** or **Stopped**), the path, the agent, the session id, the time of creation, the time of the last activity and the saved conversation, with a small **RESET** button that works like **Restart as new**: it asks first, then starts the workspace again as a new conversation. When the terminal of a workspace is stale, the card also shows two buttons. See "Move a workspace onto the current version".
 
-Order. Drag a row up or down to put it in another place. You can also use **Move up** and **Move down** in the row menu, or press Alt plus the up or down arrow on a row. The page saves the order. A touch screen may not support dragging, so use the row menu there.
+Order. Drag a row up or down to put it in another place. You can also use **Reorder up** and **Reorder down** in the row menu, or press Alt plus the up or down arrow on a row. The page saves the order. A touch screen may not support dragging, so use the row menu there.
 
 Keyboard. Use Tab, Shift plus Tab or the arrow keys to move between rows. Home and End go to the first and the last row. Enter or Space opens the row.
+
+Filter. When the drawer lists more than eight workspaces, a field **Filter workspaces** shows above the list. Type a word of a name, a folder or an agent. The list shows the workspaces that have all your words. Escape clears the field.
+
+Shortcuts. These keys work when the focus is on the page and not inside the terminal. Press **Alt+K** to open **Go to workspace**. Type to filter, press the arrow keys to choose and press Enter to open the workspace. The window also lists **New workspace**, **Open Notebook** and **Open Activity**. Press **Alt+1** to **Alt+9** to open workspace 1 to 9 of the list. Press **Alt+N** to open or close the Notebook. **Ctrl+Shift+M** starts and stops dictation. The browser keeps Ctrl+Shift+N for a private window, so the plugin does not use it.
+
+Sub-agent workspaces. Only an agent can start a sub-agent workspace. The picker has no field for it on purpose. You can make an existing workspace a sub-agent with **Make a sub-agent of…** in its row menu.
 
 Rename. Select **Rename** in the row menu. The name turns into a text field. Press Enter, or click away, to save. Press Escape to cancel. The plugin does not accept an empty name.
 
 Loading. When you reload the page, the drawer says "Refreshing your workspaces…" until the first list arrives. The text goes away when the list arrives, when there are no workspaces, or when the load fails.
 
-Empty drawer. If no workspace is open and you saved favourites, the drawer shows them under the **New Workspace** button. Press one to open it. It resumes its last conversation if there is one. The drawer shows eight favourites, and a **More…** row opens the picker for the rest.
+Empty drawer. If no workspace is open and you saved favourites, the drawer shows them under the **New workspace** button. Press one to open it. It resumes its last conversation if there is one. The drawer shows eight favourites, and a **More…** row opens the picker for the rest.
 
 #### Pin the drawer open
 
@@ -142,25 +152,36 @@ At the bottom of the drawer there are up to three buttons: the voice mail button
 
 ### The row menu
 
-The menu lists these items, from top to bottom. An item with an arrow at its right is a section. Select the header of a section to open or close it.
+The menu lists these items in four groups. The groups have a line between them. The daily actions are first. An item with an arrow at its right is a section. Select the header of a section to open or close it.
 
 | Item | When it shows | What it does |
 | :-- | :-- | :-- |
 | **Continue** (section): **Continue now**, **Schedule…** | The agent is running. | Types "continue" into the agent now, or at a time that you choose. See [Workspace settings and automation](workspace-settings-and-automation.md). |
 | **Switch to** a version, or **Switch to the installed version** | The agent runs a version that differs from the installed version. | Restarts the agent on the installed version and resumes the conversation. See "Move a workspace onto the current version". |
-| **Add to favourites** or **Update favourite** | Always. | Saves this agent and this folder as a favourite. The text is **Update favourite** when the favourite exists. |
+| **Upload file** | Always. | Closes the drawer and opens the upload window for the folder of this workspace. See [The terminal](terminal.md). |
 | **Rename** | Always. | Lets you type another name. |
 | **Config / assets** | Always. | Opens the panel for the config, skills and instruction files of this agent. See [Config Hub](config-hub.md). |
-| **Details** | Only on a screen that cannot hover, such as a phone. | Opens the details sheet. |
+| **Details** | Always. | Opens the details card with the path, the agent, the session id and the dates. You can reach it with the keyboard. For a terminal that runs an older plugin version, the card also has **Reconnect terminal** and **Reload**. |
+| **Reconnect terminal** | The terminal of the workspace runs an older plugin version. | The agent keeps running. Only this browser connects again. |
 | **Session settings** | Always. | Opens **Manage Session** with the tabs **ENV**, **tmux** and **Args** for this workspace. See [Workspace settings and automation](workspace-settings-and-automation.md). |
+| **Add to favourites** or **Update favourite** | Always. | Saves this agent and this folder as a favourite. The text is **Update favourite** when the favourite exists. |
+| **Details** | Only on a screen that cannot hover, such as a phone. | Opens the details sheet. |
+| **Workspace settings** | Always. | Opens **Workspace settings** with the tabs **Variables**, **Terminal** and **Start options** for this workspace. See [Workspace settings and automation](workspace-settings-and-automation.md). |
 | **Protection settings…** | Always. | Opens a dialog with one row for each protection of the share guard. Each row is **Use the server default**, **On** or **Off** for this workspace. Turning a protection Off asks first. A change applies from the next start. See [The share guard](share-guard.md). |
+| **Move to another server…** | The workspace is a top-level workspace, and moving is on for the server and for this workspace. | Opens the move dialog. See "Move a workspace to another server". |
 | **Voice** (section) | Always. | **Open voice mail**, the choices **Speak**, **Voice mail** and **Off** for this workspace, **Spoken name…** and **Voice…**. See [Voice](voice.md). |
 | **Relay** (section): **Inbox**, **Settings** | Always. | The message history of this workspace, and the topics that it listens to. See [Agent Relay](relay.md). |
-| **Move** (section): **Move up**, **Move down** | Always. | Changes the place of the row. **Move up** is grey for the first row. **Move down** is grey for the last row. |
-| **Upload file** | Always. | Closes the drawer and opens the upload window for the folder of this workspace. See [The terminal](terminal.md). |
+| **Commands other workspaces may send** | Always. | Opens the list of the commands that another workspace may type into this one without asking. A person edits the list here. See [Plugin management tools for agents](agent-tools.md). |
+| **Config / assets** | Always. | Opens the panel for the config, skills and instruction files of this agent. See [Config Hub](config-hub.md). |
+| **Reorder** (section): **Reorder up**, **Reorder down** | Always. | Changes the place of the row. **Reorder up** is grey for the first row. **Reorder down** is grey for the last row. |
+| **Make top-level workspace** | The workspace is a sub-agent. | Cuts the tie to its parent after a question. See [Plugin management tools for agents](agent-tools.md). |
+| **Make a sub-agent of…** | The workspace is not a sub-agent, or it has another parent. | Chooses the workspace that becomes its parent, after a question. See [Plugin management tools for agents](agent-tools.md). |
 | **Export bundle** | Always. | Saves the settings of this workspace in a file. See [Workspace settings and automation](workspace-settings-and-automation.md). |
-| **Restart as new** (red) | Always. | Starts the agent again in the same folder without the old conversation. |
-| **Close** (red) | Always. | Stops the agent and removes the row. |
+| **Restart and resume** | The agent is running. | Closes the agent and starts it again in this workspace. The conversation continues. It asks first. |
+| **Restart with a new conversation** (red) | Always. | Starts the agent again in the same folder without the old conversation. |
+| **Close** (red) | Always. | Stops the agent and removes the row. It asks first when the agent is working. A notice with **Undo** stays for a few seconds. |
+
+The first group (**Continue** to **Details**) holds what you use every day. The group **Settings** starts with **Workspace settings**. The group **More** starts with **Config / assets** and holds the rare actions. **Restart** and **Close** are last. Items that a sub-agent workspace or a workspace with a parent adds, such as **Make top-level workspace** and **Make a sub-agent of…**, are in **More**.
 
 Use the arrow keys, Enter and Escape in the menu. On a phone, each item is 44 pixels high. A menu that is taller than the screen scrolls.
 
@@ -174,13 +195,24 @@ You can open one workspace in two browsers at once. You can use your desktop and
 
 Keep these points in mind.
 
-- **Size.** The terminal takes the size of the device you used last. The other device shows the terminal smaller, with empty space around it. You can change this rule per workspace. In **Session settings**, open the **tmux** tab and use the option **Size when shared**. The choices are `latest` (the default), `largest` and `smallest`.
+- **Size.** The terminal takes the size of the device you used last. The other device shows the terminal smaller, with empty space around it. You can change this rule per workspace. In **Workspace settings**, open the **tmux** tab and use the option **Size when shared**. The choices are `latest` (the default), `largest` and `smallest`.
 - **Limit.** The plugin keeps up to four browsers on one workspace. When a fifth browser connects, the plugin disconnects the browser that connected first.
 - **One conversation.** Both devices type into the same agent. If you type in both at once, the text mixes. Use one device at a time for typing.
 
 ### Resume and Restart as new
 
-**Resume** continues a conversation. **Restart as new** starts an empty one. Both keep the workspace itself.
+**Resume** continues a conversation. **Restart with a new conversation** starts an empty one. **Restart and resume** restarts a frozen agent and keeps its conversation. All three keep the workspace itself.
+
+#### Restart and resume
+
+Use this when an agent does not react. Press Esc in the terminal first. If that does not help, do these steps.
+
+1. Open the row menu and select **Restart and resume**.
+2. Expect: the question **Restart and resume?**. It says that work in progress stops and that unsent text is lost.
+3. Press **Restart and resume** to confirm, or **Cancel**.
+4. Expect: the workspace closes and starts again in the same row. The conversation of this workspace continues. The plugin sends no "continue" text.
+
+If the agent looks busy, you see **The agent looks busy. Restart it anyway?**. Press **Restart anyway** to go on. The plugin refuses the restart while an upgrade of the agent runs.
 
 #### How a conversation resumes
 
@@ -197,24 +229,26 @@ The setting **Continue after a restart** (Settings, Configuration) is **On** by 
 
 #### Restart as new
 
-1. Open the row menu and select **Restart as new**.
+1. Open the row menu and select **Restart with a new conversation**.
 2. Expect: the question **Restart as a new conversation?** It names the agent and the folder. It says the plugin closes the agent cleanly, starts it again without resuming, and keeps the old conversation in the history of the agent. It says that Relay peers keep the address of the workspace and learn about the reset on their next contact.
 3. Press **Restart as new** to confirm, or **Cancel**.
-4. Expect: the page shows "Waking" and the name of the agent. Then the agent shows its first screen.
+4. Expect: the page shows "Starting" and the name of the agent. Then the agent shows its first screen.
 
 > [!WARNING]
 > The workspace does not open the old conversation again by itself after **Restart as new**. The old conversation stays in the history of the agent, but you must open it from the agent. A later **Close** and **Resume** continues the conversation that the restarted agent made.
 
 The row keeps its name, its place, its settings and its Relay address. The plugin refuses the restart while an upgrade of the agent or a merge of the home layers runs. You then see **Could not restart**, and nothing closes.
 
-**Restart as new** does in one step what you would do with **Close**, the picker and **Start New**.
+**Restart as new** does in one step what you would do with **Close**, the picker and **Start a new conversation**.
 
 ### Close a workspace
 
 1. Open the row menu and select **Close**.
 2. Expect: the row leaves the drawer at once. The plugin then stops the agent. It asks the agent to exit cleanly, reads the conversation identifier from the exit screen, and saves it. This can take several seconds.
 
-The menu item has no confirmation. One case differs. If the workspace is the owner of a Relay topic, the page asks **Pause Relay owner and close?**. If you confirm, the plugin pauses the automatic restart of the owner. The workspace then does not answer requests until you launch it again from **Settings, Agent Relay**.
+If the agent is working, the page first asks **{name} is working. Close it anyway?**. It says that the conversation is saved and that you can resume it later. Press **Close workspace** to go on, or **Cancel**. An idle agent closes with no question. The setting **Ask before closing a busy workspace** (Settings, Protections) turns this question off.
+
+After the close, a notice **Closed {name}.** with the button **Undo** stays for a few seconds. **Undo** opens a workspace with the same name, folder and agent, and resumes its conversation. It is not offered for a sub-agent workspace. If the workspace is the owner of a Relay topic, the page asks **Pause Relay owner and close?**. If you confirm, the plugin pauses the automatic restart of the owner. The workspace then does not answer requests until you launch it again from **Settings, Agent Relay**.
 
 > [!WARNING]
 > **Close** stops the agent. Any work in progress stops. The row, with its name and its place in the list, is removed.
@@ -229,7 +263,7 @@ The menu item has no confirmation. One case differs. If the workspace is the own
 | Your favourites | |
 | All the files in the folder of the workspace | |
 
-If you close the last workspace, the page shows **No Active Workspaces** and the button **Select Workspace**.
+If you close the last workspace, the page shows **No workspace is open** and the button **New workspace**.
 
 A workspace that is open when the server restarts comes back by itself after the boot or after the array starts. The plugin also starts it again if the agent exits without warning. A workspace that you closed does not come back.
 
@@ -244,6 +278,8 @@ A running workspace keeps the version that it started with. This is on purpose, 
 | **Reconnect terminal** | Joins the browser to the running session again and reloads the page. The agent keeps running on the old version. | Nothing. Use it when the terminal is blank or dead. |
 | **Reload** | Closes the agent, starts it on the current version and resumes the conversation. It sends one "continue". | The agent stops for a moment. |
 
+On any device you can open the same card with **Details** in the row menu. The row menu also has **Reconnect terminal** for such a workspace. **Restart and resume** is in the row menu of every running workspace, not only of a stale one.
+
 On a phone, press and hold a row for about half a second to open the details sheet with the same buttons. After an update, the page also shows "A new version was installed — reconnecting all terminals and reloading in" a number of seconds. Press **Not now** to wait.
 
 **Reload** asks first with **Reload onto the current version?**. The dialog says that the plugin closes the agent, starts it again, resumes the conversation and sends one "continue" prompt. It says that anything you typed and did not send is lost, and that work in progress stops. The workspace keeps its name, path, settings, order and Relay address.
@@ -254,6 +290,23 @@ On a phone, press and hold a row for about half a second to open the details she
 The plugin refuses to reload when the agent is busy or in the middle of a prompt. You see **Could not reload**. Try again when the agent is idle. The plugin also refuses when no saved conversation exists, so that you never lose one, and while an upgrade of the agent waits in the Activity tray.
 
 **A different agent version.** You can install another version of an agent while a workspace runs. The workspace keeps the old version. The row menu then shows **Switch to** and the version number. The dialog **Switch to** the version asks for a confirmation with **Switch**. It resumes the conversation. It does not send a "continue", so type your next instruction yourself. The page shows "Now on the installed version" when it ends.
+
+### Move a workspace to another server
+
+You can move a workspace, its sub-agents, its project folder and its Notebook files to another Unraid server. The other server must run this plugin and be linked to this one (see [Agent Relay](relay.md)). The other server must also allow **Receive moved workspaces** for this server. The workspace runs only on the other server after the move. This server keeps a copy for some days, so you can roll back.
+
+1. Open the row menu of the workspace and select **Move to another server…**. The item is not in the menu of a sub-agent. A sub-agent moves with its parent. The item is also not there when moving is off for the server (**Settings**, **Move workspaces**) or for this workspace (**Agent rights and limits…**, **Allow moving this workspace**).
+2. If no server is linked, the dialog says so and has a link to **Settings**, **Agent Relay**, **Linked boxes**. Link a server there and come back.
+3. Choose the **Target server**. The dialog asks the other server at once. If the other server did not give the permission, the dialog says how to turn it on there.
+4. Read **What moves**: the workspace and each sub-agent, the size of the project folder, the Notebook files and the number of secrets. Secrets travel encrypted. The logins of the agents never travel: the other server uses its own.
+5. Check **Folder on the target**. The default is the same folder as here. Select **Check** after you change it. The dialog tells you when the folder exists already or has no room.
+6. Read **Chat history**. Each workspace has one line. **Carried** means the agent resumes the same conversation. **Carried, but it needs the same agent version** means you must install that version on the other server. **Not carried** means the agent gets a hand-over note and starts a new conversation. For a **Not carried** line, tick **I understand the conversation does not move**. **Move** stays grey until you do.
+7. Set **Keep the source copy for (days)**. The default is the server setting. The range is 1 to 90.
+8. Select **Move**. The dialog shows the phase in plain words and a progress bar, for example "Copying the project folder". You can close the dialog. The move goes on and the Activity tray shows it.
+
+At the end the dialog says **Moved to** the server name. The row of the workspace in the drawer shows the same words with **Open there** and **Roll back**. **Open there** opens the workspace on the other server. **Roll back** stops the workspace on the other server and starts the copy on this server again. It asks first. Work done on the other server after the move is not merged back. To keep that work, move the workspace back instead.
+
+An agent can only propose a move. The proposal is a line in the Activity tray with the button **Open the move dialog**. The dialog opens with the workspace and the server filled in. Nothing moves until you select **Move**.
 
 ### On a phone
 
@@ -272,12 +325,13 @@ The layout changes when the page is 480 pixels wide or less.
 | :-- | :-- | :-- | :-- |
 | **Starting folder** (Settings, Configuration) | The folder where the picker starts when no other folder applies. | `/mnt/user` | Set it to the folder that holds your projects. |
 | **Which path a workspace runs on** (Settings, Configuration) | Decides where the agent really runs. With **Automatic**, a workspace on a share that only uses the cache pool runs on the pool path. Other folders keep the share path. The row and the favourites keep showing the `/mnt/user` path. | **Automatic** | Leave it. The other choice, "Pool path when the share is on one pool only", is an older mode with the same safe rule. |
+| **Ask before closing a busy workspace** (Settings, Configuration, Protections) | **Close** asks **{name} is working. Close it anyway?** when the agent is working. | On | Turn it off if you close working agents often and do not want the question. |
 | **Continue after a restart** (Settings, Configuration) | Lets a workspace continue by itself after a restart, upgrade or reload. | On | Turn it off if you want to type the next instruction yourself. |
 | Show hidden folders (the picker, this browser) | Shows or hides the folders that start with a dot. | Hidden | Turn on to pick a folder such as `.config`. |
 | Sort folders (the picker, this browser) | The order of the folder list. | **Name A–Z** | Use the time choices to find a folder you changed lately. |
 | Favourites open (the picker, this browser) | Opens or closes the **Favourites** section. | Closed | Open it if you use favourites often. |
 | Pin drawer (the drawer, this browser) | Keeps the drawer open beside the terminal. | Off | Pin it on a wide screen if you switch workspaces often. |
-| **Size when shared** (Session settings, tmux tab) | Decides which device sets the terminal size when two devices show one workspace. | `latest` | Use `smallest` if you want everything to fit on both devices. |
+| **Size when shared** (Workspace settings, Terminal tab) | Decides which device sets the terminal size when two devices show one workspace. | `latest` | Use `smallest` if you want everything to fit on both devices. |
 
 The workspace working directory rule has one effect to know. Claude Code and OpenCode keep the history of a conversation for each folder. A workspace that opens again on another launch path may start a separate history.
 
@@ -290,8 +344,8 @@ Each workspace runs in a tmux session (the session manager that keeps a terminal
 | What you see | What it means | What to do |
 | :-- | :-- | :-- |
 | The drawer is empty after a reload | The page is still loading the list. | Wait for "Refreshing your workspaces…" to go away. |
-| **No Active Workspaces** | No workspace is open. | Press **Select Workspace**. |
-| The picker has no **Resume** button | The plugin has no saved conversation for this agent and this folder. | Press **Start New**. A conversation saves when a workspace closes cleanly. |
+| **No workspace is open** | No workspace is open. | Press **New workspace**. |
+| The picker has no **Resume** button | The plugin has no saved conversation for this agent and this folder. | Press **Start a new conversation**. A conversation saves when a workspace closes cleanly. |
 | An agent opens with an empty conversation after **Resume** | Two workspaces share the folder and the agent, or the plugin could not find the conversation. | Open the conversation from the agent itself. |
 | Claude Code shows its own list of sessions | Several conversations have the same name. | Choose the right one in the list. Give the conversations different names. |
 | A row under **Untracked** | An agent runs that has no row in your list. | Press **Attach** to use it, or **Close** to stop it. |
@@ -307,7 +361,7 @@ Each workspace runs in a tmux session (the session manager that keeps a terminal
 | **Could not create folder** | The server refused to create the folder. | Read the message in the dialog. Choose another name or folder. |
 | **Could not read this folder** in the picker | The server could not list the folder. | Read the reason. Choose another folder. |
 | **Could not stop** after **Close** on an untracked row | The server refused to stop the session, or the request failed. The row stays. | Read the message and press **Close** again. |
-| A red message at the top of **Manage Session** | The plugin could not read the settings of this workspace. Saving is off, so a save cannot erase them. | Close the dialog and open it again. |
+| A red message at the top of **Workspace settings** | The plugin could not read the settings of this workspace. Saving is off, so a save cannot erase them. | Close the dialog and open it again. |
 
 For other problems, see [Health, Activity and troubleshooting](health-and-troubleshooting.md).
 
@@ -325,6 +379,9 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-11-16** — The row menu has **Move to another server…**, a dialog with the target, the folder, the chat history lines and the days to keep the copy, and a progress view. The row of a moved workspace shows **Open there** and **Roll back**. Spec `docs/specs/WORKSPACE_MOVE_BETWEEN_SERVERS.md`, issue #982.
+- **2026-11-16** — **Close** asks first when the agent is working, and **Undo** stays for a few seconds after a close. **Restart and resume** is in the row menu of every running workspace. **Details** is in the row menu on every device. The picker says which conversation **Resume** opens and has **Choose conversation…** for Claude Code and Codex CLI. Spec `docs/specs/UX_SAFETY_AND_RECOVERY.md`, issue #1004.
+- **2026-11-16** — One word for each thing (workspace, conversation, Variables, Terminal, Start options), the picker asks one question, the row menu has four groups, the drawer has a filter, and the keys **Alt+K**, **Alt+1** to **Alt+9** and **Alt+N** work. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
 - **2026-11-14** — The row menu item **Protection settings…** replaces the item to allow recursive reads. It sets each protection of the share guard for one workspace. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md` (R18), issue #972.
 - **2026-10-24** — The **Secrets** folder in the picker lists its files, and a tap opens one. Spec `docs/specs/FILE_VIEWER_SECRET_DROP.md`, issue #764.
 - **2026-10-24** — **Up one level** in the picker shows the way to the allowed folders and not an empty list. A folder that only leads to an allowed folder cannot be selected. Spec `docs/specs/WORKSPACE_PICKER_LIST_CONTROLS.md`, issue #762.

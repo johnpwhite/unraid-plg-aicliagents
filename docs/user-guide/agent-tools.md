@@ -17,7 +17,7 @@ Words used on this page:
 
 ## Where to find it
 
-- **Settings, Configuration, General** card, part **Advanced**: the switch **Let agents manage the plugin**.
+- **Settings, Configuration, Protections** card: the switch **Let agents manage the plugin**.
 - **Activity tray**: shows every change an agent makes and every proposal that waits for you.
 - **Settings, Configuration, Notebook** card: the Notebook switch. It controls the Notebook pages that agents can make.
 
@@ -26,8 +26,8 @@ Words used on this page:
 ### Turn the tools on
 
 1. Open **Settings**, then the **Configuration** tab.
-2. Find the card **General**. Open its part **Advanced**.
-3. Set **Let agents manage the plugin** to **On**. The default is **Off (default)**.
+2. Find the card **Protections**.
+3. Set **Let agents manage the plugin** to **On**. The page asks **Let agents manage the plugin?**. Press **Turn on**. The default is **Off (default)**.
 4. Expect: the setting saves at once. There is no Apply button.
 5. Restart the workspaces that were already running. An agent loads its tools only when it starts. Newly started workspaces get the tools by themselves.
 
@@ -96,10 +96,11 @@ These tools run at once and leave a line in the Activity tray. The line reads li
 | What it does | Tool | Shell command |
 | :-- | :-- | :-- |
 | Create a workspace. The folder must exist already. The tool never makes a folder. | `aicli_create_workspace` | `create-workspace` |
+| Create a workspace and start it in one call, with an optional first task. It is a normal workspace, not a sub-agent. The tray says who made it. | `aicli_create_and_start_workspace` | `create-and-start` |
 | Change one field of a workspace: name, path, agent, position in the drawer, mute voice, spoken name, voice or speed | `aicli_update_workspace` | `update-workspace` |
-| Set the launch arguments of a workspace. No arguments clears them. These replace the arguments of the agent for that workspace. | `aicli_set_workspace_args` | `set-args` |
-| Set the launch arguments that every workspace of one agent uses, for example `--remote-control`. A workspace with its own arguments keeps them. No arguments clears them. The new arguments apply at the next start. | `aicli_set_agent_args` | `set-agent-args` |
-| Set or clear one environment variable of a workspace. A secret goes to the encrypted vault. | `aicli_set_workspace_env` | `set-env` |
+| Set the launch arguments of a workspace. No arguments clears them. These replace the arguments of the agent for that workspace. The agent changes only its own workspace and the sub-agents it started. For any other workspace you get a proposal to approve. | `aicli_set_workspace_args` | `set-args` |
+| Set the launch arguments that every workspace of one agent uses, for example `--remote-control`. A workspace with its own arguments keeps them. No arguments clears them. The new arguments apply at the next start. These arguments reach every workspace of the agent, so a call from an agent is always a proposal that you approve. | `aicli_set_agent_args` | `set-agent-args` |
+| Set or clear one environment variable of a workspace. A secret goes to the encrypted vault. The agent changes only its own workspace and the sub-agents it started. For any other workspace a plain value becomes a proposal to approve, and a secret is refused. | `aicli_set_workspace_env` | `set-env` |
 | Turn auto-launch on or off for an agent | `aicli_set_auto_launch` | `auto-launch` |
 | Choose the update channel of an agent. It does not install anything. | `aicli_set_agent_channel` | `set-channel` |
 | Check for new agent versions | `aicli_check_updates` | `check-updates` |
@@ -107,10 +108,10 @@ These tools run at once and leave a line in the Activity tray. The line reads li
 | Say one short sentence aloud | `aicli_speak` | `speak` |
 | Hear a voice before you choose it | `aicli_preview_voice` | `preview-voice` |
 | Mark voice mail as heard | `aicli_mark_voicemail_heard` | `voicemail-heard` |
-| Type text into a running workspace and press Enter | `aicli_send_input` | `send-input` |
+| Type text into a running workspace and press Enter. The agent types only into its own workspace and the sub-agents it started. The text always starts with a tag that names the agent, for example "[from Builder (s1a2b3)]", so you can see who typed it. To reach any other workspace, the agent sends a Relay message. | `aicli_send_input` | `send-input` |
 | Add or remove a favourite | `aicli_add_favourite`, `aicli_remove_favourite` | `favourite-add`, `favourite-remove` |
 | Save the unsaved changes of a home to a new layer. It closes no session. | `aicli_persist_home` | `persist-home` |
-| Add a Continue nudge to a workspace (it can hold up to 20), or clear one or all of them | `aicli_set_scheduled_continue`, `aicli_clear_scheduled_continue` | `schedule-continue`, `clear-scheduled-continue` |
+| Add a Continue nudge to a workspace (it can hold up to 20), or clear one or all of them. An agent adds one only for its own workspace and the sub-agents it started; its text starts with the tag that names the agent. | `aicli_set_scheduled_continue`, `aicli_clear_scheduled_continue` | `schedule-continue`, `clear-scheduled-continue` |
 | List the scheduled Continue nudges of a workspace, with their ids | `aicli_list_scheduled_continues` | `list-scheduled-continues` |
 | Add one pattern to the auto-continue list | `aicli_propose_autocontinue_pattern` | `propose-pattern` |
 | Put a page in your Notebook, change it, move it, pin it, archive it, restore it, comment on it, copy it to another workspace, or add a line to the Agent journal | `aicli_create_artefact`, `aicli_update_artefact`, `aicli_move_artefact`, `aicli_pin_artefact`, `aicli_archive_artefact`, `aicli_restore_artefact`, `aicli_comment_artefact`, `aicli_share_artefact`, `aicli_journal_artefact` | `artefact-new`, `artefact-set`, `artefact-patch`, `artefact-move`, `artefact-pin`, `artefact-archive`, `artefact-restore`, `artefact-comment`, `artefact-share`, `artefact-journal` |
@@ -139,6 +140,9 @@ See [Home backup and restore](backup-restore.md) and [Home and agent storage](st
 - It cannot approve or reject a proposal. No tool and no command does this. Only a click on **Approve** or **Reject** in the Manager does it.
 - It cannot see a secret value. The tools show the names of environment variables and vault keys, never the values. A value that you set through a tool is never printed back. The plugin masks token-shaped text in logs and screen reads. A Notebook secret has no tool that reads it back.
 - It cannot change the **Let agents manage the plugin** switch. It cannot change a storage path, the Unraid user, a schedule, or an API key either. The setting tool accepts only a short list of safe settings. The list covers the terminal theme and font size, debug logging, the history length, the voice and voice-input settings, the voice mail limits, the upload limit, the continue-after-restart and error-retry settings, the screen-sample switch, the memory limit of an agent, and the home backup settings. A request for any other setting is refused.
+- It cannot remove the permission prompts of a workspace. A tool refuses a launch argument that turns them off, for example `--dangerously-skip-permissions`, `--yolo`, `--full-auto`, `--auto` or `--approval-mode yolo`. The agent can remove such an argument. Only you add it, in the launch arguments in the Manager.
+- It cannot send the traffic of a workspace to another server or load other code into it. A tool refuses to set a variable such as `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `LD_PRELOAD` or `GIT_SSH_COMMAND`. The agent can clear such a variable. Only you set it, in the workspace environment in the Manager.
+- It cannot act as another workspace. The plugin finds the workspace of the agent from the running processes, not from a value that the agent can change. A call that names another workspace is refused and written to the plugin log.
 - It does not act on text that came from somewhere else. A Relay message, a web page and a file in a repository are data. They never trigger a tool call by themselves.
 - It cannot make unlimited Notebook changes. The Notebook tools accept at most 60 changes a minute.
 
@@ -159,7 +163,7 @@ The command `restore-home` has a second use for you. Run in your own shell, `res
 
 An agent can start a second agent to do one task in a separate folder. The second agent is a **sub-agent workspace**. The agent that starts it is its **parent**. One tool call makes the workspace, sets its model and effort, gives it the task and starts it. The task is a file in the sub-agent's folder, so the sub-agent needs no other message to know what to do.
 
-To allow it, open **Settings**, then the **Configuration** tab. Turn on **Let agents manage the plugin** in the card **General**, part **Advanced**. The sub-agent tools need it. Then use the card **Sub-agent workspaces**.
+To allow it, open **Settings**, then the **Configuration** tab. Turn on **Let agents manage the plugin** in the card **Protections**. The sub-agent tools need it. Then use the card **Sub-agent workspaces**.
 
 1. Turn on **Let agents manage the plugin**.
 2. Turn on **Let agents start sub-agent workspaces**. The default is **Off (default)**.
@@ -176,6 +180,8 @@ The rules:
 - With a **worktree**, the plugin makes a new git branch and folder under `<repo>/.aicli/worktrees`. The folder name belongs to no agent. The plugin never merges or resets, and it puts an ignore file in the folder and in the task folder, so a later `git add -A` in your own checkout does not record the helper's folder. The task file tells the sub-agent to commit on its own branch, to push only that branch and never to push to the main branch. Worktrees that older versions made under `<repo>/.claude/worktrees` are still found and cleaned up.
 - A parent may ask for a **sparse** worktree: it lists the repo folders that the sub-agent needs. Git then writes only those folders to the disk. Use it when a repo holds a large folder that the sub-agent must not read. A repo can also keep a default list in the file `.aicli/worktree-sparse`, one folder on each line.
 - **Let sub-agents run without asking** works for Codex, Claude Code, OpenCode and Gemini CLI. For any other agent the plugin has no verified setting for it, so the request is refused.
+- The plugin checks the active release before it adds an option that needs a certain version. If that release is too old or unknown, the tool refuses the unattended start and names the required version. If the release cannot take the task as a prompt option, the plugin sends it through workspace input and explains the fallback. Claude Code read-only runs keep their agreed exception: an unknown version is allowed, and version 2.1.302 with a beta label meets the minimum.
+- The plugin checks saved helper options each time the workspace starts. If an update rollback removes support for a saved option, the start stops and explains why.
 - A start is refused when a limit is reached, when the agent shows a usage limit (the answer gives the time it resets), or when the folder is a plugin state folder.
 - Two workspaces of one agent in one folder are not allowed. Use a worktree.
 - Only the workspace that started a sub-agent, or you, can close it again. Another agent is refused.
@@ -184,7 +190,7 @@ The rules:
 - The sub-agent reports with one tool call when its task is over, with the result **done**, **failed** or **blocked** and a short summary. The parent gets a Relay message. The Activity tray shows one notice that names the parent. By default the plugin then closes the sub-agent when it is idle again.
 - A sub-agent may stop and ask for permission, for example to read a folder outside its own. The parent can answer for you, but only with a short "allow once" answer such as **1** or **yes**. The plugin refuses to let a parent answer a question about a push, a delete, the boot disk, the plugin's own state, another workspace or a remote shell. Those wait for you. Each answer is recorded with the question.
 - OpenCode shows its permission question as a box with three choices: **Allow once**, **Allow always** and **Reject**. A parent can answer **yes** (allow once) or **reject**. A parent can never choose **Allow always**. A reject is one Escape key press. The plugin never presses Enter for a reject, because Enter would choose the marked choice, and that choice is **Allow once**. The answer tells the parent whether the box went away. A spinning line above the box does not stop the answer.
-- You can change the parent of a workspace from its **...** menu. On a sub-agent, **Make top-level workspace** cuts every tie to the workspace that started it. The sub-agent keeps running. These end for the old parent: the parent tag on its text, direct commands with saved rules, closing it without asking you, the time limit, auto-close and the report. From then on the old parent is like any other agent toward a top-level workspace. The saved command rules are removed, and its saved launch arguments lose the unattended flags, so it asks for permission at its next start. Its git worktree and branch stay, and the plugin never removes them. On a top-level workspace, **Move under a parent...** opens a list of the other top-level workspaces. After you confirm, the workspace shows as a sub-agent of the one you chose, and that parent has all the powers of a parent, including the close without asking you. The moved workspace has no task title, no time limit and no auto-close. Both items are grey, with the reason, when they do not apply: a workspace that has sub-agents of its own cannot move, and a sub-agent that a script run started, and the sign-in workspace of the run user, cannot be promoted or moved. A workspace that is being closed cannot be changed. Each dialog names the workspaces and what changes. Afterwards the plugin sends a Relay note to the old parent, the new parent and the workspace, and the Activity tray shows one notice. Only you can do this, in the Manager: no agent tool or command line reaches it.
+- You can change the parent of a workspace from its **...** menu. On a sub-agent, **Make top-level workspace** cuts every tie to the workspace that started it. The sub-agent keeps running. These end for the old parent: the parent tag on its text, direct commands with saved rules, closing it without asking you, the time limit, auto-close and the report. From then on the old parent is like any other agent toward a top-level workspace. The saved command rules are removed, and its saved launch arguments lose the unattended flags, so it asks for permission at its next start. Its git worktree and branch stay, and the plugin never removes them. On a top-level workspace, **Make a sub-agent of…** opens a list of the other top-level workspaces. After you confirm, the workspace shows as a sub-agent of the one you chose, and that parent has all the powers of a parent, including the close without asking you. The moved workspace has no task title, no time limit and no auto-close. Both items are grey, with the reason, when they do not apply: a workspace that has sub-agents of its own cannot move, and a sub-agent that a script run started, and the sign-in workspace of the run user, cannot be promoted or moved. A workspace that is being closed cannot be changed. Each dialog names the workspaces and what changes. Afterwards the plugin sends a Relay note to the old parent, the new parent and the workspace, and the Activity tray shows one notice. Only you can do this, in the Manager: no agent tool or command line reaches it.
 - Text that a parent types into its sub-agent starts with a tag, for example `[from parent main]`. The plugin writes the tag, so the sub-agent knows the words come from its parent, and you see who typed them in the terminal.
 - A parent can also send its sub-agent one **direct command**, for example `/models` in OpenCode 2. The plugin types the line as it is, with no `[from parent ...]` tag, so the agent reads it as its own command. A parent can do this only for a sub-agent that it started. Nothing is typed until you answer. The Activity tray shows the question "Run ... in ...?", with the parent, the sub-agent and the exact line, and you get an Unraid notification. Choose **Allow once** to type the line now. Choose **Always allow** to type it now and to let that parent send the same command to that sub-agent without asking again (a command that starts with `/` is the same command when only its words after the first word change). Choose **Block** to type nothing. A question that you do not answer in 30 minutes ends as **Expired**, and nothing is typed. To see or remove the saved rules, open the menu of the sub-agent in the drawer and choose **Commands other workspaces may send**.
 - When you close a sub-agent yourself, in the drawer, a question opens first if the close may lose work. It says which agent started the sub-agent and for what task, and it lists the reasons: the task is not reported as done, files are not committed, or commits are not merged. Choose **Close anyway** or **Cancel**. A workspace that you made never shows this question. A sub-agent that reported done, with all its work merged, closes with no question.
@@ -205,7 +211,7 @@ The Notebook tools need both switches: **Let agents manage the plugin** and the 
 
 | Setting | What it does | Default | When to change it |
 | :-- | :-- | :-- | :-- |
-| **Let agents manage the plugin** (Settings, Configuration, General, Advanced) | Turns all the tools, the skill and the MCP server on or off. | Off | Turn on when you want agents to manage the plugin for you. Turn off to remove the tools from every agent. |
+| **Let agents manage the plugin** (Settings, Configuration, Protections) | Turns all the tools, the skill and the MCP server on or off. | Off | Turn on when you want agents to manage the plugin for you. Turn off to remove the tools from every agent. |
 | **Notebook** (Settings, Configuration, Notebook) | Turns the Notebook drawer and the Notebook tools on or off. | On | Turn off if you do not want agents to make pages. |
 
 An agent can turn voice off, but it cannot turn voice on or unmute a workspace. It must ask you to change the switch. You can turn on voice with the speaker icon or in **Settings, Configuration, Agent voice**. You can unmute one workspace from its **...** menu.
@@ -240,6 +246,10 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 <details>
 <summary>Change history</summary>
 
+- **2026-11-16** — The plugin checks the active release before it adds a launch option and checks saved helper options on every start. An unsupported unattended option is refused. A missing prompt option uses workspace input and gives a reason in the reply. Claude Code read-only runs keep their unknown-version exception. Spec `docs/specs/AGENT_CAPABILITY_VERSIONS.md`, issue #961.
+- **2026-11-16** — New tool to create and start a normal workspace in one call, with an optional first task. It needs only the switch that lets agents manage the plugin. Spec `docs/specs/AGENT_CREATE_AND_START_WORKSPACE.md`, issue #937.
+- **2026-11-16** — Text that an agent types always starts with a tag that names the agent, and an agent types or schedules a Continue only for its own workspace and its sub-agents. Spec `docs/specs/AGENT_CHANGE_SCOPE.md`, issue #992.
+- **2026-11-16** — An agent tool cannot add a launch argument that turns off the permission prompts, cannot set a variable that sends traffic elsewhere, and changes only its own workspace and its sub-agents; other changes become a proposal. An agent also cannot act as another workspace. Specs `docs/specs/AGENT_CHANGE_SCOPE.md` and `docs/specs/CALLER_IDENTITY.md`, issues #990 and #991.
 - **2026-11-15** — The default limits are 8 per workspace, 8 per agent kind and 16 on the whole server. A value you set stays unchanged during the upgrade. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #978.
 
 - **2026-11-13** — A sub-agent without the plugin tools (for example Codex with no MCP setup) can report its task with a shell command, so it closes by itself again. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md` (R24), issue #969.

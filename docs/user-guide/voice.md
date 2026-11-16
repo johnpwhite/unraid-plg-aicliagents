@@ -30,7 +30,7 @@ Words used on this page:
 
 Two switches control sound. Both must be on before you hear anything.
 
-1. **The global switch.** Press the speaker icon in the drawer. It also exists in **Settings, Configuration, Agent voice** as **Voice**, with the label **Off** or **On**. One switch controls every open tab on every device. Expect: a short test sentence plays in that tab when you turn voice on, and the icons in all your other open tabs change to match. The icon is a loud speaker when voice is on and a quiet speaker when voice is off.
+1. **The global switch.** Press the speaker icon in the drawer. It also exists in **Settings, Configuration, Agent voice** as **Agents may speak**, with the label **Off** or **On**. One switch controls every open tab on every device. Expect: a short test sentence plays in that tab when you turn voice on, and the icons in all your other open tabs change to match. The icon is a loud speaker when voice is on and a quiet speaker when voice is off.
 2. **The switch for each workspace.** Open the "..." menu of a workspace, open **Voice**, and choose one of three modes:
    - **Speak**: the agent's messages play out loud and are kept as voice mail. This is the default.
    - **Voice mail**: the messages are kept as voice mail but do not play. Use this for an agent that talks too much.
@@ -49,7 +49,7 @@ The Activity tray records each spoken message with the first words of the text.
 
 ### Use the browser voice or a natural voice
 
-With **Voice server address** empty, your browser speaks every message in its own voice. This works at once and costs nothing. The **Voice** (the voice name), **Speed** and **API key** fields do nothing in this mode.
+With **Voice server address** empty, your browser speaks every message in its own voice. This works at once and costs nothing. The **Voice name**, **Speed** and **API key** fields do nothing in this mode.
 
 For a natural voice, use the guided setup. It installs the free Kokoro engine as a normal Docker container.
 
@@ -59,7 +59,7 @@ For a natural voice, use the guided setup. It installs the free Kokoro engine as
 4. Expect: Unraid's own **Add Container** page opens in a new tab. If the browser blocks the new tab, press the **Open Add Container** link in the card.
 5. Check the settings on that page and press **Apply**. Unraid downloads the image. This can take several minutes. A free port is chosen for you (the first free port from 8880).
 6. Go back to the **Agent voice** card. Expect: a list of steps shows the progress: **Container running**, **Engine answers**, **Voices ready**, **Settings saved**. The page checks every four seconds.
-7. Expect: the card says it connected to Kokoro at an address with a voice, and it plays a test sentence. The plugin has saved the **Voice server address** and the **Voice** (the voice name) for you. If Folder View 3 is on your server, the container goes into a folder named **aicliagents** on the Docker tab.
+7. Expect: the card says it connected to Kokoro at an address with a voice, and it plays a test sentence. The plugin has saved the **Voice server address** and the **Voice name** for you. If Folder View 3 is on your server, the container goes into a folder named **aicliagents** on the Docker tab.
 
 Press **Cancel** at any time to stop the wait. Nothing is saved, and a container that was already made stays on the Docker tab. After 20 minutes with no answer, the card stops and tells you to press the button again.
 
@@ -71,8 +71,8 @@ If the engine does not answer, the plugin speaks the message with the browser vo
 
 ### Pick a voice and a speed
 
-1. In **Settings, Configuration, Agent voice**, look at **Voice** (the voice name).
-2. When the engine can list its voices (Kokoro can), **Voice** (the voice name) is a list. Each entry shows the voice name and a quality grade when the engine gives one. Choose one. The choice is saved at once. To type a voice name by hand, choose **Other…**.
+1. In **Settings, Configuration, Agent voice**, look at **Voice name**.
+2. When the engine can list its voices (Kokoro can), **Voice name** is a list. Each entry shows the voice name and a quality grade when the engine gives one. Choose one. The choice is saved at once. To type a voice name by hand, choose **Other…**.
 3. Set **Speed**. 1.0 is normal. Allowed values: 0.5 to 2.0.
 4. Press **Test**. Expect: the card plays a fixed sentence, and a result line shows below the button.
 
@@ -226,7 +226,7 @@ All in **Settings, Configuration**, in the cards **Agent voice** and **Dictation
 | :-- | :-- | :-- | :-- |
 | **Voice** | Turns speech on or off for every tab on every device. | Off | Turn on to hear agents. Turn off in a meeting. |
 | **Voice server address** | Address of a text-to-speech engine. Empty means the browser voice. | Empty | After you set up natural voice, or to use your own engine. |
-| **Voice** (the voice name) | The engine's voice. A list when the engine can name its voices. Ignored with the browser voice. | af_heart | To pick a different voice. |
+| **Voice name** | The engine's voice. A list when the engine can name its voices. Ignored with the browser voice. | af_heart | To pick a different voice. |
 | **Speed** | How fast the engine speaks. 0.5 to 2.0. Ignored with the browser voice. | 1.0 | When the voice is too fast or too slow. |
 | **API key** (voice output) | A key for an engine that needs one. The page never shows the stored key. **Clear** removes it after a question. | None | Only when your engine needs a key. |
 | **Test** | Speaks a fixed sentence by the way that you set. | — | After a change. |

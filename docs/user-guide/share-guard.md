@@ -10,7 +10,7 @@ Some commands read a whole folder tree. If such a command runs over your Unraid 
 
 ## Where to find it
 
-- **Settings, Configuration** tab, card **General**, part **Advanced**: the master setting **Guard the share filesystem (recommended)**, and below it one setting for each protection.
+- **Settings, Configuration** tab, card **Protections**: the master setting **Guard the share filesystem (recommended)**, and below it one setting for each protection.
 - **The row menu of a workspace** (the three-dot icon on a row in the drawer): the item **Protection settings…**.
 - **Activity tray**: shows each refused command and each change that you make to the protections of a workspace.
 
@@ -32,11 +32,23 @@ Words used on this page:
 | **Hidden share view** | The workspace sees no shares and no network mounts, except the paths that it needs. | On for helper workspaces, Off for top-level workspaces |
 | **Hide ssh keys** | The hidden view has no ssh keys, so the agent cannot ssh to this server or to another host. Applies only when the hidden view is On. | On |
 | **Docker mount check** | The `docker` command refuses a mount of a share, `/` or `/mnt`. Applies only when the hidden view is On. | On |
-| **Drop admin powers** | The hidden view drops the admin powers that could undo it, and blocks new privileges. Applies only when the hidden view is On. | On |
+| **Drop admin powers** | The hidden view drops the admin powers that could undo it or reach past it: mounts, other processes, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It keeps the boot disk (`/boot`), the cron folders and the web folder of the server (`/usr/local/emhttp`) read-only, and the files in the plugin's folder on the boot disk that the server runs at start. Applies only when the hidden view is On. | On |
 
 The master setting **Guard the share filesystem (recommended)** comes first. When it is Off, every protection is off for every workspace, whatever the other settings say.
 
 The value of a protection for one workspace is its own choice, or else the server default. The plugin fixes the value when the workspace starts.
+
+## What the protections do not stop
+
+Read this before you trust a helper with important data.
+
+- A workspace runs as root, the strongest user of the server. A helper workspace runs as root too.
+- These protections stop mistakes, and agents that follow the rules. They do not stop an agent that tries to get past them. The same is true for the rule that only you approve an item in the Activity tray: an agent tool cannot approve, but root can go around the tool.
+- The one real boundary is a restricted run (see [Run an agent from a script](script-runs.md)). It runs as a user without root.
+- Three ways stay open for a root agent, also in the hidden view:
+  1. **It can change a file that the server runs later.** With **Drop admin powers** On, the boot disk, the cron folders, the web folder and the start files of the plugin are read-only in the view. The agent can still add a new file to the plugin's folder on the boot disk, change the plugin's data files, and change its own workspace record in the plugin's memory folder.
+  2. **It can read a disk directly.** With **Drop admin powers** On, the view removes the power for direct disk reads and for new devices. This makes it much harder, but it is not a lock.
+  3. **It can stop programs and restart the server.** The view removes the restart power, but the agent can still send a signal to any program of the server.
 
 ## How to use it
 
@@ -51,11 +63,10 @@ They allow a command that reads one named file, a command that goes only one lev
 
 ### Set the server defaults
 
-1. Open **Settings**, then the **Configuration** tab, then the card **General**.
-2. Select **Advanced** to open it.
-3. Find **Guard the share filesystem (recommended)**. Choose **On (recommended)** or **Off**.
-4. Below it, find the setting of each protection and choose **On** or **Off**. The two rows **Hidden share view for helper workspaces** and **Hidden share view for top-level workspaces** set the default of the hidden view for each kind of workspace.
-5. Expect: each change saves at once. A workspace that is already running keeps its old protections until you start it again.
+1. Open **Settings**, then the **Configuration** tab, then the card **Protections**.
+2. Find **Guard the share filesystem (recommended)**. Choose **On (recommended)** or **Off**.
+3. Below it, find the setting of each protection and choose **On** or **Off**. The two rows **Hidden share view for helper workspaces** and **Hidden share view for top-level workspaces** set the default of the hidden view for each kind of workspace.
+4. Expect: a change that turns a protection Off asks **Turn off "{name}" for every workspace?** first. Press **Turn off** to go on, or **Cancel** to keep it. Each change saves at once. A workspace that is already running keeps its old protections until you start it again.
 
 An agent cannot change these settings.
 
@@ -86,7 +97,7 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 
 | Setting | Where | Default | Effect |
 | :-- | :-- | :-- | :-- |
-| **Guard the share filesystem (recommended)** | Settings, Configuration, General, Advanced | On (recommended) | Off turns off every protection for every workspace. |
+| **Guard the share filesystem (recommended)** | Settings, Configuration, Protections | On (recommended) | Off turns off every protection for every workspace. |
 | **Shell guard** | The same part | On | Off turns off the shell wrapper for workspaces that have no own choice. |
 | **Agent tool guard** | The same part | On | Off turns off the agent hooks for workspaces that have no own choice. |
 | **Hidden share view for helper workspaces** | The same part | On | Off lets helpers see the shares. |
@@ -104,11 +115,13 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 | An agent says "refused" and asks for a smaller folder. | The share is on the array, or the folder is a network mount, so no pool path exists. | Tell the agent which folder to search. Or set **Shell guard** and **Agent tool guard** to Off for that workspace, if you accept the risk. |
 | You changed a protection, but a command is still refused or still allowed. | The workspace has not started again since you changed it. | Close the workspace and start it again. |
 | You turned the master setting off, but an agent still has a protection. | The workspace is old and keeps its shell. | Start the workspace again. |
+| A helper cannot change a server setting or a backup schedule, or cannot write in the boot disk or the web folder. | **Drop admin powers** is On, so these folders and the settings file are read-only in the hidden view. | Change the setting yourself on the Settings page. Or set **Drop admin powers** to Off for that workspace, if you accept the risk. |
 | A helper cannot find a folder that its parent can see. | The hidden share view is On, and the task did not name the folder. | Name the folder in the task, or set **Hidden share view** to Off for that workspace. |
 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-16** — **Drop admin powers** also removes direct disk reads, new devices, restart, the clock and the network set-up, and keeps the boot disk, the cron folders, the web folder and the plugin's start files read-only in the hidden view. A new part says what the protections do not stop. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issue #998.
 - **2026-11-14** — Each protection of the guard is now a separate setting with a server default and a choice for each workspace. The row menu item is now **Protection settings…**. The old item **Allow recursive reads over shares and network mounts for this workspace** is replaced: a workspace that used it keeps the shell guard and the agent tool guard off. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md` (R18), issue #972.
 - **2026-11-14** — New setting **Guard the share filesystem (recommended)**, a workspace menu item to allow recursive reads, and Activity tray rows for refused commands. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issue #972.
 

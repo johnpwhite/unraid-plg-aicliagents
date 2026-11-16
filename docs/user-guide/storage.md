@@ -627,10 +627,10 @@ The time limit for these steps comes from Unraid. It is the **Shutdown time-out*
 
 Emergency Mode lets you keep working when storage is missing, for example when the array is stopped and your home lives on it. You work in a temporary home. The plugin does not save it.
 
-When storage is missing, the terminal page shows a yellow panel **Storage Unavailable**. The drawer button changes from **New Workspace** to **Emergency Session**.
+When storage is missing, the terminal page shows a yellow panel **Storage Unavailable**. The drawer button changes from **New workspace** to **Emergency Session**.
 
 - If agent storage is still there, the panel shows **Start Emergency Session**. It opens a workspace with a temporary home. Above the button the panel says: "Work done in an emergency session is temporary. It is lost when storage returns."
-- If agent storage is missing too, the panel shows a list of agents and the button **Install to RAM**. The plugin installs the chosen agent into RAM and starts a session at once. OpenCode is the suggested choice, because it needs no sign-in and includes free models. The installed agent is lost when the array starts again.
+- If agent storage is missing too, the panel shows a list of agents and the button **Install a temporary copy**. The plugin installs the chosen agent into RAM and starts a session at once. OpenCode is the suggested choice, because it needs no sign-in and includes free models. The installed agent is lost when the array starts again.
 
 A yellow banner shows in the session: "Emergency Mode — Temporary home. Work done here is not saved and is lost when storage returns. When storage returns this session closes and your saved state is restored."
 

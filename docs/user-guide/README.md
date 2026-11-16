@@ -26,6 +26,8 @@ something looks wrong. You do not need to read code.
 - [The wiki](wiki.md): the living documentation of a workspace, built from linked pages.
 - [Run an agent from a script](script-runs.md): let a script on your server start an agent with
   the command `aicli-run`, the list of Authorised scripts, and the approval of a run.
+- [ChatGPT Remote for Codex](chatgpt-remote.md): direct Codex on your server from the ChatGPT app on your iPhone,
+  with one revocable key for each phone.
 
 ## Keep your data safe
 
@@ -55,5 +57,6 @@ something looks wrong. You do not need to read code.
 
 ## Every setting
 
+- [Feature switches](feature-switches.md): the On or Off switch of each feature that is not core, and what Off does.
 - [Settings reference](settings-reference.md): each setting on each tab, with its meaning, default and
   effect.

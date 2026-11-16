@@ -88,6 +88,8 @@ Each row has three parts, and each part has one job:
 | **needs approval** | An agent proposed a destructive job. The title is the question; the full statement of what approval does sits under it. See [Plugin management tools for agents](agent-tools.md). | **Approve**, **Reject** |
 | **done** | The job finished. The grey line shows a result only when there is one to show ("14 agents in 6 s"). | none; the row disappears after 60 seconds. |
 
+The panel closes with Escape when the focus is in it, and the focus goes back to the pill. A redraw keeps the focus on the button that you used. A screen reader hears a sentence when a row fails, needs approval or has a message that waits. When rows have finished, a grey pill **Activity** stays in the corner for this page session. Its panel shows a part **Earlier in this page session** with the last 20 finished rows and a link **Open the full log**. A page reload clears the list.
+
 A Relay notice that waits shows as "Message waiting for <workspace>", with "from <sender> · held because …" under it, and the buttons **Go to**, **Force inject** (or **Press Enter**) and **Dismiss**. See [Agent Relay](relay.md). A page that an agent changed in your Notebook shows with an **Open note** button; several changes within ten seconds fold into one row, "2 Notebook pages updated", that lists the page titles.
 
 ### What appears in the tray
@@ -203,7 +205,7 @@ A workspace that still shows an older version has a small orange dot on its agen
 | :-- | :-- | :-- | :-- |
 | **Strict anonymize** (Support menu) | Hides share names, server name and home addresses in the bundle and the summaries. | Off | Turn on when you post in public. |
 | **Level**, **Context**, **Trace**, **Tail** (Debug tab) | Narrow the log. | All, All, empty, 500 | Narrow it to find one problem. |
-| **Let agents manage the plugin** (Settings, Configuration, General, Advanced) | Lets agents read the log and the health. | Off | See [Plugin management tools for agents](agent-tools.md). |
+| **Let agents manage the plugin** (Settings, Configuration, Protections) | Lets agents read the log and the health. | Off | See [Plugin management tools for agents](agent-tools.md). |
 
 The background health check runs every 30 minutes. There is no setting for it on the page.
 
@@ -251,6 +253,7 @@ If the problem is not here, build a support bundle and ask on the forum thread f
 <details>
 <summary>Change history</summary>
 
+- **2026-11-16** — The Activity tray closes with Escape, keeps the focus, announces failures and approvals, and keeps the finished rows of the page session. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
 - **2026-11-07** — Each scheduled job writes a run record. The command `$AICLI_ADMIN_COMMAND jobs-status` shows the state of every job. Spec `docs/specs/CRON_JOB_REPORTING.md`, issue #925.
 - **2026-11-01** — New check **agent_versions** warns when an agent runs an older version than the Agent Store shows. The plugin also sets aside writable layers on the boot drive that no agent version uses, and removes them after seven days. Spec `docs/specs/AGENT_VERSION_HEALTH.md`, issue #860.
 - **2026-10-30** — A page whose Unraid sign-in ended stops asking the server for updates and shows a bar with **Sign in again**. Spec `docs/specs/EVENT_STREAM_MULTIPLEX.md`, issue #857.
