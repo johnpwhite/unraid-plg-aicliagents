@@ -34,7 +34,7 @@ final class WorkspaceOverrides {
         'screenType'      => ['label' => 'Other agents may type into this workspace', 'values' => ['on', 'parent', 'off'], 'server' => 'screen_type_default',
             'text' => 'Whether an agent in another workspace may type into this workspace. "Only the workspace that started it" lets the parent type.'],
         'spawn'           => ['label' => 'Start sub-agent workspaces', 'values' => ['on', 'off'], 'server' => 'spawn_enabled',
-            'text' => 'Whether this workspace may start sub-agent workspaces. The server switch must be on for On to work.'],
+            'text' => 'Whether this workspace may start sub-agent workspaces. On allows it for this workspace even when the server default is off; Off stops it here.'],
         'spawnMax'        => ['label' => 'Sub-agents this workspace may run at once', 'values' => ['int:1-10'], 'server' => 'spawn_max_children',
             'text' => 'The most sub-agents that this workspace may run at the same time. It can never be more than the server limit for the whole server.'],
         'continueRestart' => ['label' => 'Continue after a restart', 'values' => ['off'], 'server' => 'auto_continue_on_restart',
