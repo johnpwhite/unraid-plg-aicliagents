@@ -1378,6 +1378,15 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                             <?=aicli_help_panel('spawn-caps')?>
                         </dd>
 
+                        <dt>Close a reported sub-agent after <?=aicli_help_btn('spawn-close-wait', 'Close a reported sub-agent after')?></dt>
+                        <dd>
+                            <div class="input-row">
+                                <input type="number" name="spawn_close_wait_minutes" aria-label="Close a reported sub-agent after" data-testid="spawn-close-wait" value="<?=htmlspecialchars((string)($config['spawn_close_wait_minutes'] ?? '10'), ENT_QUOTES, 'UTF-8')?>" min="1" max="120" style="width: 60px !important; flex-shrink: 0;" <?=$autoSave?>>
+                                <span style="opacity:0.75; font-size:11px;">minutes, at most, when its screen stays busy</span>
+                            </div>
+                            <?=aicli_help_panel('spawn-close-wait')?>
+                        </dd>
+
                         <dt>Let sub-agents run without asking <?=aicli_help_btn('spawn-unattended', 'Let sub-agents run without asking')?></dt>
                         <dd>
                             <select name="spawn_allow_unattended" aria-label="Let sub-agents run without asking" data-testid="spawn-allow-unattended" style="width: 100%;" <?=$autoSave?>>

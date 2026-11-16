@@ -173,6 +173,7 @@ class ConfigService {
             'spawn_max_children'                   => '8',
             'spawn_max_total'                      => '16',
             'spawn_max_per_agent'                  => '8',
+            'spawn_close_wait_minutes'             => '10',
             'spawn_allow_unattended'               => '0',
             // AGENT_RUN_ENTRY_POINT.md (#745): a script on the server starts an agent run through
             // `aicli-run`. A person changes these on Settings, Script runs only: none is on the agent allow-list.
@@ -583,7 +584,7 @@ class ConfigService {
                 $newConfig[$spawnFlag] = ((string)$newConfig[$spawnFlag] === '1') ? '1' : '0';
             }
         }
-        foreach (['spawn_max_children' => [1, 10, 8], 'spawn_max_total' => [1, 20, 16], 'spawn_max_per_agent' => [1, 10, 8]] as $spawnCap => [$capMin, $capMax, $capDefault]) {
+        foreach (['spawn_max_children' => [1, 10, 8], 'spawn_max_total' => [1, 20, 16], 'spawn_max_per_agent' => [1, 10, 8], 'spawn_close_wait_minutes' => [1, 120, 10]] as $spawnCap => [$capMin, $capMax, $capDefault]) {
             if (array_key_exists($spawnCap, $newConfig)) {
                 $capRaw = $newConfig[$spawnCap];
                 $capOk = is_scalar($capRaw) && preg_match('/^\d{1,3}$/D', (string)$capRaw) === 1

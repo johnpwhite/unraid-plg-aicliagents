@@ -190,6 +190,9 @@ HTML,
     'spawn-caps' => <<<'HTML'
 <p>The most sub-agents that run at the same time: for one workspace, for one agent kind, and on the whole server. A start above a limit is refused. The defaults are 8 per workspace, 8 per agent kind and 16 in total. The first two limits are 1 to 10, and the total is 1 to 20.</p>
 HTML,
+    'spawn-close-wait' => <<<'HTML'
+<p>After a sub-agent reports its result, the plugin closes it when its screen is idle. Some sub-agents keep a busy screen, for example when a background shell runs. This is the longest wait, in minutes, before the plugin closes the sub-agent anyway. The close is the normal graceful close. The default is 10. The range is 1 to 120.</p>
+HTML,
     'spawn-unattended' => <<<'HTML'
 <p>Lets a sub-agent run without asking you for permission, for example Codex without its sandbox. This works only in a worktree that the plugin made. Off by default, because it lowers the protection of the agent.</p>
 HTML,

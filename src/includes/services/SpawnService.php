@@ -66,6 +66,7 @@ class SpawnService
         'spawn_max_total' => '16',
         'spawn_max_per_agent' => '8',
         'spawn_allow_unattended' => '0',
+        'spawn_close_wait_minutes' => '10',
     ];
 
     /** Pane reasons (PaneInputRules ids) that mean "the agent waits for an answer to a question". */
@@ -178,6 +179,15 @@ class SpawnService
         $d = (int)self::SETTING_DEFAULTS[$key];
         $v = self::settings()[$key];
         return preg_match('/^\d{1,3}$/D', $v) === 1 && (int)$v > 0 ? (int)$v : $d;
+    }
+
+    /**
+     * #984: the longest a reported sub-agent waits for its pane to look idle, in seconds. After it, the sweep closes the
+     * sub-agent anyway. The server default is the setting `spawn_close_wait_minutes` (1 to 120, default 10).
+     */
+    public static function closeWaitSeconds(): int
+    {
+        return self::cap('spawn_close_wait_minutes') * 60;
     }
 
     /** The workspace id of the caller, from AICLI_SESSION_ID. '' means a person's shell or a remote client. */
@@ -1487,6 +1497,7 @@ class SpawnService
                 return ['error' => (string)($closed['message'] ?? "Workspace '$name' could not be closed.")];
             }
             if (self::isHelper($record)) {
+                try { ShfsView::release($id); } catch (\Throwable $e) { /* best effort: #980 */ }
                 self::updateRecord($id, static function (array $rec): array {
                     $rec['spawn']['state'] = 'closed';
                     return $rec;
@@ -1934,6 +1945,7 @@ class SpawnService
                 return ['helper' => true, 'error' => 'The sign-in files could not be saved. The private home stays in place.'];
             }
             self::releaseRestricted($record);
+            try { ShfsView::release($id); } catch (\Throwable $e) { /* best effort: #980, the mount-space file of the hidden view */ }
             self::untrustWorktreeOf($spawn, $agentId);
             $worktree = self::cleanupWorktree(is_array($spawn['worktree'] ?? null) ? $spawn['worktree'] : null);
             if ($runId === '') {
@@ -2187,15 +2199,57 @@ class SpawnService
                 if ($id === '') continue;
                 $reportedAt = (int)($w['spawn']['report']['at'] ?? 0);
                 if (self::now() - $reportedAt < self::CLOSE_AFTER_REPORT_SECONDS) { $waiting++; continue; }
-                if (ProcessManager::isRunning($id) && !self::gate((string)($w['agentId'] ?? ''), $id)['ready']) { $waiting++; continue; }
+                if (ProcessManager::isRunning($id) && !self::gate((string)($w['agentId'] ?? ''), $id)['ready']) {
+                    // #984: a pane that stays busy (a background shell, a spinner) must not keep a reported sub-agent open
+                    // for ever. After the maximum wait the close goes on. It is the same graceful close.
+                    if (self::now() - $reportedAt < self::closeWaitSeconds()) { $waiting++; continue; }
+                    error_log('aicli-spawn: workspace ' . $id . ' closed after report, pane still busy');
+                }
                 $r = self::closeHelper($id, true);
                 if (isset($r['error'])) { $waiting++; continue; }
                 $closed[] = $id;
+            }
+            if ($runsOnly !== true) {
+                foreach (self::sweepClosedRecords() as $gone) $closed[] = $gone;
             }
         } catch (\Throwable $e) {
             // Advisory: the next tick tries again.
         }
         return ['closed' => $closed, 'waiting' => $waiting];
+    }
+
+    /**
+     * #980: a sub-agent record that only lingers. A sub-agent that the spawn tool made, that auto-closes and does not
+     * run, is removed (with the clean-up of closeHelper: flags, view file, worktree rules) in two cases: its stored
+     * state is `closed`, or its start failed (never reported, not running) and the close wait has passed since the
+     * start. Never a workspace that a person made, a script run, a sub-agent that a person moved under a parent, or a
+     * sub-agent with auto-close off (a person or the parent starts it again, R23). Never throws.
+     *
+     * @return list<string> the ids removed
+     */
+    private static function sweepClosedRecords(): array
+    {
+        $gone = [];
+        try {
+            foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $w) {
+                if (!is_array($w) || !self::isHelper($w) || !is_array($w['spawn'] ?? null)) continue;
+                $s = $w['spawn'];
+                if ((string)($s['run']['runId'] ?? '') !== '' || !empty($s['moved_at']) || empty($s['auto_close'])) continue;
+                if (!empty($s['close_pending'])) continue;
+                $id = (string)($w['id'] ?? '');
+                if ($id === '' || ProcessManager::isRunning($id)) continue;
+                $state = (string)($s['state'] ?? '');
+                $startedAt = (int)($s['started_at'] ?? 0);
+                $failedStart = $state === 'starting' && !is_array($s['report'] ?? null) && $startedAt > 0
+                    && self::now() - $startedAt >= self::closeWaitSeconds();
+                if ($state !== 'closed' && !$failedStart) continue;
+                $r = self::closeHelper($id, true);
+                if (!isset($r['error'])) $gone[] = $id;
+            }
+        } catch (\Throwable $e) {
+            // Advisory: the next tick tries again.
+        }
+        return $gone;
     }
 
     // ======================================================================
