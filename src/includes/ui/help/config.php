@@ -214,6 +214,9 @@ HTML,
     'notebook-notify-agent' => <<<'HTML'
 <p>When you answer a question, finish a checklist, add a comment or save a login, the plugin types one short line into the workspace. The agent can then read it. The line never holds your answer. A busy agent is not interrupted.</p>
 HTML,
+    'notebook-change-notices' => <<<'HTML'
+<p>Chooses which changes an agent makes in the Notebook tell you about it. "All changes" shows the banner, the label on the Notebook tab and the spoken notice for every new or changed page. "Only items that need me" does that only for a question, a form or a page marked as needing you. "None" shows no notice at all and opens nothing by itself. The list still updates and still marks new pages. The agent still hears your answers: that is the setting above.</p>
+HTML,
     'notebook-spoken-notice' => <<<'HTML'
 <p>Needs Agent voice to be on. Speaks one short sentence when an agent adds a page that waits for you.</p>
 HTML,

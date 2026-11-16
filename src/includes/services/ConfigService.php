@@ -211,6 +211,8 @@ class ConfigService {
             'notebook_journal'                     => '0',
             // NOTEBOOK_ANSWER_NOTIFY.md: tell the agent when a person answers in the Notebook (1 = on).
             'notebook_notify_agent'                => '1',
+            // NOTEBOOK_CHANGE_NOTICES.md: which Notebook changes tell the person (all | needs_you | none).
+            'notebook_change_notices'               => 'all',
             'notebook_quiet_hours'                 => '',
             // BOOT_DISK_SPACE.md R6: "Folder for moved sessions". Empty, or a folder under
             // /mnt/<pool>. Old conversation sessions move there from the home (Storage tab,

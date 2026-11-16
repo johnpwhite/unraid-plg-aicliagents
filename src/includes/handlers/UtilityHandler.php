@@ -173,6 +173,12 @@ class UtilityHandler {
         foreach (['notebook_enabled', 'wiki_page_enabled', 'notebook_auto_open', 'notebook_allow_prod_secrets', 'notebook_spoken_notice', 'notebook_journal', 'notebook_notify_agent'] as $nbKey) {
             if (array_key_exists($nbKey, $_POST)) $_POST[$nbKey] = ((string)$_POST[$nbKey] === '1') ? '1' : '0';
         }
+        // NOTEBOOK_CHANGE_NOTICES.md: the notice level posts all, needs_you or none. A person changes it in the UI; the change is recorded.
+        if (array_key_exists('notebook_change_notices', $_POST)) {
+            $nbLevelOld = \AICliAgents\Services\NotebookService::normaliseNoticeLevel(\AICliAgents\Services\ConfigService::getConfig()['notebook_change_notices'] ?? 'all');
+            $_POST['notebook_change_notices'] = \AICliAgents\Services\NotebookService::normaliseNoticeLevel(is_array($_POST['notebook_change_notices']) ? '' : (string)$_POST['notebook_change_notices']);
+            $nbLevelNew = $_POST['notebook_change_notices'];
+        }
         // NOTEBOOK_HANG_OBSERVABILITY.md R12: the Debug Console switch posts only 1 or 0.
         if (array_key_exists('perf_trace', $_POST)) $_POST['perf_trace'] = ((string)$_POST['perf_trace'] === '1') ? '1' : '0';
         // SHFS_RECURSIVE_READ_GUARD.md R13: the guard switch posts only 1 or 0.
@@ -229,6 +235,7 @@ class UtilityHandler {
             }
         }
         saveAICliConfig($_POST);
+        if (isset($nbLevelOld, $nbLevelNew) && $nbLevelOld !== $nbLevelNew) self::recordNoticeLevelChange($nbLevelOld, $nbLevelNew);
         // HOME_BACKUP.md: the Manager UI no longer posts backup_* fields here
         // (#287: each home saves its own settings through
         // set_home_backup_setting, and the Storage tab is outside this form
@@ -240,6 +247,30 @@ class UtilityHandler {
         }
         if ($tmpRefusal !== '') return ['status' => 'error', 'message' => $tmpRefusal, 'field' => 'agent_tmp'];
         return ['status' => 'ok'];
+    }
+
+    /**
+     * NOTEBOOK_CHANGE_NOTICES.md R7: one ledger event and one finished tray record when a person changes the notice level.
+     * Best effort: a failure here never fails the save.
+     */
+    public static function recordNoticeLevelChange(string $from, string $to): void {
+        try {
+            $word = ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'];
+            $title = 'Notices about Notebook changes changed';
+            $detail = 'Notices about Notebook changes is now ' . ($word[$to] ?? $to) . ' (was ' . ($word[$from] ?? $from) . ').';
+            if (class_exists(\AICliAgents\Services\EventLedger::class)) {
+                \AICliAgents\Services\EventLedger::append('setting.changed', [], $title, ['setting' => 'notebook_change_notices', 'from' => $from, 'to' => $to]);
+            }
+            if (class_exists(\AICliAgents\Services\ActivityService::class)) {
+                $opId = 'setting_nbnotices_' . bin2hex(random_bytes(3));
+                \AICliAgents\Services\ActivityService::register($opId, 'admin', $title, ['meta' => [
+                    'tool' => 'notebook_change_notices', 'kind' => 'record', 'by' => ['agentName' => 'You'],
+                ]]);
+                \AICliAgents\Services\ActivityService::finish($opId, $detail);
+            }
+        } catch (\Throwable $e) {
+            \AICliAgents\Services\LogService::log('notice level record failed: ' . $e->getMessage(), \AICliAgents\Services\LogService::LOG_WARN, 'UtilityHandler');
+        }
     }
 
     /**

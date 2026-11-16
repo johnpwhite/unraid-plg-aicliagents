@@ -228,7 +228,7 @@ class NotebookService {
                 'available' => true, 'root' => $ctx['root'], 'notebookId' => $ctx['notebookId'], 'name' => $ctx['name'],
                 'scope' => $ctx['scope'], 'exists' => $exists, 'counts' => $counts, 'attention' => $att,
                 'git' => ['repo' => (bool)($view['git']['repo'] ?? false)],
-                'settings' => ['enabled' => $ctx['settings']['enabled'] === '1', 'autoOpen' => $ctx['settings']['autoOpen'] === '1', 'journal' => $ctx['settings']['journal'] === '1'],
+                'settings' => ['enabled' => $ctx['settings']['enabled'] === '1', 'autoOpen' => $ctx['settings']['autoOpen'] === '1', 'journal' => $ctx['settings']['journal'] === '1', 'changeNotices' => $ctx['settings']['changeNotices']],
             ];
         } catch (\Throwable $e) {
             self::log('info failed: ' . $e->getMessage());
@@ -604,11 +604,13 @@ class NotebookService {
             if (isset($res['error'])) return $res;
             $id = $res['id'];
             if (($author['kind'] ?? '') !== 'agent') self::markSeen($ctx, $id, self::h12($res['raw']));
-            $open = !empty($p['open']) && $ctx['settings']['autoOpen'] === '1';
+            $needsMe = !empty($p['needsYou']) || ($p['type'] ?? '') === 'form';
+            $noticeOk = self::noticeAllowed($ctx['settings']['changeNotices'], $needsMe);
+            $open = !empty($p['open']) && $ctx['settings']['autoOpen'] === '1' && $noticeOk;
             self::publish($ctx, $id, 'created', ['title' => $title, 'by' => self::byLabel($author), 'area' => $area, 'open' => $open]);
             // ARTEFACTS.md "Attention": an agent that adds something that needs the person may
             // announce it in its own voice, only when the person turned that on.
-            if (($author['kind'] ?? '') === 'agent' && $ctx['settings']['spokenNotice'] === '1' && (!empty($p['needsYou']) || ($p['type'] ?? '') === 'form')) {
+            if (($author['kind'] ?? '') === 'agent' && $ctx['settings']['spokenNotice'] === '1' && $needsMe && $noticeOk) {
                 self::speakNotice($title, $author);
             }
             $m = self::metaOne($ctx, $id);
@@ -2934,7 +2936,18 @@ class NotebookService {
         }
     }
 
-    /** @return array{enabled:string,autoOpen:string,folder:string,allowProdSecrets:string,spokenNotice:string,journal:string,quietHours:string} */
+    /** The three levels of Settings > Notebook > "Notices about Notebook changes". Any other value reads as all. */
+    public static function normaliseNoticeLevel($v): string {
+        $v = is_string($v) ? $v : '';
+        return in_array($v, ['needs_you', 'none'], true) ? $v : 'all';
+    }
+
+    /** NOTEBOOK_CHANGE_NOTICES.md: does this level let a person-facing notice for an item through? $needsYou is true for a form, a question or an item marked needs-you. */
+    public static function noticeAllowed(string $level, bool $needsYou): bool {
+        return $level === 'all' || ($level === 'needs_you' && $needsYou);
+    }
+
+    /** @return array{enabled:string,autoOpen:string,folder:string,allowProdSecrets:string,spokenNotice:string,journal:string,quietHours:string,changeNotices:string} */
     private static function settings(): array {
         $c = [];
         try {
@@ -2955,6 +2968,7 @@ class NotebookService {
             'enabled' => $flag('notebook_enabled', '1'), 'autoOpen' => $flag('notebook_auto_open', '0'), 'folder' => $folder,
             'allowProdSecrets' => $flag('notebook_allow_prod_secrets', '0'), 'spokenNotice' => $flag('notebook_spoken_notice', '0'),
             'journal' => $flag('notebook_journal', '0'), 'quietHours' => $quiet,
+            'changeNotices' => self::normaliseNoticeLevel($c['notebook_change_notices'] ?? 'all'),
         ];
     }
 

@@ -1308,6 +1308,15 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                             </select>
                             <?=aicli_help_panel('notebook-notify-agent')?>
                         </dd>
+                        <dt>Notices about Notebook changes <?=aicli_help_btn('notebook-change-notices', 'Notices about Notebook changes')?></dt>
+                        <dd>
+                            <select name="notebook_change_notices" aria-label="Notices about Notebook changes" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['notebook_change_notices'] ?? 'all', "all", _('All changes (default)'))?>
+                                <?=mk_option($config['notebook_change_notices'] ?? 'all', "needs_you", _('Only items that need me'))?>
+                                <?=mk_option($config['notebook_change_notices'] ?? 'all', "none", _('None'))?>
+                            </select>
+                            <?=aicli_help_panel('notebook-change-notices')?>
+                        </dd>
                     </dl>
             <?=aicli_adv_open('notebook', 'Notebook')?>
                     <dl>
