@@ -789,15 +789,14 @@ function doInstall(id, version, btn, sessionsToClose, backupOpts, forceNow, side
     // any session; that marker's progress message reaches every device's
     // Terminal tab, which then reads list_active_installs and holds its terminals.
 
-    var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=install_agent&agentId=' + id + '&csrf_token=' + csrf;
+    var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=install_agent&agentId=' + encodeURIComponent(id);
     if (version) url += '&version=' + encodeURIComponent(version);
     if (forceNow) url += '&force=1';
     // WP #964 (slice): request a pre-upgrade backup of the current version.
     if (backupOpts && backupOpts.backup && backupOpts.dest) {
         url += '&backup=1&backup_dest=' + encodeURIComponent(backupOpts.dest);
     }
-
-    $.getJSON(url, function(r) {
+    $.ajax({ url: url, method: 'POST', dataType: 'json', headers: { 'X-CSRF-TOKEN': csrf }, data: { csrf_token: csrf } }).done(function(r) {
         if (r.status === 'error') {
             swal('Error', r.message, 'error');
             // Roll back the panel state + restore the click-source. A refused
@@ -867,7 +866,7 @@ function _hideCancelQueued(id) {
 function cancelQueuedUpgrade(id) {
     var b = document.getElementById('cancel-upg-' + id);
     if (b) { b.disabled = true; b.textContent = 'Cancelling…'; }
-    $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=cancel_agent_upgrade&agentId=' + id + '&csrf_token=' + csrf, function(r) {
+    aicliAjax('cancel_agent_upgrade', { agentId: id }, function(r) {
         if (r && r.status === 'ok') {
             if (_aicliInstallControls[id]) { try { _aicliInstallControls[id].stop(); } catch (_e) {} delete _aicliInstallControls[id]; }
             _hideCancelQueued(id);
@@ -1388,7 +1387,7 @@ function restoreAgentBackup(id, backupDir, version, select) {
         if (!confirmed) return;
         $.ajax({
             url: '/plugins/unraid-aicliagents/AICliAjax.php',
-            type: 'GET',
+            type: 'POST',
             data: { action: 'restore_agent_backup', agentId: id, backup_dir: backupDir, csrf_token: token },
             dataType: 'json'
         }).done(function(r) {
@@ -1465,7 +1464,7 @@ function uninstallAgent(id, btn) {
         + '. Its workspaces close and leave the list. Your variables and secrets for it stay.';
     swal({ title: "Uninstall " + name + "?", text: text, type: "warning", showCancelButton: true, confirmButtonText: "Uninstall", cancelButtonText: "Cancel", showLoaderOnConfirm: true, closeOnConfirm: false }, function(confirmed) {
         if (!confirmed) return;
-        $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=uninstall_agent&agentId=' + id + '&csrf_token=' + csrf, function(r) {
+        aicliAjax('uninstall_agent', { agentId: id }, function(r) {
             if (r && r.status === 'ok') {
                 swal({ title: "Uninstalled", text: name + " has been removed.", type: "success", timer: 1500, showConfirmButton: false });
                 setTimeout(function() { safeReload(); }, 1600);
@@ -1659,7 +1658,7 @@ function checkUpdates(btn) {
         $b.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Checking...');
     }
     renderVersionCheckStatus({ checking: true });
-    $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=check_versions&csrf_token=' + csrf, function(r) {
+    aicliAjax('check_versions', {}, function(r) {
         if (btn) $(btn).prop('disabled', false).html('<i class="fa fa-refresh"></i> Check for updates');
         if (r.status === 'ok' && r.running) {
             // #447: a check started by the page (or another tab) holds the lock.
@@ -1747,7 +1746,7 @@ function av2SaveAgentSetting(el) {
 // populateVersionPicker(). This is the required channel-change dropdown
 // refresh (WP #264 Task 4): no separate re-fetch step is needed.
 function av2SetChannel(agentId, channel) {
-    var request = $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=set_agent_channel&agentId=' + encodeURIComponent(agentId) + '&channel=' + encodeURIComponent(channel) + '&csrf_token=' + csrf);
+    var request = aicliAjax('set_agent_channel', { agentId: agentId, channel: channel });
     request.done(function(r) {
         if (r && r.status === 'ok') {
             // Re-fetch version cache so dropdown options reflect the new channel's
@@ -1970,8 +1969,7 @@ function av2ShowRestartDialog(agentId, sessions) {
         idle.forEach(function(s) {
             var label = av2SessionLabel(s);
             // No force: the server checks again and refuses a session that became busy.
-            $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=agent_signal_reload&id='
-                      + encodeURIComponent(s.id) + '&csrf_token=' + csrf)
+            aicliAjax('agent_signal_reload', { id: s.id })
                 .done(function(r) {
                     if (r && r.status === 'ok') restarted.push(label);
                     else if (r && r.status === 'busy') refused.push(label);
@@ -1987,7 +1985,8 @@ function av2FfSave(form, event, action, agentId, label) {
     if (event) event.preventDefault();
     var map = av2FfCollect(form);
     $.ajax({
-        url: '/plugins/unraid-aicliagents/AICliAjax.php?action=' + action + '&agentId=' + encodeURIComponent(agentId) + '&csrf_token=' + csrf,
+        url: '/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action) + '&agentId=' + encodeURIComponent(agentId),
+        headers: { 'X-CSRF-TOKEN': csrf },
         method: 'POST',
         data: { csrf_token: csrf, envs: JSON.stringify(map), secrets: JSON.stringify(map) },
         dataType: 'json',
@@ -2537,7 +2536,7 @@ function av2SaveArgs(form, event) {
 
     $.ajax({
         url: '/plugins/unraid-aicliagents/AICliAjax.php',
-        method: 'GET',
+        method: 'POST',
         data: { action: 'save_agent_args', agentId: agentId, args: args, csrf_token: csrf },
         success: function(r) {
             if (r && r.status === 'ok') {

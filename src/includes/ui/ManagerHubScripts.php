@@ -36,11 +36,11 @@
 
     function hubAjax(action, body) {
         var csrf = (window.csrf_token || '');
-        var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=' + action + '&csrf_token=' + encodeURIComponent(csrf);
+        var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action);
         var postBody = Object.assign({}, body || {}, { csrf_token: csrf });
         return fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': csrf },
             body: new URLSearchParams(postBody).toString()
         }).then(function (r) { return r.json(); });
     }
@@ -983,7 +983,7 @@
                 rb.type = 'button'; rb.className = 'aicli-btn-slim'; rb.textContent = 'Reload agent';
                 rb.addEventListener('click', function () {
                     rb.disabled = true;
-                    hubAjax('agent_signal_reload&force=1&id=' + encodeURIComponent(sess.id)).then(function () { rb.textContent = 'Reload sent'; });
+                    hubAjax('agent_signal_reload', { force: 1, id: sess.id }).then(function () { rb.textContent = 'Reload sent'; });
                 });
                 line.appendChild(rb);
                 wrap.appendChild(line);

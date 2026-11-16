@@ -66,11 +66,13 @@ require_once AICLI_GEN_SRC . '/includes/AICliAgentsManager.php';
 }
 use AICliAgents\Services\ValidationService;
 
-// R-176: a storage or history change comes as POST, with the action and the parameters in the body, so
-// the CSRF token is never in a URL. The handlers read $_GET, so the body fields fill the keys the query
-// does not have. local_prepend.php has already checked the token of the POST.
-if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? '')) === 'POST'
-    && in_array((string)($_GET['action'] ?? $_POST['action'] ?? ''), ValidationService::POST_ONLY_ACTIONS, true)) {
+// Forgejo #997 (docs/specs/CSRF_POST_ONLY.md): every action is POST only, except the actions on
+// ValidationService::READ_ACTIONS. A POST carries the action and the parameters in the body, so the CSRF
+// token is never in a URL. The handlers read $_GET, so the body fields fill the keys the query does not
+// have. local_prepend.php has already checked the token of the POST (hash_equals). The query keys are
+// kept in $aicliQuery first: the token check below must know whether a token came in the query.
+$aicliQuery = $_GET;
+if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? '')) === 'POST') {
     foreach ($_POST as $postKey => $postVal) {
         if (!isset($_GET[$postKey])) $_GET[$postKey] = $postVal;
     }
@@ -91,7 +93,7 @@ if (isset($_GET['action'])) {
         header('Content-Type: application/json');
     }
 
-    // R-176: a changing storage or history action is refused as GET (the token would sit in the URL).
+    // Forgejo #997: an action that is not on READ_ACTIONS is refused as GET (the token would sit in the URL).
     $methodRefusal = ValidationService::methodRefusal($action, $_SERVER['REQUEST_METHOD'] ?? null);
     if ($methodRefusal !== null) {
         aicli_log("Refused action $action: not a POST request", AICLI_LOG_WARN, "AICliAjax");
@@ -145,13 +147,16 @@ if (isset($_GET['action'])) {
 
     // CSRF Validation — see PLUGIN_STANDARDS.md Lesson 3.
     // local_prepend.php (auto_prepend_file) validates CSRF from $_POST or X-CSRF-TOKEN
-    // header for POST requests, then unsets them. We re-check here from $_REQUEST
-    // (which retains the GET copy) so GET-based callers also pass.
+    // header for POST requests (hash_equals), then unsets them. We re-check here. A POST takes the
+    // token ONLY from its body ($_REQUEST keeps the body copy) or from the X-CSRF-TOKEN header (read
+    // again from the raw request headers, because the prepend file unsets the $_SERVER copy). A token
+    // in the query of a POST does not count. A read by GET keeps the token from the query.
     // The decision is ValidationService::csrfDecision() (unit tested): an exempt raw read is never
     // refused, every other action needs the server token. S10: its log line names the action and
     // says only whether a token arrived. It never holds the expected or the received token.
     $var = ValidationService::isCsrfExemptRead($action) ? [] : @parse_ini_file("/var/local/emhttp/var.ini");
-    $csrf =ValidationService::csrfDecision($action, trim((string)($var['csrf_token'] ?? '')), $_REQUEST, $_SERVER);
+    $csrf = ValidationService::csrfDecision($action, trim((string)($var['csrf_token'] ?? '')), $_REQUEST, $_SERVER,
+        $_SERVER['REQUEST_METHOD'] ?? null, $_POST, $aicliQuery, function_exists('getallheaders') ? (array)getallheaders() : []);
     if ($csrf['refusal'] !== null) {
         aicli_log((string)$csrf['log'], AICLI_LOG_ERROR, "AICliAjax");
         ob_end_clean();

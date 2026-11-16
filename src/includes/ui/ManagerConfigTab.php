@@ -913,11 +913,11 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                 // both keep.
                 function aicliVoicePost(action, body) {
                     var token = csrfTok();
-                    var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action) + '&csrf_token=' + encodeURIComponent(token);
+                    var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action);
                     var postBody = Object.assign({}, body, { csrf_token: token });
                     return fetch(url, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': (window.csrf_token || '') },
                         body: new URLSearchParams(postBody).toString()
                     }).then(function (r) { return r.json(); });
                 }
@@ -1441,13 +1441,13 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
 
     function aicliSshAjax(action, body) {
         var csrf = (window.csrf_token || '');
-        var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=' + action + '&csrf_token=' + encodeURIComponent(csrf);
+        var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action);
         // Include csrf_token in POST body: Unraid's auto_prepend_file (local_prepend.php)
         // validates CSRF only from $_POST or X-CSRF-TOKEN header — GET params are ignored.
         var postBody = Object.assign({}, body, { csrf_token: csrf });
         return fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': (window.csrf_token || '') },
             body: new URLSearchParams(postBody).toString()
         }).then(function (r) { return r.json(); });
     }

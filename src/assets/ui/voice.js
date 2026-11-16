@@ -404,10 +404,10 @@
                 if (controller) { try { controller.abort(); } catch (e) { /* noop */ } }
                 fallback();
             }, AUDIO_START_TIMEOUT_MS);
-            var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=test_voice&direct=1&purpose=switch&csrf_token=' + encodeURIComponent(token);
+            var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=test_voice&direct=1&purpose=switch';
             var request = fetch(url, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': token },
                 body: new URLSearchParams({ csrf_token: token, direct: '1', purpose: 'switch' }).toString(),
                 signal: controller ? controller.signal : undefined
             });
@@ -929,8 +929,7 @@
     }
 
     function inputAjaxUrl(action) {
-        return '/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action) +
-            '&csrf_token=' + encodeURIComponent(inputCsrf());
+        return '/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action);
     }
 
     /** Shows the refusal sentence for 4 s (the caller's bubble reads it off
@@ -1216,7 +1215,7 @@
                 }, TRANSCRIBE_TIMEOUT_MS);
                 fetch(inputAjaxUrl('voice_transcribe'), {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': inputCsrf() },
                     body: body,
                     signal: controller ? controller.signal : undefined
                 }).then(function (r) { return r.json(); }).then(function (data) {
@@ -1324,7 +1323,7 @@
         try {
             fetch(inputAjaxUrl('voice_stt_health'), {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': inputCsrf() },
                 body: 'csrf_token=' + encodeURIComponent(inputCsrf())
             }).then(function (r) { return r.json(); }).then(function (data) {
                 if (gen !== inputGeneration) return;
@@ -1428,7 +1427,7 @@
         try {
             fetch(inputAjaxUrl('voice_live_result'), {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': inputCsrf() },
                 body: 'ok=' + (ok ? '1' : '0') + '&message=' + encodeURIComponent(message || '') + '&csrf_token=' + encodeURIComponent(inputCsrf())
             }).catch(function () { /* best effort */ });
         } catch (e) { /* best effort */ }

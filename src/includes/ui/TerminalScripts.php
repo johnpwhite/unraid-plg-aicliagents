@@ -16,9 +16,9 @@
         // Unraid's web server checks csrf_token in the POST BODY; a token in
         // the URL alone is rejected with no error, and the line is lost
         // (2026-09-23: every touch/keyboard diagnostic from a phone was lost).
-        fetch('/plugins/unraid-aicliagents/AICliAjax.php?action=log&csrf_token=' + window.csrf_token, {
+        fetch('/plugins/unraid-aicliagents/AICliAjax.php?action=log', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': window.csrf_token || '' },
             body: new URLSearchParams({ message: message, level: level, csrf_token: window.csrf_token || '' })
         }).catch(function() { /* diagnostics only */ });
     };

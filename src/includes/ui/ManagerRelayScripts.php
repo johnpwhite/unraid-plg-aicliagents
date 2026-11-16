@@ -1,7 +1,7 @@
 <script>
 function relayPost(action, data, done) {
-  data.csrf_token = csrf;
-  return $.post('/plugins/unraid-aicliagents/AICliAjax.php?action='+action+'&csrf_token='+encodeURIComponent(csrf), data, done, 'json');
+  // Forgejo #997: POST with the token in the body and in the X-CSRF-TOKEN header, never in the address.
+  return aicliAjaxPost(action, data, done);
 }
 function relayLoadTopics() {
   $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=relay_get_topics&csrf_token='+encodeURIComponent(csrf), function(r) {
@@ -42,7 +42,7 @@ function relayFlatSessions(affected) {
   return out;
 }
 function relayReloadSession(sessionId) {
-  return $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=agent_signal_reload&force=1&id='+encodeURIComponent(sessionId)+'&csrf_token='+encodeURIComponent(csrf));
+  return aicliAjax('agent_signal_reload', { force: 1, id: sessionId });
 }
 function relayRenderRestartNotice(sessions) {
   var box = $('#relay-restart-notice');
@@ -170,7 +170,8 @@ function relayLoadHttpClient() {
 }
 function relayCopyToken(id, btn) {
   var original = btn.html();
-  $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=relay_reveal_http_token&id='+encodeURIComponent(id)+'&csrf_token='+encodeURIComponent(csrf), function (r) {
+  // Forgejo #997: the answer holds a bearer token, so this is a POST and the page token is never in the address.
+  aicliAjax('relay_reveal_http_token', { id: id }, function (r) {
     if (r.status !== 'ok' || !r.token) { swal('Nothing to copy', r.message || 'No access token exists for that remote yet.', 'error'); return; }
     var done = function (ok) {
       btn.html(ok ? '<i class="fa fa-check"></i> Copied' : '<i class="fa fa-clipboard"></i> Press Ctrl+C');
@@ -495,7 +496,7 @@ function relayPublishTest() {
   if (!summary) { swal('Summary required', 'Enter a concise test summary.', 'warning'); return; }
   swal({title:'Publish test event?',text:'Subscribed inboxes will receive this message. A topic owner gets only a short notice telling it to check its inbox.',type:'warning',showCancelButton:true}, function(ok) {
     if (!ok) return;
-    $.post('/plugins/unraid-aicliagents/AICliAjax.php?action=relay_publish_test&csrf_token='+encodeURIComponent(csrf), {topic:$('#relay-topic').val(),severity:$('#relay-severity').val(),summary:summary,csrf_token:csrf}, function(r) {
+    relayPost('relay_publish_test', {topic:$('#relay-topic').val(),severity:$('#relay-severity').val(),summary:summary}, function(r) {
       if (r.status === 'ok') { swal('Test event published', 'Delivered to '+r.recipients+' subscribed inbox(es).', 'success'); document.getElementById('relay-summary').value=''; }
       else swal('Relay error', r.message || 'Could not publish the event.', 'error');
     }, 'json');

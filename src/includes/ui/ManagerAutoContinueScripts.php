@@ -34,11 +34,11 @@
 
     function acpAjax(action, body) {
         var csrf = (window.csrf_token || '');
-        var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=' + action + '&csrf_token=' + encodeURIComponent(csrf);
+        var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action);
         var postBody = Object.assign({}, body || {}, { csrf_token: csrf });
         return fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': (window.csrf_token || '') },
             body: new URLSearchParams(postBody).toString()
         }).then(function (r) { return r.json(); }).catch(function () { return { status: 'error', message: 'The server did not answer.' }; });
     }

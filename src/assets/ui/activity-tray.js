@@ -59,6 +59,23 @@
         return url;
     }
 
+    // Forgejo #997: the one read this file makes is list_activities. Every other action changes
+    // something, so it goes as POST: the token is in the body and in the X-CSRF-TOKEN header, not in
+    // the address (docs/specs/CSRF_POST_ONLY.md).
+    var READ_ACTIONS = { list_activities: 1 };
+    function ajaxFetch(action, params) {
+        if (READ_ACTIONS[action]) return fetch(ajaxUrl(action, params));
+        var token = csrf();
+        var body = new URLSearchParams();
+        Object.keys(params || {}).forEach(function (k) { body.set(k, params[k]); });
+        body.set('csrf_token', token);
+        return fetch(AJAX + '?action=' + encodeURIComponent(action), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': token },
+            body: body.toString()
+        });
+    }
+
     function stepText(entry) {
         var s = String(entry.step || '').trim();
         var low = s.toLowerCase();
@@ -251,7 +268,7 @@
             }
             // #753: no tray on this page. Show the server's reason when it refuses, as the
             // tray row does; a silent refusal looked like a button that does nothing.
-            fetch(ajaxUrl('convert_storage', { type: 'home', id: u }))
+            ajaxFetch('convert_storage', { type: 'home', id: u })
                 .then(function (r) {
                     return Promise.resolve().then(function () { return r.json(); }).then(
                         function (res) { return res; },
@@ -857,7 +874,7 @@
             // AGENT_COMMAND_INJECTION.md: a command request answers once, always or block. The server checks the mode.
             var query = { opId: opId };
             if (mode) query.mode = mode;
-            fetch(ajaxUrl(action, query))
+            ajaxFetch(action, query)
                 .then(function (r) {
                     // A login page or a proxy error page is not JSON: treat it as no answer.
                     return Promise.resolve().then(function () { return r.json(); }).then(
@@ -903,7 +920,7 @@
                 self._render();
                 self._poll();
             };
-            fetch(ajaxUrl(action, { type: 'home', id: user }))
+            ajaxFetch(action, { type: 'home', id: user })
                 .then(function (r) {
                     return Promise.resolve().then(function () { return r.json(); }).then(
                         function (res) { return { res: res }; },

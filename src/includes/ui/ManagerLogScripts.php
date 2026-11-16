@@ -167,7 +167,7 @@ $(document).on('click', function(e) {
 function setPerfTrace(el) {
     var want = el.checked ? '1' : '0';
     el.disabled = true;
-    $.post('/plugins/unraid-aicliagents/AICliAjax.php?action=save&csrf_token=' + csrf, { perf_trace: want, csrf_token: csrf })
+    $.post('/plugins/unraid-aicliagents/AICliAjax.php?action=save', { perf_trace: want, csrf_token: csrf })
         .done(function(r) {
             if (r && r.status === 'ok') { window.AICLI_PERF_TRACE = (want === '1'); return; }
             el.checked = !el.checked;

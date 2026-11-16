@@ -313,7 +313,8 @@
         }
         return new Promise(function(resolve, reject) {
             $.ajax({
-                url: '/plugins/unraid-aicliagents/AICliAjax.php?action=' + action + '&csrf_token=' + encodeURIComponent(window.csrf_token),
+                url: '/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action),
+                headers: { 'X-CSRF-TOKEN': window.csrf_token || '' },
                 method: 'POST',
                 data: data,
                 dataType: 'json',

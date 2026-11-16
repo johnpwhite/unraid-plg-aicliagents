@@ -30,63 +30,142 @@ class ValidationService {
     }
 
     /**
-     * R-176: AJAX actions that change storage or history. They are accepted as POST only, so the
-     * CSRF token travels in the request body and never appears in a URL, a proxy log or the
-     * browser history. The browser helper aicliAjax() (CommonLogging.php) keeps the same list.
+     * Forgejo #997 (docs/specs/CSRF_POST_ONLY.md): the actions a browser may send as GET. They change
+     * nothing: lists, reads, status polls, previews and the raw media or download reads that the
+     * browser loads by address. Every other action, and every action that is not named here, is
+     * POST only. A new action is therefore POST only by default. The list is built by reading each
+     * handler. The browser helpers keep the same list (CommonLogging.php sends it to the page, and
+     * ui-build/src/lib/ajaxActions.ts holds a copy that a guard test compares with this one).
+     *
+     * A GET read still needs the CSRF token, except the two raw media reads (isCsrfExemptRead).
+     * An action that returns a secret (relay_reveal_http_token, notebook_secret_reveal) is NOT
+     * here: its token must never sit in a URL.
      */
-    public const POST_ONLY_ACTIONS = [
-        'set_workspace_protections', 'set_guard_exempt', // #972 R18: only a person loosens a protection, by POST
-        'persist_agent', 'persist_home', 'consolidate_storage', 'convert_storage', 'remove_old_versions',
-        'clear_home_caches', 'convert_agents', 'graduate_storage', 'repair_agent_storage', 'repair_home_storage',
-        'delete_home_storage', 'wipe_storage', 'nuclear_rebuild_storage', 'purge_artifacts', 'backup_home',
-        'set_home_backup_setting', 'restore_home', 'delete_backup_snapshot', 'clear_halt', 'restore_from_sibling',
-        'auto_heal_agent_install', 'history_move', 'history_bring_back', 'execute_migrate',
-        'execute_storage_backend', 'storage_backend_migration_recovery', 'execute_upper_mode',
-        // AGENT_COMMAND_INJECTION.md: a person removes a saved command rule.
-        'remove_command_rule',
-        // WORKSPACE_REPARENT.md: a person promotes a sub-agent or moves a workspace under a parent.
-        'workspace_promote', 'workspace_move_under',
+    public const READ_ACTIONS = [
+        // Raw streams and downloads that the browser loads by address.
+        'filetree', 'get_install_status', 'get_task_status', 'diag_bundle_download', 'workspace_export_download',
+        'voice_clip', 'notebook_asset', 'notebook_export',
+        // Activity tray and command rules.
+        'list_activities', 'list_command_rules',
+        // Agents and the Store.
+        'get_version_cache', 'list_active_installs', 'get_upgrade_backup_estimate', 'get_release_notes',
+        'get_agent_args', 'get_workspace_args', 'get_agent_config_surface', 'read_file',
+        'get_autocontinue_patterns', 'get_auto_launch', 'get_auto_launch_pending',
+        // Relay.
+        'relay_get_notice_preview', 'relay_get_session', 'relay_get_inbox', 'relay_get_topics', 'relay_get_settings',
+        'relay_get_history', 'relay_get_http_clients', 'relay_get_http_client', 'relay_get_peers', 'relay_get_status',
+        'relay_get_http_listener', 'relay_get_actors', 'relay_actor_status', 'pane_input_get_rules', 'pane_input_probe',
+        // Boot space, archive, history, diagnostics.
+        'boot_archive_plan', 'boot_restore_list', 'boot_restore_plan', 'boot_restore_result', 'get_boot_space',
+        'history_measure', 'diag_summary', 'diag_known_issues', 'health_status',
+        // Environment and secret names (the secret views show names only, never values).
+        'get_agent_envs', 'get_workspace_envs', 'get_agent_secrets', 'get_workspace_secrets', 'get_effective_envs',
+        'list_favourites', 'list_keys', 'check_ssh_enabled',
+        // Config Hub.
+        'hub_git_status', 'hub_git_log', 'hub_git_diff', 'hub_get_state', 'hub_get_instructions', 'hub_list_skills',
+        'hub_list_commands', 'hub_get_drift', 'hub_get_drift_detail',
+        // Notebook.
+        'notebook_info', 'notebook_list', 'notebook_get', 'notebook_search', 'notebook_history', 'notebook_comments',
+        'notebook_backlinks', 'notebook_templates', 'notebook_wiki_index', 'notebook_wiki_projects',
+        // Run scripts.
+        'run_scripts_list', 'run_scripts_user_scripts',
+        // Storage status and previews.
+        'get_storage_status', 'get_boot_integrity_status', 'get_supervisor_status', 'get_force_reclaim_state',
+        'storage_job_status', 'storage_jobs_active', 'enumerate_storage_targets', 'get_array_stop_impact',
+        'preflight_storage_backend', 'preflight_upper_mode', 'preflight_migrate', 'get_storage_kind_state',
+        'storage_backend_migration_status', 'upper_mode_status', 'list_halts', 'agent_old_versions', 'agent_footprint',
+        'get_home_cache_status', 'agent_convert_estimate', 'get_home_sessions', 'graduate_targets', 'backup_status',
+        'backup_validate_target', 'get_home_backup_settings', 'list_backups', 'restore_status',
+        // Terminal and workspace state.
+        'get_chat_session', 'get_session_status', 'get_sessions_running', 'get_asset_version', 'get_resume_id',
+        'get_log', 'get_log_contexts', 'list_sessions_for_agent', 'spawn_close_info',
+        'tmux_get_settings', 'tmux_get_agent_defaults', 'tmux_get_workspace_overrides', 'tmux_get_effective', 'tmux_capture_history',
+        'get_workspaces', 'get_workspace_protections', 'get_env', 'list_dir', 'check_path', 'get_upload_limits', 'debug',
+        // Voice.
+        'get_voice_settings', 'list_voices', 'voice_stt_health', 'voicemail_list', 'check_voice_engine', 'voice_engine_status',
     ];
 
+    /** True when the action may be sent as GET (it changes nothing). */
+    public static function isReadAction($action): bool {
+        return is_string($action) && in_array($action, self::READ_ACTIONS, true);
+    }
+
     /**
-     * R-176: the refusal message for an action that must be POST, or null when the request may go on.
+     * Forgejo #997: the refusal message for an action that must be POST, or null when the request may go on.
+     * Every action that is not on READ_ACTIONS needs POST, so the token travels in the body or in the
+     * X-CSRF-TOKEN header and never appears in a URL, a proxy log or the browser history.
      * A request with no method (a command line caller, a test) is not a web request and is let through.
      */
     public static function methodRefusal($action, ?string $method): ?string {
-        if (!is_string($action) || !in_array($action, self::POST_ONLY_ACTIONS, true)) return null;
+        if (self::isReadAction($action)) return null;
         if ($method === null || $method === '') return null;
         return strtoupper($method) === 'POST' ? null : 'This action needs a POST request.';
     }
 
-    /** Return the dispatcher refusal when the request token does not match the server token. */
-    public static function csrfTokenRefusal(string $expected, array $request, array $server): ?string {
-        $received = $request['csrf_token'] ?? $server['HTTP_X_CSRF_TOKEN'] ?? '';
+    /**
+     * Read the X-CSRF-TOKEN header from a header map (case does not matter), or ''. Unraid's
+     * local_prepend.php unsets $_SERVER['HTTP_X_CSRF_TOKEN'] after it checks a POST, so the
+     * dispatcher passes the raw request headers (getallheaders) too.
+     */
+    public static function headerToken(array $server, array $headers = []): string {
+        $found = $server['HTTP_X_CSRF_TOKEN'] ?? '';
+        if ($found === '' || $found === null) {
+            foreach ($headers as $name => $value) {
+                if (strtolower((string)$name) === 'x-csrf-token') { $found = $value; break; }
+            }
+        }
+        if (is_array($found)) $found = end($found);
+        return trim((string)$found);
+    }
+
+    /**
+     * Forgejo #997: the token a request sends, by the rule of its method.
+     * A POST takes the token ONLY from the body or from the X-CSRF-TOKEN header. A copy in the query
+     * string is ignored: $get lists the query keys, so a token that is in the query and not in the
+     * body does not count. Any other method (a read by GET, and a caller with no method) keeps the
+     * old rule: the request fields or the header.
+     */
+    public static function receivedToken(?string $method, array $request, array $server, array $post = [], array $get = [], array $headers = []): string {
+        $header = self::headerToken($server, $headers);
+        if ($method !== null && strtoupper($method) === 'POST') {
+            $body = $post['csrf_token'] ?? null;
+            // local_prepend.php unsets the body token after its own check; $_REQUEST keeps it. It is a
+            // body token only when the query string does not carry a token of its own.
+            if ($body === null && !array_key_exists('csrf_token', $get)) $body = $request['csrf_token'] ?? null;
+            if (is_array($body)) $body = end($body);
+            $body = $body === null ? '' : trim((string)$body);
+            return $body !== '' ? $body : $header;
+        }
+        $received = $request['csrf_token'] ?? $header;
         if (is_array($received)) $received = end($received);
+        return trim((string)$received);
+    }
+
+    /** Return the dispatcher refusal when the request token does not match the server token. */
+    public static function csrfTokenRefusal(string $expected, array $request, array $server, ?string $method = null, array $post = [], array $get = [], array $headers = []): ?string {
         $expected = trim($expected);
-        $received = trim((string)$received);
-        return $expected === '' || $received !== $expected ? 'Invalid CSRF Token' : null;
+        $received = self::receivedToken($method, $request, $server, $post, $get, $headers);
+        // hash_equals: a compare that takes the same time for a wrong and a right token.
+        return $expected === '' || $received === '' || !hash_equals($expected, $received) ? 'Invalid CSRF Token' : null;
     }
 
     /**
      * The CSRF decision of the AJAX dispatcher, as pure data (Forgejo #669).
      * An exempt read (a raw media stream) is never refused. Every other action needs a token that
-     * matches the server token, from the request or from the X-CSRF-TOKEN header.
+     * matches the server token (see receivedToken for where a POST may carry it).
      * When it refuses, 'log' is the line for the debug log. S10: that line names the action and
      * says only whether a token arrived. It never holds the expected or the received token.
      *
      * @return array{refusal:?string,log:?string}
      */
-    public static function csrfDecision($action, string $expected, array $request, array $server): array {
+    public static function csrfDecision($action, string $expected, array $request, array $server, ?string $method = null, array $post = [], array $get = [], array $headers = []): array {
         if (self::isCsrfExemptRead($action)) return ['refusal' => null, 'log' => null];
-        $refusal = self::csrfTokenRefusal($expected, $request, $server);
+        $refusal = self::csrfTokenRefusal($expected, $request, $server, $method, $post, $get, $headers);
         if ($refusal === null) return ['refusal' => null, 'log' => null];
-        $received = $request['csrf_token'] ?? $server['HTTP_X_CSRF_TOKEN'] ?? '';
-        if (is_array($received)) $received = end($received);
-        $gotToken = trim((string)$received) !== '' ? 'yes' : 'no';
+        $gotToken = self::receivedToken($method, $request, $server, $post, $get, $headers) !== '' ? 'yes' : 'no';
         $name = is_scalar($action) ? (string)$action : '';
         return ['refusal' => $refusal, 'log' => "CSRF check failed for action: $name (token received: $gotToken)"];
     }
-
     /** The four actions that carry an uploaded file body (oversize guard and enc=b64url decode). */
     public const UPLOAD_ACTIONS = ['save_file', 'save_file_chunk', 'notebook_asset_upload', 'notebook_import'];
 

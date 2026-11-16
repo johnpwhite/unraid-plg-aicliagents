@@ -48,8 +48,12 @@ function aicliDeviceLabel() {
     try { return localStorage.getItem('aicli_device_label') || ''; } catch (e) { return ''; }
 }
 
-// R-176: the actions the server accepts as POST only. Keep equal to ValidationService::POST_ONLY_ACTIONS.
-window.AICLI_POST_ONLY_ACTIONS = <?= json_encode(\AICliAgents\Services\ValidationService::POST_ONLY_ACTIONS) ?>;
+// Forgejo #997: the only actions the server accepts as GET (they change nothing). Every other action is POST
+// only. The list is ValidationService::READ_ACTIONS.
+window.AICLI_READ_ACTIONS = <?= json_encode(\AICliAgents\Services\ValidationService::READ_ACTIONS) ?>;
+var AICLI_AJAX_URL = '/plugins/unraid-aicliagents/AICliAjax.php';
+function aicliIsReadAction(action) { return window.AICLI_READ_ACTIONS.indexOf(action) !== -1; }
+function aicliCsrfToken() { return typeof csrf !== 'undefined' ? csrf : (window.csrf_token || ''); }
 
 /**
  * R-175: why a request failed, in a sentence a person can read.
@@ -118,26 +122,28 @@ function aicliAjaxWatch(xhr) {
 }
 
 /**
- * Canonical AJAX helper (R-06): GET to AICliAjax.php with the csrf token and
+ * Canonical AJAX helper (R-06): a call to AICliAjax.php with the csrf token and
  * fresh X-Aicli-Trace/X-AICli-Client/X-AICli-Device headers. Returns the
  * jqXHR (use .done/.fail), so existing `$.getJSON(url, cb)` call sites
  * convert as `aicliAjax(action, params, cb)`. A failed request shows its
  * reason through aicliAjaxDefaultFail unless the caller attaches a .fail (R-175).
+ * Forgejo #997: an action on READ_ACTIONS goes as GET (token in the query, as before). Every other
+ * action goes as POST: the action and the parameters are in the body, and the token is in the body
+ * and in the X-CSRF-TOKEN header. It never sits in the address.
  * @param {string} action  AJAX action name.
- * @param {Object} [params] Extra query params (values URL-encoded here).
+ * @param {Object} [params] Extra params (values URL-encoded here).
  * @param {Function} [done] Optional success callback (parsed JSON).
  */
 function aicliAjax(action, params, done) {
-    const token = typeof csrf !== 'undefined' ? csrf : (window.csrf_token || '');
+    const token = aicliCsrfToken();
     const headers = { 'X-Aicli-Trace': aicliTraceId(), 'X-AICli-Client': aicliClientId() };
     const label = aicliDeviceLabel();
     if (label) headers['X-AICli-Device'] = label;
-    // R-176: an action that changes storage goes as POST, with the token in the body (see
-    // ValidationService::POST_ONLY_ACTIONS; the server refuses these actions as GET).
-    const post = AICLI_POST_ONLY_ACTIONS.indexOf(action) !== -1;
+    const post = !aicliIsReadAction(action);
+    if (post) headers['X-CSRF-TOKEN'] = token;
     const xhr = post
         ? $.ajax({
-            url: '/plugins/unraid-aicliagents/AICliAjax.php',
+            url: AICLI_AJAX_URL,
             method: 'POST',
             data: Object.assign({ action: action, csrf_token: token }, params || {}),
             dataType: 'json',
@@ -153,6 +159,66 @@ function aicliAjax(action, params, done) {
 }
 
 /**
+ * Forgejo #997: a call with a body of your own (an upload, a form post, a save). It is always POST. The
+ * action goes in the query (not secret), the token goes in the X-CSRF-TOKEN header and in the body,
+ * never in the address. `data` is an object or a string; $.post's dataType is json.
+ */
+function aicliAjaxPost(action, data, done) {
+    const token = aicliCsrfToken();
+    const headers = { 'X-Aicli-Trace': aicliTraceId(), 'X-AICli-Client': aicliClientId(), 'X-CSRF-TOKEN': token };
+    const label = aicliDeviceLabel();
+    if (label) headers['X-AICli-Device'] = label;
+    let body = data || {};
+    if (typeof body === 'string') body = body + (body ? '&' : '') + $.param({ csrf_token: token });
+    else body = Object.assign({}, body, { csrf_token: token });
+    const xhr = $.ajax({
+        url: AICLI_AJAX_URL + '?action=' + encodeURIComponent(action),
+        method: 'POST', data: body, dataType: 'json', headers: headers
+    });
+    if (done) xhr.done(done);
+    return aicliAjaxWatch(xhr);
+}
+
+/**
+ * Forgejo #997: a safety net for any jQuery call to AICliAjax.php that this plugin did not convert
+ * (an old caller, a future caller). A request for an action that is not on READ_ACTIONS is turned
+ * into POST: the query fields move into the body, the token leaves the address and goes in the body
+ * and in the X-CSRF-TOKEN header. A read is not touched. The server still refuses a GET for such an
+ * action, so this net only keeps the page working.
+ */
+if (window.jQuery && !window.__aicliAjaxPrefilter) {
+    window.__aicliAjaxPrefilter = true;
+    $.ajaxPrefilter(function (options, original, jqXHR) {
+        const url = String(options.url || '');
+        const q = url.indexOf('?');
+        const base = q === -1 ? url : url.slice(0, q);
+        if (base.indexOf('/plugins/unraid-aicliagents/AICliAjax.php') === -1) return;
+        const query = new URLSearchParams(q === -1 ? '' : url.slice(q + 1).replace(/#.*$/, ''));
+        const textBody = options.data === undefined || typeof options.data === 'string';
+        const action = query.get('action') || (typeof options.data === 'string' ? new URLSearchParams(options.data).get('action') : '') || '';
+        if (aicliIsReadAction(action)) return;
+        const token = query.get('csrf_token') || aicliCsrfToken();
+        const form = !options.contentType || /x-www-form-urlencoded/i.test(String(options.contentType));
+        query.delete('csrf_token');
+        jqXHR.setRequestHeader('X-CSRF-TOKEN', token);
+        if (!textBody || !form) {
+            // A binary or JSON body stays as it is. Only the token leaves the address.
+            options.url = base + (query.toString() ? '?' + query.toString() : '');
+            options.type = 'POST';
+            return;
+        }
+        // Keep the action in the query; move every other query field into the body.
+        const body = new URLSearchParams(options.data || '');
+        query.forEach(function (v, k) { if (k !== 'action' && !body.has(k)) body.set(k, v); });
+        if (!body.has('csrf_token')) body.set('csrf_token', token);
+        options.url = base + '?action=' + encodeURIComponent(action);
+        options.type = 'POST';
+        options.data = body.toString();
+        options.contentType = 'application/x-www-form-urlencoded; charset=UTF-8';
+    });
+}
+
+/**
  * Sends a log message from the client to the server debug.log.
  * @param {string} msg The message to log.
  * @param {number} level The log level (0=ERROR, 1=WARN, 2=INFO, 3=DEBUG).
@@ -161,9 +227,9 @@ function aicliAjax(action, params, done) {
 function aicli_log_to_server(msg, level = 2, context = "Frontend") {
     const token = typeof csrf !== 'undefined' ? csrf : (window.csrf_token || '');
     $.ajax({
-        url: '/plugins/unraid-aicliagents/AICliAjax.php?action=log&csrf_token=' + token,
+        url: '/plugins/unraid-aicliagents/AICliAjax.php?action=log',
         method: 'POST',
-        headers: { 'X-Aicli-Trace': aicliTraceId() },
+        headers: { 'X-Aicli-Trace': aicliTraceId(), 'X-CSRF-TOKEN': token },
         data: {
             message: msg,
             level: level,

@@ -250,7 +250,7 @@
     // A POST with the action and the CSRF token in the body (R-176: no token in a URL).
     function post(action, params, done) {
         var token = typeof csrf !== 'undefined' ? csrf : (window.csrf_token || '');
-        var headers = {};
+        var headers = { 'X-CSRF-TOKEN': token };
         if (typeof aicliTraceId === 'function') headers['X-Aicli-Trace'] = aicliTraceId();
         var xhr = $.ajax({
             url: '/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action),

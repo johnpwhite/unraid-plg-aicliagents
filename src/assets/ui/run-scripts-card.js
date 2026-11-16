@@ -35,11 +35,11 @@
     }
     function post(action, body) {
         var csrf = window.csrf_token || '';
-        var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=' + action + '&csrf_token=' + encodeURIComponent(csrf);
+        var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=' + encodeURIComponent(action);
         var payload = Object.assign({}, body || {}, { csrf_token: csrf });
         return fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': csrf },
             body: new URLSearchParams(payload).toString()
         }).then(function (response) { return response.json(); });
     }

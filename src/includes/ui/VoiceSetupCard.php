@@ -92,9 +92,9 @@
             }
             function post(action) {
                 var t = token();
-                return fetch(AJAX + '?action=' + encodeURIComponent(action) + '&csrf_token=' + encodeURIComponent(t), {
+                return fetch(AJAX + '?action=' + encodeURIComponent(action), {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': t },
                     body: new URLSearchParams(engineParams({ csrf_token: t })).toString()
                 }).then(function (r) { return r.json(); });
             }

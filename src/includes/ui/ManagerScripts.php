@@ -210,7 +210,7 @@ function saveAICliAgentsManager(form, silent = false) {
                         // F18 (#652): the copy runs in a supervisor job and goes on when this page closes.
                         // Save the settings of the form EXCEPT the two paths (the job saves those after the copy).
                         var rest = aicliFormFields(form).filter(function (f) { return f.name !== 'agent_storage_path' && f.name !== 'home_storage_path'; });
-                        $.post('/plugins/unraid-aicliagents/AICliAjax.php?action=save&csrf_token=' + csrf, $.param(rest));
+                        aicliAjaxPost('save', $.param(rest));
                         hideMigrateOverlay();
                         swal({ title: "Storage move started", text: r.message || "The files are copied in the background. Watch the activity tray.", type: "info", confirmButtonText: "OK" }, function() { safeReload(); });
                         return;
@@ -218,7 +218,7 @@ function saveAICliAgentsManager(form, silent = false) {
                     if (r.status === 'ok') {
                         // Now save all non-path form settings (migration already saved the paths)
                         var params = $.param(aicliFormFields(form));
-                        $.post('/plugins/unraid-aicliagents/AICliAjax.php?action=save&csrf_token=' + csrf, params);
+                        aicliAjaxPost('save', params);
                         hideMigrateOverlay();
                         swal({ title: "Migration Complete", text: r.message || "Storage moved successfully.", type: "success", confirmButtonText: "OK" }, function() { safeReload(); });
                     } else {
@@ -245,7 +245,7 @@ function saveAICliAgentsManager(form, silent = false) {
     var originalUser = ($('#aicli-original-user').val() || 'root');
     var newUser = ($(form).find('[name="user"]').val() || 'root');
     var userChanged = (originalUser !== newUser);
-    $.post('/plugins/unraid-aicliagents/AICliAjax.php?action=save&csrf_token=' + csrf, params, function(r) {
+    aicliAjaxPost('save', params, function(r) {
         // AGENT_TEMP_FOLDER.md R2: the server refused one setting (for example a folder under /mnt/user, or the boot disk on a
         // USB stick). The rest was saved. Show the reason, then reload the form so it shows the stored value.
         if (r && r.status === 'error' && r.message) {
