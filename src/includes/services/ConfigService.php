@@ -1830,6 +1830,7 @@ class ConfigService {
                 $repair = FileStorage::ensureReady("home/$user");
                 if ($repair->ok && !$repair->deferred && AtomicWriteService::writeJson($file, $data)) {
                     LogService::log("saveWorkspaces recovered after safe overlay refresh: count=$count path=$file", LogService::LOG_INFO, "ConfigService");
+                    self::releaseRemovedWorkspaceState($before['sessions'] ?? [], $data['sessions'] ?? [], $removedIds);
                     if ($publish) self::publishWorkspaceDiff($before['sessions'] ?? [], $data['sessions'] ?? [], $removedIds);
                     return true;
                 }
@@ -1838,6 +1839,7 @@ class ConfigService {
             return false;
         }
         LogService::log("saveWorkspaces ok: count=$count path=$file", LogService::LOG_INFO, "ConfigService");
+        self::releaseRemovedWorkspaceState($before['sessions'] ?? [], $data['sessions'] ?? [], $removedIds);
         if ($publish) self::publishWorkspaceDiff($before['sessions'] ?? [], $data['sessions'] ?? [], $removedIds);
         return true;
     }
@@ -2403,11 +2405,14 @@ class ConfigService {
         $owner  = (string)($pointer['owner'] ?? '');
         $others = array_values(array_filter($openIds, static fn($id) => $id !== $sessionId));
 
-        // 2. The folder pointer names its owner.
+        // 2. The folder pointer names its owner (#988). Its owner takes it. A workspace that is not
+        //    the owner never takes it while the owner is open. When the owner is gone, a new
+        //    workspace may take it only if the conversation still exists on disk ('verify').
         if ($owner !== '') {
-            if ($owner === $sessionId)              return ['chat' => $chat, 'reason' => 'own_pointer'];
-            if (in_array($owner, $openIds, true))   return ['chat' => null,  'reason' => "owned_by_open:$owner"];
-            return ['chat' => $chat, 'reason' => 'owner_closed'];
+            if ($sessionId !== '' && $owner === $sessionId) return ['chat' => $chat, 'reason' => 'own_pointer'];
+            if (in_array($owner, $openIds, true))           return ['chat' => null,  'reason' => "owned_by_open:$owner"];
+            // John, 2026-11-16: "resume only if it exists". The caller confirms the conversation on disk.
+            return ['chat' => $chat, 'reason' => "owner_gone:$owner", 'verify' => true];
         }
 
         // 3. A legacy slot records no owner. Attribute it by launch evidence, and never
@@ -2418,27 +2423,69 @@ class ConfigService {
         if ($sessionId !== '' && ($launched[$sessionId] ?? '') === $chat) {
             return ['chat' => $chat, 'reason' => 'evidence_names_self'];
         }
+        // A legacy slot with no evidence on an unshared folder: handed out only if it exists on disk ('verify').
         if ($others !== [])                         return ['chat' => null,  'reason' => 'shared_no_evidence'];
-        return ['chat' => $chat, 'reason' => 'legacy_unshared'];
+        return ['chat' => $chat, 'reason' => 'legacy_no_owner', 'verify' => true];
+    }
+
+    /**
+     * Does the agent's OWN store still hold this conversation for this folder? (#988)
+     * true = found; false = not found; null = this agent kind has no check here.
+     * Agents with a check: Claude Code (<project>/<id>.jsonl), Codex (rollout file with the id),
+     * Antigravity (<id>.pb or <id>.db). A SQLite-row agent (OpenCode, Kilo, Goose) has none: null.
+     */
+    public static function conversationExistsOnDisk(string $agentId, string $chatId, string $path, ?string $homeOverride = null): ?bool {
+        if (!preg_match('/^[A-Za-z0-9_-]{8,128}$/D', $chatId)) return false;
+        if ($homeOverride !== null) {
+            $home = $homeOverride;
+        } else {
+            $user = (self::getConfig()['user'] ?? 'root') ?: 'root';
+            $home = (class_exists('\AICliAgents\Services\UtilityService')
+                ? \AICliAgents\Services\UtilityService::getWorkDir($user)
+                : (SecretPaths::stateRoot() . "/work/$user")) . '/home';
+        }
+        switch ($agentId) {
+            case 'claude-code':
+                foreach (ClaudeSessionNameResolver::projectKeys(rtrim($path, '/')) as $proj) {
+                    if (is_file("$home/.claude/projects/$proj/$chatId.jsonl")) return true;
+                }
+                return false;
+            case 'codex-cli':
+                return (glob("$home/.codex/sessions/*/*/*/rollout-*$chatId*.jsonl*") ?: []) !== [];
+            case 'antigravity-cli':
+                return is_file("$home/.gemini/antigravity-cli/conversations/$chatId.pb")
+                    || is_file("$home/.gemini/antigravity-cli/conversations/$chatId.db");
+        }
+        return null;
     }
 
     /**
      * The conversation this workspace should resume, or null. $sessionId is the
      * workspace; omit it only where no workspace exists yet (the new-workspace dialog).
      */
-    public static function getResumeId($path, $agentId, ?string $sessionId = null) {
+    public static function getResumeId($path, $agentId, ?string $sessionId = null, ?string $homeOverride = null) {
         $path = (string)$path; $agentId = (string)$agentId; $sid = (string)($sessionId ?? '');
         $session = $sid !== '' ? self::readResumeJson(self::getSessionResumeFilePath($sid)) : null;
         $pointer = self::readResumeJson(self::getResumeFilePath($path, $agentId));
         $open    = self::openWorkspaceIdsFor($path, $agentId);
-        // Evidence is read only for an ownerless slot on a folder other workspaces share.
+        // Evidence is read only for an ownerless (legacy) slot.
         $launched = [];
-        if ($pointer !== null && (string)($pointer['owner'] ?? '') === '' && array_diff($open, [$sid]) !== []) {
+        if ($pointer !== null && (string)($pointer['owner'] ?? '') === '' && $sid !== '') {
             foreach (array_unique(array_merge($open, $sid !== '' ? [$sid] : [])) as $id) {
                 $launched[$id] = self::launchedChatId($id);
             }
         }
         $d = self::resumeDecision($session, $pointer, $path, $agentId, $sid, $open, $launched);
+        if (!empty($d['verify']) && $d['chat'] !== null) {
+            // A pointer that is not this workspace's own: hand it out only when the agent's own
+            // store still holds the conversation (#988, John 2026-11-16).
+            $exists = self::conversationExistsOnDisk($agentId, (string)$d['chat'], $path, $homeOverride);
+            if ($exists === true) {
+                $d = ['chat' => $d['chat'], 'reason' => $d['reason'] . ':confirmed_on_disk'];
+            } else {
+                $d = ['chat' => null, 'reason' => $d['reason'] . ($exists === null ? ':cannot_check_agent' : ':not_on_disk')];
+            }
+        }
         if ($d['chat'] === null && $d['reason'] !== 'none') {
             LogService::log("Resume withheld for " . ($sid !== '' ? $sid : 'a new workspace')
                 . " at $path ($agentId): {$d['reason']}", LogService::LOG_INFO, 'ConfigService');
@@ -2453,6 +2500,9 @@ class ConfigService {
     public static function saveResumeId($path, $agentId, $chatId, ?string $sessionId = null) {
         $sid = (string)($sessionId ?? '');
         $now = time();
+        // #988: a close races the removal of the workspace. A workspace that is being deleted or
+        // is deleted keeps no resume record: it would be an orphan that a later workspace could meet.
+        if ($sid !== '' && self::isWorkspaceRemoved($sid)) return true;
         // CLAUDE_RESUME_BY_SESSION_ID.md R1/R4: a named Claude session's exit line gives
         // its NAME, which is not unique. Every save path comes through here, so resolve
         // it to the conversation's id once, before anything is written.
@@ -2502,6 +2552,86 @@ class ConfigService {
         $ours  = $owner === $sid
             || ($owner === '' && ($sid === '' || !self::isSharedFolder((string)$path, (string)$agentId, $sid)));
         return $ours ? @unlink($file) : true;
+    }
+
+    /**
+     * #988: a removed workspace takes its resume records and its launch arguments with it.
+     * Called after a workspace list save that removed ids. Removes session_<id>.json, the
+     * folder pointer the workspace owns and its own args_id file. The folder args file
+     * (args_ws_*) is ARCHIVED, not deleted, when no remaining workspace uses that folder
+     * and agent: a later new workspace on the folder must not inherit them. Records of
+     * other workspaces are never touched. Best effort: a failure never fails the save.
+     *
+     * @param list<array<string,mixed>> $before sessions before the save
+     * @param list<array<string,mixed>> $after  sessions after the save
+     * @param list<mixed>               $removedIds
+     */
+    public static function releaseRemovedWorkspaceState(array $before, array $after, array $removedIds): void {
+        try {
+            $live = [];
+            foreach ($after as $w) if (is_array($w)) $live[(string)($w['id'] ?? '')] = $w;
+            $beforeById = [];
+            foreach ($before as $w) if (is_array($w)) $beforeById[(string)($w['id'] ?? '')] = $w;
+            foreach ($removedIds as $id) {
+                if (!is_string($id) || $id === '' || isset($live[$id])) continue;
+                @unlink(self::getSessionResumeFilePath($id));
+                ArgsService::deleteIdArgs($id);
+                $rec = $beforeById[$id] ?? null;
+                if ($rec === null) continue;
+                $path = (string)($rec['path'] ?? ''); $agent = (string)($rec['agentId'] ?? '');
+                if ($path === '' || $agent === '') continue;
+                $ptrFile = self::getResumeFilePath($path, $agent);
+                $ptr = self::readResumeJson($ptrFile);
+                if ($ptr !== null && (string)($ptr['owner'] ?? '') === $id) @unlink($ptrFile);
+                $shared = false;
+                foreach ($live as $w) {
+                    if (rtrim((string)($w['path'] ?? ''), '/') === rtrim($path, '/') && (string)($w['agentId'] ?? '') === $agent) { $shared = true; break; }
+                }
+                if (!$shared) {
+                    $argsFile = ArgsService::getWorkspaceArgsPath($path, $agent);
+                    if (is_file($argsFile)) {
+                        $dir = dirname($argsFile) . '/removed';
+                        @mkdir($dir, 0777, true);
+                        @rename($argsFile, $dir . '/' . basename($argsFile, '.json') . '-' . preg_replace('/[^A-Za-z0-9_-]/', '', $id) . '-' . date('Ymd-His') . '.json');
+                        LogService::log("Launch arguments of the folder $path ($agent) archived: workspace $id was the last one on it", LogService::LOG_INFO, 'ConfigService');
+                    }
+                }
+            }
+            self::sweepOrphanResumeRecords(array_keys($live));
+        } catch (\Throwable $e) {
+            LogService::log('releaseRemovedWorkspaceState failed: ' . $e->getMessage(), LogService::LOG_WARN, 'ConfigService');
+        }
+    }
+
+    /** Resume records older than this many seconds, with no workspace, count as orphans. */
+    public const ORPHAN_RESUME_MIN_AGE = 3600;
+
+    /**
+     * #988: remove session_<id>.json (and folder pointers with an owner) whose workspace no
+     * longer exists. Safe: a record whose workspace id is live, a Relay actor or a managed
+     * workspace stays, and a young file stays (a new workspace may start before its first save).
+     *
+     * @param list<string> $liveIds ids of the workspaces that exist now
+     * @return int number of files removed
+     */
+    public static function sweepOrphanResumeRecords(array $liveIds): int {
+        $dir = self::getUserStatePath() . '/resumes';
+        if (!is_dir($dir)) return 0;
+        $keep = array_fill_keys(array_merge($liveIds, array_keys(self::relayActorIds()), array_keys(self::getManagedWorkspaces())), true);
+        $n = 0; $now = time();
+        foreach (glob($dir . '/session_*.json') ?: [] as $f) {
+            $id = substr(basename($f, '.json'), 8);
+            if (isset($keep[$id]) || ($now - (int)@filemtime($f)) < self::ORPHAN_RESUME_MIN_AGE) continue;
+            if (@unlink($f)) $n++;
+        }
+        foreach (glob($dir . '/resume_*.json') ?: [] as $f) {
+            $ptr = self::readResumeJson($f);
+            $owner = is_array($ptr) ? (string)($ptr['owner'] ?? '') : '';
+            if ($owner === '' || isset($keep[$owner]) || ($now - (int)@filemtime($f)) < self::ORPHAN_RESUME_MIN_AGE) continue;
+            if (@unlink($f)) $n++;
+        }
+        if ($n > 0) LogService::log("Removed $n orphan resume record(s) of deleted workspaces", LogService::LOG_INFO, 'ConfigService');
+        return $n;
     }
 
     // -----------------------------------------------------------------------

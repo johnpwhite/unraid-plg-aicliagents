@@ -1553,7 +1553,9 @@ class TerminalService {
         if (!is_array($data)) return null;
         $id = $data[$path] ?? null;
         if (!is_string($id) || !preg_match('/^[A-Za-z0-9-]{20,}$/D', $id)) return null;
-        if (!is_file("$home/.gemini/antigravity-cli/conversations/$id.pb")) return null;
+        // #986: the conversation file is <uuid>.pb or <uuid>.db.
+        if (!is_file("$home/.gemini/antigravity-cli/conversations/$id.pb")
+            && !is_file("$home/.gemini/antigravity-cli/conversations/$id.db")) return null;
         return $id;
     }
 

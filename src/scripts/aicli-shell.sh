@@ -2013,7 +2013,11 @@ while true; do
             log_aicli "INFO" 2 "Workspace-scoped Claude resume discovered: $frozen_chat_id"
         fi
     elif [ "$AGENT_ID" == "gemini-cli" ]; then
+        # #986: current Gemini CLI keeps chats in ~/.gemini/tmp/<project>/chats/session-*;
+        # the legacy ~/.gemini/history is still accepted.
         if [ -d "$HOME_DIR/.gemini/history" ] && [ -n "$(find "$HOME_DIR/.gemini/history" -type f 2>/dev/null)" ]; then
+            can_resume=1
+        elif [ -d "$HOME_DIR/.gemini/tmp" ] && [ -n "$(find "$HOME_DIR/.gemini/tmp" -mindepth 3 -maxdepth 3 -path '*/chats/session-*' \( -name '*.json' -o -name '*.jsonl' \) -type f 2>/dev/null | head -n 1)" ]; then
             can_resume=1
         fi
     elif [ "$AGENT_ID" == "pi-coder" ]; then
@@ -2026,7 +2030,8 @@ while true; do
         # workspace returns to the last chat instead of a blank session. (The
         # workspace-correct id normally arrives via getResumeId/findSession ->
         # frozen_chat_id; this is the safety net when it doesn't.)
-        if [ -d "$HOME_DIR/.gemini/antigravity-cli/conversations" ] && [ -n "$(find "$HOME_DIR/.gemini/antigravity-cli/conversations" -name '*.pb' -type f 2>/dev/null)" ]; then
+        # #986: a conversation is <uuid>.pb or <uuid>.db (SQLite; its -wal/-shm files do not count).
+        if [ -d "$HOME_DIR/.gemini/antigravity-cli/conversations" ] && [ -n "$(find "$HOME_DIR/.gemini/antigravity-cli/conversations" \( -name '*.pb' -o -name '*.db' \) -type f 2>/dev/null | head -n 1)" ]; then
             can_resume=1
         fi
     elif [ "$AGENT_ID" == "grok-build" ]; then
@@ -2286,13 +2291,15 @@ while true; do
         _discovered_chat=""
         if [ "$AGENT_ID" == "antigravity-cli" ]; then
             # After an in-TUI conversation switch, agy writes the active chat's
-            # <uuid>.pb. Newest .pb by mtime = the just-active conversation; sync it
+            # <uuid>.pb or <uuid>.db (#986). Newest by mtime = the just-active conversation; sync it
             # so the next Ctrl-C relaunch resumes THAT chat, not the baked-in one.
             _acd="$HOME_DIR/.gemini/antigravity-cli/conversations"
             if [ -d "$_acd" ]; then
-                _newest_pb=$(find "$_acd" -name "*.pb" -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+                _newest_pb=$(find "$_acd" \( -name "*.pb" -o -name "*.db" \) -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
                 if [ -n "$_newest_pb" ]; then
-                    _discovered_chat=$(basename "$_newest_pb" .pb)
+                    _discovered_chat=$(basename "$_newest_pb")
+                    _discovered_chat="${_discovered_chat%.pb}"
+                    _discovered_chat="${_discovered_chat%.db}"
                 fi
             fi
         fi

@@ -1663,11 +1663,12 @@ class TerminalHandler {
             if (!is_dir($dir)) return null;
             $newestMtime = 0;
             $newestId    = null;
-            foreach (glob("$dir/*.pb") ?: [] as $file) {
+            // #986: <uuid>.pb or <uuid>.db (the -wal and -shm files do not match these globs).
+            foreach (array_merge(glob("$dir/*.pb") ?: [], glob("$dir/*.db") ?: []) as $file) {
                 $mtime = @filemtime($file) ?: 0;
                 if ($mtime > $newestMtime) {
                     $newestMtime = $mtime;
-                    $newestId    = basename($file, '.pb');
+                    $newestId    = preg_replace('/\.(pb|db)$/D', '', basename($file));
                 }
             }
             if ($newestId !== null && preg_match('/^[A-Za-z0-9-]{20,}$/D', $newestId)) return $newestId;
