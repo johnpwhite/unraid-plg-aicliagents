@@ -512,6 +512,19 @@ class TerminalService {
     }
 
     /**
+     * UX_POLISH_2026_11.md R7: the sentence for an agent that has no installed copy. It uses the agent's name
+     * and the label of the tab as the person sees it (Agent Store), and says what is unchanged.
+     */
+    public static function agentNotInstalledSentence(string $agentId): string
+    {
+        $name = $agentId;
+        try {
+            $name = (string)(AgentRegistry::getRegistry()[$agentId]['name'] ?? $agentId);
+        } catch (\Throwable $e) { /* the id is a fair name */ }
+        return $name . ' is not installed completely. Open Settings, Agent Store, and install it again. Your other workspaces are not affected.';
+    }
+
+    /**
      * The red line of a failed start: one plain sentence, no path, no binary
      * name, no id (ACTIVITY_TRAY_PLAIN_NOTICES.md R5). The detail is in the
      * Debug Console log lines written next to each call.

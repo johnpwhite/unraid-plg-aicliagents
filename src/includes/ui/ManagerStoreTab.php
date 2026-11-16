@@ -83,6 +83,8 @@ function av2_secrets_schema(array $agent): array {
                 <span style="display:flex; align-items:center; gap:10px;">
                     <!-- Forgejo #447: the state of the online check, always visible: cached + age, checking, just checked, failed. -->
                     <span id="version-check-status" data-testid="version-check-status" style="font-size:11px; opacity:0.8;" aria-live="polite"></span>
+                    <!-- UX_POLISH_2026_11.md R9: shown only when at least one agent has a newer version; a person starts it. -->
+                    <button type="button" id="update-all-btn" data-testid="update-all" class="aicli-btn-slim" hidden onclick="av2UpdateAll(this)"><i class="fa fa-arrow-circle-up"></i> <span id="update-all-label">Update all</span></button>
                     <button type="button" id="version-check-btn" class="aicli-btn-slim" onclick="checkUpdates(this)"><i class="fa fa-refresh"></i> Check for updates</button>
                 </span>
             </div>
@@ -335,7 +337,7 @@ function av2_secrets_schema(array $agent): array {
                                     </button>
                                 <?php endif; ?>
                                 <?php if ($hasUpdate): ?>
-                                    <button type="button" class="av2-btn primary agent-action-btn av2-upgrade-btn" data-agent="<?=$id?>" data-testid="upgrade-<?=$id?>" aria-label="Upgrade <?=$e8($agent['name'])?> to v<?=$e8($latestVer)?>" title="See what is new in v<?=$e8($latestVer)?> and update" onclick="av2OpenUpdateOverlay('<?=$id?>', this)"><i class="fa fa-arrow-circle-up"></i> Upgrade</button>
+                                    <button type="button" class="av2-btn primary agent-action-btn av2-upgrade-btn" data-agent="<?=$id?>" data-testid="upgrade-<?=$id?>" aria-label="Update <?=$e8($agent['name'])?> to v<?=$e8($latestVer)?>" title="See what is new in v<?=$e8($latestVer)?> and update" onclick="av2OpenUpdateOverlay('<?=$id?>', this)"><i class="fa fa-arrow-circle-up"></i> Update</button>
                                 <?php endif; ?>
                             <?php else: ?>
                                 <button type="button" class="av2-btn primary agent-action-btn" data-agent="<?=$id?>" onclick="installVersionAgent('<?=$id?>', this, '<?=htmlspecialchars($latestVer, ENT_QUOTES, 'UTF-8')?>')"><i class="fa fa-download"></i> Install</button>
@@ -416,7 +418,7 @@ function av2_secrets_schema(array $agent): array {
                                     <select id="version-select-<?=$id?>" class="av2-chan-select version-picker" aria-label="Version to install" data-agent="<?=$id?>" data-backups="<?=$retainedJson?>" onchange="onVersionSelect(this)">
                                         <option value="">v<?=htmlspecialchars($installedVer, ENT_QUOTES, 'UTF-8')?> (loading...)</option>
                                     </select>
-                                    <p class="av2-help" style="margin-top:6px;">Pick a version to install. The Upgrade button in the card footer installs the latest version on the selected channel.</p>
+                                    <p class="av2-help" style="margin-top:6px;">Pick a version to install. The Update button in the card footer installs the latest version on the selected channel.</p>
                                     <?php $succId = (string)($agent['successor'] ?? ''); if ($succId !== '' && isset($registry[$succId])): $succName = htmlspecialchars((string)($registry[$succId]['name'] ?? $succId), ENT_QUOTES, 'UTF-8'); $succDom = htmlspecialchars($succId, ENT_QUOTES, 'UTF-8'); ?>
                                     <!-- #829: a newer major release that ships as a separate agent is not in this list. Say where it is. -->
                                     <p class="av2-help" data-testid="successor-hint" style="margin-top:6px;"><b><?=$succName?></b> is a separate agent, not a version of <?=htmlspecialchars((string)$agent['name'], ENT_QUOTES, 'UTF-8')?>, so it is not in this list. It runs beside this one with its own settings and sessions. <a href="#av2-card-<?=$succDom?>" onclick="var c=document.getElementById('av2-card-<?=$succDom?>'); if (c) { c.scrollIntoView({behavior:'smooth', block:'start'}); } return false;"><?=!empty($registry[$succId]['is_installed']) ? 'Go to the ' . $succName . ' card' : 'Install it from the ' . $succName . ' card'?></a>.</p>

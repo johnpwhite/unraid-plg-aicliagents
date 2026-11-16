@@ -23,6 +23,8 @@ class TerminalHandler {
             case 'restart':          return self::restart($id);
             case 'restart_fresh':    return self::restartFresh($id);
             case 'reload_onto_current': return self::reloadOntoCurrent($id);
+            // UX_POLISH_2026_11.md R9: move every IDLE workspace of one agent onto the installed version. POST only.
+            case 'switch_idle_workspaces': return self::switchIdleWorkspaces();
             case 'agent_signal_reload': return self::agentSignalReload($id);
             case 'get_chat_session': return self::getChatSession();
             case 'get_session_status': return self::getSessionStatus($id);
@@ -53,7 +55,7 @@ class TerminalHandler {
 
     /** Actions handled by this handler. */
     public static function actions() {
-        return ['start', 'emergency_start', 'stop', 'graceful_close', 'restart', 'restart_fresh', 'reload_onto_current', 'agent_signal_reload', 'get_chat_session', 'get_session_status', 'get_sessions_running', 'get_asset_version', 'refresh_bridge', 'reconnect_stale_bridges', 'attach_bridge', 'continue_session', 'set_scheduled_continue', 'clear_scheduled_continue', 'get_resume_id', 'list_conversations', 'log', 'get_log', 'get_log_contexts', 'clear_log', 'list_sessions_for_agent', 'view_unreachable', 'stop_unreachable', 'spawn_close_info'];
+        return ['start', 'emergency_start', 'stop', 'graceful_close', 'restart', 'restart_fresh', 'reload_onto_current', 'switch_idle_workspaces', 'agent_signal_reload', 'get_chat_session', 'get_session_status', 'get_sessions_running', 'get_asset_version', 'refresh_bridge', 'reconnect_stale_bridges', 'attach_bridge', 'continue_session', 'set_scheduled_continue', 'clear_scheduled_continue', 'get_resume_id', 'list_conversations', 'log', 'get_log', 'get_log_contexts', 'clear_log', 'list_sessions_for_agent', 'view_unreachable', 'stop_unreachable', 'spawn_close_info'];
     }
 
     /**
@@ -76,7 +78,7 @@ class TerminalHandler {
             if ((string)($w['id'] ?? '') === $id) { $agentId = (string)($w['agentId'] ?? ''); break; }
         }
         if ($agentId === '') {
-            $result = ['status' => 'error', 'message' => 'Unknown workspace session'];
+            $result = ['status' => 'error', 'message' => 'This workspace is not known. Reload the page and try again.'];
         } elseif (!\AICliAgents\Services\ProcessManager::isRunning($id)) {
             $result = ['status' => 'error', 'message' => 'That workspace is not running.'];
         } elseif ($trigger === 'auto_restart' && \AICliAgents\Services\ContinueHold::isHeld($id)) {
@@ -448,7 +450,7 @@ class TerminalHandler {
         $ok = \AICliAgents\Services\ProcessManager::restartTerminalBridge((string)$id);
         return $ok
             ? ['status' => 'ok']
-            : ['status' => 'error', 'message' => 'No live terminal bridge found for this workspace.'];
+            : ['status' => 'error', 'message' => 'The terminal of this workspace is not running. Use Restart and resume.'];
     }
 
     /**
@@ -739,7 +741,7 @@ class TerminalHandler {
         if (\AICliAgents\Services\ConsolidateState::isHomeConsolidating($consolidateUser)) {
             return [
                 'status'  => 'consolidate_in_progress',
-                'message' => 'Home consolidation in progress — this session will resume automatically when it finishes.',
+                'message' => 'The storage tidy-up is running. This workspace opens again by itself when it ends.',
             ];
         }
 
@@ -773,7 +775,7 @@ class TerminalHandler {
                 'message' => $agentAvailable
                     ? 'Home storage is not available. An emergency session with a temporary home is available.'
                     : ($persistAvailable
-                        ? 'This agent has no installed storage layer yet. Install or repair ' . $agentId . ' from the Agents tab; other workspaces are unaffected.'
+                        ? \AICliAgents\Services\TerminalService::agentNotInstalledSentence((string)$agentId)
                         : 'Storage path is not currently accessible. Start the array or check your storage configuration.'),
                 'path' => $homePath,
                 'classification' => $classification,
@@ -791,7 +793,7 @@ class TerminalHandler {
                     'status' => 'error',
                     'reason' => 'workspace_missing',
                     'message' => "This workspace's folder no longer exists: " . $workspacePath
-                        . '. Close the workspace, or choose another folder for it.',
+                        . '. Close this workspace, or start the agent in another folder.',
                     'path' => $workspacePath,
                     'classification' => $wsClassification,
                     'emergency_possible' => false,
@@ -1412,7 +1414,7 @@ class TerminalHandler {
         [$sessName, $tmuxSock, $tmuxBin] = \AICliAgents\Services\ProcessManager::findTmuxSessionForId($safeId);
         if (empty($sessName)) {
             aicli_log("agentSignalReload: no tmux session matching $id", AICLI_LOG_WARN, "TerminalHandler");
-            return ['status' => 'error', 'message' => 'No active tmux session for ' . $safeId];
+            return ['status' => 'error', 'message' => 'This workspace is not running.'];
         }
 
         // #463 R4/R5: one log line with the caller, then the guards. The caller is
@@ -2010,7 +2012,7 @@ class TerminalHandler {
             }
         }
         if ($agentId === '') {
-            return ['status' => 'error', 'reason' => 'unknown_workspace', 'message' => 'Unknown workspace session.'];
+            return ['status' => 'error', 'reason' => 'unknown_workspace', 'message' => 'This workspace is not known. Reload the page and try again.'];
         }
 
         // Refuse if not running — reloading requires a live agent to quiesce
@@ -2150,6 +2152,57 @@ class TerminalHandler {
     }
 
     /**
+     * UX_POLISH_2026_11.md R9 (#1004): the "Switch idle workspaces now" button of the Agent Store. It moves every
+     * running workspace of ONE agent that runs an older version onto the installed version, one after the other,
+     * through reloadOntoCurrent(). A workspace whose agent is busy or waits at a question is skipped and listed:
+     * nothing is closed that is working. The automatic Continue is off (the person did not ask for it).
+     * A person starts it in the UI; it is POST only (it is not on READ_ACTIONS).
+     *
+     * @return array<string,mixed>
+     */
+    private static function switchIdleWorkspaces(): array {
+        $agentId = (string)($_POST['agentId'] ?? $_GET['agentId'] ?? '');
+        if ($agentId === '' || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/D', $agentId)) {
+            return ['status' => 'error', 'reason' => 'bad_agent', 'message' => 'Choose an agent to switch.'];
+        }
+        $behind = [];
+        try { $behind = \AICliAgents\Services\TerminalService::sessionsOnOtherAgentVersion(); } catch (\Throwable $e) { $behind = []; }
+        $names = [];
+        $ids = [];
+        foreach (\AICliAgents\Services\ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
+            $wid = (string)($w['id'] ?? '');
+            if ($wid === '' || (string)($w['agentId'] ?? '') !== $agentId || !array_key_exists($wid, $behind)) continue;
+            $names[$wid] = (string)($w['name'] ?? '') !== '' ? (string)$w['name'] : basename((string)($w['path'] ?? $wid));
+            $ids[] = $wid;
+        }
+        $results = [];
+        foreach ($ids as $wid) {
+            $_GET['continue'] = '0';
+            $results[$wid] = self::reloadOntoCurrent($wid);
+        }
+        return ['status' => 'ok', 'agentId' => $agentId] + self::classifySwitchResults($results, $names);
+    }
+
+    /**
+     * Sort the answers of reloadOntoCurrent() into the lists the Agent Store shows: moved, busy (skipped, still
+     * on the old version) and failed (with the reason). Pure: no state, so a test can call it.
+     *
+     * @param array<string,array<string,mixed>> $results workspace id => answer
+     * @param array<string,string> $names workspace id => the name to show
+     * @return array{switched:list<string>,busy:list<string>,failed:list<array{name:string,message:string}>}
+     */
+    public static function classifySwitchResults(array $results, array $names = []): array {
+        $out = ['switched' => [], 'busy' => [], 'failed' => []];
+        foreach ($results as $wid => $r) {
+            $name = $names[$wid] ?? (string)$wid;
+            if (($r['reloaded'] ?? false) === true) { $out['switched'][] = $name; continue; }
+            if (($r['status'] ?? '') === 'busy') { $out['busy'][] = $name; continue; }
+            $out['failed'][] = ['name' => $name, 'message' => (string)($r['message'] ?? 'The workspace could not be switched.')];
+        }
+        return $out;
+    }
+
+    /**
      * Retry ladder for the post-reload continue nudge, mirroring
      * DrawerPanel's auto-continue-on-restart cadence (retriesLeft: 8, 4s
      * between attempts) so a just-relaunched agent that is still booting gets
@@ -2162,7 +2215,7 @@ class TerminalHandler {
     private static function nudgeWithRetryLadder(string $agentId, string $sessionId): array {
         $maxAttempts = 8;
         $delayUs = 4_000_000; // 4s — same cadence as DrawerPanel's setTimeout(...,4000)
-        $result = ['status' => 'error', 'message' => 'Continue nudge was never attempted.'];
+        $result = ['status' => 'error', 'message' => 'The plugin did not send "continue". Try Continue again.'];
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
             $result = \AICliAgents\Services\TmuxService::submitContinueNudge($agentId, $sessionId);
             if (($result['status'] ?? '') !== 'busy') break;
@@ -2198,8 +2251,18 @@ class TerminalHandler {
             return ['status' => 'error', 'reason' => $reason,
                 'message' => \AICliAgents\Services\TerminalService::startFailureSentence($reason, '')];
         }
+        // UX_POLISH_2026_11.md R7: the plain sentence of the Activity tray, with the agent's name, and no reason code.
+        $agentName = 'The agent';
+        try {
+            foreach (\AICliAgents\Services\ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
+                if ((string)($w['id'] ?? '') !== $id) continue;
+                $aid = (string)($w['agentId'] ?? '');
+                $agentName = (string)(\AICliAgents\Services\AgentRegistry::getRegistry()[$aid]['name'] ?? 'The agent');
+                break;
+            }
+        } catch (\Throwable $e) { /* the generic name is enough */ }
         return ['status' => 'error', 'reason' => $reason,
-            'message' => 'The workspace did not start (' . $reason . '). Check the Activity tray for the cause.'];
+            'message' => \AICliAgents\Services\TerminalService::startFailureSentence($reason, $agentName) . ' Open the Activity tray to see why.'];
     }
 
     private static function startedResponse($id, array $extra = []): array {

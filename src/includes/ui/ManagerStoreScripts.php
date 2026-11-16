@@ -118,12 +118,12 @@ function _showInstallConfirm(id, version, btn, label, sessions, sideBySide, wait
         }).join('<br>');
         body = '<div style="text-align:left;line-height:1.5">'
              + ((!sideBySide && waitReason)
-                ? '<div style="margin-bottom:10px;color:#7a4b00"><b>Why this upgrade must wait:</b> '
+                ? '<div style="margin-bottom:10px;color:#7a4b00"><b>Why this update must wait:</b> '
                   + _escAttr(waitReason) + '</div>'
                 : '')
-             + relevantSessions.length + ' active session' + (relevantSessions.length === 1 ? '' : 's')
+             + relevantSessions.length + ' open workspace' + (relevantSessions.length === 1 ? '' : 's')
              + ' will remain running:<br>' + lines
-             + '<br><br><b>The change will queue safely and start after all sessions close naturally.</b>'
+             + '<br><br><b>The change will queue safely and start after all open workspaces close.</b>'
              + '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;cursor:pointer">'
              + '<input type="checkbox" id="aicli-force-upgrade" style="margin-top:2px">'
              + '<span>Force now: terminate these sessions; background subagents, monitors, and shell tasks will stop.</span>'
@@ -214,7 +214,7 @@ function _aicliRenderBackupEstimate(est) {
 
     readout.textContent = '';
     _aicliReadoutSeg(readout, 'Current version: ', _fmtBytes(est.current_size), true);
-    _aicliReadoutSeg(readout, 'Upgrade needs ≈ ', _fmtBytes(est.required), false);
+    _aicliReadoutSeg(readout, 'Update needs ≈ ', _fmtBytes(est.required), false);
     _aicliReadoutSeg(readout, 'Free at destination: ', _fmtBytes(est.free), false);
     readout.appendChild(document.createTextNode(' (estimate includes 10% headroom)'));
 
@@ -469,6 +469,110 @@ function av2OpenUpdateOverlay(id, opener) {
     installVersionAgent(id, opener, version);
 }
 
+// UX_POLISH_2026_11.md R9: move the idle workspaces of one agent onto the installed version (one POST; the server
+// decides which agent is idle). It lists what moved and what it skipped because the agent was busy.
+function av2SwitchIdleWorkspaces(id, name) {
+    $.ajax({ url: '/plugins/unraid-aicliagents/AICliAjax.php?action=switch_idle_workspaces&agentId=' + encodeURIComponent(id),
+             method: 'POST', dataType: 'json', headers: { 'X-CSRF-TOKEN': csrf }, data: { csrf_token: csrf, agentId: id } })
+        .done(function (r) {
+            if (!r || r.status !== 'ok') {
+                swal({ title: 'Not switched', text: (r && r.message) ? r.message : 'The workspaces could not be switched.', type: 'error' }, function () { safeReload(); });
+                return;
+            }
+            var lines = [];
+            if (r.switched && r.switched.length) lines.push('Switched: ' + r.switched.map(_escAttr).join(', ') + '.');
+            if (r.busy && r.busy.length) lines.push('Skipped because the agent is working or waits for you: ' + r.busy.map(_escAttr).join(', ') + '. They keep the old version.');
+            if (r.failed && r.failed.length) {
+                lines.push('Could not switch: ' + r.failed.map(function (f) { return _escAttr(f.name) + ' (' + _escAttr(f.message) + ')'; }).join('; '));
+            }
+            if (!lines.length) lines.push('No open workspace of ' + _escAttr(name) + ' runs an older version.');
+            swal({ title: 'Switch finished', text: '<div style="text-align:left;line-height:1.5">' + lines.join('<br><br>') + '</div>', html: true, type: 'info' }, function () { safeReload(); });
+        })
+        .fail(function () {
+            swal({ title: 'Not switched', text: 'The server did not answer. Your workspaces were not changed.', type: 'error' }, function () { safeReload(); });
+        });
+}
+
+// UX_POLISH_2026_11.md R9: "Update all". It lists the agents that have a newer version, asks once, and then
+// updates them one after the other through the same install path as the Update button of a card. An agent whose
+// open workspaces must close first is queued safely (it never closes a workspace). A person starts it, in the UI.
+function av2CollectUpdates() {
+    var out = [];
+    var cards = document.querySelectorAll('.av2-card[data-agent]');
+    for (var i = 0; i < cards.length; i++) {
+        var card = cards[i];
+        var badge = card.querySelector('.av2-newver[data-kind="update"]');
+        if (!badge) continue;
+        // An agent that is already queued, installing or just done is left alone.
+        if (/^(queued|installing|done)$/.test(card.getAttribute('data-av2-state') || '')) continue;
+        var id = card.getAttribute('data-agent');
+        var instEl = card.querySelector('.av2-ver-installed');
+        out.push({
+            id: id,
+            name: av2AgentName(id),
+            version: badge.getAttribute('data-version') || '',
+            from: instEl ? instEl.textContent.replace(/^v/, '') : ''
+        });
+    }
+    return out;
+}
+
+// Starts the updates one after the other. Each agent asks the server for its open workspaces first, then calls
+// doInstall like the Update button does (no force, no copy of the old version).
+function av2RunUpdateQueue(list) {
+    var i = 0;
+    function next() {
+        if (i >= list.length) return;
+        var item = list[i++];
+        $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=list_sessions_for_agent&agentId='
+                  + encodeURIComponent(item.id) + '&csrf_token=' + csrf)
+            .always(function (data) {
+                var sessions = (data && data.sessions) ? data.sessions : [];
+                var sideBySide = !!(data && data.side_by_side);
+                doInstall(item.id, item.version, null, sideBySide ? 0 : sessions.length, null, false, sideBySide);
+                setTimeout(next, 300);
+            });
+    }
+    next();
+}
+
+// UX_POLISH_2026_11.md R9: the toolbar button "Update all (N)" shows only while at least one agent has a newer version.
+function av2RefreshUpdateAll() {
+    var btn = document.getElementById('update-all-btn');
+    if (!btn) return;
+    var n = av2CollectUpdates().length;
+    btn.hidden = n === 0;
+    var label = document.getElementById('update-all-label');
+    if (label) label.textContent = 'Update all (' + n + ')';
+}
+if (typeof document !== 'undefined' && document.readyState !== 'loading') { setTimeout(av2RefreshUpdateAll, 0); }
+else if (typeof document !== 'undefined') { document.addEventListener('DOMContentLoaded', av2RefreshUpdateAll); }
+
+function av2UpdateAll(btn) {
+    var list = av2CollectUpdates();
+    if (!list.length) {
+        swal({ title: 'Nothing to update', text: 'Every installed agent has its newest version.', type: 'info' });
+        return;
+    }
+    var lines = list.map(function (u) {
+        return '• ' + _escAttr(u.name) + (u.from ? ' v' + _escAttr(u.from) + ' →' : ' →') + ' v' + _escAttr(u.version);
+    }).join('<br>');
+    swal({
+        title: 'Update ' + list.length + ' agent' + (list.length === 1 ? '' : 's') + '?',
+        text: '<div style="text-align:left;line-height:1.5">' + lines
+            + '<br><br>Your open workspaces keep running. An update that needs a workspace to close waits in a queue and starts when it closes.</div>',
+        html: true,
+        type: 'info',
+        showCancelButton: true,
+        confirmButtonText: 'Update all',
+        cancelButtonText: 'Cancel',
+        closeOnConfirm: true
+    }, function (confirmed) {
+        if (!confirmed) return;
+        av2RunUpdateQueue(list);
+    });
+}
+
 function av2RenderUpdateOverlay(o) {
     av2CloseOverlay();
     var id = o.id, version = o.version, sessions = o.sessions || [], sideBySide = !!o.sideBySide, openCount = o.openCount || 0;
@@ -534,7 +638,7 @@ function av2RenderUpdateOverlay(o) {
             ws.appendChild(wr);
         }
         if (sessions.length > 0) {
-            ws.appendChild(av2h('p', 'av2-notes-p', sessions.length + ' active session' + (sessions.length === 1 ? '' : 's') + ' will remain running:'));
+            ws.appendChild(av2h('p', 'av2-notes-p', sessions.length + ' open workspace' + (sessions.length === 1 ? '' : 's') + ' will remain running:'));
             var ul = av2h('ul', 'av2-notes-list');
             sessions.forEach(function (s) { ul.appendChild(av2h('li', null, (s.path || '<no workspace>') + '  (' + String(s.id || '').slice(0, 8) + ')')); });
             ws.appendChild(ul);
@@ -772,11 +876,11 @@ function doInstall(id, version, btn, sessionsToClose, backupOpts, forceNow, side
     // otherwise it's starting install-bg directly. The real install-status
     // JSON takes over once polling kicks in.
     if (safeQueue) {
-        firstText = 'Queueing safely — active sessions will keep running…';
+        firstText = 'Queueing safely — open workspaces will keep running…';
     } else if (sideBySide) {
         firstText = 'Installing alongside your running version…';
     } else if (sessionsToClose && sessionsToClose > 0) {
-        firstText = 'Closing ' + sessionsToClose + ' active session' + (sessionsToClose === 1 ? '' : 's') + '…';
+        firstText = 'Closing ' + sessionsToClose + ' open workspace' + (sessionsToClose === 1 ? '' : 's') + '…';
     } else if (backupOpts && backupOpts.backup) {
         firstText = 'Backing up current version…';
     } else {
@@ -808,7 +912,7 @@ function doInstall(id, version, btn, sessionsToClose, backupOpts, forceNow, side
         }
         if (r.status === 'queued') {
             bar.css('width', '1%');
-            status.text(r.message || 'Upgrade queued safely — waiting for active sessions to close');
+            status.text(r.message || 'Update queued safely — waiting for open workspaces to close');
             _showCancelQueued(id);
         } else if (sideBySide || r.side_by_side) {
             // The Terminal tab decides what to hide from the server's own list:
@@ -961,7 +1065,14 @@ function startInstallPolling(id, progress, bar, status, buttons, btn, originalCo
                     html: true,
                     type: 'success',
                     confirmButtonText: 'Got it',
-                }, function() { safeReload(); });
+                    // UX_POLISH_2026_11.md R9: the second button moves the idle workspaces now; a busy one is skipped and listed.
+                    showCancelButton: true,
+                    cancelButtonText: 'Switch idle workspaces now',
+                    closeOnCancel: true,
+                }, function(gotIt) {
+                    if (gotIt === false) { av2SwitchIdleWorkspaces(id, name); return; }
+                    safeReload();
+                });
             } else {
                 setTimeout(function() { safeReload(); }, 1500);
             }

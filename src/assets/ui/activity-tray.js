@@ -127,6 +127,53 @@
         return Math.floor(d / 86400) + ' d ago';
     }
 
+    // UX_POLISH_2026_11.md R8: pure helpers of the keyboard, focus and history rules (tested in activityTrayUx.test.ts).
+    /** The key that finds a control again after a redraw: the action, the row and the mode. '' for a control with no data-act. */
+    function focusKeyOf(el) {
+        if (!el || !el.getAttribute) return '';
+        // The pill and the close button of the panel both say "toggle": the pill is told apart by its class.
+        if (el.classList && el.classList.contains('pill')) return 'pill||';
+        var act = el.getAttribute('data-act');
+        if (!act) return '';
+        return act + '|' + (el.getAttribute('data-opid') || '') + '|' + (el.getAttribute('data-mode') || '');
+    }
+    /** The attribute selector for a focus key, or '' for a key that does not parse. Values are escaped for a CSS string. */
+    function focusSelectorOf(key) {
+        if (!key) return '';
+        if (key === 'pill||') return '.pill';
+        var p = key.split('|');
+        var q = function (v) { return String(v).replace(/["\\]/g, '\\$&'); };
+        var sel = '[data-act="' + q(p[0]) + '"]';
+        if (p[1]) sel += '[data-opid="' + q(p[1]) + '"]';
+        if (p[2]) sel += '[data-mode="' + q(p[2]) + '"]';
+        return sel;
+    }
+    var HISTORY_MAX = 20;
+    /** Remember a finished row (done or failed) for this page session. The newest state of an opId replaces the older one. */
+    function historyRemember(hist, a, nowS) {
+        if (!a || !a.opId) return;
+        if (a.status !== 'done' && a.status !== 'failed') return;
+        hist[a.opId] = { opId: a.opId, label: String(a.label || a.opId), status: a.status,
+            at: parseInt(a.heartbeatAt, 10) || parseInt(a.startedAt, 10) || nowS };
+    }
+    /** The finished rows that are no longer on the tray, newest first, at most HISTORY_MAX. */
+    function historyEarlier(hist, currentIds) {
+        var out = [];
+        for (var k in hist) {
+            if (Object.prototype.hasOwnProperty.call(hist, k) && !currentIds[k]) out.push(hist[k]);
+        }
+        out.sort(function (x, y) { return y.at - x.at; });
+        return out.slice(0, HISTORY_MAX);
+    }
+    /** The sentence that the live region says when a row needs a person, or '' for a row that needs no announcement. */
+    function announcementFor(a) {
+        var label = String(a.label || 'An activity');
+        if (a.status === 'failed') return 'Failed: ' + label + '.';
+        if (a.status === 'pending_approval') return 'Needs approval: ' + label + '.';
+        if (a.status === 'relay_waiting') return 'A message is waiting: ' + label + '.';
+        return '';
+    }
+
     // R3/R9: Cancel only where it stops a live worker. A record never has one; a row
     // whose Cancel only flips the row (meta.cancel === 'none') has none either.
     function showsCancel(a) {
@@ -435,7 +482,13 @@
         + '  border: 1px solid var(--border-color, #555); background: transparent; color: inherit; }'
         + '.btn:hover { background: rgba(255,255,255,0.06); }'
         + '.btn.retry { border-color: var(--orange, #e68a00); color: var(--orange, #e68a00); font-weight: 700; }'
-        + '.empty { padding: 16px 12px; text-align: center; opacity: 0.5; }'
+        + '.empty { padding: 16px 12px; text-align: center; opacity: 0.7; }'
+        // R8: the earlier rows, the link to the full log, and the text for a screen reader only.
+        + '.earlier-head { padding: 8px 12px 4px; font-size: 11px; font-weight: 600; opacity: 0.8; border-top: 1px solid var(--border-color, #444); }'
+        + '.row.hist .label { opacity: 0.85; }'
+        + '.earlier-foot { padding: 6px 12px 10px; font-size: 11px; }'
+        + '.earlier-foot a { color: inherit; text-decoration: underline; }'
+        + '.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }'
         // Epic #307: the pill and the panel's close control are real <button>s
         // (keyboard and screen reader reachable). The shadow root keeps the
         // Unraid theme out, so only the UA button look is reset here.
@@ -541,6 +594,9 @@
             this._relayNote = {};
             // opId -> true while the person has opened the Technical details of that card, so a redraw keeps it open.
             this._cardOpen = {};
+            // UX_POLISH_2026_11.md R8: finished rows of this page session, and the rows already announced to a screen reader.
+            this._hist = {};
+            this._announced = {};
             // opId -> {count, at} of the newest relay message the tray has seen for that
             // row. A message that is newer than this resets the arming and the note, so
             // Force inject is never offered for a message the person has not looked at.
@@ -559,6 +615,7 @@
             this._onVisibility = this._onVisibility.bind(this);
             this._onReconcile = this._onReconcile.bind(this);
             this._onEventStatus = this._onEventStatus.bind(this);
+            this._onKey = this._onKey.bind(this);
             this.attachShadow({ mode: 'open' });
         }
 
@@ -574,6 +631,14 @@
             this._root = document.createElement('div');
             this._root.className = 'wrap';
             this.shadowRoot.appendChild(this._root);
+            // R8: one live region that stays in the page across redraws, so a screen reader hears each new sentence.
+            this._live = document.createElement('div');
+            this._live.className = 'sr-only';
+            this._live.setAttribute('role', 'status');
+            this._live.setAttribute('aria-live', 'polite');
+            this._live.setAttribute('aria-atomic', 'true');
+            this.shadowRoot.appendChild(this._live);
+            document.addEventListener('keydown', this._onKey, true);
 
             window.addEventListener('aicli-activity-local', this._onLocal);
             this._positionAboveFooter();
@@ -610,6 +675,7 @@
                 window.removeEventListener('scroll', this._onResize);
             }
             document.removeEventListener('visibilitychange', this._onVisibility);
+            document.removeEventListener('keydown', this._onKey, true);
             if (this._es) { try { this._es.close(); } catch (e) { /* noop */ } this._es = null; }
             if (this._pollTimer) { clearTimeout(this._pollTimer); this._pollTimer = null; }
             if (this._ageTimer) { clearTimeout(this._ageTimer); this._ageTimer = null; }
@@ -617,6 +683,19 @@
                 for (var k in this._gotoTimers) { clearTimeout(this._gotoTimers[k]); }
                 this._gotoTimers = {};
             }
+        }
+
+        /** R8: Escape closes the open panel when the focus is inside the tray, and gives the focus back to the pill. */
+        _onKey(e) {
+            if (!this._open || !e || e.key !== 'Escape') return;
+            var path = (typeof e.composedPath === 'function') ? e.composedPath() : [];
+            if (path.indexOf(this) < 0) return;
+            e.stopPropagation();
+            e.preventDefault();
+            this._open = false;
+            this._render();
+            var pill = this.shadowRoot && this.shadowRoot.querySelector('.pill');
+            if (pill && typeof pill.focus === 'function') pill.focus();
         }
 
         // D4 (EVENT_ARCHITECTURE_REVIEW.md): one reconcile read on every (re)connect of the
@@ -1015,9 +1094,26 @@
             // wants to see, so it is the one `done` entry that may show the pill (it has an Open note button).
             var notes = all.filter(function (a) { return a.status === 'done' && a.meta && a.meta.artefactId && a.meta.workspaceId; }).length;
 
+            // R8: finished rows are kept for this page session, and new rows that need a person are announced once.
+            var currentIds = {};
+            all.forEach(function (a) {
+                currentIds[a.opId] = 1;
+                historyRemember(self._hist, a, nowS);
+                var said = announcementFor(a);
+                var akey = a.opId + ':' + a.status;
+                if (said && !self._announced[akey]) {
+                    self._announced[akey] = 1;
+                    if (self._live) self._live.textContent = said;
+                }
+            });
+            var earlier = historyEarlier(this._hist, currentIds);
+            var needsPerson = running + stalled + failed + waiting + pending + relayWaiting + notes;
+
             // Invisible when idle: transient `done` entries (every successful
             // session start produces one for up to 60 s) must not summon the pill.
-            if (all.length === 0 || (!this._open && running + stalled + failed + waiting + pending + relayWaiting + notes === 0)) {
+            // With finished rows in the history, a quiet "Activity" pill stays so the person can look back.
+            var quiet = all.length === 0 || (!this._open && needsPerson === 0);
+            if (quiet && earlier.length === 0) {
                 this._root.innerHTML = '';
                 return;
             }
@@ -1040,25 +1136,42 @@
 
             var html = '';
             if (this._open) {
-                html += '<div class="panel"><div class="panel-head"><span>Activity</span>'
-                    + '<button type="button" class="close" data-act="toggle" title="Collapse" aria-label="Collapse activity">&#x2715;</button></div>';
+                html += '<div class="panel" role="region" aria-label="Activity"><div class="panel-head"><span>Activity</span>'
+                    + '<button type="button" class="close" data-act="toggle" title="Collapse (Escape)" aria-label="Collapse activity">&#x2715;</button></div>';
                 if (all.length === 0) {
-                    html += '<div class="empty">No activity</div>';
+                    html += '<div class="empty">No activity now</div>';
                 } else {
                     html += all.map(this._row, this).join('');
                 }
+                // R8: the rows that finished in this page session and left the tray.
+                if (earlier.length > 0) {
+                    html += '<div class="earlier-head">Earlier in this page session</div>'
+                        + earlier.map(function (h) {
+                            return '<div class="row hist" data-testid="tray-earlier-row"><div class="top"><span class="label" title="' + esc(h.label) + '">' + esc(h.label) + '</span>'
+                                + '<span class="status ' + esc(h.status) + '">' + esc(h.status) + '</span>'
+                                + '<span class="status age">' + esc(ageText({ heartbeatAt: h.at }, nowS)) + '</span></div></div>';
+                        }).join('')
+                        + '<div class="earlier-foot"><a href="/Settings/AICliAgentsManager" target="_blank" rel="noopener">Open the full log</a></div>';
+                }
                 html += '</div>';
             }
-            var fullText = pillText || all.length + ' item' + (all.length > 1 ? 's' : '');
+            var fullText = quiet ? 'Activity' : (pillText || all.length + ' item' + (all.length > 1 ? 's' : ''));
             var shortText = _pillShortText({ running: running, stalled: stalled, failed: failed, waiting: waiting + notes, pending: pending, relay: relayWaiting }, all.length);
             html += '<button type="button" class="pill" data-act="toggle" aria-expanded="' + (this._open ? 'true' : 'false') + '"'
-                + ' aria-label="Activity: ' + esc(fullText) + '" title="' + esc(fullText) + '">'
+                + ' aria-label="' + (quiet ? 'Activity' : 'Activity: ' + esc(fullText)) + '" title="' + esc(fullText) + '">'
                 + '<span class="' + dotClass + '" aria-hidden="true"></span>'
                 + '<span class="full">' + esc(fullText) + '</span>'
                 + '<span class="short" aria-hidden="true">' + esc(shortText) + '</span></button>';
 
             this._root.classList.toggle('open', !!this._open);
+            // R8: a redraw replaces the buttons, so the focus is found again by action, row and mode.
+            var focusKey = '';
+            try { focusKey = focusKeyOf(this.shadowRoot.activeElement); } catch (e) { focusKey = ''; }
             this._root.innerHTML = html;
+            if (focusKey) {
+                var back = this._root.querySelector(focusSelectorOf(focusKey)) || this._root.querySelector('.pill');
+                if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
+            }
             // R3: the age of a finished record ("just now", "4 min ago") is worked out on each
             // draw, so an open panel redraws every 30 s while it shows one.
             if (this._open && all.some(function (a) { return isRecord(a) && a.status === 'done'; })) {
@@ -1316,7 +1429,8 @@
     // Pure row rules (ACTIVITY_TRAY_PLAIN_NOTICES.md), read by ui-build/src/__tests__/activityTrayRows.test.ts.
     AicliActivityTray.rules = {
         stepText: stepText, pillWord: pillWord, greyLine: greyLine, actorLine: actorLine, ageText: ageText,
-        isRecord: isRecord, showsCancel: showsCancel, statementText: statementText, cardOf: cardOf, threeWay: threeWay
+        isRecord: isRecord, showsCancel: showsCancel, statementText: statementText, cardOf: cardOf, threeWay: threeWay,
+        focusKeyOf: focusKeyOf, focusSelectorOf: focusSelectorOf, historyRemember: historyRemember, historyEarlier: historyEarlier, announcementFor: announcementFor
     };
 
     if (!customElements.get('aicli-activity-tray')) {

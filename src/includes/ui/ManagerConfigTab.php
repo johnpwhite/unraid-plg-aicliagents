@@ -50,6 +50,12 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
 <div id="tab-config" class="aicli-tab-content active aicli-layout">
     <?php /* Phase 3: the layout note and the Reset layout button. The live region says "Saved" after a silent save. */ ?>
     <div class="aicli-settings-toolbar">
+        <?php /* UX_POLISH_2026_11.md R13: the search field filters the rows of every card (assets/ui/settings-search.js). */ ?>
+        <label class="aicli-settings-search" for="aicli-settings-search">
+            <span class="aicli-sr-only">Search settings</span>
+            <input type="search" id="aicli-settings-search" data-testid="settings-search" placeholder="Search settings" autocomplete="off" aria-describedby="aicli-settings-search-count">
+        </label>
+        <span id="aicli-settings-search-count" class="aicli-settings-note" data-testid="settings-search-count" aria-live="polite"></span>
         <span class="aicli-settings-note" data-testid="settings-save-note">Changes save as you make them.</span>
         <button type="button" class="aicli-btn-slim" data-aicli-card-action="reset-layout" data-testid="reset-layout">Reset layout</button>
         <div id="aicli-settings-live" class="aicli-sr-only" aria-live="polite" aria-atomic="true" data-testid="settings-live"></div>
@@ -823,7 +829,7 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
             <?=aicli_card_open('voice', 'fa-volume-up', 'Agent voice', $stVoice, 'card-voice', '')?>
                     <dl>
                         <?php /* AGENT_VOICE.md "#323 guided setup": the "Set up natural voice" row. */ require __DIR__ . '/VoiceSetupCard.php'; ?>
-                        <dt>Voice <?=aicli_help_btn('voice-toggle', 'Voice on or off')?></dt>
+                        <dt>Agents may speak <?=aicli_help_btn('voice-toggle', 'Voice on or off')?></dt>
                         <dd>
                             <button type="button" id="aicli-voice-toggle" class="aicli-btn-slim" onclick="aicliVoiceToggleGlobal()">
                                 <i id="aicli-voice-toggle-icon" class="fa fa-volume-off"></i> <span id="aicli-voice-toggle-label">Off</span>
@@ -837,7 +843,7 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                             <?=aicli_help_panel('tts-url')?>
                         </dd>
 
-                        <dt>Voice <?=aicli_help_btn('tts-voice', 'Voice name')?></dt>
+                        <dt>Voice name <?=aicli_help_btn('tts-voice', 'Voice name')?></dt>
                         <dd>
                             <!-- R13: when the engine can list its own voices
                                  (GET /v1/audio/voices, a Kokoro-FastAPI
@@ -859,7 +865,7 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                             <?=aicli_help_panel('tts-speed')?>
                         </dd>
 
-                        <dt>API key <?=aicli_help_btn('tts-key', 'API key')?></dt>
+                        <dt>Voice server API key <?=aicli_help_btn('tts-key', 'Voice server API key')?></dt>
                         <dd>
                             <div class="input-row">
                                 <input type="password" data-aicli-eye id="aicli-voice-tts-key" aria-label="Text-to-speech API key" onchange="aicliVoiceSaveField('tts_api_key')" placeholder="Leave empty to keep the current key" style="flex:1; min-width:0;" autocomplete="new-password">
@@ -951,7 +957,7 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                             <?=aicli_help_panel('stt-language')?>
                         </dd>
 
-                        <dt>API key <?=aicli_help_btn('stt-key', 'API key')?></dt>
+                        <dt>Transcription API key <?=aicli_help_btn('stt-key', 'Transcription API key')?></dt>
                         <dd>
                             <div class="input-row">
                                 <input type="password" data-aicli-eye id="aicli-voice-stt-key" aria-label="Transcription API key" onchange="aicliVoiceSaveField('stt_api_key')" placeholder="Leave empty to keep the current key" style="flex:1; min-width:0;" autocomplete="new-password">

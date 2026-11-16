@@ -2519,6 +2519,11 @@
     .aicli-card--moving { transition: transform 200ms ease-out; }
     .aicli-settings-toolbar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 12px; }
     .aicli-settings-note { font-size: 12px; color: var(--aicli-text, var(--text-color, #1c1b1b)); }
+    /* UX_POLISH_2026_11.md R13: the search field of the Configuration tab, and the rows and cards that it hides. */
+    .aicli-settings-search { margin-right: auto; display: inline-flex; }
+    .aicli-settings-search input { min-width: 220px; max-width: 100%; min-height: 32px; box-sizing: border-box; }
+    .aicli-search-hide { display: none !important; }
+    @media (max-width: 480px) { .aicli-settings-search { flex: 1 1 100%; } .aicli-settings-search input { width: 100%; min-height: 44px; } }
     .aicli-saved-tick { display: inline-block; font-size: 12px; font-weight: 600; color: var(--aicli-text, var(--text-color, #1c1b1b)); }
     .aicli-sr-only { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
     @media (prefers-reduced-motion: reduce) {
@@ -2599,11 +2604,8 @@
     .av2-newver-pill .fa { color: var(--av2-info); }
     .av2-newver:hover .av2-newver-pill { background: var(--mild-background-color, rgba(128,128,128,0.18)); }
     .av2-newver:focus-visible { outline: 2px solid var(--orange, #ff8c00); outline-offset: -2px; }
-    /* A mouse: the Upgrade button keeps its space and fades in on the card or on keyboard focus in the header. */
-    @media (hover: hover) and (pointer: fine) {
-        .av2-card .av2-upgrade-btn { opacity: 0; transition: opacity 150ms ease-out; }
-        .av2-card:hover .av2-upgrade-btn, .av2-card > .aicli-card-head:focus-within .av2-upgrade-btn { opacity: 1; }
-    }
+    /* UX_POLISH_2026_11.md R9: the Update button is always shown when an update exists. It no longer fades in on hover,
+       so a keyboard user and a person who has not pointed at the card see it. */
     /* A touch screen has no hover: the new-version button does the same thing and is always shown. */
     @media (hover: none) { .av2-card .av2-upgrade-btn { display: none; } }
     @media (prefers-reduced-motion: reduce) {
