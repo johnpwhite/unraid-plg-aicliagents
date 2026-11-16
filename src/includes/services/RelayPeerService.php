@@ -819,6 +819,8 @@ class RelayPeerService {
             }
             $m = AgentRelayService::directMessageRecord($message['thread_id'], $message['id']);
             $state = (string)($m['remote_state'] ?? 'queued'); $reason = (string)($m['remote_reason'] ?? '');
+            // #1008: the sender learns this final state from the reply below; no delivery update item is needed.
+            if (in_array($state, AgentRelayService::DM_FINAL_STATES, true)) AgentRelayService::markDeliveryUpdateRead((string)$message['sender_session'], (string)$message['id']);
         }
         return self::senderEnvelope($row, $message, $state, $reason);
     }
@@ -839,7 +841,7 @@ class RelayPeerService {
                 'message' => "$box refused the message ($reason). It was not delivered."];
         }
         return ['status' => 'queued_for_peer', 'delivered' => false, 'recipient_online' => false] + $base
-            + ['message' => "Stored and queued for $box, which is not reachable now. It is sent automatically when $box answers. Do not resend."];
+            + ['message' => "Stored and queued for $box, which is not reachable now. It is sent automatically when $box answers. Do not resend: read its state later with relay_message_status (message id above)."];
     }
 
     /**

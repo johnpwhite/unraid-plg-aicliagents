@@ -3,14 +3,15 @@
 /**
  * Relay self-service control for an already-running agent workspace.
  * Identity is the launch-injected AICLI_SESSION_ID; callers never supply one.
- * Usage: relay-agent.php <topics|subscriptions|inbox|contacts|direct|reply|create|update|archive|delete|join|leave|publish|request|request-status|cancel-request|ack|resolve|fail|drain-all|peer-sync> ...
+ * Usage: relay-agent.php <topics|subscriptions|inbox|contacts|direct|reply|status|sent|create|update|archive|delete|join|leave|publish|request|request-status|cancel-request|ack|resolve|fail|drain-all|peer-sync> ...
  *
  * A contact on a linked box has an id like peer_<12 hex>__<session id> and the
  * name "<workspace> @ <box>". direct and reply take it like any other id.
  *
  * Two of these take positional arguments that are easy to get wrong:
- *   direct <recipient_session_id> <message>
- *   reply  <thread_id> <message> <recipient_session_id>      <- recipient is LAST
+ *   direct <recipient_session_id> <message> [client_key]
+ *   reply  <thread_id> <message> <recipient_session_id> [client_key]     <- the recipient follows the message; client_key is optional and last
+ *   status <message_id>   sent [N]    (state of messages YOU sent; never resend, read the state)
  * reply keeps the exchange in ONE thread; direct always opens a new one. mvp-dmoe
  * reported reply as broken (2026-09-08) after calling it with two arguments and
  * reading the direct usage from the error, so both shapes are spelled out here,
@@ -111,9 +112,12 @@ switch ($action) {
         }
         $result = \AICliAgents\Services\RelayMcpTools::call('relay_get_inbox', $inboxArgs, $session, null, null, 'relay-cli');
         break;
+    // #1008: status <message_id> reads one sent message; sent [N] lists the newest N (default 10, at most 50). Own messages only.
+    case 'status':        $result = \AICliAgents\Services\RelayMcpTools::call('relay_message_status', ['message_id' => $topic], $session, null, null, 'relay-cli'); break;
+    case 'sent':          $result = \AICliAgents\Services\RelayMcpTools::call('relay_message_status', ['limit' => (int)$topic], $session, null, null, 'relay-cli'); break;
     case 'contacts':      $result = \AICliAgents\Services\RelayMcpTools::call('relay_list_contacts', [], $session, null, null, 'relay-cli'); break;
-    case 'direct':        $result = \AICliAgents\Services\RelayMcpTools::call('relay_send_direct_message', ['recipient_session_id' => $topic, 'summary' => $description], $session, null, null, 'relay-cli'); break;
-    case 'reply':         $result = \AICliAgents\Services\RelayMcpTools::call('relay_send_direct_message', ['recipient_session_id' => (string)($argv[4] ?? ''), 'summary' => $description, 'thread_id' => $topic], $session, null, null, 'relay-cli'); break;
+    case 'direct':        $result = \AICliAgents\Services\RelayMcpTools::call('relay_send_direct_message', ['recipient_session_id' => $topic, 'summary' => $description, 'client_key' => (string)($argv[4] ?? '')], $session, null, null, 'relay-cli'); break;
+    case 'reply':         $result = \AICliAgents\Services\RelayMcpTools::call('relay_send_direct_message', ['recipient_session_id' => (string)($argv[4] ?? ''), 'summary' => $description, 'thread_id' => $topic, 'client_key' => (string)($argv[5] ?? '')], $session, null, null, 'relay-cli'); break;
     case 'create':        $result = \AICliAgents\Services\RelayMcpTools::call('relay_cli_create_topic', ['topic' => $topic, 'description' => $description], $session, null, null, 'relay-cli'); break;
     case 'update':        $result = \AICliAgents\Services\RelayMcpTools::call('relay_cli_update_topic', ['topic' => $topic, 'description' => $description], $session, null, null, 'relay-cli'); break;
     case 'archive':       $result = \AICliAgents\Services\RelayMcpTools::call('relay_cli_archive_topic', ['topic' => $topic], $session, null, null, 'relay-cli'); break;
@@ -153,14 +157,15 @@ switch ($action) {
     case '--help':
     case '-h':
         $result = ['status'=>'ok', 'text'=>"Usage: relay-agent.php <action> [arguments]\n"
-            . "Actions: topics, subscriptions, inbox, contacts, direct, reply, create, update, archive, delete, join, leave, publish, request, request-status, cancel-request, ack, resolve, fail, help.\n"
+            . "Actions: topics, subscriptions, inbox, contacts, direct, reply, status, sent, create, update, archive, delete, join, leave, publish, request, request-status, cancel-request, ack, resolve, fail, help.\n"
             . "inbox: unread items only. Options: --all (older items too), --message-id ID (one exact message), --limit N, --before ID|TIME, --after ID|TIME.\n"
-            . "direct <recipient_session_id> <message>   (opens a new thread)\n"
-            . "reply <thread_id> <message> <recipient_session_id>   (keeps one thread; the recipient is LAST)\n"
+            . "direct <recipient_session_id> <message> [client_key]   (opens a new thread; pass client_key when you may retry: a repeat returns the first message)\n"
+            . "reply <thread_id> <message> <recipient_session_id> [client_key]   (keeps one thread; the recipient follows the message)\n"
+            . "status <message_id>   state of one message you sent. sent [N]   the newest N (default 10, max 50). After queued_for_peer, read the state here and never resend.\n"
             . "request <topic> <summary> [ack_seconds] [resolve_seconds] [client_request_id]\n"
             . "cancel-request <request_id> [note]"];
         break;
-    default: $result = ['status'=>'error', 'message'=>'Unknown action. Use topics, subscriptions, inbox, contacts, direct, reply, create, update, archive, delete, join, leave, publish, request, request-status, cancel-request, ack, resolve, fail, help, drain-all, peer-sync, sweep-orphans, or purge-test-traces. Message shapes: "direct <recipient_session_id> <message>" and "reply <thread_id> <message> <recipient_session_id>".'];
+    default: $result = ['status'=>'error', 'message'=>'Unknown action. Use topics, subscriptions, inbox, contacts, direct, reply, status, sent, create, update, archive, delete, join, leave, publish, request, request-status, cancel-request, ack, resolve, fail, help, drain-all, peer-sync, sweep-orphans, or purge-test-traces. Message shapes: "direct <recipient_session_id> <message>" and "reply <thread_id> <message> <recipient_session_id>".'];
 }
 echo json_encode($result, JSON_UNESCAPED_SLASHES) . PHP_EOL;
 exit(($result['status'] ?? 'error') === 'ok' ? 0 : 1);
