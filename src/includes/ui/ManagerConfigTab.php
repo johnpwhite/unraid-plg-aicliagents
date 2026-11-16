@@ -21,6 +21,13 @@ $storageApply = static fn(string $ctl): string => '<div class="aicli-apply-row">
 $cardOnOff = static fn($v, string $default): string => (string)($v ?? $default) === '1' ? 'On' : 'Off';
 $stGeneral = 'Tab shown: ' . ((string)($config['enable_tab'] ?? '1') === '0' ? 'No' : 'Yes')
     . ' · user ' . (string)($config['user'] ?? 'root') . ' · ' . (string)($config['root_path'] ?? '/mnt/user');
+// UX_SAFETY_AND_RECOVERY.md R5: the one-line status of the Protections card. The same text is built again in assets/ui/protection-confirm.js after a change.
+$protectionKeys = [['guard_shell', '1'], ['guard_hooks', '1'], ['guard_view_helpers', '1'], ['guard_view_ssh', '1'], ['guard_view_docker', '1'], ['guard_view_caps', '1']];
+$protectionsGuardOn = (string)($config['shfs_guard'] ?? '1') === '1';
+$protectionsOn = 0;
+foreach ($protectionKeys as [$pk, $pd]) { if ($protectionsGuardOn && (string)($config[$pk] ?? $pd) === '1') $protectionsOn++; }
+$stProtections = 'Share guard: ' . ($protectionsGuardOn ? 'On' : 'Off') . ' · ' . $protectionsOn . ' of ' . count($protectionKeys) . ' protections on · Agents may manage the plugin: ' . ((string)($config['admin_tools_enabled'] ?? '0') === '1' ? 'On' : 'Off');
+$protectionsWarn = !$protectionsGuardOn;
 $cardKindWord = static fn($v): string => (string)($v ?? 'layering') === 'passthrough' ? 'Plain folders' : 'Compressed layers';
 $stStorage = 'Homes: ' . $cardKindWord($config['storage_backend_homes'] ?? null)
     . ' · Agents: ' . $cardKindWord($config['storage_backend_agents'] ?? null);
@@ -156,89 +163,6 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                             <?=aicli_help_panel('version-check-months')?>
                         </dd>
 
-                        <?php /* PLUGIN_MANAGEMENT_TOOLS.md Phase 1: the one master switch for the read-only admin MCP tool catalogue (AdminMcpTools). It saves through the same autoSaveConfig()/`save` path as every other select, so ConfigService::saveConfig() calls AdminMcpTools::ensureMcpRegistered() when it changes. */ ?>
-                        <dt>Let agents manage the plugin <?=aicli_help_btn('admin-tools', 'Let agents manage the plugin')?></dt>
-                        <dd>
-                            <select name="admin_tools_enabled" aria-label="Let agents manage the plugin"style="width: 100%;" <?=$autoSave?>>
-                                <?=mk_option($config['admin_tools_enabled'] ?? '0', "1", _('On'))?>
-                                <?=mk_option($config['admin_tools_enabled'] ?? '0', "0", _('Off (default)'))?>
-                            </select>
-                            <?=aicli_help_panel('admin-tools')?>
-                        </dd>
-
-                        <?php /* SHFS_RECURSIVE_READ_GUARD.md R13 (#972): the share-filesystem guard. On by default. It saves through autoSaveConfig() like the row above; ConfigService::saveConfig() projects the agent hooks again when it changes. The per-workspace exemption is in the workspace menu of the terminal page, never here. */ ?>
-                        <dt>Guard the share filesystem (recommended) <?=aicli_help_btn('shfs-guard', 'Guard the share filesystem (recommended)')?></dt>
-                        <dd>
-                            <select name="shfs_guard" aria-label="Guard the share filesystem" data-testid="shfs-guard" style="width: 100%;" <?=$autoSave?>>
-                                <?=mk_option($config['shfs_guard'] ?? '1', "1", _('On (recommended)'))?>
-                                <?=mk_option($config['shfs_guard'] ?? '1', "0", _('Off'))?>
-                            </select>
-                            <?=aicli_help_panel('shfs-guard')?>
-                        </dd>
-
-                        <?php /* SHFS_RECURSIVE_READ_GUARD.md R18 (#972): one server default for each protection of the guard. A workspace overrides each one in its own "Protection settings" dialog. The master row above turns all of them off. They save through autoSaveConfig() like the row above. */ ?>
-                        <dt>Shell guard <?=aicli_help_btn('guard-shell', 'Shell guard')?></dt>
-                        <dd>
-                            <select name="guard_shell" aria-label="Shell guard" data-testid="guard-shell" style="width: 100%;" <?=$autoSave?>>
-                                <?=mk_option($config['guard_shell'] ?? '1', "1", _('On (recommended)'))?>
-                                <?=mk_option($config['guard_shell'] ?? '1', "0", _('Off'))?>
-                            </select>
-                            <?=aicli_help_panel('guard-shell')?>
-                        </dd>
-
-                        <dt>Agent tool guard <?=aicli_help_btn('guard-hooks', 'Agent tool guard')?></dt>
-                        <dd>
-                            <select name="guard_hooks" aria-label="Agent tool guard" data-testid="guard-hooks" style="width: 100%;" <?=$autoSave?>>
-                                <?=mk_option($config['guard_hooks'] ?? '1', "1", _('On (recommended)'))?>
-                                <?=mk_option($config['guard_hooks'] ?? '1', "0", _('Off'))?>
-                            </select>
-                            <?=aicli_help_panel('guard-hooks')?>
-                        </dd>
-
-                        <dt>Hidden share view for helper workspaces <?=aicli_help_btn('guard-view-helpers', 'Hidden share view for helper workspaces')?></dt>
-                        <dd>
-                            <select name="guard_view_helpers" aria-label="Hidden share view for helper workspaces" data-testid="guard-view-helpers" style="width: 100%;" <?=$autoSave?>>
-                                <?=mk_option($config['guard_view_helpers'] ?? '1', "1", _('On (recommended)'))?>
-                                <?=mk_option($config['guard_view_helpers'] ?? '1', "0", _('Off'))?>
-                            </select>
-                            <?=aicli_help_panel('guard-view-helpers')?>
-                        </dd>
-
-                        <dt>Hidden share view for top-level workspaces <?=aicli_help_btn('guard-view-parents', 'Hidden share view for top-level workspaces')?></dt>
-                        <dd>
-                            <select name="guard_view_parents" aria-label="Hidden share view for top-level workspaces" data-testid="guard-view-parents" style="width: 100%;" <?=$autoSave?>>
-                                <?=mk_option($config['guard_view_parents'] ?? '0', "1", _('On'))?>
-                                <?=mk_option($config['guard_view_parents'] ?? '0', "0", _('Off (default)'))?>
-                            </select>
-                            <?=aicli_help_panel('guard-view-parents')?>
-                        </dd>
-
-                        <dt>Hide ssh keys <?=aicli_help_btn('guard-view-ssh', 'Hide ssh keys')?></dt>
-                        <dd>
-                            <select name="guard_view_ssh" aria-label="Hide ssh keys" data-testid="guard-view-ssh" style="width: 100%;" <?=$autoSave?>>
-                                <?=mk_option($config['guard_view_ssh'] ?? '1', "1", _('On (recommended)'))?>
-                                <?=mk_option($config['guard_view_ssh'] ?? '1', "0", _('Off'))?>
-                            </select>
-                            <?=aicli_help_panel('guard-view-ssh')?>
-                        </dd>
-
-                        <dt>Docker mount check <?=aicli_help_btn('guard-view-docker', 'Docker mount check')?></dt>
-                        <dd>
-                            <select name="guard_view_docker" aria-label="Docker mount check" data-testid="guard-view-docker" style="width: 100%;" <?=$autoSave?>>
-                                <?=mk_option($config['guard_view_docker'] ?? '1', "1", _('On (recommended)'))?>
-                                <?=mk_option($config['guard_view_docker'] ?? '1', "0", _('Off'))?>
-                            </select>
-                            <?=aicli_help_panel('guard-view-docker')?>
-                        </dd>
-
-                        <dt>Drop admin powers <?=aicli_help_btn('guard-view-caps', 'Drop admin powers')?></dt>
-                        <dd>
-                            <select name="guard_view_caps" aria-label="Drop admin powers" data-testid="guard-view-caps" style="width: 100%;" <?=$autoSave?>>
-                                <?=mk_option($config['guard_view_caps'] ?? '1', "1", _('On (recommended)'))?>
-                                <?=mk_option($config['guard_view_caps'] ?? '1', "0", _('Off'))?>
-                            </select>
-                            <?=aicli_help_panel('guard-view-caps')?>
-                        </dd>
 
                         <?php /* HUMAN_ACTOR_IDENTITY.md: the name that follows the Unraid login in the Activity tray, the event ledger and the log, for example "root (John)". It saves through autoSaveConfig() like every other row; ConfigService::saveConfig() cleans it. */ ?>
                         <dt>Your name in the records <?=aicli_help_btn('human-display-name', 'Your name in the records')?></dt>
@@ -316,6 +240,105 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                     }());
                     </script>
             <?=aicli_adv_close()?>
+            <?=aicli_card_close()?>
+
+            <?php /* UX_SAFETY_AND_RECOVERY.md R5 (#1004): the Protections card. It groups the share guard, its seven protection defaults and the master switch for agent tools. The rows moved from General, Advanced; every control keeps its name, id, data-testid and aria-label. A change that makes a protection weaker asks first (assets/ui/protection-confirm.js). */ ?>
+            <?=aicli_card_open('protections', 'fa-shield', 'Protections', $stProtections, 'card-protections', '',
+                ['class' => $protectionsWarn ? 'aicli-card--warn' : ''])?>
+                    <dl>
+                        <?php /* PLUGIN_MANAGEMENT_TOOLS.md Phase 1: the one master switch for the read-only admin MCP tool catalogue (AdminMcpTools). It saves through the same autoSaveConfig()/`save` path as every other select, so ConfigService::saveConfig() calls AdminMcpTools::ensureMcpRegistered() when it changes. */ ?>
+                        <dt>Let agents manage the plugin <?=aicli_help_btn('admin-tools', 'Let agents manage the plugin')?></dt>
+                        <dd>
+                            <select name="admin_tools_enabled" data-aicli-weaker="1" data-aicli-protection="Let agents manage the plugin" data-aicli-confirm-title="Let agents manage the plugin?" data-aicli-confirm-text="Agents can then read the plugin state and make routine changes. Changes appear in the Activity tray." data-aicli-confirm-button="Turn on" aria-label="Let agents manage the plugin" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['admin_tools_enabled'] ?? '0', "1", _('On'))?>
+                                <?=mk_option($config['admin_tools_enabled'] ?? '0', "0", _('Off (default)'))?>
+                            </select>
+                            <?=aicli_help_panel('admin-tools')?>
+                        </dd>
+
+                        <?php /* SHFS_RECURSIVE_READ_GUARD.md R13 (#972): the share-filesystem guard. On by default. It saves through aicliProtectionChanged() (a question first when it turns Off), then autoSaveConfig(); ConfigService::saveConfig() projects the agent hooks again when it changes. The per-workspace exemption is in the workspace menu of the terminal page, never here. */ ?>
+                        <dt>Guard the share filesystem (recommended) <?=aicli_help_btn('shfs-guard', 'Guard the share filesystem (recommended)')?></dt>
+                        <dd>
+                            <select name="shfs_guard" data-aicli-weaker="0" data-aicli-protection="Share guard" data-aicli-confirm-text="Every protection of the share guard turns off, for every workspace." aria-label="Guard the share filesystem" data-testid="shfs-guard" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['shfs_guard'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['shfs_guard'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('shfs-guard')?>
+                        </dd>
+
+                        <?php /* SHFS_RECURSIVE_READ_GUARD.md R18 (#972): one server default for each protection of the guard. A workspace overrides each one in its own "Protection settings" dialog. The master row above turns all of them off. They save through autoSaveConfig() like the row above. */ ?>
+                        <dt>Shell guard <?=aicli_help_btn('guard-shell', 'Shell guard')?></dt>
+                        <dd>
+                            <select name="guard_shell" data-aicli-weaker="0" data-aicli-protection="Shell guard" aria-label="Shell guard" data-testid="guard-shell" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_shell'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['guard_shell'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('guard-shell')?>
+                        </dd>
+
+                        <dt>Agent tool guard <?=aicli_help_btn('guard-hooks', 'Agent tool guard')?></dt>
+                        <dd>
+                            <select name="guard_hooks" data-aicli-weaker="0" data-aicli-protection="Agent tool guard" aria-label="Agent tool guard" data-testid="guard-hooks" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_hooks'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['guard_hooks'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('guard-hooks')?>
+                        </dd>
+
+                        <dt>Hidden share view for helper workspaces <?=aicli_help_btn('guard-view-helpers', 'Hidden share view for helper workspaces')?></dt>
+                        <dd>
+                            <select name="guard_view_helpers" data-aicli-weaker="0" data-aicli-protection="Hidden share view for helper workspaces" aria-label="Hidden share view for helper workspaces" data-testid="guard-view-helpers" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_view_helpers'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['guard_view_helpers'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('guard-view-helpers')?>
+                        </dd>
+
+                        <dt>Hidden share view for top-level workspaces <?=aicli_help_btn('guard-view-parents', 'Hidden share view for top-level workspaces')?></dt>
+                        <dd>
+                            <select name="guard_view_parents" data-aicli-weaker="0" data-aicli-protection="Hidden share view for top-level workspaces" aria-label="Hidden share view for top-level workspaces" data-testid="guard-view-parents" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_view_parents'] ?? '0', "1", _('On'))?>
+                                <?=mk_option($config['guard_view_parents'] ?? '0', "0", _('Off (default)'))?>
+                            </select>
+                            <?=aicli_help_panel('guard-view-parents')?>
+                        </dd>
+
+                        <dt>Hide ssh keys <?=aicli_help_btn('guard-view-ssh', 'Hide ssh keys')?></dt>
+                        <dd>
+                            <select name="guard_view_ssh" data-aicli-weaker="0" data-aicli-protection="Hide ssh keys" aria-label="Hide ssh keys" data-testid="guard-view-ssh" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_view_ssh'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['guard_view_ssh'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('guard-view-ssh')?>
+                        </dd>
+
+                        <dt>Docker mount check <?=aicli_help_btn('guard-view-docker', 'Docker mount check')?></dt>
+                        <dd>
+                            <select name="guard_view_docker" data-aicli-weaker="0" data-aicli-protection="Docker mount check" aria-label="Docker mount check" data-testid="guard-view-docker" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_view_docker'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['guard_view_docker'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('guard-view-docker')?>
+                        </dd>
+
+                        <dt>Drop admin powers <?=aicli_help_btn('guard-view-caps', 'Drop admin powers')?></dt>
+                        <dd>
+                            <select name="guard_view_caps" data-aicli-weaker="0" data-aicli-protection="Drop admin powers" aria-label="Drop admin powers" data-testid="guard-view-caps" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_view_caps'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['guard_view_caps'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('guard-view-caps')?>
+                        </dd>
+                        <?php /* UX_SAFETY_AND_RECOVERY.md R1: ask before Close stops an agent that is working. Default On. Only a person changes it. It saves at once, with no question: it is a confirmation, not a protection of the server. */ ?>
+                        <dt>Ask before closing a busy workspace <?=aicli_help_btn('confirm-close-busy', 'Ask before closing a busy workspace')?></dt>
+                        <dd>
+                            <select name="confirm_close_busy" aria-label="Ask before closing a busy workspace" data-testid="confirm-close-busy" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['confirm_close_busy'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['confirm_close_busy'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('confirm-close-busy')?>
+                        </dd>
+                    </dl>
             <?=aicli_card_close()?>
 
             <?=aicli_card_open('storage', 'fa-hdd-o', 'Storage', $stStorage, 'card-storage', '',

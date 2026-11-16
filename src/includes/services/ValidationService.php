@@ -77,7 +77,7 @@ class ValidationService {
         'get_home_cache_status', 'agent_convert_estimate', 'get_home_sessions', 'graduate_targets', 'backup_status',
         'backup_validate_target', 'get_home_backup_settings', 'list_backups', 'restore_status',
         // Terminal and workspace state.
-        'get_chat_session', 'get_session_status', 'get_sessions_running', 'get_asset_version', 'get_resume_id',
+        'get_chat_session', 'get_session_status', 'get_sessions_running', 'get_asset_version', 'get_resume_id', 'list_conversations',
         'get_log', 'get_log_contexts', 'list_sessions_for_agent', 'spawn_close_info',
         'tmux_get_settings', 'tmux_get_agent_defaults', 'tmux_get_workspace_overrides', 'tmux_get_effective', 'tmux_capture_history',
         'get_workspaces', 'get_workspace_protections', 'get_workspace_overrides', 'get_env', 'list_dir', 'check_path', 'get_upload_limits', 'debug',

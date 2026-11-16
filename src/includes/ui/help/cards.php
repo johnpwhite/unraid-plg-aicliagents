@@ -16,8 +16,13 @@ return [
     'card-general' => <<<'HTML'
 <p>Choose where the plugin shows and which user your agents run as, so it fits your server. These settings apply to the whole plugin. They decide if the tab shows in Unraid's top menu, which user the terminal runs as, and where a new workspace starts.</p>
 HTML,
+    'card-protections' => <<<'HTML'
+<p>Keep your server safe from agents that read or change too much. Every protection of the plugin is in this card.</p>
+<p>The share guard stops commands that can freeze the server. The hidden view, the ssh key rule, the Docker check and the admin powers limit what a workspace sees and does. A change that makes a protection weaker asks you first.</p>
+<p>The last row asks before Close stops an agent that is working. Only you change these settings, here.</p>
+HTML,
     'adv-general' => <<<'HTML'
-<p>Inside: the log detail and the version checks. It also holds the switch that lets agents manage the plugin. The last row is the name of this browser.</p>
+<p>Inside: the log detail and the version checks. The last rows are your name in the records and the name of this browser.</p>
 HTML,
     'card-storage' => <<<'HTML'
 <p>Keep your agents' settings, logins and history safe, and keep the boot disk free. You choose how homes and agents are stored, and where. A home is the folder where an agent keeps its settings and history.</p>

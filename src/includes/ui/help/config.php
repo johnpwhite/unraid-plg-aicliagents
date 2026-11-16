@@ -161,6 +161,10 @@ HTML,
 <p>Each protection below is a server default. A workspace can set its own value in its menu, under "Protection settings". A change applies when the workspace starts again.</p>
 <p><strong>What these protections do not stop.</strong> A normal workspace runs as root. These protections stop mistakes and agents that follow the rules. They do not stop an agent that tries to get past them. Such an agent can still change a file that the server runs later, read a disk directly, or stop programs and restart the server. The one real boundary is a restricted run (Script runs), which runs as a user without root.</p>
 HTML,
+    'confirm-close-busy' => <<<'HTML'
+<p>On: Close asks "Close it anyway?" when the agent of a workspace is working. Off: Close stops the agent at once. On by default.</p>
+<p>After any close, an Undo notice stays for a few seconds. Undo opens the workspace again with its conversation. A sub-agent workspace has no Undo.</p>
+HTML,
     'guard-shell' => <<<'HTML'
 <p>On: the shell of a workspace refuses commands such as find, grep -r and du over the share filesystem or a network mount. The agent gets the reason and the pool path to use. Off: the shell runs those commands. On by default.</p>
 HTML,

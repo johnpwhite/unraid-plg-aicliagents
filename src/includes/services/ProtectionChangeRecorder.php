@@ -31,6 +31,8 @@ final class ProtectionChangeRecorder {
         'guard_view_ssh'                => 'Share guard: ssh',
         'guard_view_docker'             => 'Share guard: docker',
         'guard_view_caps'               => 'Share guard: capabilities',
+        // Confirmations (UX_SAFETY_AND_RECOVERY.md).
+        'confirm_close_busy'           => 'Ask before closing a busy workspace',
         // Agent tools and agent write rights.
         'admin_tools_enabled'           => 'Plugin management tools for agents',
         // Sub-agent workspaces (AGENT_SPAWN_WORKSPACE.md).
@@ -142,7 +144,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(shfs_guard|guard_.*|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested)$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(shfs_guard|guard_.*|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy)$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */

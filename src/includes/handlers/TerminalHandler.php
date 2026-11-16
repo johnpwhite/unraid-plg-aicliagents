@@ -35,6 +35,8 @@ class TerminalHandler {
             case 'set_scheduled_continue': return self::setScheduledContinueAction($id);
             case 'clear_scheduled_continue': return self::clearScheduledContinueAction($id);
             case 'get_resume_id':    return self::getResumeId();
+            // UX_SAFETY_AND_RECOVERY.md R3: the earlier conversations of one folder for one agent. Reads only.
+            case 'list_conversations': return self::listConversations();
             case 'log':              return self::log();
             case 'get_log':          return self::getLog();
             case 'get_log_contexts': return self::getLogContexts();
@@ -43,14 +45,15 @@ class TerminalHandler {
             case 'view_unreachable': return self::viewUnreachable($id);
             case 'stop_unreachable': return self::stopUnreachable($id);
             // AGENT_SPAWN_WORKSPACE.md R16: what the confirm overlay says when a person closes a helper. Reads only.
-            case 'spawn_close_info': return \AICliAgents\Services\SpawnService::closeInfo((string)$id);
+            // UX_SAFETY_AND_RECOVERY.md R1: with busy=1 the answer also says whether the agent is working now, so Close can ask first.
+            case 'spawn_close_info': return self::closeInfoWithBusy((string)$id, (string)($_GET['busy'] ?? '0') === '1');
             default:                 return null;
         }
     }
 
     /** Actions handled by this handler. */
     public static function actions() {
-        return ['start', 'emergency_start', 'stop', 'graceful_close', 'restart', 'restart_fresh', 'reload_onto_current', 'agent_signal_reload', 'get_chat_session', 'get_session_status', 'get_sessions_running', 'get_asset_version', 'refresh_bridge', 'reconnect_stale_bridges', 'attach_bridge', 'continue_session', 'set_scheduled_continue', 'clear_scheduled_continue', 'get_resume_id', 'log', 'get_log', 'get_log_contexts', 'clear_log', 'list_sessions_for_agent', 'view_unreachable', 'stop_unreachable', 'spawn_close_info'];
+        return ['start', 'emergency_start', 'stop', 'graceful_close', 'restart', 'restart_fresh', 'reload_onto_current', 'agent_signal_reload', 'get_chat_session', 'get_session_status', 'get_sessions_running', 'get_asset_version', 'refresh_bridge', 'reconnect_stale_bridges', 'attach_bridge', 'continue_session', 'set_scheduled_continue', 'clear_scheduled_continue', 'get_resume_id', 'list_conversations', 'log', 'get_log', 'get_log_contexts', 'clear_log', 'list_sessions_for_agent', 'view_unreachable', 'stop_unreachable', 'spawn_close_info'];
     }
 
     /**
@@ -512,6 +515,51 @@ class TerminalHandler {
      * be gracefully closed before the upgrade runs, and by the New Workspace
      * overlay / Drawer to mark in-progress-upgrade agents busy.
      */
+    /** Test seam for closeBusyInfo(): fn(string $agentId, string $id): array{ready:bool,reason:string}. Null in production. */
+    public static $closeBusyProbe = null;
+
+    /**
+     * UX_SAFETY_AND_RECOVERY.md R1: is the agent of this workspace working now? Close asks first when it is.
+     * "Working" means the same as for a Relay notice: a working indicator, a question, a menu, or text typed on
+     * the input line (TmuxService::paneAcceptsInput). A workspace that is not running, or has no live agent, is
+     * not busy: there is nothing to stop. A pane that cannot be read counts as busy (every doubt asks).
+     *
+     * @return array{busy:bool,reason:string}
+     */
+    public static function closeBusyInfo(string $id): array {
+        $agentId = '';
+        foreach (\AICliAgents\Services\ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
+            if ((string)($w['id'] ?? '') === $id) { $agentId = (string)($w['agentId'] ?? ''); break; }
+        }
+        if ($agentId === '') return ['busy' => false, 'reason' => 'unknown-workspace'];
+        try {
+            if (is_callable(self::$closeBusyProbe)) {
+                $gate = call_user_func(self::$closeBusyProbe, $agentId, $id);
+            } else {
+                if (!\AICliAgents\Services\ProcessManager::isRunning($id)) return ['busy' => false, 'reason' => 'not-running'];
+                $gate = \AICliAgents\Services\TmuxService::paneAcceptsInput($agentId, $id);
+            }
+        } catch (\Throwable $e) {
+            return ['busy' => true, 'reason' => 'unreadable'];
+        }
+        $reason = (string)($gate['reason'] ?? 'not-ready');
+        if (($gate['ready'] ?? false) === true) return ['busy' => false, 'reason' => $reason];
+        if ($reason === 'no-session' || $reason === 'no-live-agent') return ['busy' => false, 'reason' => $reason];
+        return ['busy' => true, 'reason' => $reason];
+    }
+
+    /**
+     * The answer of spawn_close_info. With $withBusy it also carries `busy` and `busyReason` (UX_SAFETY_AND_RECOVERY.md R1).
+     *
+     * @return array<string,mixed>
+     */
+    public static function closeInfoWithBusy(string $id, bool $withBusy): array {
+        $info = \AICliAgents\Services\SpawnService::closeInfo($id);
+        if (!$withBusy) return $info;
+        $b = self::closeBusyInfo($id);
+        return array_merge($info, ['busy' => $b['busy'], 'busyReason' => $b['reason']]);
+    }
+
     /**
      * #463 R3: add `busy` (bool) and `busy_reason` to each session record. The Store
      * reads `busy` to decide which sessions a restart may touch. Any failure to read
@@ -1427,7 +1475,38 @@ class TerminalHandler {
         // No workspace exists yet in the new-workspace dialog, so no session id: the folder
         // pointer answers, and withholds a conversation an open workspace owns.
         $chatId = \AICliAgents\Services\ConfigService::getResumeId($path, $agentId, isset($_GET['id']) ? (string)$_GET['id'] : null);
-        return ['status' => 'ok', 'chatId' => $chatId];
+        // UX_SAFETY_AND_RECOVERY.md R3: say which conversation Resume opens (its name and age), when the agent's files give them.
+        $conversation = null;
+        if ($chatId !== null && $chatId !== '' && \AICliAgents\Services\ConversationListService::supports((string)$agentId)) {
+            try {
+                [$home, $forms] = \AICliAgents\Services\ConversationListService::context((string)$path);
+                $conversation = \AICliAgents\Services\ConversationListService::describe($home, (string)$agentId, $forms, (string)$chatId);
+            } catch (\Throwable $e) {
+                $conversation = null;
+            }
+        }
+        return ['status' => 'ok', 'chatId' => $chatId, 'conversation' => $conversation];
+    }
+
+    /**
+     * UX_SAFETY_AND_RECOVERY.md R3: the earlier conversations of a folder, for the "Choose conversation" list of the picker.
+     * `supported` is false for an agent whose files the plugin cannot list for one folder reliably: the picker then shows nothing new.
+     *
+     * @return array<string,mixed>
+     */
+    private static function listConversations(): array {
+        $path = (string)($_GET['path'] ?? '');
+        $agentId = (string)($_GET['agentId'] ?? '');
+        if ($path === '' || $agentId === '' || !preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/iD', $agentId)
+            || !\AICliAgents\Services\ConversationListService::supports($agentId)) {
+            return ['status' => 'ok', 'supported' => false, 'conversations' => []];
+        }
+        try {
+            [$home, $forms] = \AICliAgents\Services\ConversationListService::context($path);
+            return ['status' => 'ok', 'supported' => true, 'conversations' => \AICliAgents\Services\ConversationListService::listFor($home, $agentId, $forms)];
+        } catch (\Throwable $e) {
+            return ['status' => 'ok', 'supported' => false, 'conversations' => []];
+        }
     }
 
     /**
@@ -1908,6 +1987,10 @@ class TerminalHandler {
         // Default stays ON so the automatic post-upgrade reload path, which the
         // operator did not ask for, still picks the work back up as before.
         $sendContinue = ($_GET['continue'] ?? '1') !== '0';
+        // UX_SAFETY_AND_RECOVERY.md R2 ("Restart and resume"): force=1 restarts a running workspace that is already on the
+        // current version, with its own conversation. busy_ok=1 is the person's answer to "the agent looks busy, restart anyway?".
+        $force = ($_GET['force'] ?? '0') === '1';
+        $busyOk = $force && ($_GET['busy_ok'] ?? '0') === '1';
         $id = (string)$id;
 
         // 1. Resolve the workspace's agent + path from the saved registry — this
@@ -1956,7 +2039,7 @@ class TerminalHandler {
         try {
             $agentStale = array_key_exists($id, \AICliAgents\Services\TerminalService::sessionsOnOtherAgentVersion());
         } catch (\Throwable $e) { /* never let this check refuse a legitimate reload */ }
-        if (!$pluginStale && !$agentStale) {
+        if (!$force && !$pluginStale && !$agentStale) {
             return ['status' => 'error', 'reason' => 'not_stale',
                     'message' => 'This workspace is already on the current plugin and agent version — nothing to move it onto.'];
         }
@@ -1991,8 +2074,9 @@ class TerminalHandler {
         // close signalled into it — the trailing keys of a graceful close would
         // land on whatever is highlighted, not on the agent. Return 'busy' and
         // do nothing else; the operator can see the pane and retry.
+        // busy_ok=1 (with force=1) is the person's answer "restart anyway" for a frozen agent (UX_SAFETY_AND_RECOVERY.md R2).
         $gate = \AICliAgents\Services\TmuxService::paneAcceptsInput($agentId, $id);
-        if (($gate['ready'] ?? false) !== true) {
+        if (!$busyOk && ($gate['ready'] ?? false) !== true) {
             return ['status' => 'busy', 'reason' => (string)($gate['reason'] ?? 'not-ready'),
                 'message' => 'The agent is busy or mid-prompt — try Reload again once it is idle.'];
         }

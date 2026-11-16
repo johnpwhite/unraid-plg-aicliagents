@@ -176,6 +176,9 @@ class ConfigService {
             'guard_view_ssh'                       => '1',
             'guard_view_docker'                    => '1',
             'guard_view_caps'                      => '1',
+            // UX_SAFETY_AND_RECOVERY.md R1: ask before Close stops an agent that is working. A person changes it on
+            // Settings only (not on the Tier 2 allow-list). 1 = ask (default), 0 = close at once.
+            'confirm_close_busy'                    => '1',
             // AGENT_SPAWN_WORKSPACE.md: an agent starts a helper workspace (aicli_spawn_workspace and its
             // three companion tools). A person changes these on Settings only: none is on the Tier 2
             // allow-list, so an agent cannot raise its own limits. Off on a fresh install.
@@ -739,6 +742,11 @@ class ConfigService {
             $newConfig['human_display_name'] = is_scalar($newConfig['human_display_name'])
                 ? HumanIdentity::sanitizeDisplay((string)$newConfig['human_display_name']) : '';
             HumanIdentity::reset();
+        }
+
+        // UX_SAFETY_AND_RECOVERY.md R1: confirm_close_busy is 0 or 1. A bad value keeps the safe default (ask).
+        if (array_key_exists('confirm_close_busy', $newConfig)) {
+            $newConfig['confirm_close_busy'] = ((string)$newConfig['confirm_close_busy'] === '0') ? '0' : '1';
         }
 
         // BOOT_DISK_SPACE.md R4: keep_previous_version is 0 or 1.
