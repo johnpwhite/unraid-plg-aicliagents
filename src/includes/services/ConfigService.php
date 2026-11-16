@@ -2628,9 +2628,6 @@ class ConfigService {
     // -----------------------------------------------------------------------
 
     /** The per-WORKSPACE record: {chat_id, path, agent, saved_at}. */
-    /** The session resume file of a workspace id (public view of getSessionResumeFilePath; the move undo keeps the exact path, #982). */
-    public static function sessionResumeFile(string $sessionId): string { return self::getSessionResumeFilePath($sessionId); }
-
     private static function getSessionResumeFilePath(string $sessionId): string {
         $sid = preg_replace('/[^A-Za-z0-9_-]/', '', $sessionId);
         return self::getUserStatePath() . "/resumes/session_$sid.json";
