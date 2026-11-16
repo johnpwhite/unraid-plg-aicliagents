@@ -2,7 +2,7 @@
 /**
  * <module_context>
  *     <name>GithubReleaseSource</name>
- *     <description>Install source backed by GitHub Releases. Downloads an asset matching source.asset_pattern (with {arch}/{version} placeholders), unpacks tar.gz/tar.bz2/zip/raw, and lifts source.binary_in_archive to AGENT_BASE/$id/bin/$executable.</description>
+ *     <description>Install source backed by GitHub Releases. Downloads an asset matching source.asset_pattern (with {arch}/{version} placeholders), unpacks tar.gz/tar.bz2/zip/raw, and lifts source.binary_in_archive to AGENT_BASE/$id/bin/$executable. #996: the asset is checked against the GitHub asset digest and the release checksum file before it is unpacked; with no published checksum the install stops.</description>
  *     <dependencies>UtilityService, LogService, AgentRegistry</dependencies>
  *     <constraints>No external PHP libs; shells out to curl + tar/unzip. GitHub API is unauthenticated (60 req/hr per IP) which is fine for a single-home install.</constraints>
  * </module_context>
@@ -18,7 +18,111 @@ class GithubReleaseSource implements AgentSource {
     public static function dlBase(): string { return \AICliAgents\Services\SecretPaths::stateRoot() . '/dl'; }
     const API_BASE = 'https://api.github.com';
 
+    /**
+     * #996: agents whose GitHub releases publish no checksum, with the reason. An agent in
+     * this list installs with a warning in the log; every other agent needs a published
+     * checksum, or its install stops. Empty today: goose (block/goose) has a GitHub asset
+     * digest on every release asset (checked 2026-11-16 on v1.59.2), but no checksum file.
+     *
+     * @return array<string,string> agent id => reason
+     */
+    public static function noChecksumAgents(): array {
+        return [];
+    }
+
+    /** The plain reason of the last failed fetch ('' when none). */
+    private static string $lastError = '';
+
+    public function lastError(): string { return self::$lastError; }
+
+    /**
+     * The names of release assets that can hold the checksum of $assetName, in the order
+     * they are tried. source.checksum_asset (an exact name, with {asset} and {version}
+     * placeholders) comes first when the registry sets it.
+     *
+     * @return list<string>
+     */
+    public static function checksumAssetNames(string $assetName, array $src = [], string $version = ''): array {
+        $names = [];
+        $custom = (string)($src['checksum_asset'] ?? '');
+        if ($custom !== '') $names[] = str_replace(['{asset}', '{version}'], [$assetName, $version], $custom);
+        foreach (["$assetName.sha256", "$assetName.sha256sum", "$assetName.sha256.txt",
+                  'SHA256SUMS', 'SHA256SUMS.txt', 'sha256sums.txt', 'checksums.txt', 'checksums.sha256'] as $n) {
+            if (!in_array($n, $names, true)) $names[] = $n;
+        }
+        return $names;
+    }
+
+    /**
+     * #996: check a downloaded release asset against what the vendor published. Two
+     * sources count, and every one that exists must match:
+     *   1. the GitHub asset digest ("sha256:<hex>" in the release data);
+     *   2. a checksum file in the same release (checksumAssetNames(), or any asset whose
+     *      name ends in "checksums.txt" / "sha256sums").
+     * When neither exists, the install stops, unless the agent is in noChecksumAgents().
+     * Returns null when the file is good, else the plain reason the install stopped.
+     */
+    public static function verifyAsset(string $agentId, array $release, array $asset, string $file, array $src = []): ?string {
+        $name = (string)($asset['name'] ?? basename($file));
+        $tag = (string)($release['tag_name'] ?? '?');
+        $actual = DownloadIntegrity::sha256File($file);
+        if ($actual === null) return "The downloaded file $name could not be read, so it was not checked.";
+        $checked = 0;
+
+        $digest = DownloadIntegrity::githubDigest($asset);
+        if ($digest !== null) {
+            if (!hash_equals($digest, $actual)) {
+                return "The download of $name ($tag) does not match the checksum that GitHub publishes for it. "
+                    . 'The file may be damaged or changed. Nothing was installed. Try again later.';
+            }
+            $checked++;
+        }
+
+        $byName = [];
+        foreach ((is_array($release['assets'] ?? null) ? $release['assets'] : []) as $a) {
+            $n = is_array($a) ? (string)($a['name'] ?? '') : '';
+            if ($n !== '' && $n !== $name) $byName[$n] = $a;
+        }
+        $candidates = [];
+        foreach (self::checksumAssetNames($name, $src, ltrim($tag, 'v')) as $n) {
+            if (isset($byName[$n])) $candidates[$n] = $byName[$n];
+        }
+        foreach ($byName as $n => $a) {
+            $l = strtolower($n);
+            if (!isset($candidates[$n]) && (substr($l, -13) === 'checksums.txt' || substr($l, -10) === 'sha256sums')) {
+                $candidates[$n] = $a;
+            }
+        }
+        foreach ($candidates as $n => $c) {
+            $url = (string)($c['browser_download_url'] ?? '');
+            if ($url === '') continue;
+            $text = DownloadIntegrity::fetchText($url);
+            if ($text === null) continue;
+            $expected = DownloadIntegrity::sha256FromChecksumText($text, $name);
+            if ($expected === null) continue;
+            if (!hash_equals($expected, $actual)) {
+                return "The download of $name ($tag) does not match the checksum in $n. "
+                    . 'The file may be damaged or changed. Nothing was installed. Try again later.';
+            }
+            $checked++;
+            break;
+        }
+
+        if ($checked > 0) {
+            LogService::log("GithubReleaseSource: $agentId: $name ($tag) matches the published checksum ($checked check(s)).", LogService::LOG_INFO, "GithubReleaseSource");
+            return null;
+        }
+        $why = self::noChecksumAgents()[$agentId] ?? null;
+        if ($why !== null) {
+            LogService::log("GithubReleaseSource: $agentId: $name ($tag) is not checked: " . $why, LogService::LOG_WARN, "GithubReleaseSource");
+            return null;
+        }
+        return "The release $tag publishes no checksum for $name, so the download cannot be checked. "
+            . 'Nothing was installed. Choose a newer version, or report this to the plugin author.';
+    }
+
     public function fetch(string $agentId, array $agent, ?string $targetVersion, $progress): bool {
+        self::$lastError = '';
         $src = $agent['source'] ?? [];
         $repo = (string)($src['repo'] ?? '');
         $pattern = (string)($src['asset_pattern'] ?? '');
@@ -49,6 +153,16 @@ class GithubReleaseSource implements AgentSource {
 
         if (is_callable($progress)) $progress("Downloading " . $asset['name'] . "…", 35);
         if (!$this->download($asset['browser_download_url'], $dlPath, (int)($asset['size'] ?? 0))) return false;
+
+        // #996: the file must be the file the vendor published, before anything unpacks or runs it.
+        if (is_callable($progress)) $progress("Checking the download…", 50);
+        $bad = self::verifyAsset($agentId, $release, $asset, $dlPath, $src);
+        if ($bad !== null) {
+            self::$lastError = $bad;
+            LogService::log("GithubReleaseSource: $agentId: $bad", LogService::LOG_ERROR, "GithubReleaseSource");
+            @unlink($dlPath);
+            return false;
+        }
 
         if (is_callable($progress)) $progress("Extracting…", 55);
         $agentDir = AgentRegistry::agentInstallPath($agentId);

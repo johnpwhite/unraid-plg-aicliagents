@@ -2,7 +2,7 @@
 /**
  * <module_context>
  *     <name>TarballSource</name>
- *     <description>Install source for agents distributed as a versioned URL template (e.g. https://example.com/foo-{version}-linux.tar.gz) outside GitHub Releases. Version resolution requires either a pinned target_version or a source.version_index_url returning plain text.</description>
+ *     <description>Install source for agents distributed as a versioned URL template (e.g. https://example.com/foo-{version}-linux.tar.gz) outside GitHub Releases. Version resolution requires either a pinned target_version or a source.version_index_url returning plain text. #996: the download is checked against the npm registry dist.integrity or source.checksum_url before it is unpacked.</description>
  *     <dependencies>GithubReleaseSource (reused for archive extraction behavior), LogService, AgentRegistry</dependencies>
  *     <constraints>Beta channel is unsupported — logs WARN and falls back to latest.</constraints>
  * </module_context>
@@ -23,7 +23,80 @@ class TarballSource implements AgentSource {
     /** Test seam: a download folder that replaces dlBase() (null keeps dlBase()). */
     public static ?string $dlBaseOverride = null;
 
+    /**
+     * #996: agents of this source whose vendor publishes no checksum, with the reason. An agent
+     * in this list installs with a warning in the log; every other agent needs an npm registry
+     * dist.integrity value or a source.checksum_url, or its install stops. Empty today: no
+     * registered agent uses this source.
+     *
+     * @return array<string,string> agent id => reason
+     */
+    public static function noChecksumAgents(): array {
+        return [];
+    }
+
+    private static string $lastError = '';
+
+    /** The plain reason of the last failed fetch ('' when none). */
+    public function lastError(): string { return self::$lastError; }
+
+    /**
+     * #996: check a downloaded tarball against what its vendor published, before it is unpacked.
+     *   1. An npm registry tarball (source.npm_package, or a registry.npmjs.org/<pkg>/-/<file>.tgz
+     *      address): the registry's dist.integrity (SHA-512) for that version must match.
+     *   2. Otherwise source.checksum_url ({version}, {arch} and {file} placeholders): a
+     *      SHA256SUMS-style file that must name this file with a matching SHA-256.
+     *   3. Otherwise the install stops, unless the agent is in noChecksumAgents().
+     * Returns null when the file is good, else the plain reason the install stopped.
+     */
+    public static function verifyDownload(string $agentId, array $src, string $url, string $version, string $arch, string $file): ?string {
+        $fileName = basename((string)(parse_url($url, PHP_URL_PATH) ?: $file));
+        $pkg = (string)($src['npm_package'] ?? '');
+        $npmVersion = $version;
+        if ($pkg === '') {
+            $coords = DownloadIntegrity::npmTarballCoordinates($url);
+            if ($coords !== null) [$pkg, $npmVersion] = $coords;
+        }
+        if ($pkg !== '') {
+            $metaUrl = DownloadIntegrity::npmVersionUrl($pkg, $npmVersion);
+            $meta = json_decode((string)DownloadIntegrity::fetchText($metaUrl), true);
+            $sri = is_array($meta) ? (string)($meta['dist']['integrity'] ?? '') : '';
+            if ($sri === '') {
+                return "The npm registry gives no integrity value for $pkg $npmVersion, so the download cannot be checked. Nothing was installed. Try again later.";
+            }
+            if (!DownloadIntegrity::sriMatches($file, $sri)) {
+                return "The download of $pkg $npmVersion does not match the integrity value of the npm registry. "
+                    . 'The file may be damaged or changed. Nothing was installed. Try again later.';
+            }
+            LogService::log("TarballSource: $agentId: $pkg $npmVersion matches the npm registry integrity value.", LogService::LOG_INFO, "TarballSource");
+            return null;
+        }
+        $sumsTpl = (string)($src['checksum_url'] ?? '');
+        if ($sumsTpl !== '') {
+            $sumsUrl = str_replace(['{version}', '{arch}', '{file}'], [$version, $arch, $fileName], $sumsTpl);
+            $text = DownloadIntegrity::fetchText($sumsUrl);
+            $expected = $text !== null ? DownloadIntegrity::sha256FromChecksumText($text, $fileName) : null;
+            if ($expected === null) {
+                return "The checksum file of $fileName could not be read or does not name it, so the download cannot be checked. Nothing was installed. Try again later.";
+            }
+            $actual = DownloadIntegrity::sha256File($file);
+            if ($actual === null || !hash_equals($expected, $actual)) {
+                return "The download of $fileName does not match its published checksum. "
+                    . 'The file may be damaged or changed. Nothing was installed. Try again later.';
+            }
+            LogService::log("TarballSource: $agentId: $fileName matches its published checksum.", LogService::LOG_INFO, "TarballSource");
+            return null;
+        }
+        $why = self::noChecksumAgents()[$agentId] ?? null;
+        if ($why !== null) {
+            LogService::log("TarballSource: $agentId: $fileName is not checked: $why", LogService::LOG_WARN, "TarballSource");
+            return null;
+        }
+        return "The vendor publishes no checksum for $fileName, so the download cannot be checked. Nothing was installed.";
+    }
+
     public function fetch(string $agentId, array $agent, ?string $targetVersion, $progress): bool {
+        self::$lastError = '';
         $src = $agent['source'] ?? [];
         $urlTpl = (string)($src['url'] ?? '');
         if ($urlTpl === '') {
@@ -57,6 +130,15 @@ class TarballSource implements AgentSource {
         if (!$dlOk || !file_exists($dlPath) || filesize($dlPath) === 0) {
             @unlink($dlPath);
             LogService::log("TarballSource: download failed for $agentId from $url", LogService::LOG_ERROR, "TarballSource");
+            return false;
+        }
+
+        // #996: the file must be the file the vendor published, before it is unpacked.
+        $bad = self::verifyDownload($agentId, $src, $url, (string)$version, $this->arch(), $dlPath);
+        if ($bad !== null) {
+            self::$lastError = $bad;
+            LogService::log("TarballSource: $agentId: $bad", LogService::LOG_ERROR, "TarballSource");
+            @unlink($dlPath);
             return false;
         }
 

@@ -14,6 +14,14 @@
 #      A failed check stops the start (the command never runs; exit 70, the reason on stderr).
 #   7. The capabilities of --drop-caps leave the bounding set and no-new-privileges is set (setpriv), then the command runs.
 #      Without that, root in the view could umount the cover or enter the host with nsenter or /proc/1/root.
+#      #998: the caller also drops raw disk reads, device nodes, reboot, the clock, the network set-up and file
+#      capabilities, and binds the system folders (/boot, /etc/cron.d, /var/spool/cron, /usr/local/emhttp) read-only onto
+#      themselves (a bind outside the covered roots), with the plugin's flash folder back read-write and its boot-time files
+#      read-only. A deeper bind is mounted later, so the order of the --bind options is the mount order.
+#
+# What this view does NOT stop (docs/specs/SHFS_RECURSIVE_READ_GUARD.md, "What each layer can and cannot stop"): the
+# process is still root. It guards against mistakes and honest agents. The restricted run (a non-root user) is the one
+# real boundary.
 #
 # Not done here (spec R10, listed in the spec): a new PID space with its own /proc. The host tracks agent processes by their
 # host pid (ProcessManager, the stop and close paths), so a new PID space would break them.
@@ -64,8 +72,10 @@ for h in "${hides[@]}"; do safe_path "$h" || fail "a folder to hide is not a saf
 
 mount --make-rprivate / || fail 'could not make the mount tree private'
 
-# unescape: findmnt -r writes a space as \x20.
-fstype_of() { findmnt -n -r -o FSTYPE --target "$1" 2>/dev/null | head -n 1; }
+# The type of the mount that holds a path: the TOP one. Mounts can be stacked on one point (Unraid mounts /usr twice:
+# squashfs, then an overlay on top; findmnt --target lists both, bottom first). The bind takes the top mount, so the
+# final check compares with the last line (#998: with the first line, a read-only bind of /usr/local/emhttp failed the start).
+source_type() { local out; out=$(timeout 10 findmnt -n -r -o FSTYPE --target "$1" 2>/dev/null) || true; printf '%s\n' "${out##*$'\n'}"; }
 
 # ---- 2. Stage the sources before the roots are covered ----
 stage=''
@@ -76,7 +86,7 @@ if ((${#sources[@]} > 0)); then
         src=${sources[$i]}
         # A network path may be dead: the check is bounded.
         timeout 10 stat -- "$src" >/dev/null 2>&1 || fail "a path to bind does not exist or does not answer: $src"
-        types[$i]=$(timeout 10 findmnt -n -r -o FSTYPE --target "$src" 2>/dev/null | head -n 1 || true)
+        types[$i]=$(source_type "$src")
         [[ -n "${types[$i]}" ]] || fail "the file system type of a path to bind is unknown: $src"
         if [[ -d "$src" ]]; then mkdir "$stage/$i"; else : > "$stage/$i"; fi
         mount --rbind "$src" "$stage/$i" || fail "could not keep a path to bind: $src"

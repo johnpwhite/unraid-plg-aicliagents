@@ -2,7 +2,7 @@
 /**
  * <module_context>
  *     <name>CurlInstallSource</name>
- *     <description>Install source that runs a vendor-provided install shell script (e.g. curl install.sh piped to bash) inside a sandboxed $HOME/$PREFIX pointing at AGENT_BASE/$id. Agents like Goose or Aider historically ship this way. Version probing uses {binary} --version or a VERSION file written at install time.</description>
+ *     <description>Install source that runs a vendor-provided install shell script (e.g. curl install.sh piped to bash) inside a sandboxed $HOME/$PREFIX pointing at AGENT_BASE/$id. Agents like Goose or Aider historically ship this way. Version probing uses {binary} --version or a VERSION file written at install time. #996: the SHA-256 of each script that runs is recorded (InstallerScriptTrust); an automatic install does not run a changed script, it asks a person in the Activity tray.</description>
  *     <dependencies>GithubReleaseSource (reused for checkUpdates when repo is set), LogService, AgentRegistry, AgentCaptiveStateService</dependencies>
  *     <constraints>Script must respect $HOME/$PREFIX; audit step verifies the expected binary exists in bin/ or aborts the install. User state the script writes at a declared source.captive_state path is kept in the version-independent store (AgentCaptiveStateService), not in the generation.</constraints>
  * </module_context>
@@ -14,6 +14,7 @@ require_once __DIR__ . '/../AgentCaptiveStateService.php';
 
 use AICliAgents\Services\AgentRegistry;
 use AICliAgents\Services\AgentCaptiveStateService;
+use AICliAgents\Services\InstallerScriptTrust;
 use AICliAgents\Services\LogService;
 
 class CurlInstallSource implements AgentSource {
@@ -121,7 +122,9 @@ class CurlInstallSource implements AgentSource {
         $scriptPath = \AICliAgents\Services\SecretPaths::stateRoot() . "/dl/$agentId-install.sh";
         @mkdir(dirname($scriptPath), 0755, true);
         @unlink($scriptPath);
-        $curlOut = trim((string)@shell_exec(self::downloadCommand($scriptUrl, $scriptPath)));
+        $curlOut = self::$downloadSeam !== null
+            ? trim((string)(self::$downloadSeam)($scriptUrl, $scriptPath))
+            : trim((string)@shell_exec(self::downloadCommand($scriptUrl, $scriptPath)));
         if (!file_exists($scriptPath) || filesize($scriptPath) === 0) {
             self::$lastError = self::VENDOR_PREFIX . "the install script could not be downloaded from $scriptUrl"
                 . ($curlOut !== '' ? " ($curlOut)" : '') . '. Check the network, then try again later.';
@@ -143,12 +146,30 @@ class CurlInstallSource implements AgentSource {
             return false;
         }
 
-        return self::installFromScript(
+        // #996: the script runs as root. Record its SHA-256 at each install. An AUTOMATIC
+        // install (InstallerScriptTrust::$automatic) runs only the script that ran last
+        // time; a changed or unrecorded script waits for a person's Approve in the tray.
+        $scriptSha = (string)@hash_file('sha256', $scriptPath);
+        $automatic = InstallerScriptTrust::$automatic;
+        if (!InstallerScriptTrust::mayRun($agentId, $scriptSha, $automatic)) {
+            InstallerScriptTrust::propose($agentId, $scriptSha, $scriptUrl, (string)$targetVersion);
+            @unlink($scriptPath);
+            self::$lastError = InstallerScriptTrust::question((string)($agent['name'] ?? $agentId))
+                . ' It waits in the Activity tray. Nothing was installed.';
+            return false;
+        }
+
+        $ok = self::installFromScript(
             $agentId, $src, $targetVersion, $scriptPath, $agentDir,
             self::statePathsForInstall($agentId, $agent, AgentRegistry::installRoot() !== null),
             $progress
         );
+        if ($ok) InstallerScriptTrust::record($agentId, $scriptSha, $scriptUrl, $automatic ? 'automatic' : 'install');
+        return $ok;
     }
+
+    /** Test seam: fn(string $url, string $dest): string that stands in for the curl download of the script. */
+    public static $downloadSeam = null;
 
     /**
      * Which captive state paths this install shares through the

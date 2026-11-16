@@ -14,8 +14,34 @@ class ShfsView
 {
     public const MAX_HOST_PATHS = 16;
     public const MAX_TASK_PATHS = 16;
-    /** Bounding-set capabilities that undo a mount view (spec R10). */
-    public const DROP_CAPS = ['sys_admin', 'sys_ptrace', 'sys_module', 'sys_chroot', 'dac_read_search'];
+    /**
+     * Bounding-set capabilities that the view drops (spec R10; #998 added the second line). The first five undo a mount view.
+     * The rest give raw disk reads (sys_rawio), new device nodes (mknod), reboot (sys_boot), the clock (sys_time), the network
+     * set-up (net_admin) and file capabilities (setfcap). No helper tool needs them: git, node, npm, the agents and the docker
+     * command (it talks to the daemon over a socket) run without them.
+     */
+    public const DROP_CAPS = ['sys_admin', 'sys_ptrace', 'sys_module', 'sys_chroot', 'dac_read_search',
+        'sys_rawio', 'mknod', 'sys_boot', 'sys_time', 'net_admin', 'setfcap'];
+
+    /**
+     * #998: system folders that the view keeps read-only while "Drop admin powers" is on. A host process runs what is in
+     * them later, outside the view: the boot disk (/boot/config/go, plugin files, cron files), the cron folders, and the web
+     * folder with the plugin code. The plugin's own flash folder is bound back read-write (FLASH_RO_NAMES stay read-only).
+     */
+    public const SYSTEM_RO = ['/boot', '/etc/cron.d', '/var/spool/cron', '/usr/local/emhttp'];
+
+    /**
+     * #998: names in the plugin's flash folder that stay read-only in the view. The rest of that folder stays writable,
+     * because the plugin tools that a helper calls run INSIDE the view and write there (voice mail, favourites, Relay
+     * peers, the Notebook state, the logs), most of them with a temporary file and a rename in the same folder.
+     * Read-only: the code and packages that the boot runs, the cron files, the server settings (the protections), the
+     * layer manifest and the stored layers.
+     */
+    public const FLASH_RO_NAMES = ['*.sh', '*.page', '*.plg', '*.cron', '*.txz', '*.tgz', '*.tar.gz', '*.tar.xz',
+        'unraid-aicliagents.cfg', 'layer_manifest.json', 'layer_manifest.json.bak', 'persistence', 'pkg-cache'];
+
+    /** @var list<array<string,mixed>>|null the system binds (test seam; null reads the host) */
+    public static ?array $systemBindsForTests = null;
 
     /** @var array<string,mixed>|null context of the host (test seam) */
     public static ?array $ctxForTests = null;
@@ -300,7 +326,7 @@ class ShfsView
      * @param array<string,mixed> $plan
      * @param list<string> $hide folders that get an empty tmpfs (ssh keys)
      * @param array{ssh?:bool,caps?:bool} $flags R18: which protections of the view apply. ssh = hide the ssh keys, caps = drop
-     *        the admin powers (setpriv). Both default to on. The docker check is a launch switch of aicli-shell.sh, not of this script.
+     *        the admin powers (setpriv) and keep the system folders read-only (#998, systemBinds()). Both default to on. The docker check is a launch switch of aicli-shell.sh, not of this script.
      * @return array{0:string,1:string}
      */
     public static function wrapCommand(string $activeSrc, string $id, string $ensureCmd, array $plan, array $hide, array $flags = []): array
@@ -317,7 +343,9 @@ class ShfsView
         if ($ns === '') return ['', 'namespace_file'];
         $args = '';
         foreach ((array)$plan['covers'] as $c) $args .= ' --cover=' . escapeshellarg((string)$c);
-        foreach ((array)$plan['binds'] as $b) {
+        // #998: with "Drop admin powers" on, the system folders are bound read-only too (systemBinds()).
+        $binds = $dropCaps ? self::orderBinds((array)$plan['binds'], self::systemBinds()) : (array)$plan['binds'];
+        foreach ($binds as $b) {
             if (empty($b['apply'])) continue;
             $args .= ' --bind=' . escapeshellarg($b['mode'] . '|' . $b['from'] . '|' . $b['path']);
         }
@@ -329,6 +357,63 @@ class ShfsView
         $cmd = escapeshellarg($unshare) . ' --mount=' . escapeshellarg($ns) . ' /bin/bash ' . escapeshellarg($script) . $args . $caps
             . ' -- /bin/bash -c ' . escapeshellarg($ensureCmd);
         return [$cmd, ''];
+    }
+
+    /**
+     * #998: the read-only system binds of the view, and the plugin's flash folder bound back read-write. Each one binds a
+     * path onto itself (source 'system'). A path that does not exist is left out. A link is left out (a bind follows it).
+     * @param callable|null $exists fn(string $path): bool, a test seam
+     * @param callable|null $glob fn(string $pattern): list<string>, a test seam
+     * @return list<array<string,mixed>>
+     */
+    public static function systemBinds(?string $flashDir = null, ?callable $exists = null, ?callable $glob = null): array
+    {
+        if (self::$systemBindsForTests !== null && $flashDir === null) return self::$systemBindsForTests;
+        $exists = $exists ?? static fn(string $p): bool => file_exists($p) && !is_link($p);
+        $glob = $glob ?? static fn(string $p): array => glob($p) ?: [];
+        $flashDir = rtrim($flashDir ?? SecretPaths::flashRoot(), '/');
+        $item = static fn(string $p, string $m): array => ['path' => $p, 'mode' => $m, 'source' => 'system', 'from' => $p, 'origin' => 'system', 'apply' => true];
+        $out = [];
+        $under = false;
+        foreach (self::SYSTEM_RO as $p) {
+            if (!$exists($p)) continue;
+            $out[] = $item($p, 'ro');
+            if (strncmp($flashDir . '/', $p . '/', strlen($p) + 1) === 0) $under = true;
+        }
+        if ($under && !self::badChars($flashDir) && $exists($flashDir)) {
+            $out[] = $item($flashDir, 'rw');
+            $names = [];
+            foreach (self::FLASH_RO_NAMES as $pattern) {
+                foreach ($glob($flashDir . '/' . $pattern) as $p) {
+                    $p = (string)$p;
+                    if (dirname($p) !== $flashDir || self::badChars($p) || !$exists($p)) continue;
+                    $names[$p] = true;
+                }
+            }
+            ksort($names);
+            foreach (array_keys($names) as $p) $out[] = $item($p, 'ro');
+        }
+        return $out;
+    }
+
+    /**
+     * Join the binds of the plan and the system binds, in mount order: by depth, then by name. A path that the plan binds
+     * already is not bound again by the system list. A deeper bind is mounted later, so a read-write workspace folder inside a
+     * read-only system folder stays writable, and a read-only file inside the read-write flash folder stays read-only.
+     * @param list<array<string,mixed>> $planBinds
+     * @param list<array<string,mixed>> $system
+     * @return list<array<string,mixed>>
+     */
+    public static function orderBinds(array $planBinds, array $system): array
+    {
+        $seen = [];
+        foreach ($planBinds as $b) $seen[(string)$b['path']] = true;
+        $all = $planBinds;
+        foreach ($system as $b) if (!isset($seen[(string)$b['path']])) $all[] = $b;
+        $keyed = [];
+        foreach ($all as $i => $b) $keyed[] = [substr_count((string)$b['path'], '/'), (string)$b['path'], $i, $b];
+        usort($keyed, static fn(array $a, array $b): int => [$a[0], $a[1], $a[2]] <=> [$b[0], $b[1], $b[2]]);
+        return array_map(static fn(array $k): array => $k[3], $keyed);
     }
 
     /** The folders whose ssh keys the view hides (root's and the overlay home's). @return list<string> */

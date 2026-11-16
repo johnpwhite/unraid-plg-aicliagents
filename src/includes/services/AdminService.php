@@ -2662,11 +2662,19 @@ class AdminService {
         'aicli_set_workspace_env'  => 'executeApprovedSetWorkspaceEnv',
         'aicli_run_authorise_script' => 'executeApprovedRunScript',
         'aicli_run_start'            => 'executeApprovedRunStart',
+        // #996: an automatic install found a changed vendor install script and did not run it. Not an agent tool:
+        // only InstallerScriptTrust::propose() writes this item. Only a person's Approve runs the script.
+        InstallerScriptTrust::TOOL     => 'executeApprovedAgentInstaller',
     ];
 
     /** R10: a person approved an unknown or changed script. Stores its hash on the Authorised scripts list. @param array<string,mixed> $params @return array<string,mixed> */
     public static function executeApprovedRunScript(array $params): array {
         return AgentRunService::approveScript($params);
+    }
+
+    /** #996: a person approved a changed vendor install script. Records it as trusted and starts the install. @param array<string,mixed> $params @return array<string,mixed> */
+    public static function executeApprovedAgentInstaller(array $params): array {
+        return InstallerScriptTrust::executeApproved($params);
     }
 
     /** R13: a person approved a run that may change things. Starts it now. @param array<string,mixed> $params @return array<string,mixed> */

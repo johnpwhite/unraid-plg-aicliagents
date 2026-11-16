@@ -159,6 +159,7 @@ HTML,
 <p>Refuses a command that reads a whole folder tree over the share filesystem (/mnt/user), a network mount or a folder above them. A command like that can freeze the whole server. The agent gets the reason and the pool path to use instead. On by default.</p>
 <p>This is the master switch. Off turns every protection below off, for every workspace. On lets each protection below follow its own setting. Each refusal shows in the Activity tray.</p>
 <p>Each protection below is a server default. A workspace can set its own value in its menu, under "Protection settings". A change applies when the workspace starts again.</p>
+<p><strong>What these protections do not stop.</strong> A normal workspace runs as root. These protections stop mistakes and agents that follow the rules. They do not stop an agent that tries to get past them. Such an agent can still change a file that the server runs later, read a disk directly, or stop programs and restart the server. The one real boundary is a restricted run (Script runs), which runs as a user without root.</p>
 HTML,
     'guard-shell' => <<<'HTML'
 <p>On: the shell of a workspace refuses commands such as find, grep -r and du over the share filesystem or a network mount. The agent gets the reason and the pool path to use. Off: the shell runs those commands. On by default.</p>
@@ -179,7 +180,8 @@ HTML,
 <p>On: the docker command in the hidden view refuses a mount of a share, / or /mnt. Off: docker mounts anything. This applies only to a workspace with the hidden view. On by default.</p>
 HTML,
     'guard-view-caps' => <<<'HTML'
-<p>On: the hidden view drops the admin powers that could undo it, and blocks new privileges. Off: the powers stay. This applies only to a workspace with the hidden view. On by default.</p>
+<p>On: the hidden view drops the admin powers that could undo it or reach past it: mounts, other processes, kernel modules, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It also keeps the boot disk (/boot), the cron folders and the web folder of the server (/usr/local/emhttp) read-only, and in the plugin's own folder on the boot disk the files that the server runs at start. Off: the powers stay and these folders stay writable. This applies only to a workspace with the hidden view. On by default.</p>
+<p>The workspace is still root. It can still stop programs, and it can still add a new file to the plugin's folder on the boot disk. Only a restricted run is a real boundary.</p>
 HTML,
     'spawn-enabled' => <<<'HTML'
 <p>Lets an agent start a sub-agent workspace with one tool call. The sub-agent gets its own folder, task and agent. Each start shows in the Activity tray and names the agent that asked. Off by default. An agent can still start a workspace that already exists when this is off.</p>

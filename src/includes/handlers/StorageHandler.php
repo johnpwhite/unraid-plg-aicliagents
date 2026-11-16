@@ -587,7 +587,14 @@ class StorageHandler {
             }
             $result = call_user_func(self::$agentInstaller, $id, $version);
         } else {
-            $result = \AICliAgents\Services\InstallerService::installAgent($id, $version);
+            // #996: the page starts this reinstall on its own, with no click. It is an AUTOMATIC
+            // install: a vendor install script that changed since the last install does not run.
+            \AICliAgents\Services\InstallerScriptTrust::$automatic = true;
+            try {
+                $result = \AICliAgents\Services\InstallerService::installAgent($id, $version);
+            } finally {
+                \AICliAgents\Services\InstallerScriptTrust::$automatic = false;
+            }
         }
         $ok = is_array($result) && (($result['status'] ?? '') !== 'error');
 
