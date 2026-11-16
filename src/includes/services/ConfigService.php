@@ -22,6 +22,20 @@ class ConfigService {
     /** #978: set once the old sub-agent limit defaults were raised, so the migration never runs again. */
     private const SPAWN_CAP_MIGRATION_MARKER = 'spawn_caps_migrated';
 
+    /**
+     * #1000: stored keys that no code reads. They sat in the defaults, on the agent allow-list and in the
+     * agent-facing descriptions, so a change "worked" and did nothing, and two of them (write_protect_agents,
+     * verify_sha256_on_boot) sounded like protections that were on. They are dropped from an existing config
+     * file. The migration is idempotent: it writes only when it removes a key.
+     *
+     * @var string[]
+     */
+    public const DEAD_KEYS = [
+        'history', 'debug_logging', 'write_protect_agents', 'storage_opt_last_run',
+        'consolidate_layer_threshold_flash', 'consolidate_layer_threshold_array',
+        'verify_sha256_on_boot', 'lifecycle_log_max_bytes', 'event_stopping_flush_timeout_seconds',
+    ];
+
     private const SPAWN_CAP_DEFAULT_MIGRATIONS = [
         'spawn_max_children' => ['3', '8'],
         'spawn_max_total' => ['6', '16'],
@@ -46,10 +60,8 @@ class ConfigService {
         $defaults = [
             'root_path' => '/mnt/user',
             'user' => 'root',
-            'history' => '100',
             'theme' => 'dark',
             'font_size' => '14',
-            'debug_logging' => '0',
             // Issue #471: the Logging Level select showed its first choice (Errors Only) when no level was stored,
             // and the next save then stored 0. LogService already uses 2 (Normal, Info) when nothing is stored.
             'log_level' => '2',
@@ -77,13 +89,12 @@ class ConfigService {
             // #153: the former sync_interval_hours/mins keys were removed — no
             // scheduler ever read them. The automatic-save cadence is
             // bake_schedule_minutes (below), which the Configuration tab now exposes.
-            'write_protect_agents' => '1',
+            // #1000: nine more stored keys that no code read were removed (see DEAD_KEYS).
             // #272/#110: automatic safe launch. The workspace identity remains
             // the configured /mnt/user path, but cache-only shares launch from
             // their direct pool path so agent I/O never needs shfs. The old
             // 'share' and 'pool' values remain accepted by PoolPathService.
             'workspace_cwd' => 'auto',
-            'storage_opt_last_run' => '0',
             'enable_tab' => '1',
             'version_check_schedule' => '0 6 * * *',
             'version_check_months' => '3',
@@ -100,7 +111,7 @@ class ConfigService {
             // WP #748 Phase 1 (A/B/C): raised cadence defaults to reduce Flash wear.
             // OLD defaults: bake_schedule_minutes=30, dirty_threshold_soft_mb=512,
             // dirty_threshold_hard_mb=1024, dirty_threshold_critical_mb=2048,
-            // consolidate_layer_threshold_flash=15.
+            // consolidate_layer_threshold_flash=15 (that key is gone since #1000).
             // Migration: PLG INLINE upgrade block rewrites these keys in existing
             // .cfg files when the stored value matches the OLD default exactly
             // (meaning the user never customised it). Customised values are left alone.
@@ -111,8 +122,6 @@ class ConfigService {
             'dirty_threshold_hard_pct'          => '25',
             'dirty_threshold_critical_mb'       => '4096',
             'dirty_threshold_critical_pct'      => '50',
-            'consolidate_layer_threshold_flash' => '30',
-            'consolidate_layer_threshold_array' => '5',
             // Phase 5: homes-only consolidate policy — overlay layer ceiling.
             // Consolidation is recommended at this value MINUS 2. Read-time clamp to
             // [4, 40] via getConsolidateMaxLayers() (mirrors bash _consolidate_max_layers).
@@ -126,8 +135,6 @@ class ConfigService {
             'storage_target_wait_s'             => '300',
             // Boot Integrity (Phase 4b)
             'boot_integrity_strict'             => '1',
-            'verify_sha256_on_boot'             => '0',
-            'lifecycle_log_max_bytes'           => '1048576',
             // R-05/R-07 (Feature #1370): debug.log rotation bound (tmpfs RAM
             // pressure, 1 kept generation) + structured format (text | jsonl).
             'debug_log_max_bytes'               => '5242880',
@@ -139,10 +146,6 @@ class ConfigService {
             // Set to 'yes' by the React wizard via the `save` action on completion.
             // No UI toggle — the wizard is deliberately one-shot.
             'first_run_done'                       => '',
-            // Bug #537: array-stop / shutdown supervisor flush budget. Default
-            // 60 s. Lift to 120-300 s if you have 100+ entities or run on slow
-            // USB / contended memory.
-            'event_stopping_flush_timeout_seconds' => '60',
             // PLUGIN_MANAGEMENT_TOOLS.md: read-only "plugin management" tool
             // catalogue for agents (AdminMcpTools). Off on a fresh install —
             // '0' here makes that explicit instead of relying on the service's
@@ -313,6 +316,7 @@ class ConfigService {
             return self::withStorageKinds($defaults, []);
         }
 
+        $config = self::dropDeadKeys($config);
         $config = self::migrateSpawnCapDefaults($config);
 
         $merged = self::withStorageKinds(array_merge($defaults, $config), $config);
@@ -326,6 +330,24 @@ class ConfigService {
         unset($merged['persistence_base']);
 
         return $merged;
+    }
+
+    /**
+     * #1000: remove the keys in DEAD_KEYS from the stored config and save the file once.
+     *
+     * @param array<string,mixed> $raw Values read from the plugin config file.
+     * @return array<string,mixed> The values without the dead keys.
+     */
+    private static function dropDeadKeys(array $raw): array {
+        $present = array_values(array_intersect(self::DEAD_KEYS, array_keys($raw)));
+        if ($present === []) return $raw;
+        foreach ($present as $key) unset($raw[$key]);
+        if (!self::writeConfigFile($raw)) {
+            LogService::log('Could not save the removal of unused settings.', LogService::LOG_ERROR, 'ConfigService');
+            return $raw;
+        }
+        LogService::log('Removed unused settings from the config file: ' . implode(', ', $present) . '.', LogService::LOG_INFO, 'ConfigService');
+        return $raw;
     }
 
     /**

@@ -569,7 +569,6 @@ class AdminService {
             // ---- general ----
             'root_path'      => ['group' => 'general', 'description' => 'The default folder offered when a user creates a new workspace.'],
             'user'           => ['group' => 'general', 'description' => 'The Unraid user account that runs agent sessions.'],
-            'history'        => ['group' => 'general', 'description' => 'How many lines of terminal scrollback the UI keeps per session.'],
             'theme'          => ['group' => 'general', 'description' => 'The terminal color theme.'],
             'font_size'      => ['group' => 'general', 'description' => 'The terminal font size, in pixels.'],
             'enable_tab'     => ['group' => 'general', 'description' => "Shows or hides the AI Cli Agents tab in Unraid's top menu."],
@@ -581,17 +580,14 @@ class AdminService {
             'agent_storage_path'   => ['group' => 'storage', 'description' => "Where the plugin stores each agent's persistent install data."],
             'storage_backend_homes' => ['group' => 'storage', 'description' => 'Home storage: layering keeps homes in compressed layers, passthrough keeps them in plain folders. A change from the Configuration tab converts the homes that are not on the new kind. Setting it here changes only the saved value and converts nothing.'],
             'storage_backend_agents' => ['group' => 'storage', 'description' => 'Agent storage: layering keeps agents in compressed layers, passthrough keeps them in plain folders. New installs use this kind. A change from the Configuration tab converts the agents that are not on the new kind. Setting it here changes only the saved value and converts nothing.'],
-            'write_protect_agents' => ['group' => 'storage', 'description' => 'Keeps installed agent files read-only between upgrades.'],
             // BOOT_DISK_SPACE.md R4
             'keep_previous_version' => ['group' => 'storage', 'description' => 'Each agent keeps its last version so you can roll back. Turn this off to keep only the version in use and save space on the boot disk.'],
-            'storage_opt_last_run' => ['group' => 'storage', 'description' => 'Timestamp of the last storage optimization pass.'],
 
             // ---- schedules ----
             'version_check_schedule'                => ['group' => 'schedules', 'description' => 'How often the plugin checks online for new agent versions.'],
             'version_check_months'                  => ['group' => 'schedules', 'description' => 'How many months of release history the update check keeps.'],
             'health_check_schedule'                 => ['group' => 'schedules', 'description' => 'How often the plugin runs its own health check.'],
             'graceful_close_timeout'                => ['group' => 'schedules', 'description' => 'Seconds the plugin waits for a session to close cleanly before it forces the close.'],
-            'event_stopping_flush_timeout_seconds'  => ['group' => 'schedules', 'description' => 'Seconds the plugin waits to flush storage when the Unraid array stops.'],
 
             // ---- storage durability supervisor ----
             'supervisor_enabled'          => ['group' => 'supervisor', 'description' => 'Turns the storage durability supervisor on or off.'],
@@ -609,8 +605,6 @@ class AdminService {
             'dirty_threshold_critical_pct' => ['group' => 'dirty_pressure', 'description' => 'Unsaved-data size, as a percent of the layer budget, that blocks new writes until a save finishes.'],
 
             // ---- consolidation ----
-            'consolidate_layer_threshold_flash' => ['group' => 'consolidate', 'description' => 'Layer count that starts an automatic consolidate on USB flash storage.'],
-            'consolidate_layer_threshold_array' => ['group' => 'consolidate', 'description' => 'Layer count that starts an automatic consolidate on array storage.'],
             'consolidate_max_layers'            => ['group' => 'consolidate', 'description' => 'How many saved layers of a home directory can build up before the plugin must merge them into one.'],
 
             'consolidate_stage_path'            => ['group' => 'consolidate', 'description' => 'Work folder for storage jobs: a folder on a pool or array disk for temporary copies during a merge or a conversion to plain folders when the boot disk has no room. Empty means the plugin chooses one. Never RAM, never the boot disk.'],
@@ -632,11 +626,8 @@ class AdminService {
 
             // ---- boot integrity ----
             'boot_integrity_strict' => ['group' => 'boot_integrity', 'description' => 'Blocks boot when a storage integrity check fails, instead of only warning.'],
-            'verify_sha256_on_boot' => ['group' => 'boot_integrity', 'description' => 'Checks file hashes on every boot, instead of only file size and time.'],
 
             // ---- logging ----
-            'debug_logging'            => ['group' => 'logging', 'description' => 'Turns verbose debug logging on or off.'],
-            'lifecycle_log_max_bytes'  => ['group' => 'logging', 'description' => 'Maximum size of the lifecycle log, in bytes, before it rotates.'],
             'debug_log_max_bytes'      => ['group' => 'logging', 'description' => 'Maximum size of the debug log, in bytes, before it rotates.'],
             'debug_log_format'         => ['group' => 'logging', 'description' => 'Debug log format: plain text, or one JSON record per line.'],
             'perf_trace'               => ['group' => 'logging', 'description' => 'Writes timing lines for slow steps (slow requests, Notebook scans, mount checks) to the performance log and the debug log. Off by default.'],
@@ -980,7 +971,7 @@ class AdminService {
      * NO effect on where data lives, who owns it, or when it moves:
      *   - theme / font_size: terminal display only (font_size bounds mirror the
      *     Configuration tab's own <input min="8" max="32">, ManagerConfigTab.php).
-     *   - debug_logging / debug_log_format: log verbosity/shape only.
+     *   - debug_log_format: log shape only.
      * Deliberately EXCLUDED, per the spec's own examples and beyond: storage paths
      * (home_storage_path/agent_storage_path), the user account (user), anything
      * that starts a storage/consolidate operation or changes a dirty-data
@@ -1013,7 +1004,7 @@ class AdminService {
      * method directly, not through the tool dispatch.
      *
      * VOICE_SWITCHES.md R1: voice_enabled joins the same group — a plain
-     * '0'/'1' switch, so it uses the enum-array rule shape like debug_logging,
+     * '0'/'1' switch, so it uses the enum-array rule shape like theme,
      * not tts_url's regex or tts_speed's float-range.
      *
      * VOICE_INPUT.md R1: stt_url/stt_model/stt_language are the input-side
@@ -1039,7 +1030,6 @@ class AdminService {
     private const SETTINGS_ALLOWLIST = [
         'theme'            => ['dark', 'light', 'solarized'],
         'font_size'        => ['min' => 8, 'max' => 32],
-        'debug_logging'    => ['0', '1'],
         'debug_log_format' => ['text', 'jsonl'],
         'voice_enabled'    => ['0', '1'],
         'tts_url'          => ['regex' => '#^https?://[^\s/]+(/v1)?/?$#iD', 'allowEmpty' => true, 'hint' => "empty (browser mode), or an http(s) URL with no path beyond an optional '/v1'"],
@@ -1087,7 +1077,6 @@ class AdminService {
         // NOT here, on purpose: admin_tools_enabled (an agent must not widen or
         // switch off its own tool surface), storage paths, the user, schedules and
         // every *_API_KEY.
-        'history'                         => ['min' => 100, 'max' => 10000],
         'auto_continue_on_restart'        => ['0', '1'],
         'transient_error_continue'        => ['recommended', 'all', 'off'],
         'transient_error_backoff_minutes' => ['regex' => '/^(?:[1-9]\d?|1[01]\d|120)(?:,(?:[1-9]\d?|1[01]\d|120)){0,2}$/D', 'hint' => 'one to three whole minutes from 1 to 120, separated by commas (for example 1,5,15)'],
@@ -1948,6 +1937,143 @@ class AdminService {
     /** Human-readable allow-list, used both by the refusal message and by tests. @return string[] */
     public static function allowedSettingKeys(): array {
         return array_keys(self::SETTINGS_ALLOWLIST);
+    }
+
+    /**
+     * #994: the direction of every limit or protection on SETTINGS_ALLOWLIST. A tool call (an agent) may only
+     * move a value toward "stricter". A move toward "looser" is refused: only a person loosens a protection, on
+     * the Settings page (root CLAUDE.md, design principle of 2026-11-14). A key that is not in this table is
+     * neutral: a tool may change it as before. The table is in docs/specs/PLUGIN_MANAGEMENT_TOOLS.md.
+     *
+     * Kinds:
+     *  - flag_off    '0' is stricter than '1' (a switch that grants a power when on).
+     *  - lower       a lower number is stricter; `zero_is_unlimited` makes 0 the loosest value.
+     *  - higher      a higher number is stricter.
+     *  - rank        `order` lists the values from loosest to strictest.
+     *  - backoff     comma-separated waits in minutes: longer waits are stricter.
+     *  - subset      a newline-separated list where fewer entries are stricter (exclusions from a backup).
+     *  - schedule    backup schedule: off, then weekly, then daily (more often is stricter).
+     *  - person_only a tool may not change the value at all.
+     *
+     * @var array<string,array<string,mixed>>
+     */
+    private const SETTING_DIRECTION = [
+        'voice_enabled'                   => ['kind' => 'flag_off', 'message' => 'Voice is off. Turn it on with the speaker icon in the drawer.'],
+        'relay_gate_sampling_enabled'     => ['kind' => 'flag_off'],
+        'auto_continue_on_restart'        => ['kind' => 'flag_off'],
+        'upload_max_bytes'                => ['kind' => 'lower', 'zero_is_unlimited' => true],
+        'transient_error_max_continues'   => ['kind' => 'lower'],
+        'transient_error_continue'        => ['kind' => 'rank', 'order' => ['all', 'recommended', 'off']],
+        'transient_error_backoff_minutes' => ['kind' => 'backoff'],
+        'backup_keep'                     => ['kind' => 'higher'],
+        'backup_quiesce'                  => ['kind' => 'rank', 'order' => ['warm', 'cold']],
+        'backup_schedule'                 => ['kind' => 'schedule'],
+        'backup_excludes'                 => ['kind' => 'subset'],
+        'backup_target'                   => ['kind' => 'person_only'],
+    ];
+
+    /** The one sentence an agent sees when a tool call tries to loosen a limit. */
+    public const LOOSEN_REFUSAL = 'Only a person can loosen this. Change it on the Settings page.';
+
+    /** The key's direction kind, or null when the key is neutral. */
+    public static function settingDirectionKind(string $key): ?string {
+        return isset(self::SETTING_DIRECTION[$key]) ? (string)self::SETTING_DIRECTION[$key]['kind'] : null;
+    }
+
+    /** @return string[] The keys that have a direction rule. */
+    public static function directedSettingKeys(): array {
+        return array_keys(self::SETTING_DIRECTION);
+    }
+
+    /**
+     * #994: how strict a stored value is, as one comparable number (higher = stricter), or null when the value
+     * has no meaning for the kind (then a change to it is never called a loosening).
+     */
+    private static function settingStrictness(string $key, string $value): ?float {
+        $rule = self::SETTING_DIRECTION[$key] ?? null;
+        if ($rule === null) return null;
+        switch ($rule['kind']) {
+            case 'flag_off':
+                return $value === '0' ? 1.0 : ($value === '1' ? 0.0 : null);
+            case 'lower':
+                if (!ctype_digit($value)) return null;
+                if (!empty($rule['zero_is_unlimited']) && (int)$value === 0) return -INF;
+                return -(float)(int)$value;
+            case 'higher':
+                return ctype_digit($value) ? (float)(int)$value : null;
+            case 'rank':
+                $i = array_search($value, (array)$rule['order'], true);
+                return $i === false ? null : (float)$i;
+            case 'schedule':
+                if ($value === 'off') return 0.0;
+                if (strpos($value, 'weekly:') === 0) return 1.0;
+                if (strpos($value, 'daily:') === 0) return 2.0;
+                return null;
+        }
+        return null;
+    }
+
+    /** @return int[]|null Minutes of a backoff list, or null when it does not parse. */
+    private static function parseBackoff(string $value): ?array {
+        $out = [];
+        foreach (explode(',', $value) as $part) {
+            $part = trim($part);
+            if ($part === '' || !ctype_digit($part)) return null;
+            $out[] = (int)$part;
+        }
+        return $out === [] ? null : $out;
+    }
+
+    /** @return string[] The non-empty, trimmed lines of a newline-separated list. */
+    private static function parseLines(string $value): array {
+        $out = [];
+        foreach (preg_split('/\R/', $value) ?: [] as $line) {
+            $line = trim($line);
+            if ($line !== '') $out[$line] = $line;
+        }
+        return array_values($out);
+    }
+
+    /**
+     * #994: the refusal an AGENT sees when it tries to loosen a limit or protection, or null when the change is
+     * allowed (a neutral key, a move toward stricter, no change, or a value setSetting() itself refuses and
+     * explains). Only the tool path calls this. The Settings page calls setSetting() directly, so a person
+     * keeps full control. $current null reads the stored value.
+     */
+    public static function agentSettingRefusal(string $key, string $new, ?string $current = null): ?string {
+        $rule = self::SETTING_DIRECTION[$key] ?? null;
+        if ($rule === null) return null;
+        // A value the plain validation refuses gets that clearer message from setSetting().
+        if (!self::settingValueAllowed($key, $new)) return null;
+        if ($current === null) {
+            try { $current = (string)(ConfigService::getConfig()[$key] ?? ''); } catch (\Throwable $e) { $current = ''; }
+        }
+        $message = (string)($rule['message'] ?? self::LOOSEN_REFUSAL);
+        $kind = (string)$rule['kind'];
+        if ($kind === 'person_only') {
+            return $new === $current ? null : 'Only a person can change this. Change it on the Settings page.';
+        }
+        if ($kind === 'backoff') {
+            $n = self::parseBackoff($new);
+            $c = self::parseBackoff($current);
+            if ($n === null || $c === null) return null;
+            // Compare attempt by attempt; the last wait repeats for any later attempt.
+            $len = max(count($n), count($c));
+            for ($i = 0; $i < $len; $i++) {
+                if ($n[min($i, count($n) - 1)] < $c[min($i, count($c) - 1)]) return $message;
+            }
+            return null;
+        }
+        if ($kind === 'subset') {
+            // A longer or different exclude list protects fewer files. Only a list inside the current one is stricter.
+            return array_diff(self::parseLines($new), self::parseLines($current)) === [] ? null : $message;
+        }
+        $ns = self::settingStrictness($key, $new);
+        $cs = self::settingStrictness($key, $current);
+        if ($ns === null) return null;
+        // A stored value that has no meaning (hand-edited) is treated as the loosest one.
+        if ($cs === null) return null;
+        return $ns < $cs ? $message : null;
     }
 
     /** True when $value is acceptable for the already-allow-listed $key. */
