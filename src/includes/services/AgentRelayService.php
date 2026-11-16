@@ -2267,6 +2267,19 @@ class AgentRelayService {
         // Stamp the sender's workspace name so the recipient can name this peer in
         // its contact list even when the sender lives on another box (#137).
         $id='msg_'.bin2hex(random_bytes(12)); $message=['schema'=>self::SCHEMA,'id'=>$id,'thread_id'=>$threadId,'sender_session'=>$sender,'sender_name'=>self::ownWorkspaceName($sender),'recipient_session'=>$recipient,'summary'=>$summary,'created_at'=>gmdate('c')];
+        // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982): a workspace that moved to another server forwards its messages for the
+        // archive period (one hop). The sender learns the new address and the state forwarded_after_move.
+        $moveFw=WorkspaceMoveRetire::forwardFor($recipient);
+        if ($moveFw!==null) {
+            $message['recipient_session']=$moveFw['contact_id'];
+            $env=RelayPeerService::sendDirect($message);
+            if (isset($env['id'])) {
+                self::rememberDirect($sender,$recipient,$summary,$explicitThread,$clientKey,$id,$threadId);
+                $env['move_state']='forwarded_after_move'; $env['new_recipient']=$moveFw['contact_id'];
+                $env['message']='That workspace moved to another server. The message was forwarded to '.$moveFw['contact_id'].'. Send new messages there. '.(string)($env['message'] ?? '');
+            }
+            return $env;
+        }
         // RELAY_LINKED_BOXES.md §4: a `peer_…__…` recipient is a workspace on a
         // linked box. Keep the sender's copy here and queue it for that box.
         if (RelayPeerService::isPeerContactId($recipient)) {

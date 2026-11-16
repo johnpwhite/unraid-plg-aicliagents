@@ -481,7 +481,7 @@ class RelayPeerService {
             case 'rekey':    [$status, $payload] = self::handleRekey($row, $req, $verifyKey, $nonce); break;
             // docs/specs/WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982): the move calls. The grant move.receive is checked inside.
             case 'move/precheck': case 'move/begin': case 'move/chunk': case 'move/status':
-            case 'move/commit': case 'move/install': case 'move/abort': case 'move/confirm': case 'move/rollback':
+            case 'move/commit': case 'move/install': case 'move/start': case 'move/abort': case 'move/confirm': case 'move/rollback':
                 [$status, $payload] = WorkspaceMoveService::handlePeer($row, substr($action, 5), $req); break;
             case 'unlink':
                 [$status, $payload] = [200, ['unlinked' => true]];

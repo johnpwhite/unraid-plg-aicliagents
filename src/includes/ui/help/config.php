@@ -235,6 +235,10 @@ HTML,
 <p>When a workspace moves to another server, its chat history moves with it, so the agent resumes the same conversation there. On by default.</p>
 <p>When it is off, the workspace arrives with no history. The agent gets a hand-over note and starts a new conversation. An agent that keeps its history in a database needs the same agent version on both servers. An agent cannot change this setting.</p>
 HTML,
+    'move-keep-days' => <<<'HTML'
+<p>After a move, this server keeps the old copy of the workspace for this many days, from 1 to 90. The default is 14. The old copy is the project folder and the workspace records. A person can roll the move back during this time, and this server forwards Relay messages for the old workspace to the new one.</p>
+<p>When the time is over, this server deletes the old copy and the forward. It writes one line in the Activity tray. An agent cannot change this setting.</p>
+HTML,
     'human-display-name' => <<<'HTML'
 <p>The name that follows your Unraid login in the Activity tray, the event list and the log. For example, "root (John)". The login always shows, so this name only adds to it. Leave it empty to show the login only.</p>
 HTML,

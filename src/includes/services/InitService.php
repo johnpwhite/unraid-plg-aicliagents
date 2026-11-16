@@ -218,6 +218,8 @@ class InitService {
         // #137: reboot closed local workspaces without a UI close — sweep
         // their orphaned Relay subscriptions so they stop ghosting contacts.
         AgentRelayService::sweepOrphanedSubscriptions();
+        // WORKSPACE_MOVE_BETWEEN_SERVERS.md (slice 4): a move that a restart left unfinished is resumed or failed here, once.
+        try { \AICliAgents\Services\WorkspaceMoveRecovery::tick(true); } catch (\Throwable $e) { LogService::log('move recovery at boot failed: ' . $e->getMessage(), LogService::LOG_WARN, 'InitService'); }
         \AICliAgents\Services\Hub\HubProjector::projectAll();
         AutoLaunchService::launchAllPending(null, 'init_boot');
         AgentRelayService::ensureBootActors();

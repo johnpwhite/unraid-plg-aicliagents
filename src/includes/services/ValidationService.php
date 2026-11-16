@@ -47,6 +47,8 @@ class ValidationService {
         'voice_clip', 'notebook_asset', 'notebook_export',
         // Activity tray and command rules.
         'list_activities', 'list_command_rules',
+        // Workspace move (#982): the status poll of a move. The other move actions are POST only.
+        'move_status',
         // Agents and the Store.
         'get_version_cache', 'list_active_installs', 'get_upgrade_backup_estimate', 'get_release_notes',
         'get_agent_args', 'get_workspace_args', 'get_agent_config_surface', 'read_file',

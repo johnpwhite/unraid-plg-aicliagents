@@ -138,7 +138,12 @@ switch ($action) {
     // RELAY_LINKED_BOXES.md §3: the supervisor's _relay_peer_tick. Sends each
     // linked box's outbox and refreshes hello + contacts every 60 s. Does
     // nothing when linked boxes are off or no box is paired.
-    case 'peer-sync':     $result = \AICliAgents\Services\RelayPeerService::syncAll(($argv[2] ?? '') === '--force'); break;
+    case 'peer-sync':
+        $result = \AICliAgents\Services\RelayPeerService::syncAll(($argv[2] ?? '') === '--force');
+        // WORKSPACE_MOVE_BETWEEN_SERVERS.md (slice 4): the move supervisor rides on this tick (late confirm, lost abort,
+        // retire that did not start, expired archives and forwards). It never fails the sync.
+        try { $result['move'] = \AICliAgents\Services\WorkspaceMoveRecovery::tick(false); } catch (\Throwable $e) { $result['move'] = ['error' => 'move_tick_failed']; }
+        break;
     // #331: bring the Relay HTTP listener into the stored state (start or stop),
     // stopping any listener of an older generation. Run by the activation of a
     // new generation and by the supervisor when its audit cannot decide alone.

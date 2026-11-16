@@ -301,6 +301,7 @@ if (isset($_GET['action'])) {
                    ?? \AICliAgents\Handlers\EnvHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\SshHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\CodexRemoteHandler::handle($action, $id)
+                   ?? \AICliAgents\Handlers\MoveHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\RunScriptsHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\ActivityHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\HubHandler::handle($action, $id)

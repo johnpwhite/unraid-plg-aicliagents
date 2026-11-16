@@ -26,8 +26,12 @@ final class WorkspaceMoveService {
     /** Phases of the spec table, in order. */
     const PHASES = ['precheck', 'quiesce', 'package', 'transfer', 'install', 'start', 'retire'];
     /** Statuses. `transferred` is the end of slice 1: the target holds a verified copy in staging. */
-    const STATUSES = ['running', 'waiting', 'transferred', 'installed', 'done', 'failed', 'aborted'];
-    const TERMINAL = ['done', 'failed', 'aborted'];
+    const STATUSES = ['running', 'waiting', 'transferred', 'installed', 'confirmed', 'done', 'failed', 'aborted', 'rolled_back'];
+    const TERMINAL = ['done', 'failed', 'aborted', 'rolled_back'];
+    /** Slice 4: the source waits this long for the target's confirm, then asks move/status. */
+    const CONFIRM_WAIT = 1800;
+    /** Slice 4: the target needs this long to start its agents and verify the conversations. */
+    const START_TIMEOUT = 60;
     const TRANSFER_DEADLINE = 86400;     // 24 h
     const INSTALL_TIMEOUT = 3600;        // the install call: unpack, verify, rewrite
     const CHUNK_TIMEOUT = 60;
@@ -90,7 +94,10 @@ final class WorkspaceMoveService {
         if (!self::validId($id)) return false;
         $state['updated_at'] = self::now();
         $ok = AtomicWriteService::writeJson(self::stateFile($id), $state);
-        if ($ok) @chmod(self::stateFile($id), 0600);
+        if ($ok) {
+            @chmod(self::stateFile($id), 0600);
+            try { WorkspaceMoveProgress::sync($state); } catch (\Throwable $e) { /* the tray row is best effort */ }
+        }
         return $ok;
     }
 
@@ -157,6 +164,7 @@ final class WorkspaceMoveService {
         if (!isset($by[$workspaceId])) return ['ok' => false, 'error' => 'unknown_workspace'];
         $parent = $by[$workspaceId];
         if (trim((string)($parent['path'] ?? '')) === '') return ['ok' => false, 'error' => 'no_project_folder'];
+        if ((string)($parent['move']['state'] ?? '') === 'moved') return ['ok' => false, 'error' => 'already_moved'];   // the record is kept after a move; it cannot move again
         if ((string)($parent['spawn']['parent'] ?? '') !== '') {
             return ['ok' => false, 'error' => 'is_a_sub_agent'];   // a sub-agent moves with its parent, never alone
         }
@@ -233,6 +241,19 @@ final class WorkspaceMoveService {
      * @return array<string,mixed> {status:'ok'|'error', move_id?, state?, error?, message?}
      */
     public static function startMove(string $peerId, string $workspaceId, array $opts = []): array {
+        $p = self::prepareMove($peerId, $workspaceId, $opts);
+        if ($p['status'] !== 'ok') return $p;
+        $state = self::runSource($p['state'], $p['plan'], $opts);
+        return ['status' => in_array($state['status'], ['failed', 'aborted'], true) ? 'error' : 'ok', 'move_id' => $state['move_id'], 'state' => self::publicState($state), 'error' => (string)$state['error']];
+    }
+
+    /**
+     * The checks and the state file of a move, without running it. startMove() runs it inline; launchMove() hands it to a
+     * detached worker (slice 4, the AJAX action move_start).
+     *
+     * @return array<string,mixed> {status:'ok', state, plan} or {status:'error', error, message}
+     */
+    public static function prepareMove(string $peerId, string $workspaceId, array $opts = []): array {
         if (self::agentActor()) return ['status' => 'error', 'error' => 'agent_cannot_start_move', 'message' => 'Only a person starts a move. An agent can only propose one.'];
         if (!self::enabled()) return ['status' => 'error', 'error' => 'move_disabled', 'message' => 'Moving workspaces to another server is off. Turn it on in Settings, Move workspaces.'];
         $peer = RelayPeerStore::find($peerId);
@@ -241,19 +262,140 @@ final class WorkspaceMoveService {
         if ($folder === '' || $folder[0] !== '/' || strpos($folder, '..') !== false) return ['status' => 'error', 'error' => 'bad_target_folder', 'message' => 'Choose a full folder path on the target.'];
         $plan = self::plan($workspaceId, $opts['sessions'] ?? null);
         if (!$plan['ok']) return ['status' => 'error', 'error' => $plan['error'], 'message' => 'This workspace cannot move: ' . $plan['error'] . '.'];
-        $hook = self::$quiesce ?? new WorkspaceMoveNoQuiesce();
-        if ($hook instanceof WorkspaceMoveNoQuiesce && empty($opts['workspaces_stopped'])) {
-            return ['status' => 'error', 'error' => 'quiesce_not_built', 'message' => 'Stopping the agents for a move is not built yet. Stop the workspaces by hand first.'];
-        }
+        if (self::activeMoveFor($workspaceId) !== null) return ['status' => 'error', 'error' => 'move_in_progress', 'message' => 'This workspace is already moving.'];
         $state = self::newState('source', self::newMoveId(), $peerId, [
             'workspace_id' => $workspaceId, 'workspace_ids' => $plan['order'], 'target_folder' => $folder,
+            'workspace_name' => (string)($plan['parent']['name'] ?? ''), 'peer_name' => RelayPeerStore::displayName($peer),
+            'workspace_names' => array_column(array_map(static fn($w) => ['i' => (string)$w['id'], 'n' => (string)($w['name'] ?? '')], $plan['workspaces']), 'n', 'i'),
+            'workspace_agents' => array_column(array_map(static fn($w) => ['i' => (string)$w['id'], 'a' => (string)($w['agentId'] ?? '')], $plan['workspaces']), 'a', 'i'),
             'source_folder' => (string)$plan['parent']['path'],
             'source_box' => RelayPeerStore::boxId(), 'target_box' => $peer['box_id'],
             'carry_secrets' => ($opts['carry_secrets'] ?? true) !== false,
+            'allow_without_history' => !empty($opts['allow_without_history']),
+            'workspaces_stopped' => !empty($opts['workspaces_stopped']),
+            'keep_days' => WorkspaceMoveRetire::keepDays($opts['keep_days'] ?? null, $opts['config'] ?? null),
         ]);
         if (!self::writeState($state)) return ['status' => 'error', 'error' => 'state_not_writable', 'message' => 'The move state could not be saved.'];
-        $state = self::runSource($state, $plan, $opts);
-        return ['status' => in_array($state['status'], ['failed', 'aborted'], true) ? 'error' : 'ok', 'move_id' => $state['move_id'], 'state' => self::publicState($state), 'error' => (string)$state['error']];
+        return ['status' => 'ok', 'state' => $state, 'plan' => $plan];
+    }
+
+    /** Test seam: callable(string $script, list<string> $args, string $log): int, replaces the detached worker launch. */
+    public static $workerLauncher = null;
+
+    /**
+     * Slice 4, the action move_start: check, save the state, start the detached worker `scripts/move-worker.php run <id>` and
+     * answer at once. The worker runs phases 1 to 5 and starts phase 6; the confirm and the retire come later.
+     *
+     * @return array<string,mixed>
+     */
+    public static function launchMove(string $peerId, string $workspaceId, array $opts = []): array {
+        $p = self::prepareMove($peerId, $workspaceId, $opts);
+        if ($p['status'] !== 'ok') return $p;
+        $id = (string)$p['state']['move_id'];
+        if (!self::launchWorker('run', $id)) {
+            $s = self::end($p['state'], 'failed', 'worker_not_started');
+            return ['status' => 'error', 'error' => 'worker_not_started', 'message' => 'The move could not start in the background.', 'move_id' => $id, 'move' => WorkspaceMoveProgress::view($s)];
+        }
+        return ['status' => 'ok', 'move_id' => $id, 'move' => WorkspaceMoveProgress::view($p['state'])];
+    }
+
+    /** Start `scripts/move-worker.php <mode> <move_id>` detached. A test replaces it with $workerLauncher. */
+    public static function launchWorker(string $mode, string $moveId): bool {
+        $script = dirname(__DIR__, 2) . '/scripts/move-worker.php';
+        $log = self::stateDir() . '/' . $moveId . '.worker.log';
+        if (self::$workerLauncher !== null) return (bool)(self::$workerLauncher)($script, [$mode, $moveId], $log);
+        return UtilityService::launchPhpWorker($script, [$mode, $moveId], $log) > 0;
+    }
+
+    /** The worker: run phases 1 to 5 of a prepared move. @return array<string,mixed> the final state */
+    public static function runMove(string $moveId): array {
+        $state = self::readState($moveId);
+        if ($state === null || ($state['role'] ?? '') !== 'source' || ($state['phase'] ?? '') !== '') return ['status' => 'error', 'error' => 'unknown_move'];
+        $plan = self::plan((string)$state['workspace_id']);
+        if (!$plan['ok']) return self::end($state, 'failed', (string)$plan['error']);
+        return self::runSource($state, $plan, ['allow_without_history' => !empty($state['allow_without_history'])]);
+    }
+
+    /** The newest running move of a workspace (source role), or null. @return array<string,mixed>|null */
+    public static function activeMoveFor(string $workspaceId): ?array {
+        foreach (self::listStates() as $s) {
+            if (($s['role'] ?? '') !== 'source' || in_array((string)($s['status'] ?? ''), self::TERMINAL, true)) continue;
+            if (in_array($workspaceId, (array)($s['workspace_ids'] ?? []), true)) return $s;
+        }
+        return null;
+    }
+
+    /** Every state file of this server, newest first. @return list<array<string,mixed>> */
+    public static function listStates(): array {
+        $out = [];
+        foreach (glob(self::stateDir() . '/mv_*.json') ?: [] as $f) {
+            $s = json_decode((string)@file_get_contents($f), true);
+            if (is_array($s) && isset($s['move_id'])) $out[] = $s;
+        }
+        usort($out, static fn($a, $b) => ((int)($b['created_at'] ?? 0) <=> (int)($a['created_at'] ?? 0)) ?: strcmp((string)$b['move_id'], (string)$a['move_id']));
+        return $out;
+    }
+
+    /** The quiesce hook of a move: a test seam, the no-op when the caller stopped the workspaces, else the real hook. */
+    public static function hookFor(array $state): WorkspaceMoveQuiesceHook {
+        if (self::$quiesce !== null) return self::$quiesce;
+        return !empty($state['workspaces_stopped']) ? new WorkspaceMoveNoQuiesce() : new WorkspaceMoveQuiesce();
+    }
+
+    /**
+     * Slice 4, the action move_precheck: phase 1 as a dry run. Nothing changes on either server. The answer is
+     * {status:'ok', precheck:{ok, ...}}; a refusal is precheck.ok false with `error` and `message`.
+     *
+     * @param array<string,mixed> $opts target_folder, sessions, config (test seams as for startMove)
+     * @return array<string,mixed>
+     */
+    public static function precheck(string $peerId, string $workspaceId, array $opts = []): array {
+        if (self::agentActor()) return ['status' => 'error', 'error' => 'agent_cannot_start_move', 'message' => 'Only a person starts a move. An agent can only propose one.'];
+        $no = static fn(string $code, string $msg): array => ['status' => 'ok', 'precheck' => ['ok' => false, 'error' => $code, 'message' => $msg]];
+        if (!self::enabled()) return $no('move_disabled', 'Moving workspaces to another server is off. Turn it on in Settings, Move workspaces.');
+        $peer = RelayPeerStore::find($peerId);
+        if ($peer === null || $peer['state'] !== 'linked') return $no('unknown_peer', 'The target box is not linked.');
+        $folder = rtrim((string)($opts['target_folder'] ?? ''), '/');
+        if ($folder === '' || $folder[0] !== '/' || strpos($folder, '..') !== false) return $no('bad_target_folder', 'Choose a full folder path on the target.');
+        $plan = self::plan($workspaceId, $opts['sessions'] ?? null);
+        if (!$plan['ok']) return $no((string)$plan['error'], 'This workspace cannot move: ' . $plan['error'] . '.');
+        $config = $opts['config'] ?? (function_exists('getAICliConfig') ? getAICliConfig() : []);
+        $config = is_array($config) ? $config : [];
+        $readRoot = PoolPathService::launchDirectory((string)$plan['parent']['path'], $config);
+        if (strpos($readRoot, '/mnt/user/') === 0 || $readRoot === '/mnt/user') return $no('source_only_on_user_share', 'The project folder is only reachable through /mnt/user. The copy does not read through it.');
+        $outside = self::outsideWorktrees($readRoot);
+        if ($outside !== []) return $no('worktree_outside_project:' . $outside[0], 'A git worktree lives outside the project folder: ' . $outside[0]);
+        $est = self::buildManifest($readRoot, false);
+        $agents = [];
+        foreach ($plan['workspaces'] as $w) $agents[(string)($w['agentId'] ?? '')] = true;
+        $carryOn = WorkspaceMoveHistory::carryHistory($config);
+        $hEntries = $carryOn ? WorkspaceMoveHistory::precheckEntries($plan['workspaces']) : [];
+        $req = ['move_id' => self::newMoveId(), 'source_box' => RelayPeerStore::boxId(), 'target_folder' => $folder,
+            'files_bytes' => $est['files_bytes'], 'agents' => array_keys($agents), 'protocol' => self::PROTOCOL];
+        if ($hEntries !== []) $req['history'] = $hEntries;
+        $r = RelayPeerService::call($peer, 'move/precheck', $req, 30);
+        $code = (string)($r['data']['error'] ?? $r['error'] ?? '');
+        if (!$r['ok'] || empty($r['data']['ok'])) return $no('precheck:' . ($code !== '' ? $code : 'refused'), 'The target refused the move (' . ($code !== '' ? $code : 'no answer') . ').');
+        $answer = (array)($r['data']['history'] ?? []);
+        $ev = WorkspaceMoveHistory::evaluate($plan['workspaces'], $hEntries, $answer);
+        $list = [];
+        foreach ($plan['workspaces'] as $w) {
+            $wid = (string)($w['id'] ?? '');
+            $e = $hEntries[$wid] ?? null;
+            $a = is_array($answer[$wid] ?? null) ? $answer[$wid] : null;
+            $list[] = [
+                'id' => $wid, 'name' => (string)($w['name'] ?? ''), 'agent_id' => (string)($w['agentId'] ?? ''),
+                'parent_id' => (string)($w['spawn']['parent'] ?? ''), 'has_conversation' => $e !== null,
+                'history' => $e === null ? ['state' => 'no_conversation', 'reason' => '', 'source_version' => null, 'target_version' => null]
+                    : ['state' => (string)($a['state'] ?? 'not_carried'), 'reason' => (string)($a['reason'] ?? ''),
+                       'source_version' => $e['source_version'] ?? null, 'target_version' => $a['target_version'] ?? null],
+            ];
+        }
+        return ['status' => 'ok', 'precheck' => [
+            'ok' => true, 'workspaces' => $list, 'files_bytes' => (int)$est['files_bytes'],
+            'target' => ['plugin_version' => (string)($r['data']['plugin_version'] ?? ''), 'free_bytes' => $r['data']['free_bytes'] ?? null, 'agents' => (array)($r['data']['agents'] ?? [])],
+            'blocked' => $ev['blocked'], 'carry_history' => $carryOn, 'keep_days' => WorkspaceMoveRetire::keepDays(null, $config),
+        ]];
     }
 
     /** The state without anything private (it holds none, but the view is explicit). */
@@ -264,7 +406,7 @@ final class WorkspaceMoveService {
     /** Fail a source move: restart what was stopped, tell the target, mark the state. */
     private static function failSource(array $state, array $peer, string $error, bool $quiesced): array {
         if ($quiesced) {
-            $hook = self::$quiesce ?? new WorkspaceMoveNoQuiesce();
+            $hook = self::hookFor($state);
             try { $hook->restart((array)($state['stopped'] ?? [])); } catch (\Throwable $e) { /* best effort */ }
         }
         if (!empty($state['target_begun'])) RelayPeerService::call($peer, 'move/abort', ['move_id' => $state['move_id'], 'reason' => $error], 15);
@@ -320,11 +462,16 @@ final class WorkspaceMoveService {
 
         // ---- 2 quiesce ----
         $state = self::transition($state, 'quiesce') ?? $state;
-        $hook = self::$quiesce ?? new WorkspaceMoveNoQuiesce();
+        $hook = self::hookFor($state);
         $q = $hook->quiesce($plan['order']);
         $state['stopped'] = $q['stopped'] ?? [];
         if (empty($q['ok'])) return self::failSource($state, $peer, 'quiesce:' . ($q['error'] ?? 'failed'), true);
         self::writeState($state);
+        // The close writes the final conversation id into the record: read the records again (not when the caller gave them).
+        if (!isset($opts['sessions'])) {
+            $fresh = self::plan((string)$state['workspace_id']);
+            if ($fresh['ok'] && $fresh['order'] === $plan['order']) $plan = $fresh;
+        }
 
         // ---- 3 package ----
         $state = self::transition($state, 'package') ?? $state;
@@ -362,10 +509,19 @@ final class WorkspaceMoveService {
         // Names only: a conflict never carries a value.
         $conf = [];
         foreach ((array)($i['data']['secret_conflicts'] ?? []) as $c) $conf[] = ['workspace_id' => (string)($c['workspace_id'] ?? ''), 'name' => (string)($c['name'] ?? '')];
-        // The target holds the install. Phases 6 and 7 (start and confirm, retire) come in a later slice; the source stays the owner.
-        return self::transition($state, 'install', 'installed', ['install' => [
+        // The target holds the install; the source stays the owner until the confirm.
+        $state = self::transition($state, 'install', 'installed', ['install' => [
             'ids' => (array)($i['data']['ids'] ?? []), 'secret_conflicts' => $conf, 'warnings' => array_map('strval', (array)($i['data']['warnings'] ?? [])),
         ]]) ?? $state;
+        if (isset($opts['confirm']) && $opts['confirm'] === false) return $state;   // test seam: stop after phase 5
+
+        // ---- 6 start (target) and wait for the confirm ----
+        // The target starts each workspace with its conversation, checks it, and sends move/confirm. The source does not
+        // block: the state says "waiting" with a deadline, and WorkspaceMoveRecovery::tick() decides after CONFIRM_WAIT.
+        $state = self::transition($state, 'start', 'waiting', ['confirm_deadline' => self::now() + self::CONFIRM_WAIT]) ?? $state;
+        $st = RelayPeerService::call($peer, 'move/start', ['move_id' => $id, 'source_box' => $state['source_box']], self::START_TIMEOUT);
+        if (!$st['ok'] || empty($st['data']['ok'])) return WorkspaceMoveRecovery::failAfterInstall($state, 'start:' . ($st['data']['error'] ?? $st['error'] ?: 'refused'));
+        return $state;
     }
 
     /**
@@ -538,7 +694,7 @@ final class WorkspaceMoveService {
         if ($state === null || ($state['role'] ?? '') !== 'source') return ['status' => 'error', 'error' => 'unknown_move'];
         $peer = RelayPeerStore::find((string)$state['peer_id']);
         if ($peer !== null) RelayPeerService::call($peer, 'move/abort', ['move_id' => $moveId, 'reason' => $reason], 15);
-        $hook = self::$quiesce ?? new WorkspaceMoveNoQuiesce();
+        $hook = self::hookFor($state);
         try { $hook->restart((array)($state['stopped'] ?? [])); } catch (\Throwable $e) { /* best effort */ }
         self::removePackage($moveId);
         $state = self::end($state, 'aborted', $reason);
@@ -550,7 +706,7 @@ final class WorkspaceMoveService {
     // =====================================================================
 
     /** Verbs this class answers. confirm and rollback refuse in slice 1. */
-    const PEER_VERBS = ['precheck', 'begin', 'chunk', 'status', 'commit', 'install', 'abort', 'confirm', 'rollback'];
+    const PEER_VERBS = ['precheck', 'begin', 'chunk', 'status', 'commit', 'install', 'start', 'abort', 'confirm', 'rollback'];
 
     /**
      * Handle one signed call from a linked box. The caller (RelayPeerService::handle) has checked the signature,
@@ -565,19 +721,22 @@ final class WorkspaceMoveService {
         if (!self::validId($id)) return [400, ['error' => 'bad_move_id']];
         $principal = RelayGrants::principal(RelayGrants::KIND_PEER, $row);
         $owns = ($state = self::readState($id)) !== null && ($state['role'] ?? '') === 'target' && ($state['peer_id'] ?? '') === $row['id'];
-        // The server switch is off: refuse every move call. Only the abort of a move that this peer started stays open,
-        // so the staging copy can be cleaned up.
-        if (!self::enabled() && !($verb === 'abort' && $owns)) {
+        // Slice 4: the confirm comes from the target to the SOURCE, so the source owns the move here. The target needs no
+        // grant on the source for the move it received.
+        $ownsSource = $state !== null && ($state['role'] ?? '') === 'source' && ($state['peer_id'] ?? '') === $row['id'];
+        // The server switch is off: refuse every move call. Only the abort or rollback of a move that this peer started, and
+        // the confirm of a move this server started, stay open, so each side can clean up.
+        if (!self::enabled() && !(in_array($verb, ['abort', 'rollback'], true) && $owns) && !($verb === 'confirm' && $ownsSource)) {
             RelayPeerStore::audit($row['id'], 'move_refused', ['verb' => $verb, 'move_id' => $id, 'reason' => 'moves_disabled']);
             return [403, ['error' => 'moves_disabled']];
         }
         // status and abort of this peer's own move stay open when the grant is turned off: the target must be able to clean up.
-        $always = in_array($verb, ['status', 'abort'], true) && $owns;
+        $always = (in_array($verb, ['status', 'abort', 'rollback'], true) && $owns) || ($verb === 'confirm' && $ownsSource);
         if (!$always && !RelayGrants::allows($principal, RelayGrants::MOVE_RECEIVE)) {
             RelayPeerStore::audit($row['id'], 'move_refused', ['verb' => $verb, 'move_id' => $id, 'reason' => 'no_move_receive_grant']);
             return [403, ['error' => 'move_not_permitted']];
         }
-        if ($verb === 'confirm' || $verb === 'rollback') return [501, ['error' => 'not_built_yet']];
+
         try {
             switch ($verb) {
                 case 'precheck': $out = self::targetPrecheck($row, $id, $req); break;
@@ -586,6 +745,9 @@ final class WorkspaceMoveService {
                 case 'status':   $out = self::targetStatus($row, $id, $state); break;
                 case 'commit':   $out = self::targetCommit($row, $id, $req, $state); break;
                 case 'install':  $out = self::targetInstall($row, $id, $state); break;
+                case 'start':    $out = WorkspaceMoveArrive::onStart($row, $id, $state); break;
+                case 'confirm':  $out = WorkspaceMoveRetire::onConfirm($row, $id, $req, $state); break;
+                case 'rollback': $out = WorkspaceMoveArrive::onRollback($row, $id, $state); break;
                 default:         $out = self::targetAbort($row, $id, $state); break;
             }
         } catch (\Throwable $e) {
@@ -695,6 +857,8 @@ final class WorkspaceMoveService {
     private static function targetStatus(array $row, string $id, ?array $state): array {
         $root = self::targetRoot($state);
         if ($root === null || ($state['peer_id'] ?? '') !== $row['id']) return [404, ['error' => 'unknown_move']];
+        // Slice 4: after the install the staging copy is gone. The source asks here when the confirm is late.
+        if (is_array($state['install'] ?? null)) return [200, ['ok' => true, 'phase' => (string)$state['phase'], 'move_status' => (string)$state['status']]];
         $s = WorkspaceMoveStaging::status($root, $id);
         return [200, $s + ['phase' => (string)$state['phase'], 'move_status' => (string)$state['status']]];
     }
@@ -739,6 +903,9 @@ final class WorkspaceMoveService {
         $root = self::targetRoot($state);
         if ($root === null || ($state['peer_id'] ?? '') !== $row['id']) return [200, ['ok' => true, 'unknown' => true]];
         WorkspaceMoveStaging::remove($root, $id);
+        // Slice 4: after the install the target holds a running copy. It never runs next to a copy on the source:
+        // stop it and archive it.
+        if (is_array($state['install'] ?? null)) return WorkspaceMoveArrive::archiveCopy($state, 'aborted_by_source');
         self::end($state, 'aborted', 'aborted_by_source');
         return [200, ['ok' => true]];
     }
