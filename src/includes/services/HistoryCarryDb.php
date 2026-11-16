@@ -46,7 +46,7 @@ abstract class HistoryCarryDb extends HistoryCarryBase {
     }
 
     private function validId(string $id): bool {
-        return preg_match('/^[A-Za-z0-9_\-]{3,80}$/', $id) === 1;
+        return preg_match('/^[A-Za-z0-9_\-]{3,80}$/D', $id) === 1;
     }
 
     /** @param list<string> $ids */

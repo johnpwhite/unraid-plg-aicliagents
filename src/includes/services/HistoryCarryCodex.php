@@ -95,7 +95,7 @@ final class HistoryCarryCodex extends HistoryCarryBase {
         if ($meta === null || $home === '' || $launch === '') return $this->placeFailed('part_missing_or_no_target_folder');
         $id = (string)($meta['session_id'] ?? '');
         $rel = (string)($meta['rollout_rel'] ?? '');
-        if (!$this->isUuid($id) || !preg_match('#^\.codex/sessions/\d{4}/\d{2}/\d{2}/rollout-[^/]+\.jsonl$#', $rel)) return $this->placeFailed('bad_part');
+        if (!$this->isUuid($id) || !preg_match('#^\.codex/sessions/\d{4}/\d{2}/\d{2}/rollout-[^/]+\.jsonl$#D', $rel)) return $this->placeFailed('bad_part');
         $map = $this->mapFor($pathMap, (string)($meta['source_launch_dir'] ?? ''), $launch);
         $map->add((string)($meta['source_workspace_path'] ?? ''), (string)($ctx['workspacePath'] ?? ''));
 

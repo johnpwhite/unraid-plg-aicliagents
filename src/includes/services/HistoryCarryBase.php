@@ -256,6 +256,6 @@ abstract class HistoryCarryBase implements HistoryCarry {
 
     /** Is this id a safe chat id (no slash, no dots-only)? */
     protected function isUuid(string $id): bool {
-        return preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $id) === 1;
+        return preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/Di', $id) === 1;
     }
 }

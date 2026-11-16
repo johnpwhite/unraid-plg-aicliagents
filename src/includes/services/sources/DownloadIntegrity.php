@@ -75,7 +75,7 @@ class DownloadIntegrity {
         if (!is_file($path)) return false;
         $best = [];
         foreach (preg_split('/\s+/', trim($sri)) ?: [] as $part) {
-            if (!preg_match('/^(sha512|sha384|sha256)-([A-Za-z0-9+\/=]+)$/', $part, $m)) continue;
+            if (!preg_match('/^(sha512|sha384|sha256)-([A-Za-z0-9+\/=]+)$/D', $part, $m)) continue;
             $best[$m[1]][] = $m[2];
         }
         foreach (['sha512', 'sha384', 'sha256'] as $alg) {
@@ -113,7 +113,7 @@ class DownloadIntegrity {
         $host = strtolower((string)parse_url($url, PHP_URL_HOST));
         if ($host !== 'registry.npmjs.org') return null;
         $path = rawurldecode((string)parse_url($url, PHP_URL_PATH));
-        if (!preg_match('#^/((?:@[^/]+/)?[^/@]+)/-/([^/]+)\.tgz$#', $path, $m)) return null;
+        if (!preg_match('#^/((?:@[^/]+/)?[^/@]+)/-/([^/]+)\.tgz$#D', $path, $m)) return null;
         $pkg = $m[1];
         $base = basename($pkg);
         if (strpos($m[2], $base . '-') !== 0) return null;

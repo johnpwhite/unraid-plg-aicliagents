@@ -440,6 +440,8 @@ class ProcessManager {
         'scripts/guard/aicli-guard-shim',
         'scripts/guard/aicli-guard-render.sh',
         'scripts/guard/aicli-guard-docker',
+        // #961: the saved-flags check that _load_id_args_with_capabilities runs (defined above the new-session block, so the test reads it as an attach file).
+        'scripts/launch-capability-check.php',
     ];
 
     /** Forgejo #364: for these attach files only the named `const` declarations are digested. */

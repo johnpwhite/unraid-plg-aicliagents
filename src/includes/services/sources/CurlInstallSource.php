@@ -152,7 +152,7 @@ class CurlInstallSource implements AgentSource {
         $scriptSha = (string)@hash_file('sha256', $scriptPath);
         $automatic = InstallerScriptTrust::$automatic;
         if (!InstallerScriptTrust::mayRun($agentId, $scriptSha, $automatic)) {
-            InstallerScriptTrust::propose($agentId, $scriptSha, $scriptUrl, (string)$targetVersion);
+            InstallerScriptTrust::propose($agentId, $scriptSha, $scriptUrl, (string)$targetVersion, (string)($agent['name'] ?? ''));
             @unlink($scriptPath);
             self::$lastError = InstallerScriptTrust::question((string)($agent['name'] ?? $agentId))
                 . ' It waits in the Activity tray. Nothing was installed.';

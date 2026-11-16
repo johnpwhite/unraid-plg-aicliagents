@@ -1525,7 +1525,7 @@ class ConfigService {
      */
     public static function runUser(): string {
         $u = self::getConfig()['user'] ?? 'root';
-        return (is_string($u) && preg_match('/^[a-z_][a-z0-9_-]{0,31}$/i', $u)) ? $u : 'root';
+        return (is_string($u) && preg_match('/^[a-z_][a-z0-9_-]{0,31}$/Di', $u)) ? $u : 'root';
     }
 
     /**

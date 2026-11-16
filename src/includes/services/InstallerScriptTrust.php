@@ -72,14 +72,14 @@ final class InstallerScriptTrust {
      * Put the pending item in the Activity tray (or keep the one that waits already).
      * Returns the item id, or null when it could not be written.
      */
-    public static function propose(string $agentId, string $sha256, string $url, string $version = ''): ?string {
+    public static function propose(string $agentId, string $sha256, string $url, string $version = '', string $agentName = ''): ?string {
         $opId = self::opId($agentId, $sha256);
         $existing = ActivityService::get($opId);
         if ($existing !== null && (string)($existing['status'] ?? '') === ActivityService::STATUS_PENDING_APPROVAL) {
             return $opId;
         }
-        $name = $agentId;
-        try {
+        $name = $agentName !== '' ? $agentName : $agentId;
+        if ($agentName === '') try {
             $name = (string)(AgentRegistry::getRegistry()[$agentId]['name'] ?? $agentId);
         } catch (\Throwable $e) { /* keep the id */ }
         $old = self::recorded($agentId);
