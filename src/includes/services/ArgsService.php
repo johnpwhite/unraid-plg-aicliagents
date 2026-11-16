@@ -102,7 +102,7 @@ class ArgsService {
         $data = ['args' => $args];
         $mode = $promptMode ?? self::getIdPromptMode($workspaceId);
         if ($mode !== '') $data['prompt_mode'] = $mode;
-        @mkdir(dirname(self::getIdArgsPath($workspaceId)), 0777, true);
+        ConfigService::makeStateDir(dirname(self::getIdArgsPath($workspaceId)));
         return AtomicWriteService::writeJson(self::getIdArgsPath($workspaceId), $data);
     }
 

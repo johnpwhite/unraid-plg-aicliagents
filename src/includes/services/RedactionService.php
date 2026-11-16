@@ -51,7 +51,8 @@ class RedactionService {
         $dir = getenv('AICLI_SECRETS_DIR');
         $dir = ($dir !== false && $dir !== '') ? $dir : SecretService::getWorkspaceSecretsDir();
         if (is_dir($dir)) {
-            foreach (glob(rtrim($dir, '/') . '/*.cfg') ?: [] as $file) {
+            // #989: archived folder secrets (removed/) still count as known secrets, so they stay redacted.
+            foreach (array_merge(glob(rtrim($dir, '/') . '/*.cfg') ?: [], glob(rtrim($dir, '/') . '/removed/*.cfg') ?: []) as $file) {
                 foreach (self::readIniSafe($file) as $k => $v) {
                     // Workspace key may shadow a vault key with a different value —
                     // keep both values testable by suffixing the source on collision.

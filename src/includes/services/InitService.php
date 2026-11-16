@@ -64,13 +64,17 @@ class InitService {
 
         $logDir = SecretPaths::stateRoot();
         if (!is_dir($logDir)) {
-            @mkdir($logDir, 0755, true);
+            ConfigService::makeStateDir($logDir);
             @chmod($logDir, 0755);
         }
         $debugLog = "$logDir/debug.log";
         if (!file_exists($debugLog)) {
             @touch($debugLog);
-            @chmod($debugLog, 0666);
+            // #1001: 0644, owned by the run user when that is not root. Never world-writable.
+            ConfigService::setStateFileMode($debugLog, 0644);
+        } elseif ((@fileperms($debugLog) & 0002) !== 0) {
+            // #1001: a log made world-writable by an older version is tightened once.
+            ConfigService::setStateFileMode($debugLog, 0644);
         }
 
         // D-300: Atomic marker to ensure initialization is logged once per session (RAM disk)

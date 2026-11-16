@@ -67,7 +67,7 @@ class ConsolidateState {
             $epoch = (string)time() . '_' . bin2hex(random_bytes(4));
         }
         $flag = self::flagPath($user);
-        @mkdir(dirname($flag), 0777, true);
+        ConfigService::makeStateDir(dirname($flag));
         // R-135: write a temp file and rename it over the marker. A plain
         // file_put_contents truncates first, so a reader (or clearHomeConsolidating,
         // which reads the epoch) saw an empty file in the middle of the write.

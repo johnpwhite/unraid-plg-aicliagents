@@ -303,7 +303,7 @@ final class FavouritesService {
     /** Atomic temp+rename write of the whole favourites list. */
     private static function save(array $favourites): bool {
         $dir = dirname(self::path());
-        if (!is_dir($dir)) @mkdir($dir, 0777, true);
+        ConfigService::makeStateDir($dir);
         return AtomicWriteService::writeJson(self::path(), [
             'version'     => self::SCHEMA_VERSION,
             'favourites'  => array_values($favourites),
@@ -326,7 +326,7 @@ final class FavouritesService {
         $whenBusy ??= ['error' => 'Favourites are busy; try again.'];
         $lockPath = self::lockPath();
         $dir = dirname($lockPath);
-        if (!is_dir($dir)) @mkdir($dir, 0777, true);
+        ConfigService::makeStateDir($dir);
         $handle = @fopen($lockPath, 'c');
         if ($handle === false) {
             return $fn();

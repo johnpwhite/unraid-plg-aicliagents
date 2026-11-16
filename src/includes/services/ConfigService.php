@@ -1332,6 +1332,48 @@ class ConfigService {
     }
 
     /**
+     * #1001: the run user, as set in Settings ('root' when unset or not a valid name).
+     */
+    public static function runUser(): string {
+        $u = self::getConfig()['user'] ?? 'root';
+        return (is_string($u) && preg_match('/^[a-z_][a-z0-9_-]{0,31}$/i', $u)) ? $u : 'root';
+    }
+
+    /**
+     * #1001: create a plugin state folder with mode 0755 (never world-writable). When the
+     * web process is root and the run user is not, each folder this call creates is given to
+     * the run user, so the agent side can still write there and nobody else can. An existing
+     * folder is not changed. Returns true when the folder exists afterwards.
+     */
+    public static function makeStateDir(string $dir): bool {
+        if (is_dir($dir)) return true;
+        $created = AtomicWriteService::missingAncestors(rtrim($dir, '/') . '/x');
+        @mkdir($dir, 0755, true);
+        if (!is_dir($dir)) return false;
+        self::giveToRunUser($created);
+        return true;
+    }
+
+    /**
+     * #1001: set a state file to $mode (0644 by default, 0600 for a secret) and, when the web
+     * process is root and the run user is not, give it to the run user.
+     */
+    public static function setStateFileMode(string $file, int $mode = 0644): void {
+        @chmod($file, $mode);
+        self::giveToRunUser([$file]);
+    }
+
+    /** @param list<string> $paths */
+    private static function giveToRunUser(array $paths): void {
+        if (!function_exists('posix_geteuid') || posix_geteuid() !== 0 || !function_exists('posix_getpwnam')) return;
+        $user = self::runUser();
+        if ($user === 'root') return;
+        $pw = @posix_getpwnam($user);
+        if (!is_array($pw)) return;
+        foreach ($paths as $p) { @chown($p, (int)$pw['uid']); @chgrp($p, (int)$pw['gid']); }
+    }
+
+    /**
      * Gets the full list of workspaces (sessions).
      */
     /**
@@ -2615,12 +2657,18 @@ class ConfigService {
                     if (rtrim((string)($w['path'] ?? ''), '/') === rtrim($path, '/') && (string)($w['agentId'] ?? '') === $agent) { $shared = true; break; }
                 }
                 if (!$shared) {
-                    $argsFile = ArgsService::getWorkspaceArgsPath($path, $agent);
-                    if (is_file($argsFile)) {
-                        $dir = dirname($argsFile) . '/removed';
-                        @mkdir($dir, 0777, true);
-                        @rename($argsFile, $dir . '/' . basename($argsFile, '.json') . '-' . preg_replace('/[^A-Za-z0-9_-]/', '', $id) . '-' . date('Ymd-His') . '.json');
-                        LogService::log("Launch arguments of the folder $path ($agent) archived: workspace $id was the last one on it", LogService::LOG_INFO, 'ConfigService');
+                    // #988 launch arguments; #989 environment variables and workspace secrets.
+                    // The log lines name the kind of file only, never a key or a value.
+                    $items = [
+                        ['launch arguments', ArgsService::getWorkspaceArgsPath($path, $agent), false],
+                        ['environment variables', EnvService::getWorkspaceEnvPath($path, $agent), true],
+                        ['environment variables (old location)', SecretPaths::flashRoot() . '/envs/env_' . md5($path . $agent) . '.json', true],
+                        ['workspace secrets', SecretService::getWorkspaceSecretsPath($path, $agent), true],
+                    ];
+                    foreach ($items as [$label, $file, $private]) {
+                        if (self::archiveFolderFile($file, $id, $private)) {
+                            LogService::log("The $label of the folder $path ($agent) were archived: workspace $id was the last one on it", LogService::LOG_INFO, 'ConfigService');
+                        }
                     }
                 }
             }
@@ -2628,6 +2676,22 @@ class ConfigService {
         } catch (\Throwable $e) {
             LogService::log('releaseRemovedWorkspaceState failed: ' . $e->getMessage(), LogService::LOG_WARN, 'ConfigService');
         }
+    }
+
+    /**
+     * #988 / #989: move a per-folder file into a "removed" folder next to it, named with the
+     * workspace id and the time. A private file (environment variables, secrets) keeps mode
+     * 0600 and its archive folder is 0700. Returns true when a file was moved.
+     */
+    private static function archiveFolderFile(string $file, string $workspaceId, bool $private): bool {
+        if (!is_file($file)) return false;
+        $dir = dirname($file) . '/removed';
+        if (!is_dir($dir)) @mkdir($dir, $private ? 0700 : 0755, true);
+        if ($private) @chmod($dir, 0700);
+        $target = $dir . '/' . pathinfo($file, PATHINFO_FILENAME) . '-' . preg_replace('/[^A-Za-z0-9_-]/', '', $workspaceId) . '-' . date('Ymd-His') . '.' . pathinfo($file, PATHINFO_EXTENSION);
+        if (!@rename($file, $target)) return false;
+        if ($private) @chmod($target, 0600);
+        return true;
     }
 
     /** Resume records older than this many seconds, with no workspace, count as orphans. */
