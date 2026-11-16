@@ -890,8 +890,12 @@ class SpawnService
             // R20: no "Trust this folder?" question for a worktree that this tool made. R21: the agent's commands keep
             // the AICLI_* variables. Neither stops the spawn: a failure is reported in the reply.
             $trust = 'not_applicable';
-            if ($wtMeta !== null && AgentLaunchProfile::trustMode($agentId, $profile) === 'codex_toml') {
+            $trustMode = $wtMeta !== null ? AgentLaunchProfile::trustMode($agentId, $profile) : '';
+            if ($trustMode === 'codex_toml') {
                 $trust = !empty(CodexTrustService::trustWorktree($wtMeta)['ok']) ? 'trusted' : 'failed';
+            } elseif ($trustMode === 'claude_json' && $runAs !== RunUserService::USER) {
+                // #967, #981: the overlay home's ~/.claude.json is the file the helper reads (HOME = AICLI_HOME).
+                $trust = !empty(ClaudeTrustService::trustWorktree($wtMeta)['ok']) ? 'trusted' : 'failed';
             }
             // A run as the run user has no Relay and no admin command (R18), so its command environment is not written.
             $relayEnv = $runAs === RunUserService::USER ? 'restricted_run_user' : AgentCommandEnvService::ensure($agentId, CodexTrustService::$homeForTests)['state'];
@@ -906,6 +910,20 @@ class SpawnService
                 if (!$typed) {
                     $delivery = 'pane_input_pending';
                     $deliveryNote = 'The pane was not ready in time, so the first line was not typed. Use aicli_send_input to send: ' . $firstLine;
+                } else {
+                    // #966: a full-screen dialog (OpenCode 2 "What's new") can swallow the typed line. Check that the
+                    // line shows in the pane. OpenCode 2 gets one Escape and one more try; any other agent is reported.
+                    $seen = self::firstLineVisible($agentId, $id, $firstLine);
+                    if ($seen === false && $agentId === 'opencode2') {
+                        self::pressKey($agentId, $id, 'Escape');
+                        (self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); })(800);
+                        self::typeFirstLine($agentId, $id, $firstLine, 5);
+                        $seen = self::firstLineVisible($agentId, $id, $firstLine);
+                    }
+                    if ($seen === false) {
+                        $delivery = 'pane_input_lost';
+                        $deliveryNote = 'The first line is not visible in the pane. A dialog may have taken it. Press Escape with aicli_send_input key:"Escape", then send: ' . $firstLine;
+                    }
                 }
             } elseif (!$started['ok']) {
                 $delivery = 'not_started';
@@ -959,6 +977,25 @@ class SpawnService
         $chatId = $fresh ? '_fresh_' : 'auto';
         if (self::$startRunner !== null) return (self::$startRunner)($id, $path, $agentId, $chatId);
         return TerminalService::startTerminal($id, $path, $chatId, $agentId, 'spawn');
+    }
+
+    /**
+     * #966: whether the first line shows in the pane now (after a short wait). null when the pane cannot be read, so
+     * a missing capture never claims a loss. Only the start of the line is compared, with white space collapsed.
+     */
+    private static function firstLineVisible(string $agentId, string $id, string $firstLine): ?bool
+    {
+        (self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); })(1200);
+        try {
+            $raw = self::$paneCapture !== null ? (string)(self::$paneCapture)($agentId, $id) : TmuxService::capturePaneRaw($agentId, $id);
+            $screen = self::$paneCapture !== null ? $raw : TmuxService::plainPaneText($raw);
+        } catch (\Throwable $e) {
+            return null;
+        }
+        if (trim($screen) === '') return null;
+        $norm = static fn(string $s): string => (string)preg_replace('/[\s│|]+/u', ' ', $s);
+        $needle = trim(mb_substr($norm($firstLine), 0, 24));
+        return $needle === '' ? null : strpos($norm($screen), $needle) !== false;
     }
 
     /**
@@ -1915,9 +1952,10 @@ class SpawnService
     private static function untrustWorktreeOf(array $spawn, string $agentId): void
     {
         $wt = is_array($spawn['worktree'] ?? null) ? $spawn['worktree'] : null;
-        if ($wt !== null && !empty($wt['tool_made']) && AgentLaunchProfile::trustMode($agentId) === 'codex_toml') {
-            CodexTrustService::untrustWorktree($wt);
-        }
+        if ($wt === null || empty($wt['tool_made'])) return;
+        $mode = AgentLaunchProfile::trustMode($agentId);
+        if ($mode === 'codex_toml') CodexTrustService::untrustWorktree($wt);
+        elseif ($mode === 'claude_json') ClaudeTrustService::untrustWorktree($wt);
     }
 
     /**
@@ -2350,8 +2388,11 @@ class SpawnService
             if ($isBox && !in_array($word, self::ALLOW_ONCE_WORDS_BOX, true)) {
                 return ['error' => "The prompt of sub-agent '$name' is an OpenCode permission box. Answer 'yes' to allow it once, or 'reject' to refuse it."];
             }
+            // #965: the guard reads only the question block (the prompt box at the bottom), never older output of the
+            // screen. An earlier line that names an aicli tool must not make a model-choice menu unanswerable.
+            $block = self::questionBlock($screen);
             foreach (self::PROMPT_DENY_PATTERNS as $pattern) {
-                if (preg_match($pattern, $tail)) {
+                if (preg_match($pattern, $block)) {
                     return ['error' => "The prompt of sub-agent '$name' looks like it touches live state, a push, a delete or another workspace. A parent may not answer it. Ask a person."];
                 }
             }
@@ -2359,6 +2400,36 @@ class SpawnService
             // mark is on "Allow once": a person may have moved it to "Allow always". It never sends an arrow key.
             if ($isBox && PaneInputRules::openCodeMarkedOption($raw) !== 'once') {
                 return ['error' => "The mark on the prompt of sub-agent '$name' is not on \"Allow once\", or the plugin cannot see it. Nothing was pressed. Answer 'reject', or ask a person."];
+            }
+            // #967: on a select box with a visible mark, a digit moves the mark to that option, and only then presses
+            // Enter. It never presses Enter on a different default. A box with no visible mark keeps the typed digit.
+            if (!$isBox && preg_match('/^\d{1,2}$/D', $answer) === 1) {
+                $marked = self::markedOption($block);
+                if ($marked !== null) {
+                    $want = (int)$answer;
+                    if (!in_array($want, self::optionNumbers($block), true)) {
+                        return ['error' => "The prompt of sub-agent '$name' has no option $want. Nothing was pressed."];
+                    }
+                    if ($want !== $marked) {
+                        $steps = abs($want - $marked);
+                        $dir = $want > $marked ? 'Down' : 'Up';
+                        for ($i = 0; $i < $steps; $i++) {
+                            $k = self::pressKey($agentId, $workspaceId, $dir);
+                            if (($k['status'] ?? '') !== 'ok') return ['error' => (string)($k['message'] ?? 'Could not press the key.')];
+                        }
+                        (self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); })(300);
+                        $rawNow = self::$paneCapture !== null ? (string)(self::$paneCapture)($agentId, $workspaceId) : TmuxService::capturePaneRaw($agentId, $workspaceId);
+                        $screenNow = self::$paneCapture !== null ? $rawNow : TmuxService::plainPaneText($rawNow);
+                        if (self::markedOption(self::questionBlock($screenNow)) !== $want) {
+                            return ['error' => "The mark of sub-agent '$name' did not move to option $want. Enter was not pressed."];
+                        }
+                    }
+                    $res = self::pressKey($agentId, $workspaceId, 'Enter');
+                    if (($res['status'] ?? '') !== 'ok') return ['error' => (string)($res['message'] ?? 'Could not press the key.')];
+                    self::emit('workspace.prompt_answered', ['workspaceId' => $workspaceId, 'agentId' => $agentId],
+                        "Parent answered a prompt of sub-agent '$name'", ['answer' => $answer, 'prompt' => self::safeText($tail, 400), 'selected' => $want]);
+                    return ['workspaceId' => $workspaceId, 'name' => $name, 'answered' => true, 'answer' => $answer, 'selected' => $want];
+                }
             }
             $res = $isBox
                 ? self::pressKey($agentId, $workspaceId, 'Enter')
@@ -2371,6 +2442,94 @@ class SpawnService
             return ['workspaceId' => $workspaceId, 'name' => $name, 'answered' => true, 'answer' => $answer];
         } catch (\Throwable $e) {
             return ['error' => 'The answer could not be sent: ' . self::safeText($e->getMessage(), 300)];
+        }
+    }
+
+    /**
+     * #965: the question block of a screen: the last group of numbered option lines, with up to three non-blank lines
+     * above it (the question) and every line below it (the footer). Without option lines, the last 8 lines. Older
+     * output of the screen is not part of it.
+     */
+    public static function questionBlock(string $screen): string
+    {
+        $lines = preg_split('/\R/', rtrim($screen)) ?: [];
+        $n = count($lines);
+        $isOpt = static fn(string $l): bool => preg_match('/^\s*[│|]?\s*(?:[❯›>▶→]\s*)?\d{1,2}[.)]\s+\S/u', $l) === 1;
+        $last = -1;
+        for ($i = $n - 1; $i >= 0; $i--) {
+            if ($isOpt($lines[$i])) { $last = $i; break; }
+        }
+        if ($last < 0) return implode("\n", array_slice($lines, -8));
+        $first = $last;
+        $gap = 0;
+        for ($i = $last - 1; $i >= 0; $i--) {
+            if ($isOpt($lines[$i])) { $first = $i; $gap = 0; continue; }
+            if (trim($lines[$i]) === '' || ++$gap > 2) break;   // an option may wrap over one or two lines
+        }
+        $start = $first;
+        for ($k = 0; $k < 3 && $start > 0 && trim($lines[$start - 1]) !== ''; $k++) $start--;
+        return implode("\n", array_slice($lines, $start));
+    }
+
+    /** #967: the number of the option that carries the mark (❯, › or >), or null when no mark is visible. */
+    public static function markedOption(string $block): ?int
+    {
+        return preg_match('/^\s*[│|]?\s*[❯›>▶→]\s*(\d{1,2})[.)]\s/mu', $block, $m) === 1 ? (int)$m[1] : null;
+    }
+
+    /** @return list<int> the option numbers that the block lists */
+    public static function optionNumbers(string $block): array
+    {
+        preg_match_all('/^\s*[│|]?\s*(?:[❯›>▶→]\s*)?(\d{1,2})[.)]\s+\S/mu', $block, $m);
+        return array_map('intval', $m[1] ?? []);
+    }
+
+    /** #966: the keys that a parent may press in the pane of its own sub-agent. */
+    public const CHILD_KEYS = ['Escape', 'Enter', 'Up', 'Down', 'Tab'];
+
+    /**
+     * #966: a parent presses ONE named key in the pane of a sub-agent that it started. Only CHILD_KEYS. Enter is
+     * refused while the pane shows a question that the deny list covers (Enter would take the highlighted answer).
+     *
+     * @return array<string,mixed>
+     */
+    public static function pressChildKey(string $workspaceId, string $key): array
+    {
+        try {
+            if (!self::enabled()) return ['error' => self::disabledMessage()];
+            $record = self::findRecord($workspaceId);
+            if ($record === null) return ['error' => "No workspace with id '$workspaceId' was found."];
+            $caller = self::callerId();
+            if ($caller === '' || !self::isHelper($record) || (string)($record['createdBy'] ?? '') !== $caller) {
+                return ['error' => 'You may press a key in a sub-agent workspace that you started yourself. This workspace is not one.'];
+            }
+            if (!in_array($key, self::CHILD_KEYS, true)) {
+                return ['error' => "The key '" . self::safeText($key, 20) . "' is not allowed. Allowed keys: " . implode(', ', self::CHILD_KEYS) . '.'];
+            }
+            $name = (string)($record['name'] ?? $workspaceId);
+            $agentId = (string)($record['agentId'] ?? '');
+            if (!ProcessManager::isRunning($workspaceId)) return ['error' => "Sub-agent '$name' is not running."];
+            if (!self::gapOpen('key-' . $workspaceId, self::ANSWER_GAP_SECONDS)) {
+                return ['error' => "You pressed a key in sub-agent '$name' too recently. Wait a few seconds and try again."];
+            }
+            if ($key === 'Enter') {
+                $gate = self::gate($agentId, $workspaceId);
+                if (!$gate['ready'] && in_array($gate['reason'], self::PROMPT_REASONS, true)) {
+                    $raw = self::$paneCapture !== null ? (string)(self::$paneCapture)($agentId, $workspaceId) : TmuxService::capturePaneRaw($agentId, $workspaceId);
+                    $block = self::questionBlock(self::$paneCapture !== null ? $raw : TmuxService::plainPaneText($raw));
+                    foreach (self::PROMPT_DENY_PATTERNS as $pattern) {
+                        if (preg_match($pattern, $block)) {
+                            return ['error' => "The prompt of sub-agent '$name' looks like it touches live state, a push, a delete or another workspace. A parent may not press Enter on it. Ask a person."];
+                        }
+                    }
+                }
+            }
+            $res = self::pressKey($agentId, $workspaceId, $key);
+            if (($res['status'] ?? '') !== 'ok') return ['error' => (string)($res['message'] ?? 'Could not press the key.')];
+            self::emit('workspace.key_pressed', ['workspaceId' => $workspaceId, 'agentId' => $agentId], "Parent pressed {$key} in sub-agent '$name'", ['key' => $key]);
+            return ['workspaceId' => $workspaceId, 'name' => $name, 'delivered' => true, 'key' => $key];
+        } catch (\Throwable $e) {
+            return ['error' => 'The key could not be sent: ' . self::safeText($e->getMessage(), 300)];
         }
     }
 

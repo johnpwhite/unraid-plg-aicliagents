@@ -2142,11 +2142,16 @@ class AdminService {
      *
      * @return array<string,mixed>
      */
-    public static function sendInput(string $workspaceId, string $text, bool $enter = true, bool $force = false, bool $answerPrompt = false, bool $command = false): array {
+    public static function sendInput(string $workspaceId, string $text, bool $enter = true, bool $force = false, bool $answerPrompt = false, bool $command = false, string $key = ''): array {
         try {
             $session = self::findSession($workspaceId);
             if ($session === null) {
                 return ['error' => "No workspace with id '$workspaceId' was found."];
+            }
+            // #966: ONE named key (Escape, Enter, Up, Down, Tab) into the pane of a sub-agent that the caller started.
+            if ($key !== '') {
+                if ($text !== '' || $command || $answerPrompt || $force) return ['error' => 'A key cannot be combined with text, command, answerPrompt or force. Send the key alone.'];
+                return SpawnService::pressChildKey($workspaceId, $key);
             }
             // AGENT_COMMAND_INJECTION.md: a direct command line, typed with no parent tag, only to the caller's own
             // sub-agent, and only after a rule matches or a person allows it. It never uses force or a prompt answer.

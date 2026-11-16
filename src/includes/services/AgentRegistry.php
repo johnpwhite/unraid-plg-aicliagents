@@ -641,6 +641,10 @@ class AgentRegistry {
                     // the one tool of scripts/run-report-mcp.php, which writes the checked RESULT.json as the run user.
                     'readonly'   => ['flags' => '--allowedTools=Read,Grep,Glob,mcp__aicli-admin__aicli_finish_task --permission-mode dontAsk', 'run_user_flags' => '--allowedTools=Read,Grep,Glob,mcp__aicli-run-report__report --permission-mode dontAsk', 'tools' => 'Read,Grep,Glob', 'mcp_servers' => true, 'setting_sources' => 'user', 'restricted' => true, 'min_version' => '2.1.302', 'deny_tools' => ['Edit', 'Write', 'NotebookEdit', 'Bash'], 'deny_plugin_tools' => true],
                     'prompt'     => ['mode' => 'positional'],
+                    // R20 (#967, #981): Claude Code asks "Is this a project you trust?" for a new folder and highlights "No, exit".
+                    // The spawn tool sets projects[<worktree>].hasTrustDialogAccepted in ~/.claude.json of the overlay home
+                    // (ClaudeTrustService) for a worktree it made, and removes it when the helper closes.
+                    'trust'      => ['mode' => 'claude_json'],
                 ],
                 // T-07: Claude Code requires extended-keys on + terminal-features xterm*:extkeys
                 // for Shift+Enter to be delivered as a distinct key chord (vs. plain Enter).

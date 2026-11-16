@@ -154,12 +154,12 @@ class AgentLaunchProfile
         return is_array($profile) ? $profile : null;
     }
 
-    /** R20: how the agent pre-trusts a folder: 'codex_toml', or '' when the agent has no such way. */
+    /** R20: how the agent pre-trusts a folder: 'codex_toml', 'claude_json' (#967), or '' when the agent has no such way. */
     public static function trustMode(string $agentId, ?array $profile = null): string
     {
         $profile = $profile ?? self::profileFor($agentId);
         $mode = (string)($profile['trust']['mode'] ?? '');
-        return $mode === 'codex_toml' ? $mode : '';
+        return in_array($mode, ['codex_toml', 'claude_json'], true) ? $mode : '';
     }
 
     /** True for 'none', 'positional' and 'flag:--name' (lower-case letters and dashes after the two dashes). */
