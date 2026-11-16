@@ -435,6 +435,7 @@ final class AgentActionAudit
         'aicli_send_input' => ['send input to', true],
         'aicli_read_workspace_screen' => ['read the screen of', true],
         'aicli_spawn_workspace' => ['start a new workspace', false],
+        'aicli_create_and_start_workspace' => ['create and start a workspace', false],
         'aicli_upgrade_agent' => ['upgrade an agent', false],
         'aicli_speak' => ['speak', false],
         'backup-home' => ['back up the home folder', false],

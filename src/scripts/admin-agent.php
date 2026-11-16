@@ -185,6 +185,11 @@
  *                                --no-auto-close keeps the sub-agent after its report.
  *                                Refused: when the feature is off, from a sub-agent, when a
  *                                cap is reached or the agent shows a usage limit.
+ *   create-and-start --agent=<id> --path=<folder> [--name=<text>] [--favourite=<id>] [--title=<text>] [--file=<path>] [task words...]
+ *                                CHANGES state (#937). Creates AND starts a TOP-LEVEL workspace (not a sub-agent:
+ *                                no parent, no auto-close) with an optional first task, from the words, --file or
+ *                                stdin. The workspace records which workspace made it. Needs only the admin-tools
+ *                                switch. Refused from a sub-agent workspace. Takes no launch flags and no environment.
  *   start-workspace <id>        CHANGES state (AGENT_SPAWN_WORKSPACE.md). Starts a closed
  *                                workspace. Only the workspace that created it, or a
  *                                person, may do this.
@@ -464,6 +469,7 @@ const ADMIN_AGENT_USAGE = [
     'list-scheduled-continues' => 'list-scheduled-continues [workspaceId] -- the scheduled Continues of one workspace, or of all',
     'clear-scheduled-continue' => 'clear-scheduled-continue <workspaceId> [entryId] -- CHANGES state; remove one scheduled Continue, or all of the workspace when no entryId is given',
     'spawn' => 'spawn --agent=<id> (--path=<folder> | --repo=<repo> --branch=<name> [--base=<ref>] [--sparse=<dir,dir>]) [--name=<text>] [--model=<m>] [--effort=<e>] [--title=<text>] [--unattended] [--no-auto-close] [--max-minutes=<1-1440>] [--host-paths=<path>[:ro|:rw],...] [--file=<task file>] [task words...] -- CHANGES state; starts a sub-agent workspace; the task is --file, the words, or stdin',
+    'create-and-start' => 'create-and-start --agent=<id> --path=<folder> [--name=<text>] [--favourite=<id>] [--file=<path>] [task words...] -- CHANGES state; creates AND starts a top-level workspace with an optional first task (task from the words, --file or stdin)',
     'start-workspace' => 'start-workspace <id> -- CHANGES state; starts a closed workspace that you created (or any, for a person)',
     'stop-workspace' => 'stop-workspace <id> -- CHANGES state; closes a workspace that you created; a sub-agent with autoClose also leaves the list and its merged, clean worktree is removed',
     'finish-task' => 'finish-task <done|failed|blocked> <summary...> -- CHANGES state; a sub-agent workspace reports that its task is over; the parent gets a Relay message',
@@ -960,6 +966,18 @@ try {
             $rsArgs = ['workspaceId' => (string)($argv[2] ?? '')];
             if (isset($argv[3]) && $argv[3] !== '') $rsArgs['lines'] = (int)$argv[3];
             $result = AdminMcpTools::call('aicli_read_workspace_screen', $rsArgs);
+            break;
+        case 'create-and-start':
+            // #937. The task is --file=<path>, or the words after the flags, or stdin (only when no words were given).
+            // The verb passes no launch flag and no environment: the tool has no such argument.
+            [$cf, $cw] = adminAgentSplitFlags(array_slice($argv, 2), ['agent', 'path', 'name', 'favourite', 'file']);
+            $caTask = ($cw !== [] && empty($cf['file'])) ? implode(' ', $cw) : adminAgentReadBody($cf['file'] ?? null);
+            $caArgs = ['agentId' => (string)($cf['agent'] ?? ''), 'path' => (string)($cf['path'] ?? '')];
+            foreach (['name' => 'name', 'favourite' => 'favouriteId'] as $fk => $tk) {
+                if (isset($cf[$fk]) && is_string($cf[$fk]) && $cf[$fk] !== '') $caArgs[$tk] = $cf[$fk];
+            }
+            if (is_string($caTask) && trim($caTask) !== '') $caArgs['task'] = $caTask;
+            $result = AdminMcpTools::call('aicli_create_and_start_workspace', $caArgs);
             break;
         case 'start-workspace':
             // AGENT_SPAWN_WORKSPACE.md R2. Only the creator of the workspace, or a person, may start it.

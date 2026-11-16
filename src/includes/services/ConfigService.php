@@ -2258,6 +2258,10 @@ class ConfigService {
                 if (!array_key_exists('createdAt', $session) && array_key_exists('createdAt', $prior)) {
                     $session['createdAt'] = $prior['createdAt'];
                 }
+                // #937: `createdVia` (the workspace that made this top-level workspace with a tool) is server-owned, like createdBy.
+                if (!array_key_exists('createdVia', $session) && array_key_exists('createdVia', $prior)) {
+                    $session['createdVia'] = $prior['createdVia'];
+                }
                 // VOICE_MAIL.md R14: a page loaded before the spoken name existed
                 // resends the record without it. Keep the stored value; a clear
                 // sends the key with ''.

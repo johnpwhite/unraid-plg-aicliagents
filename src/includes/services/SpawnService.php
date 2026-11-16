@@ -966,32 +966,7 @@ class SpawnService
             AutoLaunchSuppression::clear($id);
             $started = self::startWorkspaceProcess($id, $folder, $agentId, true);
 
-            $delivery = $promptMode !== AgentLaunchProfile::PROMPT_NONE ? 'initial_prompt' : 'pane_input';
-            $deliveryNote = '';
-            if ($started['ok'] && $promptMode === AgentLaunchProfile::PROMPT_NONE) {
-                $typed = self::typeFirstLine($agentId, $id, $firstLine);
-                if (!$typed) {
-                    $delivery = 'pane_input_pending';
-                    $deliveryNote = 'The pane was not ready in time, so the first line was not typed. Use aicli_send_input to send: ' . $firstLine;
-                } else {
-                    // #966: a full-screen dialog (OpenCode 2 "What's new") can swallow the typed line. Check that the
-                    // line shows in the pane. OpenCode 2 gets one Escape and one more try; any other agent is reported.
-                    $seen = self::firstLineVisible($agentId, $id, $firstLine);
-                    if ($seen === false && $agentId === 'opencode2') {
-                        self::pressKey($agentId, $id, 'Escape');
-                        (self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); })(800);
-                        self::typeFirstLine($agentId, $id, $firstLine, 5);
-                        $seen = self::firstLineVisible($agentId, $id, $firstLine);
-                    }
-                    if ($seen === false) {
-                        $delivery = 'pane_input_lost';
-                        $deliveryNote = 'The first line is not visible in the pane. A dialog may have taken it. Press Escape with aicli_send_input key:"Escape", then send: ' . $firstLine;
-                    }
-                }
-            } elseif (!$started['ok']) {
-                $delivery = 'not_started';
-                $deliveryNote = 'The sub-agent workspace was saved but did not start (' . (string)($started['reason'] ?? 'unknown') . '). Use aicli_start_workspace to try again.';
-            }
+            [$delivery, $deliveryNote] = self::deliverFirstLine($agentId, $id, $promptMode, $started, $firstLine, 'sub-agent workspace');
 
             $created = self::findRecord($id) ?? $record;
             self::emit('workspace.spawned', ['workspaceId' => $id, 'agentId' => $agentId],
@@ -1032,6 +1007,129 @@ class SpawnService
         }
     }
 
+    /**
+     * How the first line reaches a workspace that was just started: with a prompt flag it is the initial prompt (the
+     * launcher reads PROMPT.once); without one it is typed into the pane once the pane is ready (R22), then checked
+     * (#966). aicli_spawn_workspace and aicli_create_and_start_workspace (#937) both deliver the first task here.
+     *
+     * @param array<string,mixed> $started the result of startWorkspaceProcess()
+     * @return array{0:string,1:string} the delivery state and a note for the caller ('' when there is none)
+     */
+    private static function deliverFirstLine(string $agentId, string $id, string $promptMode, array $started, string $firstLine, string $noun): array
+    {
+        $delivery = $promptMode !== AgentLaunchProfile::PROMPT_NONE ? 'initial_prompt' : 'pane_input';
+        $deliveryNote = '';
+        if ($started['ok'] && $promptMode === AgentLaunchProfile::PROMPT_NONE) {
+            $typed = self::typeFirstLine($agentId, $id, $firstLine);
+            if (!$typed) {
+                $delivery = 'pane_input_pending';
+                $deliveryNote = 'The pane was not ready in time, so the first line was not typed. Use aicli_send_input to send: ' . $firstLine;
+            } else {
+                // #966: a full-screen dialog (OpenCode 2 "What's new") can swallow the typed line. Check that the
+                // line shows in the pane. OpenCode 2 gets one Escape and one more try; any other agent is reported.
+                $seen = self::firstLineVisible($agentId, $id, $firstLine);
+                if ($seen === false && $agentId === 'opencode2') {
+                    self::pressKey($agentId, $id, 'Escape');
+                    (self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); })(800);
+                    self::typeFirstLine($agentId, $id, $firstLine, 5);
+                    $seen = self::firstLineVisible($agentId, $id, $firstLine);
+                }
+                if ($seen === false) {
+                    $delivery = 'pane_input_lost';
+                    $deliveryNote = 'The first line is not visible in the pane. A dialog may have taken it. Press Escape with aicli_send_input key:"Escape", then send: ' . $firstLine;
+                }
+            }
+        } elseif (!$started['ok']) {
+            $delivery = 'not_started';
+            $deliveryNote = 'The ' . $noun . ' was saved but did not start (' . (string)($started['reason'] ?? 'unknown') . '). Use aicli_start_workspace to try again.';
+        }
+        return [$delivery, $deliveryNote];
+    }
+
+    /** The first line of a top-level workspace that gets a first task (#937). It has no report rule: it has no parent. */
+    public const FIRST_LINE_TOP_LEVEL = 'Your task is in .aicli-task/TASK.md. Read it and do it.';
+
+    /**
+     * #937: the first task text of a top-level workspace, checked before anything is made. Same limits as a sub-agent task.
+     *
+     * @return string|null a refusal sentence, or null when the text is acceptable
+     */
+    public static function firstTaskError(string $task): ?string
+    {
+        if (self::length($task) > self::MAX_TASK_CHARS) {
+            return 'The task is too long. The limit is ' . self::MAX_TASK_CHARS . ' characters. Put the long brief in a file in the folder and name the file in the task.';
+        }
+        if (preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $task)) {
+            return 'The task contains a control character other than a new line or a tab. That is not allowed.';
+        }
+        return null;
+    }
+
+    /** True when $agentId is installed (the same probe as a spawn). */
+    public static function agentInstalled(string $agentId): bool
+    {
+        $registry = AgentRegistry::getRegistry();
+        if (!isset($registry[$agentId])) return false;
+        return self::installedProbe() !== null ? (bool)(self::installedProbe())($agentId) : !empty($registry[$agentId]['is_installed']);
+    }
+
+    /**
+     * #937: start a top-level workspace that a tool call just created, with an optional first task. The task goes the
+     * same way as a spawn task: TASK.md and PROMPT.once in `.aicli-task` (git ignores the folder), the agent's prompt
+     * mode, and the first line as the initial prompt or typed into the pane. The workspace is NOT a sub-agent: it has
+     * no spawn record, no parent, no auto-close and no report rule. The record stays when the start fails.
+     *
+     * @param array<string,mixed> $record the saved workspace record
+     * @return array<string,mixed>
+     */
+    public static function startNewTopLevel(array $record, string $task, string $creatorName): array
+    {
+        $id = (string)($record['id'] ?? '');
+        $folder = (string)($record['path'] ?? '');
+        $agentId = (string)($record['agentId'] ?? '');
+        $name = (string)($record['name'] ?? $id);
+        $task = rtrim(str_replace("\r\n", "\n", $task));
+        $promptMode = AgentLaunchProfile::promptMode($agentId, AgentLaunchProfile::profileFor($agentId));
+        $firstLine = self::FIRST_LINE_TOP_LEVEL;
+        $filesNote = [];
+        try {
+            if (trim($task) !== '') {
+                // The sweep must not start the workspace before its task and prompt mode are in place.
+                AutoLaunchSuppression::suppress($id);
+                if ($promptMode !== AgentLaunchProfile::PROMPT_NONE
+                    && !ArgsService::saveIdArgs($id, ArgsService::getEffectiveArgs($folder, $agentId, $id), $promptMode)) {
+                    AutoLaunchSuppression::clear($id);
+                    return ['error' => 'The first task could not be prepared. The workspace was made but not started. Start it with aicli_start_workspace.', 'workspaceId' => $id];
+                }
+                $filesNote = self::writeTaskFiles($folder, $task, $promptMode !== AgentLaunchProfile::PROMPT_NONE, null, $agentId, '', 0, 0, $firstLine, false);
+                if (isset($filesNote['error'])) {
+                    AutoLaunchSuppression::clear($id);
+                    return ['error' => $filesNote['error'] . ' The workspace was made but not started. Start it with aicli_start_workspace.', 'workspaceId' => $id];
+                }
+            }
+            AutoLaunchSuppression::clear($id);
+            $started = self::startWorkspaceProcess($id, $folder, $agentId, true);
+            $delivery = 'no_task';
+            $note = '';
+            if (trim($task) !== '') {
+                [$delivery, $note] = self::deliverFirstLine($agentId, $id, $promptMode, $started, $firstLine, 'workspace');
+            } elseif (empty($started['ok'])) {
+                $delivery = 'not_started';
+                $note = 'The workspace was saved but did not start (' . (string)($started['reason'] ?? 'unknown') . '). Use aicli_start_workspace to try again.';
+            }
+            self::emit('workspace.created', ['workspaceId' => $id, 'agentId' => $agentId],
+                "Workspace '$name' created and started by '$creatorName'",
+                ['createdVia' => (string)($record['createdVia'] ?? ''), 'delivery' => $delivery, 'topLevel' => true]);
+            $out = ['id' => $id, 'workspaceId' => $id, 'name' => $name, 'path' => $folder, 'agentId' => $agentId,
+                'started' => !empty($started['ok']), 'taskDelivery' => $delivery, 'createdBy' => 'human',
+                'createdVia' => (string)($record['createdVia'] ?? ''), 'createdViaName' => $creatorName];
+            if ($note !== '') $out['deliveryNote'] = $note;
+            return $out;
+        } catch (\Throwable $e) {
+            AutoLaunchSuppression::clear($id);
+            return ['error' => 'The workspace was made but could not be started: ' . self::safeText($e->getMessage(), 300), 'workspaceId' => $id];
+        }
+    }
     /** @return array<string,mixed> */
     /**
      * #783: the FIRST start of a new sub-agent or script run is always fresh (`_fresh_`): it is a new task, and a
@@ -1474,7 +1572,7 @@ class SpawnService
      * @return array{note?:string}|array{error:string}
      */
     private static function writeTaskFiles(string $folder, string $task, bool $withPrompt, ?array $worktree = null, string $agentId = '',
-        string $taskDir = '', int $uid = 0, int $gid = 0, string $firstLine = self::FIRST_LINE): array
+        string $taskDir = '', int $uid = 0, int $gid = 0, string $firstLine = self::FIRST_LINE, bool $withReport = true): array
     {
         if ($taskDir !== '') {
             // R18: the task of a run as the run user goes to its private folder (root owned until it is handed over).
@@ -1488,8 +1586,8 @@ class SpawnService
             }
             return [];
         }
-        $files = ['TASK.md' => $task . "\n" . ($worktree !== null ? self::branchRules($worktree, $agentId) : '') . self::REPORT_RULES, '.gitignore' => self::IGNORE_ALL];
-        if ($withPrompt) $files['PROMPT.once'] = self::FIRST_LINE;
+        $files = ['TASK.md' => $task . "\n" . ($worktree !== null ? self::branchRules($worktree, $agentId) : '') . ($withReport ? self::REPORT_RULES : ''), '.gitignore' => self::IGNORE_ALL];
+        if ($withPrompt) $files['PROMPT.once'] = $firstLine;
         $err = self::writeInTaskDir($folder, $files);
         if ($err !== null) return ['error' => $err];
         return [];

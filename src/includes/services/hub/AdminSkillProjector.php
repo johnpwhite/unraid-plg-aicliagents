@@ -111,6 +111,10 @@ Change tools (CHANGE tools: read "Confirm before you change" first):
   folder and an installed agent. Never creates the folder itself. Pass
   `favouriteId` to create it from a saved favourite instead — this fills in
   the agent, folder, and name for you.
+- `aicli_create_and_start_workspace` — create AND start a top-level workspace in
+  ONE call, with an optional first `task`. It is not a sub-agent: no parent, no
+  auto-close, no report. The tray says "created by <your workspace>". It takes no
+  launch flags and no environment. A sub-agent workspace cannot call it.
 - `aicli_update_workspace` — rename a workspace, move it to a different
   existing folder, switch its agent, move its position in the list, mute its
   own voice switch, set its spoken name (`spokenName`) or give it
@@ -274,6 +278,7 @@ POSITIONAL" below — see "Events: what happened since you last asked".
 Change actions (CHANGE actions: read "Confirm before you change" first):
 
 - `create-workspace [--favourite=<id>] [path] [agentId] [name]`
+- `create-and-start --agent=<id> --path=<folder> [--name=<text>] [--file=<path>] [task words...]`
 - `voices`
 - `preview-voice <voiceId> [text...] [--speed=<0.5-2.0>] [--workspace=<id>]`
 - `update-workspace <id|self> <name|path|agentId|order|voice|spoken-name|voice-id|speed> <value>`

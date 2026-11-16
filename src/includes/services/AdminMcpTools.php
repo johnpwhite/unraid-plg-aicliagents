@@ -123,6 +123,8 @@ class AdminMcpTools {
         // Tier 2 — change (2026-09-09). Executes, is recorded (recordChangeAudit()),
         // reversible where the underlying operation allows one.
         'aicli_create_workspace'   => 'change',
+        // #937: create AND start a top-level workspace, with an optional first task. Gated by the admin-tools switch only.
+        'aicli_create_and_start_workspace' => 'change',
         'aicli_update_workspace'   => 'change',
         'aicli_set_workspace_args' => 'change',
         'aicli_set_workspace_env'  => 'change',
@@ -357,6 +359,7 @@ class AdminMcpTools {
 
             // ---- Tier 2 — change: executes, is recorded in the Activity tray, reversible where the underlying write allows it. ----
             ['name'=>'aicli_create_workspace','description'=>'Tier 2 (change). Create a new workspace pointing an installed-or-known agent at an existing folder. `path` must already exist and be readable inside an allowed location (the same rule the Manager UI\'s own folder picker enforces) — this tool never creates a folder. `name` defaults to the folder\'s own name. Pass `favouriteId` to fill `agentId`, `path`, `name`, and the new workspace\'s own voice switch from a saved favourite (aicli_list_favourites) — any of those three you also pass explicitly wins over the favourite\'s own value, and a successful create from a favourite marks that favourite opened. The new workspace is a TOP-LEVEL workspace (no parent) unless you pass `asChild:true`; then it is a child of YOUR workspace: the drawer shows it under yours, and you may close it without approval. A child can never create a workspace or start a sub-agent itself (one level only), and a workspace that is itself a child cannot use this tool. For a task worker with a report and auto-close, use aicli_spawn_workspace instead. Recorded in the Activity tray.','inputSchema'=>['type'=>'object','properties'=>['name'=>$str,'path'=>$str,'agentId'=>$str,'favouriteId'=>$str,'asChild'=>['type'=>'boolean']]]] + self::readOnly(false),
+            ['name'=>'aicli_create_and_start_workspace','description'=>'Tier 2 (change). Create AND start a TOP-LEVEL workspace in ONE call (issue #937), with an optional first task. It is not a sub-agent: no parent, no auto-close, no report rule, no sub-agent cap, and closing your workspace does not affect it; it behaves as if a person made it in the Manager. It only records which workspace made it (the Activity tray says "created by <your workspace>"). It needs only the admin-tools switch, no other setting. `agentId` must be installed; `path` must already exist (this tool never creates a folder; the same path rule as aicli_create_workspace). `name` defaults to the folder name. Pass `favouriteId` to fill agent, folder and name from a saved favourite. `task` (optional, at most 16000 characters, data only) is written to `.aicli-task/TASK.md` in the folder (git ignores that folder) and the agent gets a first prompt that points at it, the same way aicli_spawn_workspace delivers a task; it has no report rule. Without `task` the workspace only starts. The call takes no launch flags and no environment: the workspace starts with the options a person set for the agent and the folder. A sub-agent workspace cannot call it. The workspace stays when the start fails (`started:false`); use aicli_start_workspace to try again. Returns `id`, `name`, `path`, `agentId`, `started`, `taskDelivery` (`no_task`, `initial_prompt`, `pane_input`, `pane_input_pending`, `pane_input_lost` or `not_started`) and `createdVia`. Recorded in the Activity tray.','inputSchema'=>['type'=>'object','properties'=>['agentId'=>$str,'path'=>$str,'name'=>$str,'favouriteId'=>$str,'task'=>$str],'required'=>[]]] + self::readOnly(false),
             ['name'=>'aicli_update_workspace','description'=>'Tier 2 (change). Rename a workspace, move it to a different (existing, allowed) path, switch its agent, reorder it among the others (`order`, a zero-based target position — out-of-range values clamp to the nearest end), and/or mute its own voice switch (`voice:false`, VOICE_SWITCHES.md — a person must unmute it in the workspace menu), and/or set its spoken name (`spokenName`, the name each spoken message starts with, as "<spoken name> says:"; an empty string clears it so the display name is used; at most 40 characters), and/or set its own engine voice (`voiceId`, an engine voice id such as `af_heart`: lowercase letters, digits and underscores, starting with a letter; it wins over the `voice` an agent passes to aicli_speak and over the Settings default, and applies only while a natural-voice engine is set; an empty string clears it so the Settings default is used). and/or set its own speech speed (`speed`, a number from 0.5 slower to 2.0 faster, for example `1.2`; it wins over the Settings speed and applies only while a natural-voice engine is set; an empty string clears it). Only the fields you pass are changed. Omit `id` to change the workspace this call is running from (you can name and voice yourself). The result carries `warnings` when another workspace is announced by the same name or already uses the same voice; the change is still made. Use aicli_list_voices to choose a voice and aicli_speak with `voice` to hear it first. Refuses if `id` does not name a known workspace. Recorded in the Activity tray.','inputSchema'=>['type'=>'object','properties'=>['id'=>$str,'name'=>$str,'path'=>$str,'agentId'=>$str,'order'=>$int,'voice'=>['type'=>'boolean'],'spokenName'=>$str,'voiceId'=>$str,'speed'=>$str],'required'=>[]]] + self::readOnly(false),
             ['name'=>'aicli_set_workspace_args','description'=>'Tier 2 (change). Set the saved CLI arguments for one workspace (same character allow-list the Manager UI\'s own args editor enforces — see the returned error for exactly what was rejected). Pass an empty string to clear. Omit `id` for the workspace this call is running from. Refuses if `id` does not name a known workspace. You cannot ADD an option that turns off the agent\'s permission prompts (for example --dangerously-skip-permissions, --yolo, --full-auto, --auto, --approval-mode yolo, --sandbox danger-full-access); removing one is allowed. You change only your own workspace and the sub-agents you started; for any other workspace the call returns `status:"pending_approval"` and a person approves or rejects it in the Activity tray (do not poll). Recorded in the Activity tray.','inputSchema'=>['type'=>'object','properties'=>['id'=>$str,'args'=>$str],'required'=>['args']]] + self::readOnly(false),
             ['name'=>'aicli_set_workspace_env','description'=>'Tier 2 (change). Set (or clear, with an empty `value`) ONE environment variable for a workspace. `secret=true` writes to the encrypted vault instead of the general env store — use it for anything credential-shaped. The value you send is NEVER returned by this or any other tool, whether or not `secret` is true; only the key name and whether it was set or cleared come back. Omit `id` for the workspace this call is running from. Refuses if `id` does not name a known workspace, or if `key` is invalid/reserved. Refuses to SET a variable that sends traffic to another server or loads code (a vendor base URL such as ANTHROPIC_BASE_URL or OPENAI_BASE_URL, HTTPS_PROXY, ALL_PROXY, NODE_EXTRA_CA_CERTS, SSL_CERT_FILE, LD_PRELOAD, BASH_ENV, GIT_SSH_COMMAND, GIT_CONFIG_*, PYTHONPATH and similar); clearing one is allowed. You change only your own workspace and the sub-agents you started; for any other workspace a non-secret value returns `status:"pending_approval"` for a person to approve in the Activity tray, and a secret is refused. Recorded in the Activity tray (never with the value).','inputSchema'=>['type'=>'object','properties'=>['id'=>$str,'key'=>$str,'value'=>$str,'secret'=>['type'=>'boolean']],'required'=>['key','value']]] + self::readOnly(false),
@@ -659,6 +662,10 @@ class AdminMcpTools {
                         // WORKSPACE_REPARENT.md R15: top-level unless the caller asks for a child.
                         array_key_exists('asChild', $args) && filter_var($args['asChild'], FILTER_VALIDATE_BOOLEAN)
                     ), 'workspace');
+                    break;
+                // #937. Flat reply like aicli_spawn_workspace: a refusal may carry the id of a workspace that was made.
+                case 'aicli_create_and_start_workspace':
+                    $result = self::flat(AdminService::createAndStartWorkspace($args));
                     break;
                 case 'aicli_update_workspace':
                     $order = isset($args['order']) && is_numeric($args['order']) ? (int)$args['order'] : null;
@@ -1162,7 +1169,7 @@ class AdminMcpTools {
         'create_artefact', 'update_artefact', 'move_artefact', 'pin_artefact', 'archive_artefact',
         'restore_artefact', 'comment_artefact', 'journal_artefact', 'share_artefact', 'set_artefact_secret',
         'speak', 'preview_voice', 'send_input',
-        'create_workspace', 'update_workspace', 'set_workspace_args', 'set_workspace_env',
+        'create_workspace', 'create_and_start_workspace', 'update_workspace', 'set_workspace_args', 'set_workspace_env',
         'set_auto_launch', 'set_agent_channel', 'set_agent_args', 'check_updates', 'set_setting',
         'mark_voicemail_heard', 'add_favourite', 'remove_favourite', 'persist_home',
         'set_scheduled_continue', 'clear_scheduled_continue', 'propose_autocontinue_pattern',
@@ -1290,6 +1297,11 @@ class AdminMcpTools {
                 if ($typed !== '') $extra[] = '"' . $typed . '"';
                 break;
             case 'create_workspace': $title = $with('Workspace created', $s('name'), ': '); break;
+            case 'create_and_start_workspace':
+                // #937: one notice. The grey line names the caller ("by <agent> in <workspace>"), then who made the workspace.
+                $title = $with('Workspace created and started', $s('name'), ': ');
+                if ($s('createdVia') !== '') $extra[] = 'created by ' . $s('createdVia');
+                break;
             case 'update_workspace': $title = $with('Workspace changed', $s('name'), ': '); break;
             case 'set_workspace_args':
                 $title = $with('Launch arguments changed', $s('name'), ' for ');
@@ -1472,6 +1484,10 @@ class AdminMcpTools {
             case 'create_workspace':
             case 'update_workspace':
                 $info['name'] = $str($result['workspace']['name'] ?? '');
+                break;
+            case 'create_and_start_workspace':
+                $info['name'] = $str($result['name'] ?? '');
+                $info['createdVia'] = $str($result['createdViaName'] ?? '');
                 break;
             case 'set_workspace_args':
                 $info['name'] = self::auditWorkspaceName($str($args['id'] ?? ''));

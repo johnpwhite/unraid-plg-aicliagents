@@ -285,6 +285,7 @@ class AdminService {
             'createdBy' => (string)($record['createdBy'] ?? ''),
             'createdAt' => $record['createdAt'] ?? null,
         ];
+        if ((string)($record['createdVia'] ?? '') !== '') $out['createdVia'] = (string)$record['createdVia'];
         $view = SpawnService::view($record);
         if ($view !== null) $out['spawn'] = $view;
         return $out;
@@ -645,8 +646,8 @@ class AdminService {
             'stt_stream_url' => ['group' => 'voice', 'description' => 'Live transcription endpoint: a streaming (websocket) engine, ws:// or wss://. The browser streams the microphone to it and types the words while you speak, with corrections. Empty turns live dictation off. Changes only on the Settings page, Dictation.'],
 
             // ---- voice mail (VOICE_MAIL.md R8) ----
-            'voicemail_max_per_workspace' => ['group' => 'voice', 'description' => 'How many voice mail messages to keep for each workspace, 1 to 500. When a workspace has more, the oldest heard messages go first.'],
-            'voicemail_max_age_days'      => ['group' => 'voice', 'description' => 'How many days to keep a voice mail message, 1 to 90. Older messages are removed whether they were heard or not.'],
+            'voicemail_max_per_workspace' => ['group' => 'voice', 'description' => 'How many voice mail messages to keep for each workspace, 1 to 500. When a workspace has more, the oldest heard messages go first. Changes only on the Settings page — an agent cannot change it.'],
+            'voicemail_max_age_days'      => ['group' => 'voice', 'description' => 'How many days to keep a voice mail message, 1 to 90. Older messages are removed whether they were heard or not. Changes only on the Settings page — an agent cannot change it.'],
 
             // ---- sub-agent workspaces (AGENT_SPAWN_WORKSPACE.md) — a person changes these on Settings; an agent cannot raise its own limits ----
             'spawn_enabled'          => ['group' => 'spawn', 'description' => 'Let agents start sub-agent workspaces: 1 turns on aicli_spawn_workspace. 0 is off (default). This switch affects only sub-agent creation. Existing workspaces can still report, and aicli_start_workspace can start a closed workspace. Changes only on the Settings page, Sub-agent workspaces — an agent cannot change it.'],
@@ -1193,7 +1194,7 @@ class AdminService {
      *
      * @return array<string,mixed>
      */
-    public static function createWorkspace(string $path, string $agentId, string $name = '', ?string $favouriteId = null, bool $asChild = false): array {
+    public static function createWorkspace(string $path, string $agentId, string $name = '', ?string $favouriteId = null, bool $asChild = false, bool $markCreator = false): array {
         try {
             $callerId = self::callerIdentity()['workspaceId'];
             // One level only: a workspace with a parent cannot create workspaces (WORKSPACE_REPARENT.md R14, a parent can change).
@@ -1255,6 +1256,9 @@ class AdminService {
                 'createdBy' => $createdBy !== '' ? $createdBy : 'human', 'createdAt' => time(),
             ];
             if ($voice !== null) $record['voice'] = $voice;
+            // #937: a top-level workspace that a tool made records the workspace that made it. It is not a parent tie
+            // (createdBy stays 'human'); the drawer, the close powers and the sub-agent caps never read this field.
+            if ($markCreator && !$asChild && $callerId !== '') $record['createdVia'] = $callerId;
             $helperNow = false;
             $lockBusy = false;
             $ok = ConfigService::withWorkspacesLock(static function () use ($record, $callerIsHelper, &$helperNow): bool {
@@ -1972,14 +1976,30 @@ class AdminService {
         'backup_schedule'                 => ['kind' => 'schedule'],
         'backup_excludes'                 => ['kind' => 'subset'],
         'backup_target'                   => ['kind' => 'person_only'],
+        // John, 16 Nov 2026 (#994 follow-up): how long voice mail is kept and how much RAM an agent's node process
+        // may use are person-only. node_memory_<agentId> is matched by settingDirectionRule().
+        'voicemail_max_per_workspace'     => ['kind' => 'person_only'],
+        'voicemail_max_age_days'          => ['kind' => 'person_only'],
     ];
+
+    /**
+     * The direction rule of $key: a SETTING_DIRECTION row, or the person-only rule of the node_memory_<agentId> family.
+     *
+     * @return array<string,mixed>|null
+     */
+    private static function settingDirectionRule(string $key): ?array {
+        if (isset(self::SETTING_DIRECTION[$key])) return self::SETTING_DIRECTION[$key];
+        if (preg_match('/^node_memory_[a-z0-9-]+$/D', $key)) return ['kind' => 'person_only'];
+        return null;
+    }
 
     /** The one sentence an agent sees when a tool call tries to loosen a limit. */
     public const LOOSEN_REFUSAL = 'Only a person can loosen this. Change it on the Settings page.';
 
     /** The key's direction kind, or null when the key is neutral. */
     public static function settingDirectionKind(string $key): ?string {
-        return isset(self::SETTING_DIRECTION[$key]) ? (string)self::SETTING_DIRECTION[$key]['kind'] : null;
+        $rule = self::settingDirectionRule($key);
+        return $rule !== null ? (string)$rule['kind'] : null;
     }
 
     /** @return string[] The keys that have a direction rule. */
@@ -2043,7 +2063,7 @@ class AdminService {
      * keeps full control. $current null reads the stored value.
      */
     public static function agentSettingRefusal(string $key, string $new, ?string $current = null): ?string {
-        $rule = self::SETTING_DIRECTION[$key] ?? null;
+        $rule = self::settingDirectionRule($key);
         if ($rule === null) return null;
         // A value the plain validation refuses gets that clearer message from setSetting().
         if (!self::settingValueAllowed($key, $new)) return null;
@@ -2560,6 +2580,46 @@ class AdminService {
             return SpawnService::spawn($p);
         } catch (\Throwable $e) {
             return self::failure('spawnWorkspace', $e);
+        }
+    }
+
+    /**
+     * #937 (Tier 2). Create AND start a TOP-LEVEL workspace in one call, with an optional first task. The workspace
+     * is not a sub-agent: it has no parent, no auto-close, no report rule and no sub-agent cap, and closing the
+     * caller does not affect it. It behaves as if a person made it in the Manager. It only records which workspace
+     * made it (`createdVia`, shown in the Activity tray as "created by <workspace>"). The same gate as every Tier 2
+     * tool applies (the admin-tools switch); there is no second switch. A sub-agent workspace cannot call it.
+     * The first task goes through the same delivery as aicli_spawn_workspace (SpawnService::startNewTopLevel()).
+     * The call takes no launch flags and no environment: the workspace starts with the options a person set for the
+     * agent and the folder, so a tool cannot add a bypass flag or a redirect variable here (#990, #991).
+     *
+     * @param array<string,mixed> $p agentId, path, name, task, taskTitle, favouriteId
+     * @return array<string,mixed>
+     */
+    public static function createAndStartWorkspace(array $p): array {
+        try {
+            $task = rtrim(str_replace("\r\n", "\n", (string)($p['task'] ?? '')));
+            if ($task !== '' && ($why = SpawnService::firstTaskError($task)) !== null) return ['error' => $why];
+            $agentId = trim((string)($p['agentId'] ?? ''));
+            $favouriteId = trim((string)($p['favouriteId'] ?? ''));
+            if ($agentId === 'terminal') return ['error' => 'Give an agentId of an installed agent. Ask aicli_list_agents for the ids.'];
+            // A favourite supplies the agent when the call names none; createWorkspace() resolves it. Check an agent that was named.
+            if ($agentId !== '' && self::agentExists($agentId) && !SpawnService::agentInstalled($agentId)) {
+                return ['error' => "The agent '$agentId' is not installed. Install it first, or choose an installed agent."];
+            }
+            $created = self::createWorkspace(
+                (string)($p['path'] ?? ''), $agentId, (string)($p['name'] ?? ''),
+                $favouriteId !== '' ? $favouriteId : null, false, true
+            );
+            if (isset($created['error'])) return $created;
+            if (!SpawnService::agentInstalled((string)($created['agentId'] ?? ''))) {
+                return ['error' => "The workspace '" . (string)$created['name'] . "' was made, but its agent is not installed, so it did not start.", 'workspaceId' => (string)$created['id']];
+            }
+            $caller = self::callerIdentity();
+            $creatorName = $caller['name'] !== '' ? $caller['name'] : $caller['workspaceId'];
+            return SpawnService::startNewTopLevel($created, $task, $creatorName);
+        } catch (\Throwable $e) {
+            return self::failure('createAndStartWorkspace', $e);
         }
     }
 
