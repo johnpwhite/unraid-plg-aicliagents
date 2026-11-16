@@ -1125,8 +1125,11 @@ _manifest_heal_missing_homes() {
 # manifest. The retention reaping (orphan tmp files, .graduated copies) walks
 # these. It used to walk only the agent and root folders, so the retired copies
 # of any other user's home were never reaped.
+# #1002: the reconcile pass hands over the home ids it already parsed (one argument, may be empty),
+# so the whole pass starts php once. With no argument the ids are read from the manifest.
 _retention_persist_dirs() {
-    local _seen=$'\n' _d _hid
+    local _seen=$'\n' _d _hid _given=0
+    [ $# -gt 0 ] && _given=1
     for _d in "$(agent_persist_path 2>/dev/null || true)" "$(home_persist_path root 2>/dev/null || true)"; do
         [ -n "$_d" ] || continue
         case "$_seen" in *$'\n'"$_d"$'\n'*) continue ;; esac
@@ -1138,7 +1141,7 @@ _retention_persist_dirs() {
         [ -n "$_d" ] || continue
         case "$_seen" in *$'\n'"$_d"$'\n'*) continue ;; esac
         _seen="${_seen}${_d}"$'\n'; printf '%s\n' "$_d"
-    done < <(_manifest_home_ids 2>/dev/null)
+    done < <(if [ "$_given" = "1" ]; then printf '%s\n' "$1"; else _manifest_home_ids 2>/dev/null; fi)
     return 0
 }
 
@@ -1616,7 +1619,9 @@ _op_reconcile() {
 
     # Cleanup: orphaned .tmp.* tempfiles in any persist path (older than 1 hour)
     local persist_dirs=()
-    mapfile -t persist_dirs < <(_retention_persist_dirs)
+    local _rc_home_ids=""
+    _rc_home_ids="$(printf '%s' "$entities_json" | sed -n 's#^home/##p')"
+    mapfile -t persist_dirs < <(_retention_persist_dirs "$_rc_home_ids")
 
     local now_epoch
     now_epoch=$(date +%s)
