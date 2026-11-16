@@ -73,6 +73,9 @@ HTML,
     'run-notify' => <<<'HTML'
 <p>With On, Unraid shows a notice when a run starts and when it reports done. Warnings, for example a refused script, a failed run or a run that waits for approval, always show.</p>
 HTML,
+    'run-stray' => <<<'HTML'
+<p>A restricted run works inside its own view. A process of the run user that runs outside every view could read the files of a running agent. With Yes, the plugin looks for such a process every half minute. It asks the process to stop. It ends the process by force when it does not stop in a few seconds. Each stop shows in the Activity tray. Only you change this setting here. Agents cannot change it.</p>
+HTML,
     'run-temp-root' => <<<'HTML'
 <p>A script can ask for a temporary folder with <code>aicli-run --temp</code>. The plugin makes one folder for each run inside this folder. Leave it empty to use the appdata folder of Unraid on its pool, plus <code>_tmp/aicliagents-runs</code>. The folder cannot be under <code>/mnt/user</code>, and it cannot be a new top-level folder on a pool.</p>
 HTML,

@@ -33,6 +33,8 @@ try {
     AgentRunService::sweepTempFolders();
     // A restricted workspace that is not running keeps no mount space alive (the view is rebuilt at the next start).
     RunUserService::sweepViews();
+    // #930: a process of the run user outside every view is stopped (setting run_stray_sweep, default on).
+    RunUserService::sweepStrayProcesses();
     // Script runs also close after a report when helper work is off; this sweep selects only run workspaces.
     SpawnService::sweepAutoClose(true);
     // The switch is read like every other one: only the string "1" means on. When it is off, a helper that

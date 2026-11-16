@@ -1573,6 +1573,166 @@ final class RunUserService
         return $released;
     }
 
+    // ======================================================================
+    // #930: a process of the run user that runs outside every view
+    // ======================================================================
+
+    /** A stray process must be this old (seconds) before the sweep stops it. Host-side child runs of the plugin last at most CHILD_SECONDS. */
+    public const STRAY_GRACE_SECONDS = 60;
+    /** The most seconds between the graceful stop (SIGTERM) and the kill (SIGKILL). */
+    public const STRAY_TERM_WAIT_SECONDS = 5;
+
+    /** @var callable|null fn(int $pid, int $signal): void  Replaces the signal to a stray process in tests. */
+    public static $straySignalForTests = null;
+    /** @var callable|null fn(string $file): ?string  Replaces the namespace identity of a view file in tests. */
+    public static $viewNsIdForTests = null;
+    /** @var callable|null fn(array $report): void  Replaces the tray and ledger record of a stop in tests. */
+    public static $strayNoticeForTests = null;
+    /** @var string|null Replaces the setting run_stray_sweep in tests ('1' on, '0' off). */
+    public static ?string $straySweepSettingForTests = null;
+
+    /** The setting run_stray_sweep: only the text 0 turns the sweep off. A missing or odd value means on (the safe default). */
+    public static function straySweepEnabled(): bool
+    {
+        if (defined('AICLI_TEST_TMP') && self::$straySweepSettingForTests !== null) return self::$straySweepSettingForTests !== '0';
+        try {
+            $config = \function_exists('getAICliConfig') ? getAICliConfig() : ConfigService::getConfig();
+        } catch (\Throwable $e) {
+            return true;
+        }
+        return (string)($config['run_stray_sweep'] ?? '1') !== '0';
+    }
+
+    /** The namespace identity of a view file ("mnt:[4026532001]"), or '' when the file holds no namespace. */
+    private static function viewNsId(string $file): string
+    {
+        if (defined('AICLI_TEST_TMP') && self::$viewNsIdForTests !== null) return (string)(self::$viewNsIdForTests)($file);
+        $st = @stat($file);
+        return is_array($st) && (int)$st['ino'] > 0 ? 'mnt:[' . (int)$st['ino'] . ']' : '';
+    }
+
+    /** @return array<string,true> the mount namespace identities of every live view (the bound .mnt files) */
+    private static function knownViewNamespaces(): array
+    {
+        $known = [];
+        foreach (glob(self::viewDir() . '/*.mnt') ?: [] as $file) {
+            if (is_link($file) || !is_file($file)) continue;
+            $id = self::viewNsId($file);
+            if ($id !== '') $known[$id] = true;
+        }
+        return $known;
+    }
+
+    /**
+     * #930: the processes of the run user that are not inside any view. A process is inside a view when its mount namespace
+     * is the namespace that a view file holds. The match is by user id and namespace identity, never by name. A process whose
+     * namespace or start time cannot be read is left alone (it may have just exited). A process younger than
+     * STRAY_GRACE_SECONDS is left alone (a host-side child run of the plugin, or a start that is not finished).
+     *
+     * @return list<array{pid:int,ns:string,start:int,age:int,comm:string,cgroup:string}>
+     */
+    public static function strayRunUserProcesses(): array
+    {
+        $uid = self::runUid();
+        if ($uid === null || $uid === 0) return [];
+        $known = self::knownViewNamespaces();
+        $proc = self::path('procRoot', '/proc');
+        $uptime = (float)explode(' ', trim((string)@file_get_contents($proc . '/uptime')))[0];
+        if ($uptime <= 0) return [];
+        $self = function_exists('getmypid') ? (int)getmypid() : 0;
+        $out = [];
+        foreach (self::processesOfRunUser() as $pid) {
+            if ($pid === $self || $pid < 2) continue;
+            $ns = @readlink($proc . '/' . $pid . '/ns/mnt');
+            if (!is_string($ns) || $ns === '' || isset($known[$ns])) continue;
+            $start = self::processStartTicks($proc . '/' . $pid . '/stat');
+            if ($start === null) continue;
+            $age = (int)floor($uptime - $start / 100);
+            if ($age < self::STRAY_GRACE_SECONDS) continue;
+            $cgroup = trim((string)@file_get_contents($proc . '/' . $pid . '/cgroup'));
+            $out[] = ['pid' => $pid, 'ns' => $ns, 'start' => $start, 'age' => $age,
+                'comm' => preg_replace('/[^A-Za-z0-9._ -]/', '?', trim((string)@file_get_contents($proc . '/' . $pid . '/comm'))) ?? '',
+                'cgroup' => preg_replace('/[^A-Za-z0-9._\/:@ -]/', '?', substr(str_replace("\n", ' ', $cgroup), 0, 200)) ?? ''];
+        }
+        return $out;
+    }
+
+    /** The start time (clock ticks since boot, field 22 of /proc/<pid>/stat), or null when it cannot be read. */
+    private static function processStartTicks(string $statFile): ?int
+    {
+        $text = @file_get_contents($statFile);
+        if (!is_string($text)) return null;
+        $close = strrpos($text, ')');
+        if ($close === false) return null;
+        $fields = preg_split('/\s+/', trim(substr($text, $close + 1))) ?: [];
+        return isset($fields[19]) && ctype_digit($fields[19]) ? (int)$fields[19] : null;
+    }
+
+    private static function signalStray(int $pid, int $signal): void
+    {
+        if (defined('AICLI_TEST_TMP') && self::$straySignalForTests !== null) { (self::$straySignalForTests)($pid, $signal); return; }
+        if (function_exists('posix_kill')) @posix_kill($pid, $signal);
+    }
+
+    /** True while the same process (pid and start time) is still alive and is not a zombie. */
+    private static function strayStillThere(array $stray): bool
+    {
+        $proc = self::path('procRoot', '/proc');
+        $pid = (int)$stray['pid'];
+        $start = self::processStartTicks($proc . '/' . $pid . '/stat');
+        if ($start === null || $start !== (int)$stray['start']) return false;
+        $status = @file_get_contents($proc . '/' . $pid . '/status');
+        return is_string($status) && preg_match('/^State:\s+Z/m', $status) !== 1;
+    }
+
+    /**
+     * #930: stop every process of the run user that is outside its view. The sweep sends a graceful stop (SIGTERM), waits
+     * at most STRAY_TERM_WAIT_SECONDS, then sends SIGKILL to the same process, and checks that it is gone. It writes one log
+     * line for each process and one tray and ledger record for the whole sweep. The setting run_stray_sweep (Settings, Script
+     * runs; default on) turns it off; only a person changes that setting.
+     *
+     * @return list<array{pid:int,ns:string,comm:string,cgroup:string,result:string}> each process that the sweep found
+     */
+    public static function sweepStrayProcesses(): array
+    {
+        if (!self::straySweepEnabled()) return [];
+        $found = [];
+        foreach (self::strayRunUserProcesses() as $stray) {
+            $result = 'stopped';
+            self::signalStray($stray['pid'], 15);
+            $rounds = defined('AICLI_TEST_TMP') ? 3 : (int)(self::STRAY_TERM_WAIT_SECONDS * 10);
+            for ($i = 0; $i < $rounds && self::strayStillThere($stray); $i++) usleep(defined('AICLI_TEST_TMP') ? 1000 : 100000);
+            if (self::strayStillThere($stray)) {
+                $result = 'killed';
+                self::signalStray($stray['pid'], 9);
+                for ($i = 0; $i < 20 && self::strayStillThere($stray); $i++) usleep(defined('AICLI_TEST_TMP') ? 1000 : 100000);
+                if (self::strayStillThere($stray)) $result = 'survived';
+            }
+            error_log('aicli-run: stopped a process of the run user outside every view (pid ' . $stray['pid'] . ', ' . $stray['comm'] . ', namespace ' . $stray['ns'] . ', cgroup ' . $stray['cgroup'] . '): ' . $result);
+            $found[] = ['pid' => $stray['pid'], 'ns' => $stray['ns'], 'comm' => $stray['comm'], 'cgroup' => $stray['cgroup'], 'result' => $result];
+        }
+        if ($found !== []) self::noteStrayStop($found);
+        return $found;
+    }
+
+    /** @param list<array<string,mixed>> $found */
+    private static function noteStrayStop(array $found): void
+    {
+        if (defined('AICLI_TEST_TMP') && self::$strayNoticeForTests !== null) { (self::$strayNoticeForTests)($found); return; }
+        $left = count(array_filter($found, static fn(array $f): bool => $f['result'] === 'survived'));
+        $summary = count($found) . ' process' . (count($found) === 1 ? '' : 'es') . ' of the run user ran outside every restricted view. The plugin stopped '
+            . (count($found) - $left) . ($left > 0 ? ' and could not stop ' . $left : '') . '.';
+        try {
+            $opId = 'runstray_' . date('YmdHis') . '_' . bin2hex(random_bytes(2));
+            ActivityService::register($opId, 'admin', 'A stray run-user process was stopped', ['actor' => 'system', 'meta' => ['tool' => 'run_stray_sweep', 'kind' => 'notice', 'by' => ['agentName' => 'Plugin', 'workspaceName' => '']]]);
+            ActivityService::finish($opId, $summary);
+        } catch (\Throwable $e) { /* best effort */ }
+        try {
+            if (class_exists(EventLedger::class)) EventLedger::append('run.stray_stopped', [], $summary, ['processes' => $found]);
+        } catch (\Throwable $e) { /* best effort */ }
+    }
+
+
     /** The view file of a workspace whose agent runs, or '' when there is none. */
     public static function existingView(string $workspaceId): string
     {

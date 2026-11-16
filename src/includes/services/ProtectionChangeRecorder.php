@@ -50,6 +50,7 @@ final class ProtectionChangeRecorder {
         'run_approval_hours'            => 'Time to approve a script run (hours)',
         'run_max_minutes'               => 'Script run time limit (minutes)',
         'run_notify_routine'            => 'Notices for script runs',
+        'run_stray_sweep'               => 'Stop run-user processes outside a view',
         'run_temp_root'                 => 'Folder for temporary run folders',
         'run_temp_keep_hours'           => 'Time a temporary run folder stays (hours)',
         // Upload and backups.
@@ -144,7 +145,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(shfs_guard|guard_.*|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy)$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy)$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */

@@ -205,6 +205,8 @@ class ConfigService {
             'run_approval_hours'                   => '24',
             'run_max_minutes'                      => '60',
             'run_notify_routine'                   => '1',
+            // run_stray_sweep (#930): stop a process of the run user that runs outside every restricted view. 1 on (default), 0 off.
+            'run_stray_sweep'                      => '1',
             // run_temp_root: folder for the temporary run folders of aicli-run --temp ('' = the appdata pool path + /_tmp/aicliagents-runs).
             // run_temp_keep_hours: hours that a temporary run folder stays after its run closed.
             'run_temp_root'                        => '',
@@ -660,7 +662,7 @@ class ConfigService {
 
         // AGENT_RUN_ENTRY_POINT.md: the script-run settings. The two switches are 0 or 1. Each number is inside its
         // range; a bad value becomes the default, never a stored odd number.
-        foreach (['run_enabled', 'run_notify_routine'] as $runFlag) {
+        foreach (['run_enabled', 'run_notify_routine', 'run_stray_sweep'] as $runFlag) {
             if (array_key_exists($runFlag, $newConfig)) {
                 $newConfig[$runFlag] = ((string)$newConfig[$runFlag] === '1') ? '1' : '0';
             }

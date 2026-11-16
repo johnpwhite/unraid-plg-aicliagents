@@ -663,6 +663,7 @@ class AdminService {
             'run_approval_hours'     => ['group' => 'run', 'description' => 'Hours that a person has to approve a run that may change things, 1 to 168 (default 24). Changes only on the Settings page.'],
             'run_max_minutes'        => ['group' => 'run', 'description' => 'Minutes before the plugin closes a run that has not reported, 1 to 1440 (default 60). Changes only on the Settings page.'],
             'run_notify_routine'     => ['group' => 'run', 'description' => 'Raise an Unraid notification when a run starts and reports done: 1 is on (default), 0 is off. Warnings are always sent. Changes only on the Settings page.'],
+            'run_stray_sweep'        => ['group' => 'run', 'description' => 'Stop a process of the run user (aicli-run) that runs outside every restricted view: 1 is on (default), 0 is off. Changes only on the Settings page, Script runs.'],
             'run_temp_root'          => ['group' => 'run', 'description' => 'Folder that holds the temporary folders of aicli-run --temp. Empty (default) means the appdata folder of Unraid on its pool, plus /_tmp/aicliagents-runs. Never under /mnt/user. Changes only on the Settings page.'],
             'run_temp_keep_hours'    => ['group' => 'run', 'description' => 'Hours that a temporary run folder stays after its run closed, 1 to 720 (default 24). Changes only on the Settings page.'],
             // HUMAN_ACTOR_IDENTITY.md
