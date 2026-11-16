@@ -24,6 +24,8 @@ class UtilityHandler {
             case 'set_guard_exempt': return self::setGuardExempt();   // the old action, an alias for one release
             case 'set_workspace_protections': return self::setWorkspaceProtections();
             case 'get_workspace_protections': return self::getWorkspaceProtections();
+            case 'get_workspace_overrides': return self::getWorkspaceOverrides();
+            case 'set_workspace_overrides': return self::setWorkspaceOverrides();
             case 'get_env':         return self::getEnv();
             case 'save_env':         return self::saveEnv();
             case 'filetree':         return null; // Handled via rawFiletree()
@@ -64,7 +66,7 @@ class UtilityHandler {
 
     /** Actions handled by this handler. */
     public static function actions() {
-        return ['debug', 'save', 'save_vault', 'get_workspaces', 'save_workspaces', 'set_guard_exempt', 'set_workspace_protections', 'get_workspace_protections', 'get_env', 'save_env',
+        return ['debug', 'save', 'save_vault', 'get_workspaces', 'save_workspaces', 'set_guard_exempt', 'set_workspace_protections', 'get_workspace_protections', 'set_workspace_overrides', 'get_workspace_overrides', 'get_env', 'save_env',
                 'filetree', 'list_dir', 'create_dir', 'picker_create_folder', 'check_path', 'save_file', 'save_file_chunk',
                 'get_upload_limits', 'save_pasted_image', 'perf_log', 'log_client_error', 'get_secrets_dir'];
     }
@@ -454,6 +456,52 @@ class UtilityHandler {
             \AICliAgents\Services\GuardEventService::recordProtectionChange($id, $name, $before[$name] ?? 'default', $new[$name] ?? 'default');
         }
         return ['status' => 'ok', 'protections' => (object)$new, 'changed' => $changed];
+    }
+
+    /**
+     * SETTINGS_2026_11.md S4, S7, V4: what the rows of the "Protection settings" dialog need beyond the guard: for each
+     * per-workspace override, its label, text, choices, the stored choice and the server value behind "use the server default".
+     * Read only.
+     */
+    private static function getWorkspaceOverrides() {
+        $id = trim((string)($_GET['id'] ?? $_POST['id'] ?? ''));
+        if ($id === '' || !preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $id)) {
+            return ['status' => 'error', 'message' => 'Workspace id is required'];
+        }
+        $record = self::workspaceRecordById($id);
+        if ($record === null) return ['status' => 'error', 'message' => 'Workspace not found'];
+        return ['status' => 'ok', 'rows' => \AICliAgents\Services\WorkspaceOverrides::rows($record)];
+    }
+
+    /**
+     * SETTINGS_2026_11.md: a person sets the overrides of #1005 for one workspace. The post holds `id` and `overrides`: a JSON
+     * object of name => default or a value. It is the whole set: a name that is left out goes back to the server default.
+     * This browser action is the only caller of ConfigService::setWorkspaceOverrides(): no MCP tool and no admin-agent.php verb
+     * reaches it. Each real change gets one tray record and one ledger event.
+     */
+    private static function setWorkspaceOverrides() {
+        $id = trim((string)($_POST['id'] ?? ''));
+        if ($id === '' || !preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $id)) {
+            return ['status' => 'error', 'message' => 'Workspace id is required'];
+        }
+        $raw = $_POST['overrides'] ?? null;
+        if (is_string($raw)) $raw = json_decode($raw, true);
+        [$new, $err] = \AICliAgents\Services\WorkspaceOverrides::validate($raw);
+        if ($err !== null) return ['status' => 'error', 'message' => $err];
+        if (self::workspaceRecordById($id) === null) return ['status' => 'error', 'message' => 'Workspace not found'];
+        $before = \AICliAgents\Services\ConfigService::getWorkspaceOverrides($id);
+        $changed = [];
+        foreach (\AICliAgents\Services\WorkspaceOverrides::names() as $name) {
+            if (($before[$name] ?? 'default') !== ($new[$name] ?? 'default')) $changed[] = $name;
+        }
+        if ($changed === []) return ['status' => 'ok', 'overrides' => (object)$new, 'changed' => []];
+        if (!\AICliAgents\Services\ConfigService::setWorkspaceOverrides($id, $new)) {
+            return ['status' => 'error', 'message' => 'Could not save the settings for this workspace. Retry in a moment.'];
+        }
+        foreach ($changed as $name) {
+            \AICliAgents\Services\WorkspaceOverrides::recordChange($id, $name, $before[$name] ?? 'default', $new[$name] ?? 'default');
+        }
+        return ['status' => 'ok', 'overrides' => (object)$new, 'changed' => $changed];
     }
 
     /**

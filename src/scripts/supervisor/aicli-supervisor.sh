@@ -4229,7 +4229,7 @@ _relaunch_agent_convert_set() {
         $cfg = function_exists("getAICliConfig") ? getAICliConfig() : [];
         $continueOn = ((string)($cfg["auto_continue_on_restart"] ?? "1")) !== "0";
         if ($continueOn && class_exists("\AICliAgents\Services\TmuxService")) {
-            $nudger = ["\AICliAgents\Services\TmuxService", "submitContinueNudge"];
+            $nudger = ["\AICliAgents\Services\WorkspaceOverrides", "restartContinueNudge"];
             $ready  = ["\AICliAgents\Services\TmuxService", "paneAcceptsInput"];
         }
         \AICliAgents\Services\UpgradeRelaunchService::relaunchConvertSet(
@@ -4317,7 +4317,7 @@ _relaunch_home_sessions() {
             $cfg = function_exists("getAICliConfig") ? getAICliConfig() : [];
             $continueOn = ((string)($cfg["auto_continue_on_restart"] ?? "1")) !== "0";
             if ($continueOn && class_exists("\AICliAgents\Services\TmuxService")) {
-                $nudger = ["\AICliAgents\Services\TmuxService", "submitContinueNudge"];
+                $nudger = ["\AICliAgents\Services\WorkspaceOverrides", "restartContinueNudge"];
                 $ready  = ["\AICliAgents\Services\TmuxService", "paneAcceptsInput"];
             }
             \AICliAgents\Services\UpgradeRelaunchService::relaunchHomeSet(

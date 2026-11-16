@@ -67,6 +67,11 @@ class SpawnService
         'spawn_max_per_agent' => '8',
         'spawn_allow_unattended' => '0',
         'spawn_close_wait_minutes' => '10',
+        // SETTINGS_2026_11.md S3, S11: time limit (0 = none), what happens at the limit, allowed agent kinds ('' = all), nested sub-agents.
+        'spawn_max_minutes' => '0',
+        'spawn_on_timeout' => 'notify',
+        'spawn_allowed_agents' => '',
+        'spawn_allow_nested' => '0',
     ];
 
     /** Pane reasons (PaneInputRules ids) that mean "the agent waits for an answer to a question". */
@@ -181,6 +186,20 @@ class SpawnService
         return preg_match('/^\d{1,3}$/D', $v) === 1 && (int)$v > 0 ? (int)$v : $d;
     }
 
+    /** SETTINGS_2026_11.md S3: the server time limit for sub-agents in minutes, 0 = none. */
+    public static function serverMaxMinutes(): int
+    {
+        $v = self::settings()['spawn_max_minutes'];
+        return preg_match('/^\d{1,4}$/D', $v) === 1 && (int)$v >= 1 && (int)$v <= self::MAX_MINUTES_LIMIT ? (int)$v : 0;
+    }
+
+    /** SETTINGS_2026_11.md S3: notify (default), stop or close. */
+    public static function timeoutAction(): string
+    {
+        $v = self::settings()['spawn_on_timeout'];
+        return in_array($v, ['stop', 'close'], true) ? $v : 'notify';
+    }
+
     /**
      * #984: the longest a reported sub-agent waits for its pane to look idle, in seconds. After it, the sweep closes the
      * sub-agent anyway. The server default is the setting `spawn_close_wait_minutes` (1 to 120, default 10).
@@ -247,10 +266,25 @@ class SpawnService
         if ($record === null) {
             return ['error' => "This session ('$id') is not a known workspace, so it cannot start a sub-agent. Use a workspace from aicli_list_workspaces."];
         }
-        if (self::hasParent($record)) {
+        if (self::hasParent($record) && !self::nestedAllowedFor($record)) {
             return ['error' => 'A sub-agent workspace cannot start another sub-agent workspace. Only a workspace that a person opened may do that. This workspace has a parent: ask a person to make it a top-level workspace, or ask its parent to start the sub-agent.'];
         }
         return ['id' => $id, 'record' => $record];
+    }
+
+    /**
+     * SETTINGS_2026_11.md V5: with the setting "Let a sub-agent start its own sub-agents" On, a sub-agent of a top-level
+     * workspace may start sub-agents, one more level and no more. A sub-agent whose parent is a sub-agent itself still may not.
+     * @param array<string,mixed> $record
+     */
+    public static function nestedAllowedFor(array $record): bool
+    {
+        if (self::settings()['spawn_allow_nested'] !== '1') return false;
+        $parentId = (string)(is_array($record['spawn'] ?? null) ? ($record['spawn']['parent'] ?? '') : '');
+        if ($parentId === '') $parentId = (string)($record['createdBy'] ?? '');
+        if ($parentId === '' || $parentId === 'human') return false;
+        $parent = self::findRecord($parentId);
+        return $parent !== null && !self::hasParent($parent);
     }
 
     /**
@@ -540,15 +574,20 @@ class SpawnService
     public static function spawn(array $p): array
     {
         try {
-            if (!self::enabled()) return ['error' => self::disabledMessage()];
+            $serverOn = self::enabled();
 
             // R19: a sub-agent starts on this box only.
-            if (trim((string)($p['box'] ?? '')) !== '') {
+            if ($serverOn && trim((string)($p['box'] ?? '')) !== '') {
                 return ['error' => 'A sub-agent workspace can start only on this box. Starting one on a linked box is not supported.'];
             }
 
             $caller = self::spawnCaller();
-            if (isset($caller['error'])) return $caller;
+            if (isset($caller['error'])) return $serverOn ? $caller : ['error' => self::disabledMessage()];
+            // SETTINGS_2026_11.md V4: the switch is a server default with an override for each workspace (use the server
+            // default, on, off). A person sets the override in the dialog Protection settings.
+            if (!WorkspaceOverrides::mayStartSubAgents($caller['record'], $serverOn)) {
+                return ['error' => $serverOn ? 'A person turned off sub-agent workspaces for this workspace. A person changes this in the workspace menu, Protection settings.' : self::disabledMessage()];
+            }
             return self::spawnCore($p, (string)$caller['id'], (string)($caller['record']['name'] ?? $caller['id']), []);
         } catch (\Throwable $e) {
             return ['error' => 'The sub-agent workspace could not be started: ' . self::safeText($e->getMessage(), 300)];
@@ -756,6 +795,12 @@ class SpawnService
                 }
                 $maxMinutes = (int)$rawMax;
             }
+            // SETTINGS_2026_11.md S3: the server time limit. With a limit set, a sub-agent with no value of its own gets the
+            // limit, and a value above the limit is cut to it: the agent may ask for less, never more. A run (a script) has its own limit.
+            if (!$isRun) {
+                $serverMax = self::serverMaxMinutes();
+                if ($serverMax > 0) $maxMinutes = $maxMinutes > 0 ? min($maxMinutes, $serverMax) : $serverMax;
+            }
             $model = trim((string)($p['model'] ?? ''));
             $effort = trim((string)($p['effort'] ?? ''));
             $profile = AgentLaunchProfile::profileFor($agentId);
@@ -787,10 +832,19 @@ class SpawnService
                 }
             }
 
+            // SETTINGS_2026_11.md S11: only the agent kinds that a person listed may run as sub-agents (empty list = every kind).
+            if (!$isRun) {
+                $allowedKinds = array_values(array_filter(preg_split('/[\s,]+/', self::settings()['spawn_allowed_agents']) ?: []));
+                if ($allowedKinds !== [] && !in_array($agentId, $allowedKinds, true)) {
+                    return ['error' => "Sub-agents of '$agentId' are not allowed. A person allows these agents as sub-agents: " . implode(', ', $allowedKinds) . '. Use one of them.'];
+                }
+            }
             // Guard rails (spec section 8).
             [$total, $mine, $kind] = self::runningHelpers($callerId, $agentId);
-            if ($mine >= self::cap('spawn_max_children')) {
-                return ['error' => "You already have $mine running sub-agent workspaces. The limit is " . self::cap('spawn_max_children') . '. Close one first.'];
+            // V4: the limit for each parent has an override on the parent workspace (never above the limit for the whole server).
+            $childCap = $isRun ? self::cap('spawn_max_children') : WorkspaceOverrides::spawnMaxChildren(self::findRecord($callerId) ?? [], self::cap('spawn_max_children'), self::cap('spawn_max_total'));
+            if ($mine >= $childCap) {
+                return ['error' => "You already have $mine running sub-agent workspaces. The limit is " . $childCap . '. Close one first.'];
             }
             if ($total >= self::cap('spawn_max_total')) {
                 return ['error' => "$total sub-agent workspaces run on this box. The limit is " . self::cap('spawn_max_total') . '. Wait until one is closed.'];
@@ -843,7 +897,9 @@ class SpawnService
                         'mountWritable' => !empty($run['mountWritable']), 'temp' => !empty($run['temp']),
                         'readFolders' => array_values(array_filter((array)($run['readFolders'] ?? []), 'is_string')),
                         // #993: the vault key names the approval lets this run read. Empty = no vault key.
-                        'vaultKeys' => isset($run['vaultKeys']) ? array_values(array_filter((array)$run['vaultKeys'], 'is_string')) : null];
+                        'vaultKeys' => isset($run['vaultKeys']) ? array_values(array_filter((array)$run['vaultKeys'], 'is_string')) : null,
+                        // SETTINGS_2026_11.md S1, S2: the limits and the network of the run (read when its private network starts).
+                        'limits' => is_array($run['limits'] ?? null) ? $run['limits'] : null];
                 }
             } elseif (is_array($run['runUserSignIn'] ?? null)) {
                 // R18b: the sign-in workspace of the run user. It is a normal workspace that a person controls.
@@ -2081,7 +2137,8 @@ class SpawnService
 
     /**
      * Spec Edge Cases: a sub-agent that has a time limit (`maxMinutes`) and has not reported when the limit passes gets
-     * ONE event, `workspace.task_overdue`, and one message to its parent. It is never stopped or killed. Called by the
+     * ONE event, `workspace.task_overdue`, and one message to its parent. By default it is never stopped or killed: only the
+     * setting "When a sub-agent passes its time limit" (stop or close) does that (S3). Called by the
      * supervisor tick (spawn-sweep.php). Never throws.
      *
      * @return array{overdue:array<int,string>}
@@ -2118,6 +2175,19 @@ class SpawnService
                     } catch (\Throwable $e) { /* the event is the record */ }
                 }
                 self::notify('Sub-agent over its time limit: ' . $name, 'by ' . (string)($s['parent_name'] ?? '') . " · limit $max minutes", $id);
+                // SETTINGS_2026_11.md S3: the action that a person chose for the time limit. The default only notifies.
+                $action = self::timeoutAction();
+                if ($action !== 'notify' && empty($s['run']['runId'])) {
+                    try {
+                        if ($action === 'close') {
+                            self::closeHelper($id, true);
+                        } else {
+                            self::closeProcess($id, (string)($w['agentId'] ?? ''), (string)($w['path'] ?? ''));
+                        }
+                        self::emit('workspace.task_timed_out', ['workspaceId' => $id, 'agentId' => (string)($w['agentId'] ?? '')],
+                            "Sub-agent '$name' was " . ($action === 'close' ? 'closed' : 'stopped') . " at its time limit of $max minutes", ['parent' => $parentId, 'action' => $action]);
+                    } catch (\Throwable $e) { /* the notice went out; the next tick does not repeat it (overdue_at is set) */ }
+                }
                 $overdue[] = $id;
             }
         } catch (\Throwable $e) {

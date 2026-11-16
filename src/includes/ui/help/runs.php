@@ -76,6 +76,27 @@ HTML,
     'run-temp-root' => <<<'HTML'
 <p>A script can ask for a temporary folder with <code>aicli-run --temp</code>. The plugin makes one folder for each run inside this folder. Leave it empty to use the appdata folder of Unraid on its pool, plus <code>_tmp/aicliagents-runs</code>. The folder cannot be under <code>/mnt/user</code>, and it cannot be a new top-level folder on a pool.</p>
 HTML,
+    'run-cpu' => <<<'HTML'
+<p>The most CPU cores that one restricted run may use at the same time. A run uses at most the cores of this server. One script can have its own value in its entry.</p>
+HTML,
+    'run-memory' => <<<'HTML'
+<p>The most memory that one restricted run may use, in GB. A run over this limit is stopped by the kernel. A run gets at most the memory of this server. One script can have its own value in its entry.</p>
+HTML,
+    'run-pids' => <<<'HTML'
+<p>The most processes that one restricted run may have open at the same time. A script that makes many small processes needs a higher value. One script can have its own value in its entry.</p>
+HTML,
+    'run-network' => <<<'HTML'
+<p>Public internet only is the default: a restricted run reaches the internet and nothing on your network. The second choice also opens the addresses in the list below. No network gives the run no network at all. One script can have its own choice in its entry.</p>
+HTML,
+    'run-network-allow' => <<<'HTML'
+<p>Write one address and port on each line, for example <code>192.168.1.2:4000</code> for your model gateway. The run can open only these, and only with TCP. Use it for a local model that the run needs. The server itself and its loopback address cannot be listed. Only a person edits this list.</p>
+HTML,
+    'run-script-limits' => <<<'HTML'
+<p>Leave a field empty to use the server value from the Advanced part of this card. A number here is the limit for this script only. An agent cannot change these fields.</p>
+HTML,
+    'run-script-network' => <<<'HTML'
+<p>Use the server choice, or give this script its own: public internet only, the internet and the listed local addresses, or no network.</p>
+HTML,
     'run-temp-keep' => <<<'HTML'
 <p>A temporary run folder stays this many hours after its run closed, so you can look at what the agent made. Then the plugin removes it. It removes only a folder that it made and marked itself.</p>
 HTML,

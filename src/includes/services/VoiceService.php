@@ -484,6 +484,11 @@ class VoiceService {
             }
             $voiceMode = $voiceMode ?? VoiceMailService::MODE_SPEAK;
             $workspaceRecord = $workspaceRecord ?? null;
+            // SETTINGS_2026_11.md S5: quiet hours for all speech. In the window a message that would be spoken goes to voice mail
+            // and is not spoken. The operator's own Test click (bypassSwitches) is never held back.
+            if (!$bypassSwitches && $voiceMode === VoiceMailService::MODE_SPEAK && self::inSpeechQuietHours()) {
+                $voiceMode = VoiceMailService::MODE_MAIL;
+            }
 
             $text = trim($text);
             if ($text === '') {
@@ -1597,9 +1602,30 @@ class VoiceService {
     // Helpers
     // ------------------------------------------------------------------
 
+    /** SETTINGS_2026_11.md S5: the longest spoken message, a setting (100 to 2000, default 500). */
+    public static function maxTextChars(): int {
+        try {
+            $v = (string)(ConfigService::getConfig()['speech_max_chars'] ?? '');
+        } catch (\Throwable $e) {
+            $v = '';
+        }
+        return preg_match('/^\d{3,4}$/D', $v) === 1 && (int)$v >= 100 && (int)$v <= 2000 ? (int)$v : self::MAX_TEXT_CHARS;
+    }
+
+    /** SETTINGS_2026_11.md S5: true when the local time is inside the quiet hours for all speech. */
+    public static function inSpeechQuietHours(?int $now = null): bool {
+        try {
+            $spec = trim((string)(ConfigService::getConfig()['speech_quiet_hours'] ?? ''));
+        } catch (\Throwable $e) {
+            return false;
+        }
+        return $spec !== '' && NotebookService::inQuietHours($spec, $now);
+    }
+
     private static function capText(string $text): string {
-        return self::charCount($text) > self::MAX_TEXT_CHARS
-            ? (function_exists('mb_substr') ? mb_substr($text, 0, self::MAX_TEXT_CHARS) : substr($text, 0, self::MAX_TEXT_CHARS))
+        $max = self::maxTextChars();
+        return self::charCount($text) > $max
+            ? (function_exists('mb_substr') ? mb_substr($text, 0, $max) : substr($text, 0, $max))
             : $text;
     }
 

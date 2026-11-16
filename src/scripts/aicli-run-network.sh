@@ -14,6 +14,30 @@ export PATH
 action=${1:-}
 id=${2:-}
 [[ "$id" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo 'aicli-run-network: invalid workspace id' >&2; exit 64; }
+# SETTINGS_2026_11.md S2: prepare <id> [mode] [allow]. mode is internet (default), list or none. allow is a comma list of
+# address:port (used only with mode list). No argument keeps the old behaviour: the public internet and nothing local.
+net_mode=${3:-internet}
+net_allow=${4:-}
+case "$net_mode" in internet|list|none) ;; *) echo 'aicli-run-network: the network mode is not valid' >&2; exit 64 ;; esac
+declare -a allow_ips=() allow_ports=()
+if [[ "$net_mode" == list && -n "$net_allow" ]]; then
+    IFS=, read -r -a allow_items <<< "$net_allow"
+    ((${#allow_items[@]} <= 16)) || { echo 'aicli-run-network: too many local addresses' >&2; exit 64; }
+    for item in "${allow_items[@]}"; do
+        [[ "$item" =~ ^([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}):([0-9]{1,5})$ ]] || { echo 'aicli-run-network: a local address is not valid' >&2; exit 64; }
+        a_ip=${BASH_REMATCH[1]}
+        a_port=$((10#${BASH_REMATCH[2]}))
+        IFS=. read -r o1 o2 o3 o4 <<< "$a_ip"
+        for o in "$o1" "$o2" "$o3" "$o4"; do ((10#$o <= 255)) || { echo 'aicli-run-network: a local address is not valid' >&2; exit 64; }; done
+        ((a_port >= 1 && a_port <= 65535)) || { echo 'aicli-run-network: a local port is not valid' >&2; exit 64; }
+        # The host itself, a broadcast or multicast address and the private link of the run can never be allowed.
+        if ((10#$o1 == 0 || 10#$o1 == 127 || 10#$o1 >= 224 || (10#$o1 == 198 && (10#$o2 == 18 || 10#$o2 == 19)))); then
+            echo 'aicli-run-network: that local address cannot be allowed' >&2; exit 64
+        fi
+        allow_ips+=("$((10#$o1)).$((10#$o2)).$((10#$o3)).$((10#$o4))")
+        allow_ports+=("$a_port")
+    done
+fi
 hash=$(printf '%s' "$id" | sha256sum)
 hash=${hash%% *}
 tag=${hash:0:10}
@@ -195,6 +219,10 @@ case "$action" in
         ip6t -t mangle -N "$pre6_chain" || fail 'the IPv6 pre-routing guard could not be made'
         ensure_rule_first iptables mangle "$pre_chain" -d "$public_ip/32" -j DROP || fail 'the router public address could not be blocked before destination translation'
         ip6t -t mangle -A "$pre6_chain" -j DROP || fail 'IPv6 traffic could not be blocked before destination translation'
+        # S2: each listed address:port passes the pre-routing guard (RETURN). Everything else of the guard stays.
+        for ((ai = 0; ai < ${#allow_ips[@]}; ai++)); do
+            ipt -t mangle -A "$pre_chain" -p tcp -d "${allow_ips[ai]}/32" --dport "${allow_ports[ai]}" -j RETURN || fail 'a listed local address could not be allowed before translation'
+        done
         for subnet in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4; do
             block_mangle_dest "$subnet"
         done
@@ -212,6 +240,10 @@ case "$action" in
         ensure_rule_first ip6tables filter FORWARD -i "$host_if" -j REJECT || fail 'IPv6 forwarding could not be blocked'
         ensure_rule_first iptables mangle PREROUTING -i "$host_if" -j "$pre_chain" || fail 'the pre-routing guard could not be installed'
         ensure_rule_first ip6tables mangle PREROUTING -i "$host_if" -j "$pre6_chain" || fail 'the IPv6 pre-routing guard could not be installed'
+        # S2: the original destination decides, so a published container port (changed to a bridge address by Docker) works too.
+        for ((ai = 0; ai < ${#allow_ips[@]}; ai++)); do
+            ipt -A "$chain" -s "$guest_cidr" -p tcp -m conntrack --ctorigdst "${allow_ips[ai]}" --ctorigdstport "${allow_ports[ai]}" -j ACCEPT || fail 'a listed local address could not be allowed'
+        done
         for subnet in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4; do
             ipt -A "$chain" -d "$subnet" -j REJECT || fail "the private destination guard failed for $subnet"
         done
@@ -223,8 +255,10 @@ case "$action" in
             [[ -n "$subnet" && "$subnet" != default ]] || continue
             ipt -A "$chain" -d "$subnet" -j REJECT || fail "a local route could not be blocked: $subnet"
         done < <(ip -4 route show table all | awk '$1 == "unicast" {print $2; next} $1 !~ /^(default|local|broadcast|multicast|unreachable|prohibit|blackhole|throw)$/ {print $1}')
-        ipt -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -o "$out_if" -j ACCEPT || fail 'internet replies could not be allowed'
-        ipt -A "$chain" -s "$guest_cidr" -o "$out_if" -j ACCEPT || fail 'internet access could not be allowed'
+        if [[ "$net_mode" != none ]]; then
+            ipt -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -o "$out_if" -j ACCEPT || fail 'internet replies could not be allowed'
+            ipt -A "$chain" -s "$guest_cidr" -o "$out_if" -j ACCEPT || fail 'internet access could not be allowed'
+        fi
         ipt -A "$chain" -j REJECT || fail 'other network access could not be blocked'
         ipt -t nat -A "$nat_chain" -o "$out_if" -j MASQUERADE || fail 'internet address translation could not be set'
         ensure_rule_first iptables nat POSTROUTING -s "$guest_cidr" -j "$nat_chain" || fail 'internet address translation could not be connected'
@@ -298,5 +332,5 @@ case "$action" in
         ! ip link show "$host_if" >/dev/null 2>&1 || fail 'workspace host link remains'
         [[ ! -e "$netns_file" ]] || fail 'workspace network namespace remains'
         ;;
-    *) echo 'usage: aicli-run-network.sh {prepare|refresh|remove} <workspace-id>' >&2; exit 64 ;;
+    *) echo 'usage: aicli-run-network.sh {prepare|refresh|remove} <workspace-id> [internet|list|none] [address:port,...]' >&2; exit 64 ;;
 esac

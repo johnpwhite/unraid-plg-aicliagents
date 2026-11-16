@@ -881,6 +881,9 @@ final class AgentRunService
         if ($users === []) $users = ['aicli-run'];
         $perDay = $e['maxPerDay'] ?? 6;
         if (!is_scalar($perDay) || preg_match('/^\d{1,4}$/D', (string)$perDay) !== 1 || (int)$perDay < 1 || (int)$perDay > 1000) return ['error' => 'Runs each day is a number from 1 to 1000.'];
+        // SETTINGS_2026_11.md S1, S2: the limit overrides of the entry. Empty = use the server default. Only the Settings page sets them.
+        [$ov, $ovErr] = RunLimits::cleanEntryOverrides($e);
+        if ($ovErr !== null) return ['error' => $ovErr];
         $id = (string)($e['id'] ?? '');
         if (preg_match('/^[a-f0-9]{8}$/D', $id) !== 1) $id = substr(hash('sha256', $path), 0, 8);
         $description = trim((string)preg_replace('/[\x00-\x1F\x7F]/', ' ', (string)($e['description'] ?? '')));
@@ -889,6 +892,7 @@ final class AgentRunService
             'agents' => array_values(array_unique($agents)), 'folders' => array_values(array_unique($folders)),
             'tempOnly' => $folders === [], 'allowTemp' => $folders === [] || !empty($e['allowTemp']), 'maxMode' => $maxMode, 'users' => array_values(array_unique($users)),
             'maxPerDay' => (int)$perDay, 'addedAt' => (int)($e['addedAt'] ?? 0), 'addedBy' => self::cut((string)($e['addedBy'] ?? ''), 80),
+            'cpuCores' => $ov['cpuCores'], 'memoryGb' => $ov['memoryGb'], 'maxPids' => $ov['maxPids'], 'network' => $ov['network'],
             'trustedAt' => max(0, (int)($e['trustedAt'] ?? 0)), 'trustedBy' => self::cut((string)($e['trustedBy'] ?? ''), 80),
             'vaultKeys' => isset($e['vaultKeys']) ? self::cleanVaultKeys($e['vaultKeys']) : null, // #993: absent (null) = the agent-facing keys
         ];
@@ -1236,6 +1240,12 @@ final class AgentRunService
         $entry = [
             // #993: the Settings form has no field for this yet; an edit keeps the stored list (null = none stored).
             'vaultKeys' => $old['vaultKeys'] ?? null,
+            // SETTINGS_2026_11.md S1, S2: a form that sends no limit field keeps the stored override; a field that is present
+            // (also empty = the server default) replaces it.
+            'cpuCores' => array_key_exists('cpuCores', $in) ? $in['cpuCores'] : ($old['cpuCores'] ?? null),
+            'memoryGb' => array_key_exists('memoryGb', $in) ? $in['memoryGb'] : ($old['memoryGb'] ?? null),
+            'maxPids' => array_key_exists('maxPids', $in) ? $in['maxPids'] : ($old['maxPids'] ?? null),
+            'network' => array_key_exists('network', $in) ? $in['network'] : ($old['network'] ?? null),
             'id' => $old['id'] ?? '', 'label' => (string)($in['label'] ?? ''), 'description' => (string)($in['description'] ?? ''), 'path' => $path, 'sha256' => $hash,
             'agents' => $csv($in['agents'] ?? ''), 'folders' => $folders, 'maxMode' => (string)($in['maxMode'] ?? 'read-only'),
             'users' => $csv($in['users'] ?? RunUserService::USER), 'maxPerDay' => $in['maxPerDay'] ?? 6,
@@ -2717,6 +2727,19 @@ final class AgentRunService
     }
 
     /**
+     * SETTINGS_2026_11.md S1, S2: the limits that one run keeps in its workspace record. They are the values that
+     * RunLimits::resolve() gives now, written as override fields, so a later change of the server default does not move a run
+     * that has started.
+     * @param array<string,mixed> $entry
+     * @return array{cpuCores:int,memoryGb:int,maxPids:int,network:string}
+     */
+    public static function limitsRecord(array $entry): array
+    {
+        $r = RunLimits::resolve($entry, ConfigService::getConfig());
+        return ['cpuCores' => $r['cores'], 'memoryGb' => $r['memoryGb'], 'maxPids' => $r['pids'], 'network' => $r['network']];
+    }
+
+    /**
      * @param array<string,mixed> $req
      * @param array<string,mixed> $who
      * @param array<string,mixed> $entry
@@ -2814,7 +2837,9 @@ final class AgentRunService
             $run += ['runAs' => $user, 'runUid' => $uid, 'runGid' => $gid, 'taskDir' => $taskDir, 'temp' => !empty($req['temp']),
                 'mountWritable' => !empty($req['temp']) || $req['mode'] === 'may-change', 'readFolders' => $readFolders,
                 // #993: an entry with no vaultKeys list (null) gives the agent-facing keys; a list (also empty) gives exactly those.
-                'vaultKeys' => isset($entry['vaultKeys']) ? self::cleanVaultKeys($entry['vaultKeys']) : null];
+                'vaultKeys' => isset($entry['vaultKeys']) ? self::cleanVaultKeys($entry['vaultKeys']) : null,
+                // SETTINGS_2026_11.md S1, S2: the limits and the network of this run, fixed now from the server defaults and the entry.
+                'limits' => self::limitsRecord($entry)];
         }
         if ($readOnly) {
             // A read-only run reads only the two plugin MCP servers, from a file of its own (mode 600). The run user gets

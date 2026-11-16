@@ -3141,7 +3141,20 @@ class AgentRelayService {
     const PRUNE_INTERVAL_SECONDS = 3600;
     /** Days a closed or read item is kept; 0 means keep everything. */
     public static function retentionDays(): int {
-        $days = (int)(self::settings()['retention_days'] ?? self::RETENTION_DEFAULT_DAYS);
+        // SETTINGS_2026_11.md S6: a value in the Relay settings file (the old hidden key `retention_days`) is kept and wins.
+        // Without one, the plugin setting "Keep Relay messages for" (relay_retention_days, default 60) decides.
+        $days = null;
+        $doc = self::settings();
+        if (array_key_exists('retention_days', $doc)) {
+            $days = (int)$doc['retention_days'];
+        } else {
+            try {
+                $cfg = ConfigService::getConfig();
+                $raw = $cfg['relay_retention_days'] ?? null;
+                if (is_scalar($raw) && preg_match('/^\d{1,3}$/D', (string)$raw) === 1) $days = (int)$raw;
+            } catch (\Throwable $e) { $days = null; }
+        }
+        if ($days === null) $days = self::RETENTION_DEFAULT_DAYS;
         return $days <= 0 ? 0 : max(7, min(3650, $days));
     }
     /**

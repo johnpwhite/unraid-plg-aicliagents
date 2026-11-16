@@ -198,7 +198,7 @@ _backup_relaunch_home() {
         if (method_exists("\AICliAgents\Services\UpgradeRelaunchService", "relaunchHomeSet")) {
             $nudger = null; $ready = null;
             if ($nudgeOn && class_exists("\AICliAgents\Services\TmuxService")) {
-                $nudger = ["\AICliAgents\Services\TmuxService", "submitContinueNudge"];
+                $nudger = ["\AICliAgents\Services\WorkspaceOverrides", "restartContinueNudge"];
                 $ready  = ["\AICliAgents\Services\TmuxService", "paneAcceptsInput"];
             }
             \AICliAgents\Services\UpgradeRelaunchService::relaunchHomeSet(

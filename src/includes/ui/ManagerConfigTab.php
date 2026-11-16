@@ -247,6 +247,42 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                             <?=aicli_help_panel('human-display-name')?>
                         </dd>
 
+                        <dt>Other agents may read a workspace screen <?=aicli_help_btn('screen-read', 'Other agents may read a workspace screen')?></dt>
+                        <dd>
+                            <select name="screen_read_default" aria-label="Other agents may read a workspace screen" data-testid="screen-read-default" style="width: 100%;" <?=$autoSave?>><?=mk_option($config['screen_read_default'] ?? '1', '1', _('On (default)'))?><?=mk_option($config['screen_read_default'] ?? '1', '0', _('Off'))?></select>
+                            <?=aicli_help_panel('screen-read')?>
+                        </dd>
+
+                        <dt>Other agents may type into a workspace <?=aicli_help_btn('screen-type', 'Other agents may type into a workspace')?></dt>
+                        <dd>
+                            <select name="screen_type_default" aria-label="Other agents may type into a workspace" data-testid="screen-type-default" style="width: 100%;" <?=$autoSave?>><?=mk_option($config['screen_type_default'] ?? '1', '1', _('On (default)'))?><?=mk_option($config['screen_type_default'] ?? '1', '0', _('Off'))?></select>
+                            <?=aicli_help_panel('screen-type')?>
+                        </dd>
+
+                        <dt>Quiet hours for all speech <?=aicli_help_btn('speech-quiet', 'Quiet hours for all speech')?></dt>
+                        <dd>
+                            <input type="text" name="speech_quiet_hours" aria-label="Quiet hours for all speech" data-testid="speech-quiet-hours" maxlength="11" placeholder="22:00-07:00" spellcheck="false" value="<?=htmlspecialchars((string)($config['speech_quiet_hours'] ?? ''), ENT_QUOTES, 'UTF-8')?>" style="width: 100%;" <?=$autoSave?>>
+                            <?=aicli_help_panel('speech-quiet')?>
+                        </dd>
+
+                        <dt>Longest spoken message <?=aicli_help_btn('speech-max', 'Longest spoken message')?></dt>
+                        <dd>
+                            <div class="input-row"><input type="number" name="speech_max_chars" aria-label="Longest spoken message" data-testid="speech-max-chars" value="<?=htmlspecialchars((string)($config['speech_max_chars'] ?? '500'), ENT_QUOTES, 'UTF-8')?>" min="100" max="2000" style="width:6em;" <?=$autoSave?>><span style="opacity:0.75; font-size:11px;">characters</span></div>
+                            <?=aicli_help_panel('speech-max')?>
+                        </dd>
+
+                        <dt>Also guard these folders <?=aicli_help_btn('guard-extra', 'Also guard these folders')?></dt>
+                        <dd>
+                            <textarea name="guard_extra_folders" aria-label="Also guard these folders, one folder on each line" data-testid="guard-extra-folders" rows="3" placeholder="/mnt/disks/rclone" spellcheck="false" style="width: 100%;" <?=$autoSave?>><?=htmlspecialchars(str_replace(',', "\n", (string)($config['guard_extra_folders'] ?? '')), ENT_QUOTES, 'UTF-8')?></textarea>
+                            <?=aicli_help_panel('guard-extra')?>
+                        </dd>
+
+                        <dt>Folders the guard leaves alone <?=aicli_help_btn('guard-ignore', 'Folders the guard leaves alone')?></dt>
+                        <dd>
+                            <textarea name="guard_ignore_folders" aria-label="Folders the guard leaves alone, one folder on each line" data-testid="guard-ignore-folders" rows="3" placeholder="/mnt/user/small-share" spellcheck="false" style="width: 100%;" <?=$autoSave?>><?=htmlspecialchars(str_replace(',', "\n", (string)($config['guard_ignore_folders'] ?? '')), ENT_QUOTES, 'UTF-8')?></textarea>
+                            <?=aicli_help_panel('guard-ignore')?>
+                        </dd>
+
                         <?php /* PLUGIN_EVENT_LEDGER_AND_SUBSCRIPTIONS.md (2026-09-11): per-browser
                            only — stored in localStorage, never sent to the server on its own, and
                            never round-tripped through this form's own action=save. It travels only
@@ -502,6 +538,12 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                             </select>
                             <?=aicli_help_panel('workspace-cwd')?>
                         </dd>
+
+                        <dt>Keep old layers after a conversion for <?=aicli_help_btn('graduated-retention', 'Keep old layers after a conversion for')?></dt>
+                        <dd>
+                            <select name="graduated_retention_days" aria-label="Keep old layers after a conversion for" data-testid="graduated-retention-days" style="width: 100%;" <?=$autoSave?>><?=mk_option($config['graduated_retention_days'] ?? '14', '0', _('Remove at once'))?><?=mk_option($config['graduated_retention_days'] ?? '14', '7', _('7 days'))?><?=mk_option($config['graduated_retention_days'] ?? '14', '14', _('14 days (default)'))?><?=mk_option($config['graduated_retention_days'] ?? '14', '30', _('30 days'))?><?=mk_option($config['graduated_retention_days'] ?? '14', '90', _('90 days'))?></select>
+                            <?=aicli_help_panel('graduated-retention')?>
+                        </dd>
                     </dl>
             <?=aicli_adv_close()?>
             <?=aicli_card_close()?>
@@ -718,6 +760,12 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                                 <?=mk_option($config['relay_gate_sampling_enabled'] ?? '0', "0", _('Off (default)'))?>
                             </select>
                             <?=aicli_help_panel('relay-gate-sampling')?>
+                        </dd>
+
+                        <dt>Keep Relay messages for <?=aicli_help_btn('relay-retention', 'Keep Relay messages for')?></dt>
+                        <dd>
+                            <select name="relay_retention_days" aria-label="Keep Relay messages for" data-testid="relay-retention-days" style="width: 100%;" <?=$autoSave?>><?=mk_option($config['relay_retention_days'] ?? '60', '7', _('7 days'))?><?=mk_option($config['relay_retention_days'] ?? '60', '30', _('30 days'))?><?=mk_option($config['relay_retention_days'] ?? '60', '60', _('60 days (default)'))?><?=mk_option($config['relay_retention_days'] ?? '60', '180', _('180 days'))?><?=mk_option($config['relay_retention_days'] ?? '60', '0', _('Always'))?></select>
+                            <?=aicli_help_panel('relay-retention')?>
                         </dd>
                     </dl>
             <?=aicli_adv_close()?>
@@ -1403,6 +1451,30 @@ $stSubagents = $cardOnOff($config['spawn_enabled'] ?? null, '0') . ' · up to ' 
                                 <?=mk_option($config['spawn_allow_unattended'] ?? '0', "0", _('Off (default)'))?>
                             </select>
                             <?=aicli_help_panel('spawn-unattended')?>
+                        </dd>
+
+                        <dt>Time limit for a sub-agent <?=aicli_help_btn('spawn-max-minutes', 'Time limit for a sub-agent')?></dt>
+                        <dd>
+                            <div class="input-row"><input type="number" name="spawn_max_minutes" aria-label="Time limit for a sub-agent" data-testid="spawn-max-minutes" value="<?=htmlspecialchars((string)($config['spawn_max_minutes'] ?? '0'), ENT_QUOTES, 'UTF-8')?>" min="0" max="1440" style="width:6em;" <?=$autoSave?>><span style="opacity:0.75; font-size:11px;">minutes (0 = no limit)</span></div>
+                            <?=aicli_help_panel('spawn-max-minutes')?>
+                        </dd>
+
+                        <dt>When a sub-agent passes its time limit <?=aicli_help_btn('spawn-on-timeout', 'When a sub-agent passes its time limit')?></dt>
+                        <dd>
+                            <select name="spawn_on_timeout" aria-label="When a sub-agent passes its time limit" data-testid="spawn-on-timeout" style="width: 100%;" <?=$autoSave?>><?=mk_option($config['spawn_on_timeout'] ?? 'notify', 'notify', _('Tell its parent (default)'))?><?=mk_option($config['spawn_on_timeout'] ?? 'notify', 'stop', _('Stop it and keep its workspace'))?><?=mk_option($config['spawn_on_timeout'] ?? 'notify', 'close', _('Close it and keep its worktree'))?></select>
+                            <?=aicli_help_panel('spawn-on-timeout')?>
+                        </dd>
+
+                        <dt>Agents that may run as sub-agents <?=aicli_help_btn('spawn-allowed-agents', 'Agents that may run as sub-agents')?></dt>
+                        <dd>
+                            <input type="text" name="spawn_allowed_agents" aria-label="Agents that may run as sub-agents" data-testid="spawn-allowed-agents" maxlength="200" placeholder="empty = every agent, or for example opencode2" spellcheck="false" value="<?=htmlspecialchars((string)($config['spawn_allowed_agents'] ?? ''), ENT_QUOTES, 'UTF-8')?>" style="width: 100%;" <?=$autoSave?>>
+                            <?=aicli_help_panel('spawn-allowed-agents')?>
+                        </dd>
+
+                        <dt>Let a sub-agent start its own sub-agents <?=aicli_help_btn('spawn-allow-nested', 'Let a sub-agent start its own sub-agents')?></dt>
+                        <dd>
+                            <select name="spawn_allow_nested" aria-label="Let a sub-agent start its own sub-agents" data-testid="spawn-allow-nested" style="width: 100%;" <?=$autoSave?>><?=mk_option($config['spawn_allow_nested'] ?? '0', '1', _('On'))?><?=mk_option($config['spawn_allow_nested'] ?? '0', '0', _('Off (default)'))?></select>
+                            <?=aicli_help_panel('spawn-allow-nested')?>
                         </dd>
                     </dl>
             <?=aicli_card_close()?>

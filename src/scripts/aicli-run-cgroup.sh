@@ -51,14 +51,22 @@ case "$action" in
             grep -qw "$controller" "$root/cgroup.controllers" || fail "cgroup controller is missing: $controller"
             grep -qw "$controller" "$root/cgroup.subtree_control" || fail "cgroup controller is not enabled: $controller"
         done
+        # SETTINGS_2026_11.md S1: the plugin passes the limits (server defaults and the override of the entry):
+        # create <id> <cpu quota in microseconds for each 100000> <memory bytes> <processes>. No argument keeps the old fixed values.
+        cpu_quota=${1:-200000}
+        memory_bytes=${2:-8589934592}
+        max_pids=${3:-256}
+        [[ "$cpu_quota" =~ ^[0-9]{6,7}$ ]] && ((10#$cpu_quota >= 100000 && 10#$cpu_quota <= 6400000)) || { echo 'aicli-run-cgroup: the CPU limit is not valid' >&2; exit 64; }
+        [[ "$memory_bytes" =~ ^[0-9]{9,13}$ ]] && ((10#$memory_bytes >= 268435456 && 10#$memory_bytes <= 4398046511104)) || { echo 'aicli-run-cgroup: the memory limit is not valid' >&2; exit 64; }
+        [[ "$max_pids" =~ ^[0-9]{2,4}$ ]] && ((10#$max_pids >= 64 && 10#$max_pids <= 4096)) || { echo 'aicli-run-cgroup: the process limit is not valid' >&2; exit 64; }
         [[ ! -e "$group" ]] || fail 'the workspace cgroup already exists'
         cleanup_active=1
         trap cleanup_partial EXIT
         mkdir "$group" || fail 'the workspace cgroup could not be made'
-        printf '200000 100000\n' > "$group/cpu.max" || fail 'the CPU limit could not be set'
-        printf '8589934592\n' > "$group/memory.max" || fail 'the memory limit could not be set'
+        printf '%s 100000\n' "$cpu_quota" > "$group/cpu.max" || fail 'the CPU limit could not be set'
+        printf '%s\n' "$memory_bytes" > "$group/memory.max" || fail 'the memory limit could not be set'
         printf '0\n' > "$group/memory.swap.max" || fail 'the swap limit could not be set'
-        printf '256\n' > "$group/pids.max" || fail 'the process limit could not be set'
+        printf '%s\n' "$max_pids" > "$group/pids.max" || fail 'the process limit could not be set'
         cleanup_active=0
         trap - EXIT
         printf 'ready\n'

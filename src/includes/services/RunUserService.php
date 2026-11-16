@@ -1319,9 +1319,12 @@ final class RunUserService
     {
         $id = self::safeId($workspaceId);
         if ($id === null) return ['ok' => false, 'reason' => 'The workspace id for the private run is not valid.'];
-        $cgroup = self::runtimeHelper('create', $id, 'cgroup');
+        // SETTINGS_2026_11.md S1, S2: the limits and the network of this run: the server defaults, replaced by the override of
+        // the authorised script entry (stored in the workspace record when the run started).
+        $limits = self::limitsForWorkspace($id);
+        $cgroup = self::runtimeHelper('create', $id, 'cgroup', [(string)$limits['cpuQuotaUs'], (string)$limits['memoryBytes'], (string)$limits['pids']]);
         if ($cgroup !== 'ready') return ['ok' => false, 'reason' => 'The CPU, memory and process limits could not be set, so the restricted run was not started.'];
-        $netns = self::runtimeHelper('prepare', $id, 'network');
+        $netns = self::runtimeHelper('prepare', $id, 'network', [(string)$limits['network'], implode(',', $limits['allow'])]);
         if ($netns !== self::networkNamespaceName($id)) {
             self::runtimeHelper('kill', $id, 'cgroup');
             self::runtimeHelper('remove', $id, 'cgroup');
@@ -1343,15 +1346,49 @@ final class RunUserService
         return true;
     }
 
-    /** Run one trusted cgroup or network helper. */
-    private static function runtimeHelper(string $action, string $id, string $kind): ?string
+    /**
+     * The limits and the network of the run in this workspace (RunLimits::resolve). A run workspace holds the resolved values
+     * in its record (`spawn.run.limits`); a workspace without them (the sign-in workspace, an older record) gets the server
+     * defaults, and the sign-in workspace always gets the public internet, because it needs it to sign in.
+     * @return array{cores:int,memoryGb:int,pids:int,cpuQuotaUs:int,memoryBytes:int,network:string,allow:list<string>}
+     */
+    public static function limitsForWorkspace(string $id): array
+    {
+        $entry = [];
+        $signIn = false;
+        try {
+            foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $w) {
+                if (!is_array($w) || (string)($w['id'] ?? '') !== $id) continue;
+                $stored = $w['spawn']['run']['limits'] ?? null;
+                if (is_array($stored)) $entry = $stored;
+                $signIn = is_array($w['spawn']['runUserSignIn'] ?? null);
+                break;
+            }
+            $config = ConfigService::getConfig();
+        } catch (\Throwable $e) {
+            $config = [];
+        }
+        $out = RunLimits::resolve($entry, $config);
+        if ($signIn && $out['network'] === RunLimits::NET_NONE) {
+            $out['network'] = RunLimits::NET_INTERNET;
+            $out['allow'] = [];
+        }
+        return $out;
+    }
+
+    /**
+     * Run one trusted cgroup or network helper. $args follow the workspace id (the limits for `create`, the network mode
+     * and the allowed addresses for `prepare`).
+     * @param list<string> $args
+     */
+    private static function runtimeHelper(string $action, string $id, string $kind, array $args = []): ?string
     {
         if (defined('AICLI_TEST_TMP')) {
-            return self::$runtimeRunnerForTests !== null ? (self::$runtimeRunnerForTests)($kind . ':' . $action, $id) : null;
+            return self::$runtimeRunnerForTests !== null ? (self::$runtimeRunnerForTests)($kind . ':' . $action, $id, $args) : null;
         }
         $src = dirname(__DIR__, 2);
         $script = $src . '/scripts/' . ($kind === 'cgroup' ? 'aicli-run-cgroup.sh' : 'aicli-run-network.sh');
-        $out = self::runChild(['/bin/bash', $script, $action, $id], 30);
+        $out = self::runChild(array_merge(['/bin/bash', $script, $action, $id], $args), 30);
         return is_string($out) ? trim($out) : null;
     }
 

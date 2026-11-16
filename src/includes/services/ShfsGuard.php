@@ -15,6 +15,12 @@ class ShfsGuard
     /** @var array<string,mixed>|null */
     private static ?array $rules = null;
 
+    /** Test seam: forget the loaded rule list, so the next rules() reads the file and the folder settings again. */
+    public static function resetRulesForTests(): void
+    {
+        self::$rules = null;
+    }
+
     /** Mount types that are network mounts (kind "network"). */
     private const NETWORK_TYPES = ['nfs', 'nfs4', 'cifs', 'smb3', 'fuse.sshfs', 'fuse.rclone'];
 
@@ -51,8 +57,45 @@ class ShfsGuard
                 ],
             ];
         }
+        // SETTINGS_2026_11.md S12: the folders a person added to the guard (guard_extra_folders) join the fixed roots.
+        if (empty(self::$rules['extraMerged'])) {
+            $extra = self::folderSetting('guard_extra_folders');
+            if ($extra !== []) {
+                $fixed = array_values(array_unique(array_merge((array)(self::$rules['fixedRoots'] ?? []), $extra)));
+                self::$rules['fixedRoots'] = $fixed;
+            }
+            self::$rules['extraMerged'] = true;
+        }
         return self::$rules;
     }
+
+    /**
+     * SETTINGS_2026_11.md S12: one folder list of the plugin config (guard_extra_folders or guard_ignore_folders). The value is
+     * stored on one line, comma separated. Only full paths without ".." are kept. Never throws; an unreadable config is an empty list.
+     * @return list<string>
+     */
+    public static function folderSetting(string $key): array
+    {
+        $raw = '';
+        try {
+            if (self::$folderSettingsForTests !== null) {
+                $raw = (string)(self::$folderSettingsForTests[$key] ?? '');
+            } elseif (class_exists('AICliAgents\\Services\\ConfigService')) {
+                $raw = (string)(\AICliAgents\Services\ConfigService::getConfig()[$key] ?? '');
+            }
+        } catch (\Throwable $e) {
+            $raw = '';
+        }
+        $out = [];
+        foreach (preg_split('/[\r\n,]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $p) {
+            $p = rtrim(trim($p), '/');
+            if ($p !== '' && $p[0] === '/' && $p !== '/' && strpos($p, '..') === false) $out[$p] = $p;
+        }
+        return array_values($out);
+    }
+
+    /** Test seam: key => value of the two folder settings. Null reads the plugin config. @var array<string,string>|null */
+    public static ?array $folderSettingsForTests = null;
 
     /**
      * Join a path to the current folder and clean it with string rules (., .., //). No file system call.
@@ -410,6 +453,8 @@ class ShfsGuard
                 ? '/mnt/' . $pool . '/' . $share
                 : null;
         }
+        // S12: a folder that a person asked the guard to leave alone is allowed like a safe mount inside a guarded root.
+        foreach (self::folderSetting('guard_ignore_folders') as $ignored) $allow[] = $ignored;
         return ['roots' => $roots, 'pools' => $pools, 'allow' => $allow];
     }
 

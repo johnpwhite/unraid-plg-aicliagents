@@ -70,6 +70,24 @@ final class ProtectionChangeRecorder {
         'notebook_enabled'              => 'Notebook',
         'notebook_allow_prod_secrets'   => 'Production secrets in the Notebook',
         'notebook_change_notices'       => 'Notices about Notebook changes',
+        // SETTINGS_2026_11.md (#1005).
+        'run_cpu_cores'                 => 'CPU cores of a restricted run',
+        'run_memory_gb'                 => 'Memory of a restricted run (GB)',
+        'run_max_pids'                  => 'Processes of a restricted run',
+        'run_network'                   => 'Network of a restricted run',
+        'run_network_allow'             => 'Local addresses a restricted run may reach',
+        'spawn_max_minutes'             => 'Time limit for a sub-agent (minutes)',
+        'spawn_on_timeout'              => 'When a sub-agent passes its time limit',
+        'screen_read_default'           => 'Other agents may read a workspace screen',
+        'screen_type_default'           => 'Other agents may type into a workspace',
+        'speech_quiet_hours'            => 'Quiet hours for all speech',
+        'speech_max_chars'              => 'Longest spoken message (characters)',
+        'relay_retention_days'          => 'Keep Relay messages for (days)',
+        'graduated_retention_days'      => 'Keep old layers after a conversion for (days)',
+        'spawn_allowed_agents'          => 'Agents that may run as sub-agents',
+        'spawn_allow_nested'            => 'Let a sub-agent start its own sub-agents',
+        'guard_extra_folders'           => 'Extra folders for the share guard',
+        'guard_ignore_folders'          => 'Folders the share guard leaves alone',
     ];
 
     /** Plain words for the values of a key. key => [value => words]. A flag key reads On or Off. */
@@ -124,7 +142,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(shfs_guard|guard_.*|keep_previous_version)$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(shfs_guard|guard_.*|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested)$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */

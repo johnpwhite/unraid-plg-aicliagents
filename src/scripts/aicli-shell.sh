@@ -234,7 +234,7 @@ _aicli_guard_setup() {
     fi
     chmod 755 "$_gdir" "$_gdir/bin" 2>/dev/null
     _ctx="$_gdir/context.sh"
-    if ! bash "$_render" "$_ctx" 2>>"${DEBUG_LOG:-/dev/null}" || [ ! -r "$_ctx" ]; then
+    if ! AICLI_GUARD_CONFIG="${CONFIG_FILE:-}" bash "$_render" "$_ctx" 2>>"${DEBUG_LOG:-/dev/null}" || [ ! -r "$_ctx" ]; then
         log_aicli "WARN" 1 "Share-filesystem guard: the context could not be rendered; this session starts without the shell guard."
         rm -rf "$_gdir" 2>/dev/null
         return 0

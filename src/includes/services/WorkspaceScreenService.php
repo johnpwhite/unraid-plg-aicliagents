@@ -118,6 +118,26 @@ final class WorkspaceScreenService
         ];
     }
 
+    /**
+     * SETTINGS_2026_11.md S4: the sentence that refuses a cross-workspace right (screenRead, screenType), or null when the
+     * caller may go on. A person's shell (no caller) and the workspace itself always may. The server default and the
+     * override of the target workspace come from WorkspaceOverrides; only a person writes them.
+     */
+    public static function reachRefusal(string $workspaceId, string $callerId, string $right): ?string
+    {
+        try {
+            foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $w) {
+                if (!is_array($w) || (string)($w['id'] ?? '') !== trim($workspaceId)) continue;
+                if (WorkspaceOverrides::mayReach($w, $callerId, $right)) return null;
+                $verb = $right === 'screenType' ? 'type into' : 'read';
+                return 'A person has closed this workspace to other agents: an agent may not ' . $verb . ' it. A person changes this in the workspace menu, Protection settings.';
+            }
+        } catch (\Throwable $e) {
+            return null;
+        }
+        return null;
+    }
+
     /** The caller named in the audit line: the calling session, else the given fallback. */
     public static function callerLabel(string $fallback = 'unknown caller'): string
     {

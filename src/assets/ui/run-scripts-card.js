@@ -250,6 +250,11 @@
         setText('[data-view="users"]', users.map(function (user) { return user === 'aicli-run' ? 'aicli-run (restricted)' : user; }).join(', ')
             + (legacyRoot ? '. A call that names no user runs as root. To run it restricted, tick aicli-run (restricted).' : ''));
         setText('[data-view="perday"]', 'Up to ' + Number(script.maxPerDay || 6) + ' runs in 24 hours.');
+        // SETTINGS_2026_11.md S1, S2: an empty value follows the server default on the Script runs card.
+        setText('[data-view="cpu"]', script.cpuCores ? script.cpuCores + ' CPU cores' : 'The server default');
+        setText('[data-view="memory"]', script.memoryGb ? script.memoryGb + ' GB' : 'The server default');
+        setText('[data-view="pids"]', script.maxPids ? String(script.maxPids) : 'The server default');
+        setText('[data-view="network"]', script.network === 'internet' ? 'The public internet only' : script.network === 'list' ? 'The public internet and the listed local addresses' : script.network === 'none' ? 'No network' : 'The server default');
 
         var callout = q('[data-role="stale-callout"]');
         var staleCopy = script.pathKind === 'userScriptCopy';
@@ -384,6 +389,10 @@
         description.placeholder = adding ? description.placeholder : 'What is this script for?';
         folderBox.value = adding ? (state.open.formFolders || '') : (entry.folders || []).join('\n');
         perDay.value = adding ? (state.open.formPerDay || 6) : Number(entry.maxPerDay || 6);
+        q('#runs-edit-cpu').value = adding ? '' : (entry.cpuCores || '');
+        q('#runs-edit-memory').value = adding ? '' : (entry.memoryGb || '');
+        q('#runs-edit-pids').value = adding ? '' : (entry.maxPids || '');
+        q('#runs-edit-network').value = adding ? '' : (entry.network || '');
         var existingPath = q('[data-role="existing-path"]');
         existingPath.hidden = adding;
         setText('[data-role="existing-path-text"]', entry.path || '');
@@ -607,6 +616,8 @@
             maxMode: (q('[data-mode]:checked') || {}).getAttribute ? q('[data-mode]:checked').getAttribute('data-mode') : 'read-only',
             users: qa('[data-user-id]:checked').map(function (node) { return node.getAttribute('data-user-id'); }).sort(),
             maxPerDay: q('#runs-edit-perday').value || '6',
+            cpuCores: (q('#runs-edit-cpu').value || '').trim(), memoryGb: (q('#runs-edit-memory').value || '').trim(),
+            maxPids: (q('#runs-edit-pids').value || '').trim(), network: q('#runs-edit-network').value || '',
             trust: !!q('[data-control="trust"]') && q('[data-control="trust"]').checked
         };
     }
@@ -645,6 +656,7 @@
             maxMode: values.maxMode,
             users: values.users.length ? values.users.join(', ') : 'aicli-run',
             maxPerDay: values.maxPerDay,
+            cpuCores: values.cpuCores, memoryGb: values.memoryGb, maxPids: values.maxPids, network: values.network,
             authoriseCurrent: values.trust ? '1' : ''
         };
         post('run_scripts_save', body).then(function (answer) {

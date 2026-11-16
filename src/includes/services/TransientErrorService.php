@@ -383,7 +383,8 @@ final class TransientErrorService
             $entry = $existing($sid);
             $ours = is_array($entry) && ($entry['source'] ?? '') === self::SOURCE;
 
-            if (!self::enabledFor($agentId, $settings)) {
+            // SETTINGS_2026_11.md S7: a workspace that a person set to "never type Continue" (override continueError = off).
+            if (!self::enabledFor($agentId, $settings) || in_array($sid, (array)($settings['offSessions'] ?? []), true)) {
                 if ($ours) { $clear($sid); $result['cleared']++; }
                 $result['decisions'][$sid] = 'disabled';
                 continue;
@@ -541,8 +542,12 @@ final class TransientErrorService
     {
         $settings = self::settings();
         $names = [];
+        $settings['offSessions'] = [];
         foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $s) {
-            if (is_array($s) && isset($s['id'])) $names[(string)$s['id']] = (string)($s['name'] ?? $s['id']);
+            if (is_array($s) && isset($s['id'])) {
+                $names[(string)$s['id']] = (string)($s['name'] ?? $s['id']);
+                if (!WorkspaceOverrides::continueAllowed($s, 'continueError')) $settings['offSessions'][] = (string)$s['id'];
+            }
         }
         $map = ConfigService::getScheduledContinueMap();
         $stateBeforePoll = self::readState();

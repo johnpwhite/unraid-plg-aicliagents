@@ -2451,6 +2451,12 @@ class AdminService {
             if ($fromAgentTool && !AgentChangeGuard::callerOwns($caller, $session)) {
                 return ['error' => "Refused: an agent types only into its own workspace and the sub-agents it started. To reach workspace '$name', send it a Relay direct message (relay_send_direct_message); the Relay never types into a terminal."];
             }
+            // SETTINGS_2026_11.md S4: a person may have closed this workspace to typing by other agents. This only restricts
+            // further than the rule above.
+            if ($fromAgentTool) {
+                $typeRefusal = WorkspaceScreenService::reachRefusal($workspaceId, $caller, 'screenType');
+                if ($typeRefusal !== null) return ['error' => 'Refused: ' . $typeRefusal];
+            }
             $agentId = (string)($session['agentId'] ?? '');
             if ($agentId === '') {
                 return ['error' => "Workspace '$name' has no agent on record; cannot type into it."];

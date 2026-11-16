@@ -206,6 +206,33 @@ class ConfigService {
             // run_temp_keep_hours: hours that a temporary run folder stays after its run closed.
             'run_temp_root'                        => '',
             'run_temp_keep_hours'                  => '24',
+            // SETTINGS_2026_11.md S1, S2: limits and network of a restricted run. Each authorised script entry may override them.
+            // run_cpu_cores: CPU cores. run_memory_gb: memory in GB. run_max_pids: processes. run_network: internet, list or none.
+            // run_network_allow: the local addresses (address:port, one on each line) that run_network=list allows.
+            'run_cpu_cores'                        => '2',
+            'run_memory_gb'                        => '8',
+            'run_max_pids'                         => '256',
+            'run_network'                          => 'internet',
+            'run_network_allow'                    => '',
+            // SETTINGS_2026_11.md S3: a time limit for sub-agents. spawn_max_minutes: 0 = none (today's behaviour), 1 to 1440.
+            // spawn_on_timeout: notify (tell the parent), stop (close it gracefully, keep the worktree) or close.
+            'spawn_max_minutes'                    => '0',
+            'spawn_on_timeout'                     => 'notify',
+            // SETTINGS_2026_11.md S4: the server default of the
+            // two cross-workspace rights. A workspace may override each of them (record field `overrides`).
+            'screen_read_default'                  => '1',
+            'screen_type_default'                  => '1',
+            // SETTINGS_2026_11.md S5: quiet hours for all agent speech (HH:MM-HH:MM, empty = none) and the longest spoken message.
+            'speech_quiet_hours'                   => '',
+            'speech_max_chars'                     => '500',
+            // SETTINGS_2026_11.md S6, S9: how long Relay messages and old layers are kept (days; 0 = for ever / remove at once).
+            'relay_retention_days'                 => '60',
+            'graduated_retention_days'             => '14',
+            // SETTINGS_2026_11.md S7: automatic continue for a workspace, S11: sub-agent kinds, S12: extra guard folders.
+            'spawn_allowed_agents'                 => '',
+            'spawn_allow_nested'                   => '0',
+            'guard_extra_folders'                  => '',
+            'guard_ignore_folders'                 => '',
             // HUMAN_ACTOR_IDENTITY.md: the name shown after the Unraid login in the records of who acted,
             // for example "root (John)". Empty shows the login only. Attribution only, never a right.
             'human_display_name'                   => '',
@@ -641,6 +668,61 @@ class ConfigService {
                 $runOk = is_scalar($runRaw) && preg_match('/^\d{1,4}$/D', (string)$runRaw) === 1
                     && (int)$runRaw >= $runMin && (int)$runRaw <= $runMax;
                 $newConfig[$runCap] = (string)($runOk ? (int)$runRaw : $runDefault);
+            }
+        }
+
+        // SETTINGS_2026_11.md: the settings of #1005. A bad value is never stored; it becomes the default (or, for a list,
+        // the stored value).
+        if (array_key_exists('run_cpu_cores', $newConfig)) $newConfig['run_cpu_cores'] = RunLimits::cleanCores($newConfig['run_cpu_cores']);
+        if (array_key_exists('run_memory_gb', $newConfig)) $newConfig['run_memory_gb'] = RunLimits::cleanMemoryGb($newConfig['run_memory_gb']);
+        if (array_key_exists('run_max_pids', $newConfig)) $newConfig['run_max_pids'] = RunLimits::cleanPids($newConfig['run_max_pids']);
+        if (array_key_exists('run_network', $newConfig)) $newConfig['run_network'] = RunLimits::cleanNetwork($newConfig['run_network']);
+        if (array_key_exists('run_network_allow', $newConfig)) {
+            $newConfig['run_network_allow'] = RunLimits::cleanAllowText($newConfig['run_network_allow'], (string)(self::getConfig()['run_network_allow'] ?? ''));
+        }
+        foreach (['spawn_max_minutes' => [0, 1440, 0], 'speech_max_chars' => [100, 2000, 500]] as $k => [$kMin, $kMax, $kDef]) {
+            if (array_key_exists($k, $newConfig)) {
+                $kRaw = $newConfig[$k];
+                $kOk = is_scalar($kRaw) && preg_match('/^\d{1,4}$/D', (string)$kRaw) === 1 && (int)$kRaw >= $kMin && (int)$kRaw <= $kMax;
+                $newConfig[$k] = (string)($kOk ? (int)$kRaw : $kDef);
+            }
+        }
+        if (array_key_exists('spawn_on_timeout', $newConfig)) {
+            $newConfig['spawn_on_timeout'] = in_array((string)$newConfig['spawn_on_timeout'], ['notify', 'stop', 'close'], true) ? (string)$newConfig['spawn_on_timeout'] : 'notify';
+        }
+        foreach (['screen_read_default', 'screen_type_default'] as $k) {
+            if (array_key_exists($k, $newConfig)) $newConfig[$k] = ((string)$newConfig[$k] === '0') ? '0' : '1';
+        }
+        if (array_key_exists('spawn_allow_nested', $newConfig)) $newConfig['spawn_allow_nested'] = ((string)$newConfig['spawn_allow_nested'] === '1') ? '1' : '0';
+        if (array_key_exists('relay_retention_days', $newConfig)) {
+            $newConfig['relay_retention_days'] = in_array((string)$newConfig['relay_retention_days'], ['0', '7', '30', '60', '180'], true) ? (string)$newConfig['relay_retention_days'] : '60';
+        }
+        if (array_key_exists('graduated_retention_days', $newConfig)) {
+            $newConfig['graduated_retention_days'] = in_array((string)$newConfig['graduated_retention_days'], ['0', '7', '14', '30', '90'], true) ? (string)$newConfig['graduated_retention_days'] : '14';
+        }
+        if (array_key_exists('speech_quiet_hours', $newConfig)) {
+            $q = is_scalar($newConfig['speech_quiet_hours']) ? trim((string)$newConfig['speech_quiet_hours']) : '';
+            $newConfig['speech_quiet_hours'] = ($q === '' || preg_match('/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/D', $q) === 1)
+                ? $q : (string)(self::getConfig()['speech_quiet_hours'] ?? '');
+        }
+        // SETTINGS_2026_11.md S11: the allowed sub-agent kinds are a comma list of agent ids (empty = every kind).
+        if (array_key_exists('spawn_allowed_agents', $newConfig)) {
+            $ids = [];
+            foreach (preg_split('/[\s,]+/', is_scalar($newConfig['spawn_allowed_agents']) ? (string)$newConfig['spawn_allowed_agents'] : '', -1, PREG_SPLIT_NO_EMPTY) ?: [] as $id) {
+                if (preg_match('/^[a-z0-9][a-z0-9_-]{0,40}$/D', $id) === 1) $ids[$id] = $id;
+            }
+            $newConfig['spawn_allowed_agents'] = implode(',', array_values($ids));
+        }
+        // SETTINGS_2026_11.md S12: extra folders for the share guard: full paths, one on each line, never a path with "..".
+        foreach (['guard_extra_folders', 'guard_ignore_folders'] as $k) {
+            if (array_key_exists($k, $newConfig)) {
+                $lines = [];
+                foreach (preg_split('/[\r\n,]+/', is_scalar($newConfig[$k]) ? (string)$newConfig[$k] : '') ?: [] as $line) {
+                    $line = rtrim(trim($line), '/');
+                    if ($line !== '' && $line[0] === '/' && strlen($line) <= 300 && strpos($line, '..') === false && preg_match('/[\x00-\x1F\x7F]/', $line) !== 1) $lines[$line] = $line;
+                }
+                // One line, comma separated: the shell guard reads the file line by line.
+                $newConfig[$k] = implode(',', array_values($lines));
             }
         }
 
@@ -1797,6 +1879,49 @@ class ConfigService {
     }
 
     /**
+     * SETTINGS_2026_11.md S4, S7, V4: the per-workspace overrides of #1005 (`overrides` in the record), name => value. A missing
+     * name uses the server default.
+     * @return array<string,string>
+     */
+    public static function getWorkspaceOverrides(string $id): array {
+        if ($id === '') return [];
+        foreach ((self::getWorkspaces()['sessions'] ?? []) as $w) {
+            if (is_array($w) && (string)($w['id'] ?? '') === $id) return WorkspaceOverrides::of($w);
+        }
+        return [];
+    }
+
+    /**
+     * The ONLY way to change `overrides`. Every other save of the record keeps the value on disk (see the merge in
+     * saveWorkspacesLocked()), so a tool call, a stale tab or an earlier reader cannot loosen or tighten it. The read, the
+     * change and the write are one step under the workspaces lock. $overrides is name => value (already checked by
+     * WorkspaceOverrides::validate()); an empty list removes the field. Returns true only when saved.
+     * @param array<string,string> $overrides
+     */
+    public static function setWorkspaceOverrides(string $id, array $overrides): bool {
+        $busy = false;
+        $ok = self::withWorkspacesLock(static function () use ($id, $overrides): bool {
+            $record = null;
+            foreach ((self::getWorkspaces()['sessions'] ?? []) as $w) {
+                if (is_array($w) && (string)($w['id'] ?? '') === $id) { $record = $w; break; }
+            }
+            if ($record === null) return false;
+            $clean = [];
+            foreach (WorkspaceOverrides::names() as $name) {
+                if (isset($overrides[$name]) && WorkspaceOverrides::valueAllowed($name, $overrides[$name])) $clean[$name] = (string)$overrides[$name];
+            }
+            if ($clean === []) unset($record['overrides']); else $record['overrides'] = $clean;
+            self::$guardExemptWriter = true;
+            try {
+                return (bool)self::saveWorkspaces(['sessions' => [$record]], []);
+            } finally {
+                self::$guardExemptWriter = false;
+            }
+        }, $busy);
+        return $ok === true && !$busy;
+    }
+
+    /**
      * The old single exemption, kept for one release as an alias: on = shell and agent tool guard off, off = both back to
      * the server default. The other overrides stay.
      */
@@ -2153,7 +2278,7 @@ class ConfigService {
                 // it; every other save keeps the value that is on disk now.
                 // R18: the same for `protections` (the per-protection overrides).
                 if (!self::$guardExemptWriter) {
-                    foreach (['guardExempt', 'protections'] as $guardField) {
+                    foreach (['guardExempt', 'protections', 'overrides'] as $guardField) {
                         if (array_key_exists($guardField, $prior)) $session[$guardField] = $prior[$guardField];
                         else unset($session[$guardField]);
                     }
@@ -2188,7 +2313,7 @@ class ConfigService {
             } else {
                 // A genuinely new workspace — stamp it now if the caller did not. It has no rules.
                 if (!self::$commandAllowWriter) unset($session['commandAllow']);
-                if (!self::$guardExemptWriter) { unset($session['guardExempt']); unset($session['protections']); }
+                if (!self::$guardExemptWriter) { unset($session['guardExempt']); unset($session['protections']); unset($session['overrides']); }
                 if (!array_key_exists('createdAt', $session)) $session['createdAt'] = $now;
                 if (!array_key_exists('createdBy', $session)) $session['createdBy'] = self::currentActorSessionId();
             }

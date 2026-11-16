@@ -1,0 +1,276 @@
+<?php
+/**
+ * <module_context>
+ *     <name>WorkspaceOverrides</name>
+ *     <description>The per-workspace overrides of the settings of #1005 (docs/specs/SETTINGS_2026_11.md S4, S7, V4). One
+ *     workspace record field, `overrides`, holds name => value for each override that is not "use the server default". This class
+ *     is the one place that knows the names, the allowed values, the server default behind each one, and the resolved value.</description>
+ *     <dependencies>ConfigService (getConfig, getWorkspaces, setWorkspaceOverrides), EventLedger and ActivityService through ProtectionChangeRecorder-style recording.</dependencies>
+ *     <constraints>Only a person writes the field: the Settings dialog calls ConfigService::setWorkspaceOverrides(); no agent tool reaches it, and every other
+ *     save of a workspace record keeps the stored value (see the merge in ConfigService). An unknown name or value is ignored
+ *     (never read as "on"). An override can only restrict further for a sub-agent whose parent has a stricter value:
+ *     resolveForParent() takes the stricter of the two for the cross-workspace rights.</constraints>
+ * </module_context>
+ */
+
+namespace AICliAgents\Services;
+
+final class WorkspaceOverrides {
+
+    /** Admin tool levels, from the loosest to the strictest. */
+    public const ADMIN_LEVELS = ['full', 'read', 'off'];
+    /** The rights of other agents over this workspace, from the loosest to the strictest. `parent` = only the workspace that started it. */
+    public const RIGHT_VALUES = ['on', 'parent', 'off'];
+
+    /**
+     * name => ['label', 'values' (a list; 'int:1-10' means a whole number in that range), 'server' (the config key or null)].
+     * @var array<string,array{label:string,values:list<string>,server:?string,text:string}>
+     */
+    public const SPEC = [
+        'adminTools'      => ['label' => 'Plugin management tools', 'values' => ['full', 'read', 'off'], 'server' => 'admin_tools_enabled',
+            'text' => 'What this workspace may do with the plugin management tools. Read only: it reads state and cannot change anything. Off: it gets no tools.'],
+        'screenRead'      => ['label' => 'Other agents may read this workspace screen', 'values' => ['on', 'parent', 'off'], 'server' => 'screen_read_default',
+            'text' => 'Whether an agent in another workspace may read the screen of this workspace. "Only the workspace that started it" lets the parent read it.'],
+        'screenType'      => ['label' => 'Other agents may type into this workspace', 'values' => ['on', 'parent', 'off'], 'server' => 'screen_type_default',
+            'text' => 'Whether an agent in another workspace may type into this workspace. "Only the workspace that started it" lets the parent type.'],
+        'spawn'           => ['label' => 'Start sub-agent workspaces', 'values' => ['on', 'off'], 'server' => 'spawn_enabled',
+            'text' => 'Whether this workspace may start sub-agent workspaces. The server switch must be on for On to work.'],
+        'spawnMax'        => ['label' => 'Sub-agents this workspace may run at once', 'values' => ['int:1-10'], 'server' => 'spawn_max_children',
+            'text' => 'The most sub-agents that this workspace may run at the same time. It can never be more than the server limit for the whole server.'],
+        'continueRestart' => ['label' => 'Continue after a restart', 'values' => ['off'], 'server' => 'auto_continue_on_restart',
+            'text' => 'Choose Never to stop the plugin from typing Continue into this workspace after a restart. The server setting applies to every other workspace.'],
+        'continueError'   => ['label' => 'Continue after a model error', 'values' => ['off'], 'server' => 'transient_error_continue',
+            'text' => 'Choose Never to stop the plugin from typing Continue into this workspace after a temporary model error. The server setting applies to every other workspace.'],
+    ];
+
+    /** @return list<string> */
+    public static function names(): array { return array_keys(self::SPEC); }
+
+    /** True when $value is allowed for $name (not the word default). @param mixed $value */
+    public static function valueAllowed(string $name, $value): bool {
+        if (!isset(self::SPEC[$name]) || !is_scalar($value)) return false;
+        $v = strtolower(trim((string)$value));
+        foreach (self::SPEC[$name]['values'] as $allowed) {
+            if (strpos($allowed, 'int:') === 0) {
+                [$lo, $hi] = array_map('intval', explode('-', substr($allowed, 4)));
+                if (preg_match('/^\d{1,2}$/D', $v) === 1 && (int)$v >= $lo && (int)$v <= $hi) return true;
+            } elseif ($v === $allowed) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The clean stored value of an allowed value. @param mixed $value */
+    private static function clean(string $name, $value): string {
+        $v = strtolower(trim((string)$value));
+        return preg_match('/^\d+$/D', $v) === 1 ? (string)(int)$v : $v;
+    }
+
+    /**
+     * The overrides of one record: name => value. A name or a value that is not allowed is left out.
+     * @param array<string,mixed> $record
+     * @return array<string,string>
+     */
+    public static function of(array $record): array {
+        $out = [];
+        if (!is_array($record['overrides'] ?? null)) return $out;
+        foreach ($record['overrides'] as $name => $value) {
+            if (is_string($name) && self::valueAllowed($name, $value)) $out[$name] = self::clean($name, $value);
+        }
+        return $out;
+    }
+
+    /**
+     * Check a map that a person sent. 'default' or an empty value removes an override. Returns [clean map, error or null].
+     * @param mixed $raw
+     * @return array{0:array<string,string>,1:?string}
+     */
+    public static function validate($raw): array {
+        if (!is_array($raw)) return [[], 'overrides must be an object of name => value.'];
+        $out = [];
+        foreach ($raw as $name => $value) {
+            if (!is_string($name) || !isset(self::SPEC[$name])) return [[], 'Unknown setting: ' . (is_string($name) ? substr($name, 0, 40) : '?') . '.'];
+            $v = is_scalar($value) ? strtolower(trim((string)$value)) : '';
+            if ($v === '' || $v === 'default') continue;
+            if (!self::valueAllowed($name, $v)) return [[], 'The value of ' . self::SPEC[$name]['label'] . ' is not allowed.'];
+            $out[$name] = self::clean($name, $v);
+        }
+        return [$out, null];
+    }
+
+    /**
+     * One tray record and one ledger event for ONE changed override of a workspace (value: default or a value). A person made
+     * the change in the dialog "Protection settings". Best effort: never throws.
+     */
+    public static function recordChange(string $workspaceId, string $name, string $from, string $to): void {
+        try {
+            $spec = self::SPEC[$name] ?? null;
+            if ($spec === null) return;
+            $ws = SpawnService::findRecord($workspaceId);
+            $wsName = $ws !== null ? trim((string)($ws['name'] ?? '')) : '';
+            if ($wsName === '') $wsName = $workspaceId;
+            $words = static fn(string $v): string => $v === 'default' ? 'the server default' : (self::VALUE_WORDS[$name][$v] ?? $v);
+            $title = $spec['label'] . ' changed for a workspace';
+            $detail = $spec['label'] . ' is now ' . $words($to) . ' for this workspace (was ' . $words($from) . '). Changed by a person in the dialog Protection settings.';
+            if (class_exists(EventLedger::class)) {
+                EventLedger::append('setting.changed', ['workspaceId' => $workspaceId], "$title: $wsName", ['setting' => 'workspace.' . $name, 'workspaceId' => $workspaceId, 'from' => $words($from), 'to' => $words($to), 'by' => 'a person on the Settings page']);
+            }
+            if (class_exists(ActivityService::class)) {
+                $opId = 'wsover_' . preg_replace('/[^A-Za-z0-9]/', '', $workspaceId) . '_' . bin2hex(random_bytes(3));
+                ActivityService::register($opId, 'admin', $title, ['meta' => [
+                    'tool' => 'workspace_override', 'kind' => 'record', 'workspaceId' => $workspaceId,
+                    'by' => ['agentName' => 'You', 'workspaceName' => $wsName],
+                ]]);
+                ActivityService::finish($opId, $detail);
+            }
+        } catch (\Throwable $e) {
+            if (class_exists(LogService::class)) LogService::log('workspace override record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'WorkspaceOverrides');
+        }
+    }
+
+    /** @return array<string,mixed> the plugin config, [] when it cannot be read */
+    private static function config(?array $config): array {
+        if ($config !== null) return $config;
+        try { return ConfigService::getConfig(); } catch (\Throwable $e) { return []; }
+    }
+
+    /**
+     * The level of the plugin management tools for one record. The server switch `admin_tools_enabled` off gives `off`
+     * whatever the override says (an override never turns the tools on when the server switch is off). A workspace
+     * with no override gets the server value: `full` when the switch is on.
+     * @param array<string,mixed> $record
+     */
+    public static function adminLevel(array $record, ?array $config = null): string {
+        $config = self::config($config);
+        if ((string)($config['admin_tools_enabled'] ?? '0') !== '1') return 'off';
+        $o = self::of($record)['adminTools'] ?? 'full';
+        return in_array($o, self::ADMIN_LEVELS, true) ? $o : 'full';
+    }
+
+    /**
+     * Who may use a cross-workspace right on a record. `$right` is screenRead or screenType.
+     * Returns on, parent or off. The server default is `screen_*_default` (default on, today's behaviour).
+     * @param array<string,mixed> $record
+     */
+    public static function right(array $record, string $right, ?array $config = null): string {
+        $config = self::config($config);
+        $key = $right === 'screenType' ? 'screen_type_default' : 'screen_read_default';
+        $server = (string)($config[$key] ?? '1') === '0' ? 'off' : 'on';
+        $o = self::of($record)[$right] ?? null;
+        if ($o === null) return $server;
+        return $o;
+    }
+
+    /**
+     * May the workspace $callerId use $right on $record? A person (empty caller) always may. The workspace itself always may.
+     * "parent" lets the workspace named in `spawn.parent` or `createdBy`.
+     * @param array<string,mixed> $record
+     */
+    public static function mayReach(array $record, string $callerId, string $right, ?array $config = null): bool {
+        if ($callerId === '' || $callerId === (string)($record['id'] ?? '')) return true;
+        $mode = self::right($record, $right, $config);
+        if ($mode === 'on') return true;
+        if ($mode === 'off') return false;
+        $parent = (string)(is_array($record['spawn'] ?? null) ? ($record['spawn']['parent'] ?? '') : '');
+        if ($parent === '') $parent = (string)($record['createdBy'] ?? '');
+        return $parent !== '' && $parent === $callerId;
+    }
+
+    /**
+     * May this record start sub-agents? Without an override the server switch decides. An override of Off turns it off for this
+     * workspace. An override of On turns it on for this workspace when the server switch is off: only a person writes it,
+     * and the person chose it for this one workspace (V4 of the review: one orchestrator, many helpers).
+     * @param array<string,mixed> $record
+     */
+    public static function mayStartSubAgents(array $record, bool $serverOn): bool {
+        $o = self::of($record)['spawn'] ?? 'default';
+        if ($o === 'off') return false;
+        if ($o === 'on') return true;
+        return $serverOn;
+    }
+
+    /**
+     * The limit of running sub-agents for one record: the override, never more than the server limit for the whole server
+     * ($serverTotal) and, when it is lower than the per-workspace server value, the override.
+     * @param array<string,mixed> $record
+     */
+    public static function spawnMaxChildren(array $record, int $serverChildren, int $serverTotal): int {
+        $o = self::of($record)['spawnMax'] ?? null;
+        $n = $o !== null ? (int)$o : $serverChildren;
+        return max(1, min($n, $serverTotal));
+    }
+
+    /**
+     * Does automatic continue apply to this record? $kind is continueRestart or continueError. The only override is Never (off);
+     * the server setting still has to allow it. (Forcing it On for one workspace is not built: see the spec.)
+     * @param array<string,mixed> $record
+     */
+    public static function continueAllowed(array $record, string $kind): bool {
+        return (self::of($record)[$kind] ?? 'default') !== 'off';
+    }
+
+    /**
+     * The nudger that the restart paths use instead of TmuxService::submitContinueNudge (S7): it types nothing into a workspace
+     * whose override continueRestart is off. The call shape is the same as the nudger's: agent id, session id.
+     * @return array<string,mixed>
+     */
+    public static function restartContinueNudge(string $agentId, string $sessionId): array {
+        try {
+            foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $w) {
+                if (is_array($w) && (string)($w['id'] ?? '') === $sessionId) {
+                    if (!self::continueAllowed($w, 'continueRestart')) {
+                        return ['status' => 'skipped', 'reason' => 'override-off', 'message' => 'A person turned off Continue after a restart for this workspace.'];
+                    }
+                    break;
+                }
+            }
+        } catch (\Throwable $e) { /* the server setting decided already */ }
+        return TmuxService::submitContinueNudge($agentId, $sessionId);
+    }
+    /** Words for the values, for the dialog. name => value => words. */
+    private const VALUE_WORDS = [
+        'adminTools'      => ['full' => 'Read and change', 'read' => 'Read only', 'off' => 'Off'],
+        'screenRead'      => ['on' => 'On', 'parent' => 'Only the workspace that started it', 'off' => 'Off'],
+        'screenType'      => ['on' => 'On', 'parent' => 'Only the workspace that started it', 'off' => 'Off'],
+        'spawn'           => ['on' => 'On', 'off' => 'Off'],
+        'continueRestart' => ['off' => 'Never'],
+        'continueError'   => ['off' => 'Never'],
+    ];
+
+    /**
+     * What the dialog "Protection settings" needs for the rows of #1005: for each override the label, the help text, the
+     * choices, the stored choice and the words for "use the server default" with the value the server has now.
+     * @param array<string,mixed> $record
+     * @return list<array{name:string,label:string,text:string,current:string,defaultLabel:string,options:list<array{value:string,label:string}>}>
+     */
+    public static function rows(array $record, ?array $config = null): array {
+        $config = self::config($config);
+        $stored = self::of($record);
+        $cfgNum = static fn(string $k, string $d): string => (string)($config[$k] ?? $d);
+        $server = [
+            'adminTools' => (string)($config['admin_tools_enabled'] ?? '0') === '1' ? 'Read and change' : 'Off (the server switch is off)',
+            'screenRead' => $cfgNum('screen_read_default', '1') === '0' ? 'Off' : 'On',
+            'screenType' => $cfgNum('screen_type_default', '1') === '0' ? 'Off' : 'On',
+            'spawn' => $cfgNum('spawn_enabled', '0') === '1' ? 'On' : 'Off',
+            'spawnMax' => $cfgNum('spawn_max_children', '8'),
+            'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
+            'continueError' => ucfirst(str_replace('recommended', 'recommended agents', $cfgNum('transient_error_continue', 'recommended'))),
+        ];
+        $rows = [];
+        foreach (self::SPEC as $name => $spec) {
+            $options = [];
+            foreach ($spec['values'] as $v) {
+                if (strpos($v, 'int:') === 0) {
+                    [$lo, $hi] = array_map('intval', explode('-', substr($v, 4)));
+                    for ($i = $lo; $i <= $hi; $i++) $options[] = ['value' => (string)$i, 'label' => (string)$i];
+                } else {
+                    $options[] = ['value' => $v, 'label' => self::VALUE_WORDS[$name][$v] ?? $v];
+                }
+            }
+            $rows[] = ['name' => $name, 'label' => $spec['label'], 'text' => $spec['text'], 'current' => $stored[$name] ?? 'default',
+                'defaultLabel' => 'Use the server default (' . ($server[$name] ?? '') . ')', 'options' => $options];
+        }
+        return $rows;
+    }
+}

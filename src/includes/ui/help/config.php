@@ -183,6 +183,42 @@ HTML,
 <p>On: the hidden view drops the admin powers that could undo it or reach past it: mounts, other processes, kernel modules, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It also keeps the boot disk (/boot), the cron folders and the web folder of the server (/usr/local/emhttp) read-only, and in the plugin's own folder on the boot disk the files that the server runs at start. Off: the powers stay and these folders stay writable. This applies only to a workspace with the hidden view. On by default.</p>
 <p>The workspace is still root. It can still stop programs, and it can still add a new file to the plugin's folder on the boot disk. Only a restricted run is a real boundary.</p>
 HTML,
+    'screen-read' => <<<'HTML'
+<p>Whether an agent in one workspace may read the screen of another workspace. Off stops it for every workspace. One workspace can have its own choice in its menu, Agent rights and limits.</p>
+HTML,
+    'screen-type' => <<<'HTML'
+<p>Whether an agent may type into another workspace. An agent may type only into its own workspace and the sub-agents it started. Off stops the second kind too. One workspace can have its own choice in its menu.</p>
+HTML,
+    'guard-extra' => <<<'HTML'
+<p>The share guard protects /mnt/user, /mnt/user0, /mnt/remotes and network mounts. Add more folders here, one on each line, for example a slow mount under /mnt/disks. An agent cannot change this list.</p>
+HTML,
+    'guard-ignore' => <<<'HTML'
+<p>Folders that the share guard leaves alone, one on each line. Use it for a small, safe share, so you do not turn a whole protection off. Only a person edits this list.</p>
+HTML,
+    'graduated-retention' => <<<'HTML'
+<p>After Convert to plain folders, the old layers stay for this many days and then go. Remove at once frees the space soonest and leaves no way back.</p>
+HTML,
+    'relay-retention' => <<<'HTML'
+<p>The plugin removes Relay messages that are older than this. A message that nobody read yet stays. Always keeps every message.</p>
+HTML,
+    'speech-quiet' => <<<'HTML'
+<p>Write the hours as 22:00-07:00. In these hours a message that an agent would speak goes to voice mail and is not spoken, on every device. Leave it empty for no quiet hours.</p>
+HTML,
+    'speech-max' => <<<'HTML'
+<p>The most characters of one spoken message. A longer message is cut. The number is 100 to 2000.</p>
+HTML,
+    'spawn-max-minutes' => <<<'HTML'
+<p>A time limit for every sub-agent. 0 means no limit. An agent can ask for a shorter limit when it starts a sub-agent, never a longer one.</p>
+HTML,
+    'spawn-on-timeout' => <<<'HTML'
+<p>What happens when a sub-agent passes its time limit without a report. The default only tells its parent. Stop closes its session and keeps the workspace. Close removes it and keeps its worktree.</p>
+HTML,
+    'spawn-allowed-agents' => <<<'HTML'
+<p>Write the ids of the agents that may run as sub-agents, separated by commas. Leave it empty to allow every installed agent.</p>
+HTML,
+    'spawn-allow-nested' => <<<'HTML'
+<p>With On, a sub-agent of a top-level workspace may start its own sub-agents. It is one more level and no more.</p>
+HTML,
     'spawn-enabled' => <<<'HTML'
 <p>Lets an agent start a sub-agent workspace with one tool call. The sub-agent gets its own folder, task and agent. Each start shows in the Activity tray and names the agent that asked. Off by default. An agent can still start a workspace that already exists when this is off.</p>
 HTML,

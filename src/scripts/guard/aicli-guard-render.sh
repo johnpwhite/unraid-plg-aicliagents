@@ -20,6 +20,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 RULES="${AICLI_GUARD_RULES:-$HERE/../../includes/guard/shfs-guard-rules.json}"
 MOUNTINFO="${AICLI_GUARD_MOUNTINFO:-/proc/self/mountinfo}"
 SHARES_DIR="${AICLI_GUARD_SHARES_DIR:-/boot/config/shares}"
+# S12 (docs/specs/SETTINGS_2026_11.md): the plugin config file holds guard_extra_folders (more guarded roots) and
+# guard_ignore_folders (folders left alone), each on one line, comma separated. Optional: no file, no change.
+CONFIG="${AICLI_GUARD_CONFIG:-}"
 
 [ -r "$RULES" ] || { echo "aicli-guard-render: rule list not readable: $RULES" >&2; exit 3; }
 [ -r "$MOUNTINFO" ] || { echo "aicli-guard-render: mountinfo not readable: $MOUNTINFO" >&2; exit 3; }
@@ -84,6 +87,21 @@ for r in "${FIXED[@]}"; do
     esac
 done
 
+# S12: the folders that a person added. A full path without "..", not "/" itself.
+_cfg_list() { # key
+    [ -n "$CONFIG" ] && [ -r "$CONFIG" ] || return 0
+    local l v item
+    while IFS= read -r l || [ -n "$l" ]; do
+        case "$l" in "$1="*) v="${l#"$1="}"; v="${v%$'\r'}"; v="${v#[\"\']}"; v="${v%[\"\']}" ;; *) continue ;; esac
+        IFS=, read -r -a _items <<< "$v"
+        for item in "${_items[@]}"; do
+            item="${item%/}"
+            case "$item" in /?*) case "$item" in *..*) ;; *) printf '%s\n' "$item" ;; esac ;; esac
+        done
+    done < "$CONFIG"
+}
+while IFS= read -r _x; do [ -n "$_x" ] && _add_root "$_x" shfs; done < <(_cfg_list guard_extra_folders)
+
 # mountpoint<TAB>fstype per mount. A mount point with an escape (a space or a backslash) is skipped: it is rare and
 # the escaped form cannot match a path.
 mapfile -t MOUNTS < <(awk '{ for (i = 6; i <= NF; i++) if ($i == "-") break;
@@ -104,6 +122,8 @@ for line in "${MOUNTS[@]}"; do
         if [[ "$mp" == "$r"/* ]]; then ALLOW+=("$mp"); break; fi
     done
 done
+
+while IFS= read -r _x; do [ -n "$_x" ] && ALLOW+=("$_x"); done < <(_cfg_list guard_ignore_folders)
 
 # 3. The pool path of each share: pool only, one pool, gives /mnt/<pool>/<share>. Anything else gives none.
 declare -A POOLS=()
