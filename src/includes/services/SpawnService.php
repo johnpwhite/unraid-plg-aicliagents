@@ -2483,7 +2483,7 @@ class SpawnService
     public static function optionNumbers(string $block): array
     {
         preg_match_all('/^\s*[│|]?\s*(?:[❯›>▶→]\s*)?(\d{1,2})[.)]\s+\S/mu', $block, $m);
-        return array_map('intval', $m[1] ?? []);
+        return array_map('intval', $m[1]);
     }
 
     /** #966: the keys that a parent may press in the pane of its own sub-agent. */

@@ -2540,7 +2540,7 @@ class ConfigService {
         // Evidence is read only for an ownerless (legacy) slot.
         $launched = [];
         if ($pointer !== null && (string)($pointer['owner'] ?? '') === '' && $sid !== '') {
-            foreach (array_unique(array_merge($open, $sid !== '' ? [$sid] : [])) as $id) {
+            foreach (array_unique(array_merge($open, [$sid])) as $id) {
                 $launched[$id] = self::launchedChatId($id);
             }
         }
