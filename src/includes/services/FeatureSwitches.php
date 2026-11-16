@@ -212,7 +212,8 @@ final class FeatureSwitches {
             'label' => 'Moving workspaces to another server', 'title' => 'Allow moving workspaces to another server',
             'card' => 'move', 'cardTitle' => 'Move workspaces', 'help' => 'move-enabled',
             'file' => 'includes/ui/ManagerConfigTab.php', 'row' => 'name="move_enabled"',
-            'actions' => [], 'tools' => [], 'desc' => ''],
+            // Slice 5: the dialog's reads and the start. move_status and move_rollback stay open, so a move that runs can be watched and undone.
+            'actions' => ['move_targets', 'move_precheck', 'move_start'], 'tools' => ['aicli_propose_workspace_move'], 'desc' => ''],
         'codex_remote' => ['key' => 'codex_remote_enabled', 'default' => '0', 'new' => false,
             'label' => 'ChatGPT Remote for Codex', 'title' => 'ChatGPT Remote for Codex',
             'card' => 'codex-remote', 'cardTitle' => 'ChatGPT Remote', 'help' => 'codex-remote-switch',

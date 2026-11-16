@@ -38,7 +38,8 @@ final class ProtectionChangeRecorder {
         // Sub-agent workspaces (AGENT_SPAWN_WORKSPACE.md).
         'move_enabled'                  => 'Moving workspaces to another server',
         'move_carry_history'             => 'Carry chat history when a workspace moves',
-        'move_keep_days'                 => 'Days to keep the source copy after a move',
+        'move_keep_days'                 => 'Days to keep the source copy of a moved workspace',
+        'move_bandwidth_mbps'            => 'Move bandwidth limit (MB per second)',
         'spawn_enabled'                 => 'Sub-agent workspaces',
         'spawn_max_children'            => 'Sub-agent limit for each parent',
         'spawn_max_total'               => 'Sub-agent limit for the server',

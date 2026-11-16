@@ -41,6 +41,9 @@ final class WorkspaceOverrides {
             'text' => 'Choose Never to stop the plugin from typing Continue into this workspace after a restart. The server setting applies to every other workspace.'],
         'continueError'   => ['label' => 'Continue after a model error', 'values' => ['off'], 'server' => 'transient_error_continue',
             'text' => 'Choose Never to stop the plugin from typing Continue into this workspace after a temporary model error. The server setting applies to every other workspace.'],
+        // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5. The server switch move_enabled stays the master: an override of On never moves a workspace on a server where moving is off.
+        'move'            => ['label' => 'Allow moving this workspace', 'values' => ['on', 'off'], 'server' => 'move_enabled',
+            'text' => 'Whether this workspace may move to another server. Off removes Move to another server from its menu and refuses an agent\'s proposal. The server switch (Settings, Move workspaces) must be on for On to work.'],
     ];
 
     /** @return list<string> */
@@ -228,6 +231,17 @@ final class WorkspaceOverrides {
         } catch (\Throwable $e) { /* the server setting decided already */ }
         return TmuxService::submitContinueNudge($agentId, $sessionId);
     }
+    /**
+     * May this workspace move to another server? The server switch `move_enabled` is the master: off gives false whatever the
+     * override says. An override of off turns it off for this workspace. Only a person writes the override.
+     * @param array<string,mixed> $record
+     */
+    public static function moveAllowed(array $record, ?array $config = null): bool {
+        $config = self::config($config);
+        if ((string)($config['move_enabled'] ?? '1') === '0') return false;
+        return (self::of($record)['move'] ?? 'default') !== 'off';
+    }
+
     /** Words for the values, for the dialog. name => value => words. */
     private const VALUE_WORDS = [
         'adminTools'      => ['full' => 'Read and change', 'read' => 'Read only', 'off' => 'Off'],
@@ -236,6 +250,7 @@ final class WorkspaceOverrides {
         'spawn'           => ['on' => 'On', 'off' => 'Off'],
         'continueRestart' => ['off' => 'Never'],
         'continueError'   => ['off' => 'Never'],
+        'move'            => ['on' => 'On', 'off' => 'Off'],
     ];
 
     /**
@@ -255,6 +270,7 @@ final class WorkspaceOverrides {
             'spawn' => $cfgNum('spawn_enabled', '0') === '1' ? 'On' : 'Off',
             'spawnMax' => $cfgNum('spawn_max_children', '8'),
             'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
+            'move' => $cfgNum('move_enabled', '1') === '0' ? 'Off' : 'On',
             'continueError' => ucfirst(str_replace('recommended', 'recommended agents', $cfgNum('transient_error_continue', 'recommended'))),
         ];
         $rows = [];

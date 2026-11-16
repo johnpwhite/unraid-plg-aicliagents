@@ -309,6 +309,7 @@ Destructive actions (PROPOSE only — read "Destructive tools" below first):
 - `backup-home <user> [--quiesce=cold|warm] [--target=<path>]`
 - `consolidate-home <user>`
 - `archive-boot-data <kind> <user> --folder=<path>` and `remove-boot-data <kind> <user>` (read first: `boot-space`)
+- `propose-move <workspaceId> <targetBox>`
 
 Run `$AICLI_ADMIN_COMMAND help` for the exact shape of every action, including
 which values each optional argument accepts.
@@ -368,6 +369,13 @@ relaunches each one with its conversation resumed. Say so plainly when you
 propose it, and prefer `aicli_persist_home` when the goal is only to save
 data. Neither tool has a force switch; while a home is already being
 consolidated, both refuse.
+
+`aicli_propose_workspace_move` (CLI: `propose-move <workspaceId> <targetBox>`) proposes moving a
+top-level workspace, with its sub-agents, to another Unraid server that is linked to this one. It
+moves nothing. A person opens the pending item in the Activity tray, the move dialog opens with the
+workspace and the server filled in, and only the Move button there starts the move. You cannot start,
+approve or roll back a move. A sub-agent cannot be proposed alone: propose its parent. The tool is
+refused when moving is turned off in Settings (Move workspaces) or for that workspace.
 
 ## Events: what happened since you last asked
 

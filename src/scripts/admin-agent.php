@@ -274,6 +274,11 @@
  *   remove-boot-data <kind> <user>
  *                                PROPOSES removing that data for good. Nothing is
  *                                removed until a human approves.
+ *   propose-move <workspaceId> <targetBox>
+ *                                PROPOSES moving a top-level workspace (with its
+ *                                sub-agents) to a linked box. A person opens the
+ *                                move dialog from the Activity tray. Nothing moves
+ *                                until they press Move.
  *   consolidate-home <user>     (HOME_PERSIST_CONSOLIDATE_TOOLS.md, 2026-09-17)
  *                                PROPOSES merging every saved layer of
  *                                `user`'s home into one — validates and asks
@@ -480,6 +485,7 @@ const ADMIN_AGENT_USAGE = [
     'boot-space' => 'boot-space -- the Boot disk space lines that can be archived or removed, from the last measurement (nothing is measured)',
     'archive-boot-data' => 'archive-boot-data <quarantine|opencode_orphans|codex_sessions|agent_sessions|superseded_layers> <user> --folder=<existing folder inside a pool> -- PROPOSES ONLY; a human must approve in the Manager UI',
     'remove-boot-data' => 'remove-boot-data <quarantine|opencode_orphans|codex_sessions|agent_sessions|superseded_layers> <user> -- PROPOSES ONLY; removes for good once a human approves in the Manager UI',
+    'propose-move' => 'propose-move <workspaceId> <targetBox> -- PROPOSES ONLY; a person opens the move dialog from the Activity tray and presses Move. Nothing moves until then',
     'backup-home' => 'backup-home <user> [--quiesce=cold|warm] [--target=<path>] [--scheduled] -- PROPOSES ONLY unless --scheduled (the operator\'s own cron; do not pass it yourself; it waits for the backup to end and exits with its result); --scheduled refuses from inside an agent workspace',
     'list-backups' => 'list-backups <user>',
     'restore-home' => 'restore-home <user> --snapshot=<path|latest> [--mode=replace|merge] [--no-safety-snapshot] --yes -- the OPERATOR\'s own command; without --yes prints the plan and exits 2; --yes refuses from inside an agent workspace; an agent must use aicli_restore_home instead',
@@ -1020,6 +1026,10 @@ try {
             }
             $result = AdminMcpTools::call('aicli_archive_boot_data', [
                 'kind' => (string)($argv[2] ?? ''), 'user' => (string)($argv[3] ?? ''), 'folder' => $abFolder]);
+            break;
+        case 'propose-move':
+            // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5. Tier 3: proposes only. No verb starts, approves or rolls back a move.
+            $result = AdminMcpTools::call('aicli_propose_workspace_move', ['workspaceId' => (string)($argv[2] ?? ''), 'targetBox' => (string)($argv[3] ?? '')]);
             break;
         case 'remove-boot-data':
             // BOOT_DISK_SPACE.md R8 (#724). Tier 3: proposes only. Removes for good once a person approves.

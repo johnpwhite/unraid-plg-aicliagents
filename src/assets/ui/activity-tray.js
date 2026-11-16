@@ -1049,6 +1049,23 @@
             return '';
         }
 
+        /**
+         * #982 slice 5: open the move dialog of one workspace. Same seam as _gotoWorkspace: on the terminal page it sets the hash
+         * `#aicli-move=<workspaceId>&target=<peerId>`; on any other page it goes to the terminal page with that hash.
+         * Returns '' when started, or a short sentence for the row.
+         */
+        _gotoMoveDialog(sessionId, targetId) {
+            if (!sessionId || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) return 'This notice does not name a workspace, so nothing was opened.';
+            var hash = '#aicli-move=' + encodeURIComponent(sessionId) + (targetId && /^[A-Za-z0-9_-]{1,128}$/.test(targetId) ? '&target=' + encodeURIComponent(targetId) : '');
+            if (document.getElementById('aicliagents-root')) {
+                if (window.location.hash === hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+                window.location.hash = hash;
+                return '';
+            }
+            window.location.href = '/AICliAgents' + hash;
+            return '';
+        }
+
         /** The single-note page of a note in the Global Notebook (#915), or '' for a bad id. Same shape as noteTabUrl() in the app. */
         _globalNoteUrl(noteId) {
             if (!noteId || !/^[A-Za-z0-9_-]{1,128}$/.test(noteId)) return '';
@@ -1259,6 +1276,14 @@
                         }, 1500);
                         return;
                     }
+                    // #982 slice 5: open the move dialog (hash route), then record the item as seen. The approval runs no move.
+                    if (act === 'open_move_dialog') {
+                        var mvWs = el.getAttribute('data-session') || '', mvTarget = el.getAttribute('data-target') || '';
+                        var mvWhy = self._gotoMoveDialog(mvWs, mvTarget);
+                        if (mvWhy) { self._relayNote[opId] = mvWhy; self._render(); return; }
+                        self._action('approve_activity', opId, isLocal, '');
+                        return;
+                    }
                     // STORAGE_RECLAIM_NOTICE.md: one click closes every open workspace of the
                     // home, tidies the storage and starts them again (the Storage tab's own
                     // consolidate flow). Confirm first: it closes sessions.
@@ -1324,6 +1349,12 @@
                     + ' title="Types the line now. From now on this command, with any words after it, is typed without asking again for these two workspaces. You can remove the rule in the workspace menu.">Always allow</button>';
                 btns += '<button class="btn" data-act="reject_activity" data-mode="block" data-opid="' + esc(a.opId) + '"'
                     + ' title="Types nothing.">Block</button>';
+            } else if (pending && a.meta && a.meta.tool === 'aicli_propose_workspace_move' && a.meta.params) {
+                // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5: an agent only proposed. The button opens the move dialog with
+                // the workspace and the server filled in. It starts no move: the Move button inside the dialog does.
+                btns += '<button class="btn approve" data-act="open_move_dialog" data-opid="' + esc(a.opId) + '" data-session="' + esc(a.meta.params.workspaceId || '') + '" data-target="' + esc(a.meta.params.targetBox || '')
+                    + '" title="Opens the move dialog. Nothing moves until you press Move there.">Open the move dialog</button>';
+                btns += '<button class="btn" data-act="reject_activity" data-opid="' + esc(a.opId) + '">Reject</button>';
             } else if (pending) {
                 btns += '<button class="btn approve" data-act="approve_activity" data-opid="' + esc(a.opId) + '">Approve</button>';
                 btns += '<button class="btn" data-act="reject_activity" data-opid="' + esc(a.opId) + '">Reject</button>';

@@ -1659,13 +1659,15 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                             </select>
                             <?=aicli_help_panel('move-carry-history')?>
                         </dd>
-                        <dt>Keep the source copy for <?=aicli_help_btn('move-keep-days', 'Keep the source copy for')?></dt>
+                        <dt>Keep the source copy for (days) <?=aicli_help_btn('move-keep-days', 'Keep the source copy for')?></dt>
                         <dd>
-                            <div class="input-row">
-                                <input type="number" name="move_keep_days" aria-label="Days to keep the source copy" data-testid="move-keep-days" value="<?=htmlspecialchars((string)($config['move_keep_days'] ?? '14'), ENT_QUOTES, 'UTF-8')?>" min="1" max="90" style="width: 60px !important; flex-shrink: 0;" <?=$autoSave?>>
-                                <span style="opacity:0.75; font-size:11px;">days (1 to 90)</span>
-                            </div>
+                            <input type="number" name="move_keep_days" min="1" max="90" step="1" aria-label="Keep the source copy for (days)" data-testid="move-keep-days" value="<?=htmlspecialchars((string)($config['move_keep_days'] ?? '14'), ENT_QUOTES, 'UTF-8')?>" style="width: 100%;" <?=$autoSave?>>
                             <?=aicli_help_panel('move-keep-days')?>
+                        </dd>
+                        <dt>Move bandwidth limit (MB per second) <?=aicli_help_btn('move-bandwidth', 'Move bandwidth limit')?></dt>
+                        <dd>
+                            <input type="number" name="move_bandwidth_mbps" min="0" max="10000" step="1" aria-label="Move bandwidth limit (MB per second)" data-testid="move-bandwidth" value="<?=htmlspecialchars((string)($config['move_bandwidth_mbps'] ?? '0'), ENT_QUOTES, 'UTF-8')?>" style="width: 100%;" <?=$autoSave?>>
+                            <?=aicli_help_panel('move-bandwidth')?>
                         </dd>
                     </dl>
             <?=aicli_card_close()?>

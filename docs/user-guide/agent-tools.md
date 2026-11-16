@@ -130,6 +130,7 @@ The workspace tools, the schedule tools and `aicli_add_favourite` accept an empt
 | Archive old data of a home off the boot disk (quarantine, data of deleted OpenCode workspaces, large Codex logs, large session logs of the other agents, old layer images) | `aicli_archive_boot_data` | `archive-boot-data` | A background job copies each file to a folder you named on a pool, checks the copy, lists it in a manifest file, and then removes the file from the boot disk. The folder must already exist. For old layer images the home name is `all`. The plugin does not restore an archive of old layer images. |
 | Remove that data for good | `aicli_remove_boot_data` | `remove-boot-data` | A background job removes the items from the boot disk. Nothing is copied first. |
 | Remove a Notebook file for good | `aicli_purge_artefact` | `artefact-purge` | The file is removed. An agent should archive a page instead, unless you asked for the file to be gone. |
+| Propose moving a workspace to another server | `aicli_propose_workspace_move` | `propose-move` | Nothing moves. A line appears in the Activity tray. When you open it, the move dialog opens with the workspace and the server filled in. Only you start the move. |
 
 See [Home backup and restore](backup-restore.md) and [Home and agent storage](storage.md) for what these jobs do.
 

@@ -2728,6 +2728,8 @@ class AdminService {
         // Both run the same detached job; Remove deletes for good, so both need a person's Approve.
         'aicli_archive_boot_data' => 'executeApprovedBootArchive',
         'aicli_remove_boot_data'  => 'executeApprovedBootArchive',
+        // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5: the Approve of a move proposal only opens the move dialog. It starts no move.
+        'aicli_propose_workspace_move' => 'executeApprovedMoveProposal',
         // AGENT_RUN_ENTRY_POINT.md (#745). These two names are not agent tools: no MCP tool or CLI action proposes
         // them for an agent. AgentRunService::run() writes the pending item when a script asks. Only a person's
         // Approve runs them.
@@ -3490,6 +3492,10 @@ class AdminService {
                 $agentId = (string)($params['agentId'] ?? '');
                 $agent = $agentId !== '' ? (AgentRegistry::getRegistry()[$agentId]['name'] ?? $agentId) : 'an agent';
                 return 'Change the start options of every ' . $agent . ' workspace?';
+            case 'aicli_propose_workspace_move':
+                $wsName = trim((string)($params['workspaceName'] ?? ''));
+                $boxName = trim((string)($params['targetName'] ?? ''));
+                return 'Move ' . ($wsName !== '' ? 'workspace "' . $wsName . '"' : 'a workspace') . ' to ' . ($boxName !== '' ? $boxName : 'another server') . '?';
             case 'aicli_purge_artefact':
                 $title = trim((string)($params['title'] ?? ''));
                 return $title !== '' ? 'Remove the Notebook file "' . $title . '" for good?' : 'Remove a Notebook file for good?';
@@ -3498,6 +3504,69 @@ class AdminService {
         $first = (string)preg_split('/(?<=[.?!])\s/', trim($description), 2)[0];
         return mb_strlen($first) > 80 ? mb_substr($first, 0, 79) . '…' : $first;
     }
+    /**
+     * WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5, Tier 3. Validate a move proposal and write the pending tray item.
+     * It never starts a move. A person opens the item, the move dialog opens with the workspace and the server filled in,
+     * and only the Move button there starts a move. `$targetBox` is a linked box: its peer id, its box id or its name.
+     *
+     * @return array<string,mixed>
+     */
+    public static function proposeWorkspaceMove(string $workspaceId, string $targetBox): array {
+        try {
+            $v = self::validateWorkspaceMove($workspaceId, $targetBox);
+            if (isset($v['error'])) return $v;
+            return self::proposePending('aicli_propose_workspace_move', $v['description'], $v['params']);
+        } catch (\Throwable $e) {
+            return self::failure('proposeWorkspaceMove', $e);
+        }
+    }
+
+    /**
+     * The checks of a move proposal. Writes nothing.
+     * @return array{error:string}|array{description:string,params:array<string,mixed>}
+     */
+    public static function validateWorkspaceMove(string $workspaceId, string $targetBox): array {
+        if (!FeatureSwitches::enabled('move')) return ['error' => FeatureSwitches::refusal('move')];
+        $workspaceId = trim($workspaceId);
+        $targetBox = trim($targetBox);
+        if ($workspaceId === '') return ['error' => 'A workspace id is required.'];
+        if ($targetBox === '') return ['error' => 'A target box is required: the name of a linked box.'];
+        $rec = self::findSession($workspaceId);
+        if ($rec === null) return ['error' => "There is no workspace with id '$workspaceId'."];
+        if (is_array($rec['spawn'] ?? null) && trim((string)($rec['spawn']['parent'] ?? '')) !== '') {
+            return ['error' => 'This workspace is a sub-agent. It moves together with its parent workspace. Propose the move of the parent.'];
+        }
+        if (!WorkspaceOverrides::moveAllowed($rec)) {
+            return ['error' => 'A person turned off moving for this workspace (Protection settings, Allow moving this workspace).'];
+        }
+        $peer = null;
+        foreach (RelayPeerStore::peers() as $p) {
+            if (!is_array($p) || (string)($p['state'] ?? '') !== 'linked') continue;
+            if ($targetBox === (string)$p['id'] || $targetBox === (string)$p['box_id']
+                || strcasecmp($targetBox, RelayPeerStore::displayName($p)) === 0 || strcasecmp($targetBox, (string)$p['name']) === 0) { $peer = $p; break; }
+        }
+        if ($peer === null) return ['error' => "'$targetBox' is not a linked box. A person links a box in Settings, Agent Relay, Linked boxes."];
+        $wsName = trim((string)($rec['name'] ?? '')) !== '' ? trim((string)$rec['name']) : $workspaceId;
+        $boxName = RelayPeerStore::displayName($peer);
+        $description = 'Open the move dialog for workspace "' . $wsName . '" with the server "' . $boxName . '" filled in. '
+            . 'The workspace and its sub-agents would move to that server. Nothing moves when you approve this item: '
+            . 'the dialog shows what moves and the chat history of each agent, and only the Move button there starts the move.';
+        return ['description' => $description, 'params' => ['workspaceId' => $workspaceId, 'workspaceName' => $wsName, 'targetBox' => (string)$peer['id'], 'targetName' => $boxName]];
+    }
+
+    /**
+     * Run ONLY by approvePending() after a person pressed the button in the tray. It starts nothing: the tray opens the move
+     * dialog, and the person decides there. It re-checks that the proposal still holds, so a stale item says why.
+     *
+     * @param array<string,mixed> $params From the pending item's own 'meta.params'.
+     * @return array<string,mixed>
+     */
+    public static function executeApprovedMoveProposal(array $params): array {
+        $v = self::validateWorkspaceMove((string)($params['workspaceId'] ?? ''), (string)($params['targetBox'] ?? ''));
+        if (isset($v['error'])) return ['error' => $v['error']];
+        return ['opened' => true, 'workspaceId' => (string)$params['workspaceId'], 'targetBox' => (string)$params['targetBox'], 'finishText' => 'The move dialog was opened. Nothing moved'];
+    }
+
 
     /**
      * Shared by every proposeX() above: write the pending Activity tray item

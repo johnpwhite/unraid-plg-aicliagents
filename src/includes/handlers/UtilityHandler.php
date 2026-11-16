@@ -25,6 +25,7 @@ class UtilityHandler {
             case 'set_workspace_protections': return self::setWorkspaceProtections();
             case 'get_workspace_protections': return self::getWorkspaceProtections();
             case 'get_workspace_overrides': return self::getWorkspaceOverrides();
+            case 'move_targets': return self::moveTargets();
             case 'set_workspace_overrides': return self::setWorkspaceOverrides();
             case 'get_env':         return self::getEnv();
             case 'save_env':         return self::saveEnv();
@@ -66,7 +67,7 @@ class UtilityHandler {
 
     /** Actions handled by this handler. */
     public static function actions() {
-        return ['debug', 'save', 'save_vault', 'get_workspaces', 'save_workspaces', 'set_guard_exempt', 'set_workspace_protections', 'get_workspace_protections', 'set_workspace_overrides', 'get_workspace_overrides', 'get_env', 'save_env',
+        return ['debug', 'save', 'save_vault', 'get_workspaces', 'save_workspaces', 'set_guard_exempt', 'set_workspace_protections', 'get_workspace_protections', 'set_workspace_overrides', 'move_targets', 'get_workspace_overrides', 'get_env', 'save_env',
                 'filetree', 'list_dir', 'create_dir', 'picker_create_folder', 'check_path', 'save_file', 'save_file_chunk',
                 'get_upload_limits', 'save_pasted_image', 'perf_log', 'log_client_error', 'get_secrets_dir'];
     }
@@ -463,6 +464,24 @@ class UtilityHandler {
             \AICliAgents\Services\GuardEventService::recordProtectionChange($id, $name, $before[$name] ?? 'default', $new[$name] ?? 'default');
         }
         return ['status' => 'ok', 'protections' => (object)$new, 'changed' => $changed];
+    }
+
+    /**
+     * WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5. Read only. What the move dialog needs before it asks a server: the linked
+     * boxes it may offer, the server defaults for "Keep the source copy for" and the bandwidth limit, and the server switch.
+     * Whether a box gave "Receive moved workspaces" is a setting of the TARGET, so the pre-check on the box answers it.
+     */
+    private static function moveTargets() {
+        $cfg = \AICliAgents\Services\ConfigService::getConfig();
+        $targets = [];
+        foreach (\AICliAgents\Services\RelayPeerStore::peers() as $p) {
+            if (!is_array($p) || (string)($p['state'] ?? '') !== 'linked') continue;
+            $host = (string)(parse_url((string)($p['url'] ?? ''), PHP_URL_HOST) ?: '');
+            $targets[] = ['id' => (string)$p['id'], 'name' => \AICliAgents\Services\RelayPeerStore::displayName($p), 'boxId' => (string)$p['box_id'],
+                'openBase' => $host !== '' ? 'http://' . $host : ''];
+        }
+        return ['status' => 'ok', 'enabled' => (string)($cfg['move_enabled'] ?? '1') !== '0', 'keepDays' => (int)($cfg['move_keep_days'] ?? 14),
+            'bandwidthMbps' => (int)($cfg['move_bandwidth_mbps'] ?? 0), 'targets' => $targets];
     }
 
     /**

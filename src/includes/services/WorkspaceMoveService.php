@@ -630,12 +630,16 @@ final class WorkspaceMoveService {
                 hash_update($ctx, $buf);
                 $total += strlen($buf);
                 if ($index >= $target) {
+                    $sentAt = microtime(true);
                     $res = self::sendChunk($peer, $id, $index, $buf, $attempt, $deadline);
                     if (!$res['ok']) {
                         if (isset($res['restart_at'])) { $target = (int)$res['restart_at']; $restart = true; break; }
                         self::closeStream($h, $proc);
                         return ['ok' => false, 'error' => (string)$res['error']];
                     }
+                    // Slice 5: the setting "Move bandwidth limit" caps the rate. 0 is no limit.
+                    $pause = self::chunkPause(strlen($buf), microtime(true) - $sentAt, self::bandwidthMbps());
+                    if ($pause > 0) { if (self::$sleep !== null) { (self::$sleep)((int)ceil($pause)); } else { usleep((int)($pause * 1000000)); } }
                     $target = $index + 1;
                     $state['transfer']['next_index'] = $target;
                     $state['transfer']['sent_bytes'] = $total;
@@ -649,6 +653,25 @@ final class WorkspaceMoveService {
             return ['ok' => true, 'chunks' => $index, 'bytes' => $total, 'sha256' => hash_final($ctx)];
         }
         return ['ok' => false, 'error' => 'transfer_restarts_exceeded'];
+    }
+
+    /** The setting move_bandwidth_mbps (MB per second, 0 = no limit). */
+    public static function bandwidthMbps(): int {
+        $config = self::$configForTests;
+        if ($config === null) {
+            try { $config = ConfigService::getConfig(); } catch (\Throwable $e) { $config = []; }
+        }
+        $n = (int)($config['move_bandwidth_mbps'] ?? 0);
+        return $n > 0 ? min($n, 10000) : 0;
+    }
+
+    /**
+     * How long to wait after one chunk so the average rate stays at or under $mbps (MB of 1048576 bytes per second).
+     * $elapsed is the time the chunk already took. 0 means no wait.
+     */
+    public static function chunkPause(int $bytes, float $elapsed, int $mbps): float {
+        if ($mbps <= 0 || $bytes <= 0) return 0.0;
+        return max(0.0, $bytes / ($mbps * 1048576) - max(0.0, $elapsed));
     }
 
     /** Read exactly $len bytes unless the stream ends (a pipe returns short reads). */

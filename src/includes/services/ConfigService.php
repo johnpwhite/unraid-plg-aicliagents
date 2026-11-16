@@ -191,8 +191,9 @@ class ConfigService {
             'move_enabled'                         => '1',
             // #982 "Carry chat history": server default on. Off: a moved workspace gets no history, only the hand-over note.
             'move_carry_history'                    => '1',
-            // #982 "Keep the source copy for": days (1 to 90) that the archived source copy and the Relay forward stay after a move.
+            // #982 slice 5: "Keep the source copy for" (days, 1 to 90) and "Move bandwidth limit" (MB per second, 0 = no limit). A person sets both on Settings.
             'move_keep_days'                        => '14',
+            'move_bandwidth_mbps'                   => '0',
             'spawn_enabled'                        => '0',
             'spawn_max_children'                   => '8',
             'spawn_max_total'                      => '16',
@@ -679,7 +680,15 @@ class ConfigService {
                 $newConfig[$spawnFlag] = ((string)$newConfig[$spawnFlag] === '1') ? '1' : '0';
             }
         }
-        foreach (['spawn_max_children' => [1, 10, 8], 'spawn_max_total' => [1, 20, 16], 'spawn_max_per_agent' => [1, 10, 8], 'spawn_close_wait_minutes' => [1, 120, 10], 'move_keep_days' => [1, 90, 14]] as $spawnCap => [$capMin, $capMax, $capDefault]) {
+        // #982 slice 5: the days to keep the source copy (1 to 90) and the move rate limit (0 to 10000 MB per second, 0 = no limit). A bad value becomes the default.
+        foreach (['move_keep_days' => [1, 90, 14], 'move_bandwidth_mbps' => [0, 10000, 0]] as $moveKey => [$moveMin, $moveMax, $moveDefault]) {
+            if (array_key_exists($moveKey, $newConfig)) {
+                $moveRaw = $newConfig[$moveKey];
+                $moveOk = is_scalar($moveRaw) && preg_match('/^\\d{1,5}$/D', (string)$moveRaw) === 1 && (int)$moveRaw >= $moveMin && (int)$moveRaw <= $moveMax;
+                $newConfig[$moveKey] = (string)($moveOk ? (int)$moveRaw : $moveDefault);
+            }
+        }
+        foreach (['spawn_max_children' => [1, 10, 8], 'spawn_max_total' => [1, 20, 16], 'spawn_max_per_agent' => [1, 10, 8], 'spawn_close_wait_minutes' => [1, 120, 10]] as $spawnCap => [$capMin, $capMax, $capDefault]) {
             if (array_key_exists($spawnCap, $newConfig)) {
                 $capRaw = $newConfig[$spawnCap];
                 $capOk = is_scalar($capRaw) && preg_match('/^\d{1,3}$/D', (string)$capRaw) === 1

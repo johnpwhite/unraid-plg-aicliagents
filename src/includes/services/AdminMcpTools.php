@@ -217,6 +217,8 @@ class AdminMcpTools {
         'aicli_wiki_index'              => 'read',
         'aicli_journal_artefact'        => 'change',
         'aicli_purge_artefact'          => 'destructive',
+        // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5: an agent can only PROPOSE a move. A pending tray item opens the move dialog; no tool starts, approves or rolls back a move.
+        'aicli_propose_workspace_move'  => 'destructive',
     ];
 
     /** Hard upper bound for the `limit` argument of `aicli_list_activities`. */
@@ -393,6 +395,7 @@ class AdminMcpTools {
             ['name'=>'aicli_consolidate_home','description'=>'Tier 3 (destructive proposal — does NOT consolidate anything itself). Validates that `user` has a home that is not already being consolidated, then asks a human to approve merging every saved layer of that home plus its unsaved changes into ONE layer, in the Manager UI Activity tray. Once approved, this CLOSES EVERY RUNNING SESSION of that user (including yours, if you are that user), consolidates, then relaunches each session with its conversation resumed. Prefer aicli_persist_home when the goal is only to save data; consolidate when aicli_get_storage_status shows many layers or a large total. Returns an opId and the description the human will see; never poll for the outcome.','inputSchema'=>['type'=>'object','properties'=>['user'=>$str],'required'=>['user']]] + self::readOnly(false),
             ['name'=>'aicli_archive_boot_data','description'=>'Tier 3 (destructive proposal — does NOT archive anything itself). BOOT_DISK_SPACE.md R8. Asks a human to approve moving old data of a plain home off the boot disk to a folder on a pool. `kind` is one of quarantine, opencode_orphans (data of OpenCode workspaces that no longer exist) codex_sessions (Codex logs of 1 MB or more, older than 14 days), agent_sessions (the same for Claude, Gemini, Qwen, Copilot, Grok, Kimi and Antigravity sessions) or superseded_layers (layer images a newer merged layer replaced; `user` is `all`); `user` is the home (see aicli_get_boot_space for the lines that exist); `folder` is a folder that ALREADY exists inside a pool, for example /mnt/<pool>/<share> — never /mnt/user, the boot disk, RAM or the pool itself. The plugin makes only aicliagents-archive/<host>/<date> inside it. Once approved, a background job copies each file, checks its SHA-256, writes a manifest, and only then removes the original. Data of a workspace that exists, and files a process uses, stay. Returns an opId; never poll for the outcome.','inputSchema'=>['type'=>'object','properties'=>['kind'=>$str,'user'=>$str,'folder'=>$str],'required'=>['kind','user','folder']]] + self::readOnly(false),
             ['name'=>'aicli_remove_boot_data','description'=>'Tier 3 (destructive proposal — does NOT remove anything itself). BOOT_DISK_SPACE.md R8. Asks a human to approve removing old data of a plain home from the boot disk FOR GOOD, with no copy. Same `kind` and `user` as aicli_archive_boot_data (see aicli_get_boot_space). Prefer aicli_archive_boot_data unless the data has no value. Data of a workspace that exists, and files a process uses, stay. Returns an opId; never poll for the outcome.','inputSchema'=>['type'=>'object','properties'=>['kind'=>$str,'user'=>$str],'required'=>['kind','user']]] + self::readOnly(false),
+            ['name'=>'aicli_propose_workspace_move','description'=>'Tier 3 (destructive proposal, does NOT move anything itself). WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982). Proposes moving a top-level workspace, with its sub-agents, to another Unraid server that is linked to this one. It checks that workspaceId is a workspace that may move (not a sub-agent; moving is on for the server and for the workspace) and that targetBox is a linked box (its id, its box id or its name). Then it writes a pending item in the Manager UI Activity tray. When a person opens that item, the move dialog opens with the workspace and the server filled in. The person checks the chat history lines, sets the folder and presses Move. You cannot start a move, approve it or roll it back, and no tool or CLI verb does. Refused when moving workspaces is turned off in Settings (Move workspaces). Returns an opId; never poll for the outcome.','inputSchema'=>['type'=>'object','properties'=>['workspaceId'=>$str,'targetBox'=>$str],'required'=>['workspaceId','targetBox']]] + self::readOnly(false),
         ];
         $tools = array_merge($tools, self::artefactDefinitions());
         if ($only === null) return $tools;
@@ -964,6 +967,11 @@ class AdminMcpTools {
                 case 'aicli_remove_boot_data':
                     $result = self::wrapChange(AdminService::proposeBootArchive(
                         'remove', (string)($args['kind'] ?? ''), (string)($args['user'] ?? '')
+                    ), 'proposal');
+                    break;
+                case 'aicli_propose_workspace_move':
+                    $result = self::wrapChange(AdminService::proposeWorkspaceMove(
+                        (string)($args['workspaceId'] ?? ''), (string)($args['targetBox'] ?? '')
                     ), 'proposal');
                     break;
                 default:
