@@ -128,6 +128,34 @@ class ValidationService {
      * body does not count. Any other method (a read by GET, and a caller with no method) keeps the
      * old rule: the request fields or the header.
      */
+    /**
+     * Forgejo #1011: Unraid's local_prepend.php checks the body token of a POST and then unsets
+     * $_POST['csrf_token']. receivedToken() then falls back to $_REQUEST, but only when the address has no
+     * token: with a token in both places $_REQUEST cannot tell them apart. In that one case this puts the
+     * token of the raw form body back into the POST fields, so the body token counts and the address token
+     * still does not (CSRF_POST_ONLY.md R3). The raw body is read only in that case ($readBody is lazy).
+     *
+     * @param array<string,mixed> $post
+     * @param array<string,mixed> $get the query keys before the dispatcher copied the body fields in
+     * @param callable():string   $readBody
+     * @return array<string,mixed>
+     */
+    public static function postWithBodyToken(array $post, ?string $method, array $get, array $server, array $headers, callable $readBody): array {
+        if ($method === null || strtoupper($method) !== 'POST') return $post;
+        if (isset($post['csrf_token']) || !array_key_exists('csrf_token', $get)) return $post;
+        if (self::headerToken($server, $headers) !== '') return $post;
+        $token = self::rawBodyToken((string)$readBody());
+        if ($token !== null) $post['csrf_token'] = $token;
+        return $post;
+    }
+
+    /** The csrf_token field of a URL-encoded form body, or null when the body has none (#1011). The last one wins, as in PHP. */
+    public static function rawBodyToken(string $body): ?string {
+        if ($body === '' || preg_match_all('/(?:^|&)csrf_token=([^&]*)/', $body, $m) < 1) return null;
+        $token = trim(urldecode((string)end($m[1])));
+        return $token === '' ? null : $token;
+    }
+
     public static function receivedToken(?string $method, array $request, array $server, array $post = [], array $get = [], array $headers = []): string {
         $header = self::headerToken($server, $headers);
         if ($method !== null && strtoupper($method) === 'POST') {

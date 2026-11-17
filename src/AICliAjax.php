@@ -155,8 +155,13 @@ if (isset($_GET['action'])) {
     // refused, every other action needs the server token. S10: its log line names the action and
     // says only whether a token arrived. It never holds the expected or the received token.
     $var = ValidationService::isCsrfExemptRead($action) ? [] : @parse_ini_file("/var/local/emhttp/var.ini");
+    $aicliHeaders = function_exists('getallheaders') ? (array)getallheaders() : [];
+    // #1011: the prepend file unset the body token. When the address carries a token too, $_REQUEST cannot tell
+    // the two apart, so the body token is read back from the raw body. The address token still never counts.
+    $aicliPost = ValidationService::postWithBodyToken($_POST, $_SERVER['REQUEST_METHOD'] ?? null, $aicliQuery, $_SERVER, $aicliHeaders,
+        static fn(): string => (string)@file_get_contents('php://input'));
     $csrf = ValidationService::csrfDecision($action, trim((string)($var['csrf_token'] ?? '')), $_REQUEST, $_SERVER,
-        $_SERVER['REQUEST_METHOD'] ?? null, $_POST, $aicliQuery, function_exists('getallheaders') ? (array)getallheaders() : []);
+        $_SERVER['REQUEST_METHOD'] ?? null, $aicliPost, $aicliQuery, $aicliHeaders);
     if ($csrf['refusal'] !== null) {
         aicli_log((string)$csrf['log'], AICLI_LOG_ERROR, "AICliAjax");
         ob_end_clean();
