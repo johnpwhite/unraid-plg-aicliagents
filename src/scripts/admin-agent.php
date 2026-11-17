@@ -360,7 +360,7 @@
  *                                add one dated "what I did and why" line to the
  *                                Agent journal page. Refused when a person has not
  *                                switched the journal on. Never put a secret in it.
- *   artefact-new --type=<t> [--title=<text>] [--area=<a>] [--tags=a,b]
+ *   artefact-new --type=<t> [--title=<text>] [--area=<a>] [--tags=a,b] [--username=<u>] [--notes=<text>] [--urls=<json>]
  *                  [--template=<key>] [--needs-you] [--open] [--global]
  *                  [--confirm-secret] [--file=<path>]
  *                                The body comes from --file, or from stdin when
@@ -495,7 +495,7 @@ const ADMIN_AGENT_USAGE = [
     'artefact-templates' => 'artefact-templates -- ready-made templates for artefact-new --template',
     'wiki' => 'wiki [--global] -- the wiki view of the Notebook: home page, link tree, recent changes, unlinked pages, link graph, Things you should know',
     'artefact-journal' => 'artefact-journal <text...> [--global] -- CHANGES state; adds one dated "what I did and why" line to the Agent journal (refused when the journal is off; never a secret)',
-    'artefact-new' => 'artefact-new --type=<t> [--title=<text>] [--area=<a>] [--tags=a,b] [--template=<key>] [--needs-you] [--open] [--global] [--confirm-secret] [--file=<path>] -- CHANGES state; body from --file or stdin',
+    'artefact-new' => 'artefact-new --type=<t> [--title=<text>] [--area=<a>] [--tags=a,b] [--template=<key>] [--username=<u>] [--notes=<text>] [--urls=<json>] [--needs-you] [--open] [--global] [--confirm-secret] [--file=<path>] -- CHANGES state; body from --file or stdin',
     'artefact-set' => 'artefact-set <id> --expected=<version> [--file=<path>] [--confirm-secret] -- CHANGES state; replaces the whole file; body from --file or stdin',
     'artefact-patch' => 'artefact-patch <id> <ops-json> [--expected=<version>] [--confirm-secret] -- CHANGES state; ops-json is a JSON array of patch steps',
     'artefact-move' => 'artefact-move <id> <inbox|working|notes|archive> -- CHANGES state',
@@ -1188,7 +1188,7 @@ try {
             $result = AdminMcpTools::call('aicli_journal_artefact', ['text' => implode(' ', $apos)] + (!empty($afl['global']) ? ['scope' => 'global'] : []));
             break;
         case 'artefact-new':
-            [$afl] = adminAgentSplitFlags(array_slice($argv, 2), ['type', 'title', 'area', 'tags', 'template', 'needs-you', 'open', 'global', 'confirm-secret', 'file']);
+            [$afl] = adminAgentSplitFlags(array_slice($argv, 2), ['type', 'title', 'area', 'tags', 'template', 'needs-you', 'open', 'global', 'confirm-secret', 'file', 'username', 'notes', 'urls']);
             $anBody = adminAgentReadBody($afl['file'] ?? null);
             $anArgs = ['type' => (string)($afl['type'] ?? '')];
             $anTitle = isset($afl['title']) && is_string($afl['title']) ? trim($afl['title']) : '';
@@ -1197,6 +1197,8 @@ try {
             if ($anTitle !== '') $anArgs['title'] = $anTitle;
             if ($anBody !== null && $anBody !== '') $anArgs['content'] = $anBody;
             foreach (['area', 'template'] as $fk) if (isset($afl[$fk]) && is_string($afl[$fk]) && $afl[$fk] !== '') $anArgs[$fk] = $afl[$fk];
+            // #1012: the login fields of a connection card (--urls is JSON: [{"label":"Dev","url":"http://..."}]).
+            foreach (['username', 'notes', 'urls'] as $fk) if (isset($afl[$fk]) && is_string($afl[$fk]) && $afl[$fk] !== '') $anArgs[$fk] = $afl[$fk];
             if (isset($afl['tags']) && is_string($afl['tags'])) $anArgs['tags'] = array_values(array_filter(array_map('trim', explode(',', $afl['tags'])), fn($t) => $t !== ''));
             if (!empty($afl['needs-you'])) $anArgs['needsYou'] = true;
             if (!empty($afl['open'])) $anArgs['open'] = true;

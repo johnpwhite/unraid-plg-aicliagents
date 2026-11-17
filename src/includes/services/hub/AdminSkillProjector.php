@@ -887,7 +887,8 @@ no notebook.
   Read the person's answer from `answers` in `aicli_get_artefact`.
 - `connection`: the login card for an app. Keep URLs, user name and notes in it,
   for example `urls: [{"label":"Dev","url":"http://192.168.1.31:8080"}]` and
-  `username: tester`. Put the password or token in with `aicli_set_artefact_secret`.
+  `username: tester`. Pass them as the `urls`, `username` and `notes` fields of
+  `aicli_create_artefact` (or `artefact-new --urls=<json> --username=<u>`), not in `content`. Put the password or token in with `aicli_set_artefact_secret`.
 - `mermaid`: a diagram. Plain Mermaid source, for example
   `flowchart LR\n  A[Browser] --> B[API] --> C[(DB)]`.
 - `html`: a page you design. A full HTML page. It runs in a locked box: no
