@@ -354,7 +354,8 @@ Each workspace runs in a tmux session (the session manager that keeps a terminal
 | A blank or white terminal after an update | The terminal bridge runs the old plugin version. | Use **Reconnect terminal** in the details card. |
 | **Could not reload**, **Could not restart** or **Could not continue** | The agent is busy, an upgrade runs, or no saved conversation exists. | Read the message, wait until the agent is idle, and try again. |
 | **Could not start this workspace** or **Could not close this workspace** | The server refused the request or did not answer. A failed close keeps the workspace row. | Read the message. Check the **Debug Console** for the reason, then try again when the agent is ready. |
-| **Storage Unavailable** after a reboot | The folder of the workspace is not mounted yet. | Wait. The page tries again every 10 seconds. |
+| **Unraid Starting** after a reboot | Unraid is starting the array, or it is set to start the array automatically and has not mounted it yet. | Wait. The page shows a spinner, retries every 10 seconds, and opens the workspace when its storage mounts. |
+| **Storage Unavailable** | The array is not set to start automatically, the array or pool is stopped, or the folder is unreachable. | Start the array or pool. The page retries every 10 seconds and opens the workspace when the folder is available. |
 | **Workspace Folder Missing** | The storage is mounted, but the folder of the workspace was deleted or moved. The card shows the folder path. | Waiting does not help. Close the workspace, or choose another folder for it. Open another workspace in the drawer: the card goes away. |
 | "Viewport too narrow to pin the drawer" | The page is less than 700 pixels wide. | Make the window wider, or use the drawer without the pin. |
 | The terminal looks small on your desktop | A phone or a tablet is attached to the same workspace. | Close it on the other device, or set **Size when shared** to `largest`. |
@@ -379,6 +380,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-11-17** — A workspace shows **Unraid Starting** only during array startup or while an automatic array start waits for its first mount. A stopped array shows **Storage Unavailable**. Spec `docs/specs/WORKSPACE_PATH_WAIT_RETRY.md`, issue #1016.
 - **2026-11-16** — The row menu has **Move to another server…**, a dialog with the target, the folder, the chat history lines and the days to keep the copy, and a progress view. The row of a moved workspace shows **Open there** and **Roll back**. Spec `docs/specs/WORKSPACE_MOVE_BETWEEN_SERVERS.md`, issue #982.
 - **2026-11-16** — **Close** asks first when the agent is working, and **Undo** stays for a few seconds after a close. **Restart and resume** is in the row menu of every running workspace. **Details** is in the row menu on every device. The picker says which conversation **Resume** opens and has **Choose conversation…** for Claude Code and Codex CLI. Spec `docs/specs/UX_SAFETY_AND_RECOVERY.md`, issue #1004.
 - **2026-11-16** — One word for each thing (workspace, conversation, Variables, Terminal, Start options), the picker asks one question, the row menu has four groups, the drawer has a filter, and the keys **Alt+K**, **Alt+1** to **Alt+9** and **Alt+N** work. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.

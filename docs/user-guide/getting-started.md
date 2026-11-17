@@ -149,7 +149,7 @@ Each workspace runs a tmux session on the server. The browser terminal attaches 
 | The wizard did not open | You finished it before, or the page has not loaded its settings. | Nothing is lost. The wizard has no reopen button. Use this page. |
 | **No Agents Installed** | No agent is installed. | Press **Go to Agent Settings**. Install an agent in the Agent Store. |
 | The drawer button reads **Emergency Session** | Your home or agent storage is not available. For example, the array is stopped and the storage is on the array. | Read [Home and agent storage](storage.md). |
-| A card **Storage Unavailable** after a reboot | The folder of the workspace is not mounted yet. | Wait. The page tries again every 10 seconds, and the terminal opens when the folder is there. |
+| A card **Unraid Starting** after a reboot | Unraid is starting the array, or it is set to start the array automatically and has not mounted it yet. | Wait. The page shows a spinner, retries every 10 seconds, and opens the workspace when its storage mounts. |
 | The agent asks you to sign in again | The sign-in is missing or has expired. | Repeat the sign-in command in the terminal. |
 | A red or amber **Health** dot | The plugin found a problem. | Select the dot. See [Health, Activity and troubleshooting](health-and-troubleshooting.md). |
 
@@ -172,6 +172,7 @@ Each workspace runs a tmux session on the server. The browser terminal attaches 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-17** — A workspace shows **Unraid Starting** only while the array starts during boot or before Unraid mounts an array set to start automatically. Spec `docs/specs/WORKSPACE_PATH_WAIT_RETRY.md`, issue #1016.
 - **2026-11-16** — The drawer has **Show the welcome guide**, and the guide uses the words **Variables**, **Start a new conversation** and **Resume last conversation**. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
 - **2026-10-23** — The guide uses the labels that the page shows now: the tab **Storage**, the chips **Version**, **Variables**, **Storage**, **Terminal** and **Start options**, the settings **Where homes are stored** and **Where agents are stored**, and the (i) of the Health dot. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.
 - **2026-10-22** — The settings in this guide follow the new labels on the Configuration tab: **Show the AI CLI Agents tab**, **Starting folder**, **Terminal user**, **Colour scheme**, **Text size** and **Save unsaved home changes every** (with a **Save now** button). Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.
