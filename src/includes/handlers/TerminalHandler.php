@@ -661,6 +661,42 @@ class TerminalHandler {
         ];
     }
 
+    /** #1016: keep a real boot wait distinct from a stopped array or missing pool. */
+    private static function workspacePathUnavailableResponse(
+        string $workspacePath,
+        string $classification,
+        ?string $varIniPath = null,
+        ?string $diskCfgPath = null,
+        ?string $mountedMarkerPath = null
+    ): array {
+        $arrayBacked = $classification === 'array' || strpos($classification, 'pool:') === 0;
+        if ($arrayBacked && \AICliAgents\Services\StorageMountService::isArrayStarting($varIniPath, $diskCfgPath, $mountedMarkerPath)) {
+            $mountName = strpos($classification, 'pool:') === 0
+                ? substr($classification, 5) . ' pool'
+                : 'array';
+            return [
+                'status' => 'error',
+                'reason' => 'storage_starting',
+                'message' => 'Unraid is still starting. This workspace opens by itself when the ' . $mountName . ' is mounted.',
+                'path' => $workspacePath,
+                'classification' => $classification,
+                'emergency_possible' => false,
+            ];
+        }
+
+        $storageName = $classification === 'array'
+            ? 'array'
+            : (strpos($classification, 'pool:') === 0 ? substr($classification, 5) . ' pool' : 'storage');
+        return [
+            'status' => 'error',
+            'reason' => 'workspace_unavailable',
+            'message' => 'Workspace path is not currently accessible. The ' . $storageName . ' may need to be started.',
+            'path' => $workspacePath,
+            'classification' => $classification,
+            'emergency_possible' => false,
+        ];
+    }
+
     private static function start($id) {
         if (\AICliAgents\Services\StorageBackendMigrationService::isMigrationInProgress()) {
             return [
@@ -786,6 +822,8 @@ class TerminalHandler {
         // Check 2: Is the workspace path (where the agent will work) available?
         if (!empty($workspacePath) && !\AICliAgents\Services\StorageMountService::isPathAvailable($workspacePath)) {
             $wsClassification = \AICliAgents\Services\StorageMountService::classifyPath($workspacePath);
+            $waitResponse = self::workspacePathUnavailableResponse((string)$workspacePath, $wsClassification);
+            if (($waitResponse['reason'] ?? '') === 'storage_starting') return $waitResponse;
             // #757: the storage is mounted but the folder is gone. Waiting does
             // not help, so say so and do not offer the RAM install.
             if (\AICliAgents\Services\StorageMountService::isBackingStorageMounted((string)$workspacePath, $wsClassification)) {
@@ -799,16 +837,7 @@ class TerminalHandler {
                     'emergency_possible' => false,
                 ];
             }
-            return [
-                'status' => 'error',
-                'reason' => 'workspace_unavailable',
-                'message' => "Workspace path is not currently accessible. The "
-                    . ($wsClassification === 'array' ? 'array' : (strpos($wsClassification, 'pool:') === 0 ? substr($wsClassification, 5) . ' pool' : 'storage'))
-                    . ' may need to be started.',
-                'path' => $workspacePath,
-                'classification' => $wsClassification,
-                'emergency_possible' => false,
-            ];
+            return $waitResponse;
         }
 
         // Check 3 — S-08 (#1353, STORAGE_ASYNC_JOBS.md): never block this AJAX

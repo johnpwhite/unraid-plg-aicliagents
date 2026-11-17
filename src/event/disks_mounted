@@ -18,6 +18,9 @@ LOG="${MOUNT_ROOT}/debug.log"
 
 mkdir -p "$MOUNT_ROOT"
 
+# #1016: this RAM marker proves disks_mounted ran during the current boot.
+: > "${MOUNT_ROOT}/.array_mounted_this_boot"
+
 # Bug #1043: route tmux at the plugin-private socket dir (see aicli-shell.sh).
 export TMUX_TMPDIR="${MOUNT_ROOT}/tmux"
 

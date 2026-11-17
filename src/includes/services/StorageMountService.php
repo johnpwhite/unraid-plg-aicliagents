@@ -269,6 +269,29 @@ class StorageMountService {
         return true;
     }
 
+    /**
+     * Forgejo #1016: is Unraid starting the array during this boot?
+     * fsState=Starting is direct evidence. Otherwise, an enabled array
+     * autostart counts only until disks_mounted writes its RAM marker.
+     * Optional paths are test seams; tests never read live host files.
+     */
+    public static function isArrayStarting(
+        ?string $varIniPath = null,
+        ?string $diskCfgPath = null,
+        ?string $mountedMarkerPath = null
+    ): bool {
+        $ini = @file_get_contents($varIniPath ?? '/var/local/emhttp/var.ini');
+        if (is_string($ini) && preg_match('/^\s*fsState="Starting"\s*$/m', $ini) === 1) return true;
+
+        $diskCfg = @file_get_contents($diskCfgPath ?? '/boot/config/disk.cfg');
+        if (!is_string($diskCfg) || preg_match('/^\s*startArray="yes"\s*$/m', $diskCfg) !== 1) return false;
+
+        $marker = $mountedMarkerPath
+            ?? rtrim(SecretPaths::stateRoot(), '/') . '/.array_mounted_this_boot';
+        clearstatcache(true, $marker);
+        return !file_exists($marker);
+    }
+
     /** #910: written by event/stopping on a reboot or power-off, removed by event/disks_mounted. */
     private static function hostShutdownFlagPath(): string {
         return rtrim(SecretPaths::stateRoot(), '/') . '/.system_shutdown';
