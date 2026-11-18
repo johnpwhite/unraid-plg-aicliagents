@@ -21,6 +21,10 @@
 ?>
 <?php
 require_once __DIR__ . '/SettingsCard.php'; // aicli_card_open and aicli_help_btn: the cards use the shared header (Phase 7).
+// The feature-off note below calls FeatureSwitches. The Manager page loads the class loader first,
+// but the smoke check A186 renders this file alone, so the file loads the loader itself (#1022).
+require_once __DIR__ . '/../Autoload.php';
+\AICliAgents\Autoload::register();
 ?>
 <?php
 // The drift compare dialog is a React part of the shared UI bundle. It loads on the first Compare click
