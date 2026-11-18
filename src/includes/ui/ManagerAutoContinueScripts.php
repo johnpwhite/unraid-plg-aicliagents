@@ -217,15 +217,22 @@
     // The browser can move the focus to the page body after the dialog is removed, and a late
     // answer can draw the list again. One call to focus() can lose that race. This function
     // asks again on the next frame and on two timer ticks, until the target holds the focus.
-    // It stops when a dialog is open again. The window is 60 ms, too short for a person to act.
+    // It stops when a dialog that does not hold the target is open. The window is 60 ms, too short for a person to act.
+    // #1024: the report box opens from the editor. When the report box closes, the editor is still open
+    // and holds its "Report this pattern" button, so the focus must still go back to that button.
     var acpFocusToken = 0;
     function acpRestoreFocus(target) {
         var token = ++acpFocusToken;
         function attempt() {
             if (token !== acpFocusToken) return;
-            if (document.getElementById('acp-dialog-backdrop') || document.getElementById('acp-report-backdrop')) return;
             var t = (target && document.body.contains(target)) ? target : document.getElementById('acp-add');
-            if (t && document.activeElement !== t) t.focus();
+            if (!t) return;
+            var blocked = ['acp-dialog-backdrop', 'acp-report-backdrop'].some(function (id) {
+                var open = document.getElementById(id);
+                return open && !open.contains(t);
+            });
+            if (blocked) return;
+            if (document.activeElement !== t) t.focus();
         }
         attempt();
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(attempt);
