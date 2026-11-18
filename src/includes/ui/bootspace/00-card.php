@@ -191,9 +191,17 @@
                     '<span>' + stamp + '</span>' +
                     '<span>' +
                     '<button type="button" id="aicli-bs-restore" class="aicli-btn-slim" data-testid="boot-space-restore" title="Put files of an archive back into a home. Nothing is overwritten without your choice."' + (migrationBusy ? ' disabled aria-disabled="true"' : '') + '>Restore from an archive&hellip;</button> ' +
-                    '<button type="button" id="aicli-bs-measure" class="aicli-btn-slim" data-testid="boot-space-measure-now"' + ((measuring || migrationBusy) ? ' disabled title="Wait for the storage migration to finish."' : '') + '>Measure now</button>' +
+                    '<button type="button" id="aicli-bs-measure" class="aicli-btn-slim" data-testid="boot-space-measure-now"' + (measureBlockReason(measuring, migrationBusy) ? ' disabled title="' + esc(measureBlockReason(measuring, migrationBusy)) + '"' : '') + '>Measure now</button>' +
                     '</span>' +
                 '</div>';
+    }
+
+    // Pure: why Measure now is greyed, or '' when it can run (#1029). A running measurement
+    // has its own reason: before, it showed the storage migration text also with no migration.
+    function measureBlockReason(measuring, migrationBusy) {
+        if (migrationBusy) return 'Wait for the storage migration to finish.';
+        if (measuring) return 'A measurement is running. Wait for it to finish.';
+        return '';
     }
 
     // Pure: the status line of the card: "5.7 GB used of 15 GB \u00b7 8.6 GB free".
