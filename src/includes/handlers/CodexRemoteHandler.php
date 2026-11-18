@@ -41,7 +41,8 @@ class CodexRemoteHandler {
     /** @return array<string,string> only the fields that the page sent */
     private static function defaultsFromPost(): array {
         $out = [];
-        foreach (['show', 'restrict', 'ip_pin', 'ip_addr'] as $k) {
+        // #1028: `enabled` is the server switch of the card; without it here, On from the page was never saved.
+        foreach (['enabled', 'show', 'restrict', 'ip_pin', 'ip_addr'] as $k) {
             if (array_key_exists($k, $_POST) && is_string($_POST[$k])) $out[$k] = trim($_POST[$k]);
         }
         return $out;
