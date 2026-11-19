@@ -450,7 +450,7 @@ The plugin keeps its homes and agents on the boot disk, because they must work w
 
 The card shows a bar with the size of the boot disk, how much is used and how much is free. Below the bar is one line for each part, the largest first. Each line has a bar, its size and, when there is something to do, a button. The sizes are the space really used on the disk, so compression is counted.
 
-The plugin measures the sizes in the background, never while you wait. A measure can take a few minutes on a slow disk. It runs with the lowest priority and has a time limit of 5 minutes. If the limit ends the measure early, the card says that some sizes may be missing. The card shows the time of the last measure ("Measured at 14:05"). The plugin measures again when the last measure is more than 10 minutes old, and after an action on the card. Press **Measure now** to measure when you want. While a measure runs, the card says "measuring now" and updates by itself.
+The plugin measures the sizes in the background, never while you wait. A measure can take a few minutes on a slow disk. It runs with the lowest priority and has a time limit of 5 minutes. If the limit ends the measure early, the card says that some sizes may be missing. The card shows the time of the last measure ("Measured at 14:05"). The plugin measures again when the last measure is more than 10 minutes old, and after an action on the card. Press **Measure now** to measure when you want. While a measure runs, the card says "measuring now" and updates by itself. **Measure now** is grey then, and its tooltip says "A measurement is running. Wait for it to finish."
 
 The dialogs of the buttons (**Remove old versions**, **Clear caches**, **Convert to plain folders**, **Move old sessions…**) read the numbers of the last measure. Each dialog shows when the numbers were measured. When they are more than 10 minutes old, or missing, the dialog also shows **Measure now**. The dialog never measures by itself.
 
@@ -742,6 +742,7 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 <details>
 <summary>Change history</summary>
 
+- **2026-11-19** — While a measure runs, the tooltip of the grey **Measure now** button says a measurement is running, not a storage migration. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1029.
 - **2026-11-17** — A workspace shows **Unraid Starting** only during array startup or while an automatic array start waits for its first mount. A stopped array shows **Storage Unavailable**. Spec `docs/specs/WORKSPACE_PATH_WAIT_RETRY.md`, issue #1016.
 - **2026-11-11** — When the **Boot disk space** report is old, the engine change measures the boot disk once and asks again by itself. A refusal names the **Storage** tab and **Measure now**. Spec `docs/specs/GLOBAL_STORAGE_BACKEND_MIGRATION.md`, issue #953.
 - **2026-11-02** — **Put back** removes an unfinished plain copy and keeps the layers; it never places an old copy inside an existing folder. A change back to compressed layers keeps the work done in the plain folder. **Continue** and **Put back** work for a mixed state, stay available when **Continue** cannot start, and **Continue** opens the workspaces that the first attempt closed. A failed writable-layer move names the homes that moved. Spec `docs/specs/GLOBAL_STORAGE_BACKEND_MIGRATION.md`, issue #882.

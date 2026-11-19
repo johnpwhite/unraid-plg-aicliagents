@@ -33,14 +33,52 @@ gid_map=$(</proc/self/gid_map)
 # Create the one child user namespace as the mapped run user. It consumes the
 # per-user slot left by max_user_namespaces=1 in the parent view. The agent
 # cannot raise that parent limit or return to the parent user namespace.
-exec /usr/bin/setpriv --clear-groups --no-new-privs \
-    --bounding-set=-all --inh-caps=-all -- \
-    /usr/bin/unshare --user --map-user="$run_uid" --map-group="$run_gid" --fork \
+# The bounding set is dropped INSIDE the child namespace (#1041). A process whose
+# bounding set is empty gets no capabilities in a user namespace that it creates,
+# so it cannot write that namespace's UID map (Linux 6.12: "write failed
+# /proc/self/uid_map: Operation not permitted"). --keep-caps keeps the
+# capabilities of the new namespace across the next exec; that setpriv then
+# drops the bounding, inheritable and ambient sets, so the command starts with
+# every capability set empty. The outer setpriv clears the groups and sets
+# no-new-privileges before the namespace exists. unshare runs without --fork: it
+# enters the new namespace itself, so no process with capabilities in the view
+# waits beside the command.
+#
+# /proc (#1042): the view makes /proc read-only (the run user owns the view's
+# namespaces, so a writable /proc would let it change their settings). unshare
+# writes the child's UID and GID maps through /proc/self, so /proc is writable
+# for that one step only: a root helper waits until the child has its maps,
+# makes /proc read-only again and tells the child. The child checks the mount
+# table itself and starts the command only when /proc is read-only.
+proc_opts='hidepid=2,nosuid,nodev,noexec'
+mount -o "remount,rw,$proc_opts" -- /proc || exit 70
+hs_dir=$(mktemp -d /tmp/.aicli-launch.XXXXXX) || exit 70
+mkfifo -m 0600 "$hs_dir/mapped" "$hs_dir/ro" || exit 70
+# Read-write opens never block, and the open descriptors keep the pipes after the folder is gone.
+exec {mapped_fd}<>"$hs_dir/mapped" {ro_fd}<>"$hs_dir/ro"
+rm -rf --one-file-system -- "$hs_dir"
+(
+    # Make /proc read-only again also when the child never reports (it then does not start the command).
+    read -r -t 30 _ <&"$mapped_fd" || true
+    if mount -o "remount,ro,$proc_opts" -- /proc; then printf 'ro\n' >&"$ro_fd"; else printf 'failed\n' >&"$ro_fd"; fi
+) &
+exec /usr/bin/setpriv --clear-groups --no-new-privs -- \
+    /usr/bin/unshare --user --map-user="$run_uid" --map-group="$run_gid" --keep-caps \
+    /usr/bin/setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- \
         /bin/bash -c '
 set -euo pipefail
+mapped_fd=$1 ro_fd=$2
+shift 2
+printf "mapped\n" >&"$mapped_fd"
+answer=""
+read -r -t 30 answer <&"$ro_fd" || exit 70
+eval "exec ${mapped_fd}>&- ${ro_fd}<&-"
+[[ "$answer" == ro ]] || exit 70
+# The topmost /proc mount in this mount space must be read-only (field 6: the mount options; the last field: the
+# superblock options).
+awk '"'"'$5 == "/proc" { o = $6 "," $NF } END { exit !(o ~ /(^|,)ro(,|$)/) }'"'"' /proc/self/mountinfo || exit 70
 if /usr/bin/unshare --user --fork /bin/true >/dev/null 2>&1; then exit 70; fi
-# The outer setpriv drops the host bounding and inheritable sets before entry.
-# The kernel gives the child namespace a full bounding set, but the mapped run
+# The bounding, inheritable and ambient sets are empty here, and the mapped run
 # user has no effective or permitted capabilities. Keep no-new-privs on command.
 exec /usr/bin/setpriv --no-new-privs -- "$@"
-' aicli-run-command-inside "$@"
+' aicli-run-command-inside "$mapped_fd" "$ro_fd" "$@"

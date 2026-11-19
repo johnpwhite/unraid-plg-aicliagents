@@ -441,7 +441,7 @@ class TerminalService {
             . ' --mount=' . escapeshellarg($mnt) . ' --pid=' . escapeshellarg($pidNs)
             . ' --ipc=' . escapeshellarg($ipcNs) . ' --uts=' . escapeshellarg($utsNs)
             . ' --net=' . escapeshellarg($netnsFile) . ' -S ' . escapeshellarg((string)(int)$account['uid'])
-            . ' -G ' . escapeshellarg((string)(int)$account['gid']) . ' --fork -- ' . $inner;
+            . ' -G ' . escapeshellarg((string)(int)$account['gid']) . ' -- ' . $inner;
     }
 
     /** The empty environment with the allow list of a restricted run: a fixed PATH, TERM and LANG, nothing else. */

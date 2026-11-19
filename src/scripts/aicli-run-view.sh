@@ -85,7 +85,7 @@ exec 6<>"$go"
 /bin/bash "$here/aicli-run-cgroup.sh" join "$cgroup_id" \
     nsenter --net="/var/run/netns/$netns" -- \
     unshare --user="$userns" --map-users="0:$run_uid:1" \
-        --map-groups="0:$run_gid:1" --setgroups allow \
+        --map-groups="0:$run_gid:1" --setgroups allow --setuid 0 --setgid 0 \
         --mount="$mnt" --pid="$pidns" --ipc="$ipcns" --uts="$utsns" --fork --mount-proc=/proc \
     /bin/bash "$here/aicli-run-init.sh" "$ready" "$log" "$here/aicli-run-mounts.sh" "$run_uid" "$run_gid" "$@" \
     9>&8 8>&- 7<&6 6>&- >"$log" 2>&1 &

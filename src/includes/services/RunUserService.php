@@ -1404,15 +1404,15 @@ final class RunUserService
         $unsharePath = self::runtimeToolPath('unshare');
         $nsenterPath = self::runtimeToolPath('nsenter');
         $setpriv = self::runChild([$setprivPath, '--help']);
-        foreach (['--no-new-privs', '--bounding-set', '--inh-caps', '--reuid', '--regid', '--clear-groups', '--keep-groups'] as $flag) {
+        foreach (['--no-new-privs', '--bounding-set', '--inh-caps', '--ambient-caps', '--reuid', '--regid', '--clear-groups', '--keep-groups'] as $flag) {
             if (!is_string($setpriv) || strpos($setpriv, $flag) === false) return "The installed setpriv does not support $flag, so the restricted run was not started.";
         }
         $unshare = self::runChild([$unsharePath, '--help']);
-        foreach (['--user', '--map-user', '--map-group', '--map-users', '--map-groups', '--setgroups', '--mount', '--pid', '--mount-proc', '--ipc', '--uts'] as $flag) {
+        foreach (['--user', '--map-user', '--map-group', '--map-users', '--map-groups', '--setgroups', '--mount', '--pid', '--mount-proc', '--ipc', '--uts', '--setuid', '--setgid', '--keep-caps'] as $flag) {
             if (!is_string($unshare) || strpos($unshare, $flag) === false) return "The installed unshare does not support $flag, so the restricted run was not started.";
         }
         $nsenter = self::runChild([$nsenterPath, '--help']);
-        foreach (['--user', '--setuid', '--setgid', '--mount', '--pid', '--ipc', '--uts', '--net', '--fork'] as $flag) {
+        foreach (['--user', '--setuid', '--setgid', '--mount', '--pid', '--ipc', '--uts', '--net'] as $flag) {
             if (!is_string($nsenter) || strpos($nsenter, $flag) === false) return "The installed nsenter does not support $flag, so the restricted run was not started.";
         }
         $waitHelp = self::runChild(['/bin/bash', '-c', 'help wait']);
@@ -2536,7 +2536,7 @@ final class RunUserService
         return [$timeout, '--signal=KILL', (string)max(1, min(30, $deadlineSeconds)), '/bin/bash', $script, 'join', $id,
             $setpriv, '--clear-groups', '--no-new-privs', '--',
             $nsenter, '--user=' . $userns, '--mount=' . $mnt, '--pid=' . $pid, '--ipc=' . $ipc, '--uts=' . $uts, '--net=' . $netnsFile,
-            '-S', (string)$uid, '-G', (string)(int)$status['gid'], '--fork', '--',
+            '-S', (string)$uid, '-G', (string)(int)$status['gid'], '--',
             $setpriv, '--no-new-privs', '--reset-env', '--', $env, '-i', 'PATH=' . self::FIXED_PATH,
             'HOME=' . $home, 'AICLI_HOME=' . $home, 'TMUX_TMPDIR=' . $state . '/tmux/s-' . $id, $bin, ...$args];
     }

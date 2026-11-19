@@ -152,7 +152,8 @@ else
             if ((current_depth > old_depth)) || { ((current_depth == old_depth)) && ((${#current} > ${#old})); }; then break; fi
             tmp_path=${view_paths[$((j-1))]}; view_paths[$((j-1))]=${view_paths[$j]}; view_paths[$j]=$tmp_path
             tmp_mode=${view_modes[$((j-1))]}; view_modes[$((j-1))]=${view_modes[$j]}; view_modes[$j]=$tmp_mode
-            ((j -= 1))
+            # Not ((j -= 1)): at 0 it returns status 1, and set -e stops the script with no message (#1034).
+            j=$((j - 1))
         done
     done
 fi
@@ -287,10 +288,51 @@ mount -o remount,bind,ro -- "$resolv_target" || fail 'could not make the resolve
 # unescape: findmnt -r writes a space as \x20 and a backslash as \x5c.
 unescape() { printf -v "$2" '%b' "$1"; }
 
+# visible_tree <root> <columns>: the raw findmnt lines (<columns> only) of the mount that is visible at <root> and of every mount
+# below it. `findmnt -R <root>` also lists the mounts below an OLDER mount at the same path, which the newer mount hides (#1035:
+# on Unraid /mnt is a mount, and this script puts a tmpfs over it). So the function reads the mount ID and the parent ID, takes
+# the topmost mount at <root> (the one that no other mount at <root> is stacked on), and keeps only that mount and its children.
+visible_tree() {
+    local root=$1 cols=$2 out line id parent rest t o top='' covered changed other
+    local -a ids=()
+    local -A parent_of=() rest_of=() keep=()
+    out=$(findmnt -R -r -n -o "ID,PARENT,$cols" "$root" 2>&1) || { printf '%s\n' "$out"; return 1; }
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        id=${line%% *}; line=${line#* }; parent=${line%% *}; rest=${line#* }
+        if [[ ! "$id" =~ ^[0-9]+$ || ! "$parent" =~ ^[0-9]+$ ]]; then printf 'a line without a mount ID: %s\n' "$line"; return 1; fi
+        ids+=("$id"); parent_of[$id]=$parent; rest_of[$id]=$rest
+    done <<< "$out"
+    for id in "${ids[@]}"; do
+        unescape "${rest_of[$id]%% *}" t
+        [[ "$t" == "$root" ]] || continue
+        covered=0
+        for other in "${ids[@]}"; do
+            [[ "${parent_of[$other]}" == "$id" ]] || continue
+            unescape "${rest_of[$other]%% *}" o
+            if [[ "$o" == "$root" ]]; then covered=1; fi
+        done
+        if ((covered == 0)); then top=$id; fi
+    done
+    if [[ -z "$top" ]]; then printf 'the root is not in the mount table: %s\n' "$root"; return 1; fi
+    keep[$top]=1
+    changed=1
+    while ((changed)); do
+        changed=0
+        for id in "${ids[@]}"; do
+            if [[ -z "${keep[$id]+x}" && -n "${keep[${parent_of[$id]}]+x}" ]]; then keep[$id]=1; changed=1; fi
+        done
+    done
+    for id in "${ids[@]}"; do
+        if [[ -n "${keep[$id]+x}" ]]; then printf '%s\n' "${rest_of[$id]}"; fi
+    done
+    return 0
+}
+
 # -r: raw output. One line for each mount, columns split by one space, no tree glyphs and no padding. (The plain list -l pads
 # the first column with spaces, and the tree draws glyphs; both break a parser that splits the line.)
 targets=("$mount_root")
-mnt_raw=$(findmnt -R -r -n -o TARGET "$mount_root" 2>&1) || fail "could not list mounts in the private mount root: $mnt_raw"
+mnt_raw=$(visible_tree "$mount_root" TARGET 2>&1) || fail "could not list mounts in the private mount root: $mnt_raw"
 while IFS= read -r line; do
     [[ -n "$line" ]] || continue
     [[ "$line" == /* ]] || fail "the mount list holds a line that is not a path: $line"
@@ -298,7 +340,7 @@ while IFS= read -r line; do
     targets+=("$target")
 done <<< "$mnt_raw"
 for root in "${roots[@]}"; do
-    raw=$(findmnt -R -r -n -o TARGET "$root" 2>&1) || fail "could not list mounts below $root: $raw"
+    raw=$(visible_tree "$root" TARGET 2>&1) || fail "could not list mounts below $root: $raw"
     targets+=("$root")
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
@@ -335,7 +377,9 @@ for target in "${sorted[@]}"; do
         mountpoint -q -- "$target" || fail "a mount target is a file that is not a mount point: $target"
     fi
     if [[ "$target" == "$mount_root" ]]; then
-        mount -o remount,ro -- "$target" || fail 'could not make the private mount root read-only'
+        # A bind remount: it sets only the read-only flag of this mount. A plain remount passes the tmpfs options back, and the
+        # kernel shows the tmpfs owner as the host UID (uid=1100), which is not mapped in the run's user namespace (#1039).
+        mount -o remount,bind,ro -- "$target" || fail 'could not make the private mount root read-only'
     else
         mount -o remount,bind,ro -- "$target" || fail "could not make mount target read-only: $target"
     fi
@@ -392,7 +436,7 @@ done
 
 # ---- 6. Check the result. The command starts only when every mount below the roots is read-only. ----
 for root in "${roots[@]}"; do
-    check=$(findmnt -R -r -n -o TARGET,OPTIONS "$root" 2>&1) || fail "could not read the mount table below $root: $check"
+    check=$(visible_tree "$root" TARGET,OPTIONS 2>&1) || fail "could not read the mount table below $root: $check"
     found_root=0
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
@@ -407,18 +451,20 @@ for root in "${roots[@]}"; do
 done
 
 # The /mnt check reads only the mount table under the private tmpfs. It never walks the host's pools or /mnt/user.
-mnt_check=$(findmnt -R -r -n -o TARGET,OPTIONS "$mount_root" 2>&1) || fail "could not check the private mount root: $mnt_check"
+mnt_check=$(visible_tree "$mount_root" TARGET,FSTYPE,OPTIONS 2>&1) || fail "could not check the private mount root: $mnt_check"
 mnt_root_found=0
 declare -A mnt_seen=()
 while IFS= read -r line; do
     [[ -n "$line" ]] || continue
     [[ "$line" == /* ]] || fail "the private mount table holds a line that is not a path: $line"
     options=${line##* }
-    unescape "${line% *}" target
+    # The type of the mount is read from the same visible line: `findmnt --target` also reads the hidden /mnt below it (#1035).
+    rest=${line% *}
+    fstype=${rest##* }
+    unescape "${rest% *}" target
     mnt_seen[$target]=1
     if [[ "$target" == "$mount_root" ]]; then
         mnt_root_found=1
-        fstype=$(findmnt --noheadings --output FSTYPE --target "$mount_root" 2>&1) || fail "could not check the private mount root type: $fstype"
         [[ "$fstype" == tmpfs && ",$options," == *,ro,* ]] || fail 'the private mount root is not a read-only tmpfs'
         continue
     fi
@@ -457,14 +503,28 @@ mount -t tmpfs -o ro,size=1m,mode=0555,nosuid,nodev,noexec tmpfs "$spool_target"
 # Do not expose host device nodes such as /dev/kvm, /dev/mem or block devices.
 # Device nodes cannot be created in this user namespace (no mknod). Bind only the
 # fixed, safe host nodes that tmux and ttyd need; the run user sees no others.
-mount -t tmpfs -o mode=0755,size=4m,nosuid,noexec tmpfs "$dev_target" || fail 'the private device folder could not be made'
-for device in null zero random urandom tty; do
+# The safe nodes are bound into a root-only hold folder BEFORE the tmpfs covers /dev, and moved in after it (#1037): once the
+# tmpfs is over /dev, the host nodes under /dev are hidden and cannot be bound any more.
+safe_devices=(null zero random urandom tty)
+dev_hold=$(mktemp -d "$tmp_target/.aicli-dev.XXXXXX") || fail 'the device hold folder could not be made'
+chmod 0700 "$dev_hold" || fail 'the device hold folder could not be closed'
+for device in "${safe_devices[@]}"; do
     [[ -c "/dev/$device" ]] || fail "the safe host device /dev/$device is missing"
-    : > "$dev_target/$device" || fail "the private device target for /dev/$device could not be made"
-    mount --bind "/dev/$device" "$dev_target/$device" || fail "the safe host device /dev/$device could not be bound"
+    : > "$dev_hold/$device" || fail "the hold target for /dev/$device could not be made"
+    mount --bind "/dev/$device" "$dev_hold/$device" || fail "the safe host device /dev/$device could not be bound"
 done
+mount -t tmpfs -o mode=0755,size=4m,nosuid,noexec tmpfs "$dev_target" || fail 'the private device folder could not be made'
+for device in "${safe_devices[@]}"; do
+    : > "$dev_target/$device" || fail "the private device target for /dev/$device could not be made"
+    mount --move "$dev_hold/$device" "$dev_target/$device" || fail "the safe host device /dev/$device could not be moved in"
+done
+rm -rf --one-file-system -- "$dev_hold" || fail 'the device hold folder could not be removed'
 mkdir "$dev_target/pts" "$dev_target/shm" || fail 'the private device folders could not be made'
-mount -t devpts -o newinstance,ptmxmode=0666,mode=0620,gid=100,nosuid,noexec devpts "$dev_target/pts" || fail 'private pseudo-terminals could not be made'
+# The group of the pseudo-terminals is the users group (host GID 100). In the run's user namespace that group has another number
+# (GID 0 with the map 0:100:1), and devpts refuses a GID that the namespace does not map (#1040). Read it from the GID map.
+pts_gid=$(awk '$2 <= 100 && 100 < $2 + $3 {print $1 + 100 - $2; exit}' /proc/self/gid_map 2>/dev/null) || pts_gid=''
+[[ "$pts_gid" =~ ^[0-9]+$ ]] || fail 'the users group (GID 100) is not mapped in this view'
+mount -t devpts -o newinstance,ptmxmode=0666,mode=0620,gid="$pts_gid",nosuid,noexec devpts "$dev_target/pts" || fail 'private pseudo-terminals could not be made'
 ln -s pts/ptmx "$dev_target/ptmx" || fail 'the private pseudo-terminal link could not be made'
 ln -s "$proc_target/self/fd" "$dev_target/fd" || fail 'the private file descriptor link could not be made'
 ln -s "$proc_target/self/fd/0" "$dev_target/stdin" || fail 'the private stdin link could not be made'

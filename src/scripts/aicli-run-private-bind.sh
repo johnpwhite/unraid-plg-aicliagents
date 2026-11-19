@@ -177,19 +177,24 @@ mount --bind "$tmux_dir" "$tmux_point" || fail "could not bind the tmux folder: 
 [[ "$(ident "$tmux_point")" == "$tmux_ino" && "$(ident "$tmux_dir")" == "$tmux_ino" ]] || fail 'the tmux folder changed while it was bound'
 
 # ---- Check the result in this view. ----
+# Root entered only the mount space of the view. Its /proc belongs to the PID space of the view, where this process has no PID, so
+# /proc/self does not exist and a plain findmnt reads no mount table (#1038). Read the table of PID 1 of the view instead: the init of
+# this run, which waits in this mount space for the answer and runs no code of the run user yet.
+[[ -r /proc/1/mountinfo ]] || fail 'the mount table of the view (PID 1) cannot be read'
+view_mount() { findmnt --task 1 --noheadings --output "$1" --mountpoint "$2" 2>/dev/null || true; }
 for entry in "${entries[@]}"; do
     IFS='|' read -r parent rel want mode kind <<< "$entry"
-    fs=$(findmnt --noheadings --output FSTYPE --mountpoint "$parent" 2>/dev/null || true)
+    fs=$(view_mount FSTYPE "$parent")
     [[ "$fs" == tmpfs ]] || fail "the parent is not a tmpfs in this view: $parent"
-    options=$(findmnt --noheadings --output OPTIONS --mountpoint "$parent" 2>/dev/null || true)
+    options=$(view_mount OPTIONS "$parent")
     case ",$options," in *,ro,*) ;; *) fail "the parent tmpfs is not read-only: $parent" ;; esac
     [[ "$(ident "$parent/$rel")" == "$want" ]] || fail "the folder in the view is not the one that was checked: $parent/$rel"
-    options=$(findmnt --noheadings --output OPTIONS --mountpoint "$parent/$rel" 2>/dev/null || true)
+    options=$(view_mount OPTIONS "$parent/$rel")
     [[ -n "$options" ]] || fail "the folder is not a mount point in this view: $parent/$rel"
     if [[ "$mode" == ro ]]; then
         case ",$options," in *,ro,*) ;; *) fail "the folder is not read-only in this view: $parent/$rel" ;; esac
     fi
 done
-options=$(findmnt --noheadings --output OPTIONS --mountpoint "$tmux_point" 2>/dev/null || true)
+options=$(view_mount OPTIONS "$tmux_point")
 [[ -n "$options" ]] || fail "the tmux folder is not a mount point in this view: $tmux_point"
 exit 0
