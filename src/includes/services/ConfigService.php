@@ -87,6 +87,11 @@ class ConfigService {
             // 'zram' (RAM, lost on a crash until saved) or 'disk' (durable, uses
             // space on the persistence drive). Changing it runs UpperPlacementService.
             'storage_upper_mode' => 'zram',
+            // STORAGE_AGENT_TOOLS.md A6: Part B wires these defaults into the page and warning logic.
+            'boot_space_early_pct' => '80',
+            'boot_space_warn_pct' => '85',
+            'boot_space_critical_pct' => '95',
+            'boot_fill_warn_hours' => '12',
             // BOOT_DISK_SPACE.md R4: 1 = each agent keeps its previous version for rollback;
             // 0 = only the version in use stays (saves space on the boot disk).
             'keep_previous_version' => '1',

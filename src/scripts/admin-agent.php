@@ -10,7 +10,7 @@
  *
  * Usage: admin-agent.php <action> ...
  *   Tier 1 (read, changes nothing): overview, workspaces, workspace, agents,
- *     storage, activities, settings, logs, help.
+ *     storage, storage-settings, storage-usage, activities, settings, logs, help.
  *   Favourites (WORKSPACE_FAVOURITES.md, 2026-09-12): favourites (read),
  *     favourite-add and favourite-remove (change — see Tier 2 below), and
  *     create-workspace's own --favourite flag.
@@ -20,7 +20,8 @@
  *     own checkpoints.
  *   Tier 2 (change — EXECUTES and is recorded in the Activity tray; GAP 2,
  *     2026-09-09): create-workspace, update-workspace, set-args, set-env,
- *     auto-launch, set-channel, set-agent-args, check-updates, set-setting, speak
+ *     auto-launch, set-channel, set-agent-args, check-updates, set-setting,
+ *     measure-boot-space, speak
  *     (AGENT_VOICE.md, 2026-09-11), send-input (WORKSPACE_SEND_INPUT.md,
  *     2026-09-12), favourite-add, favourite-remove (WORKSPACE_FAVOURITES.md,
  *     2026-09-12), spawn (AGENT_SPAWN_WORKSPACE.md, 2026-10-23).
@@ -33,6 +34,8 @@
  *                                same self-resolution the Relay CLI uses
  *   agents                      no arguments
  *   storage                     no arguments
+ *   storage-settings            storage paths, engines, targets and job state
+ *   storage-usage [user]         cached sizes for homes, agents, history and caches
  *   jobs-status [--json]        the scheduled jobs and the state of each (ok, warn,
  *                                fail, skipped, late, missing, pending), from the
  *                                run records of cron-run.sh (#925). Read-only.
@@ -267,6 +270,20 @@
  *                                session. Prints the supervisor job id.
  *   boot-space                  (BOOT_DISK_SPACE.md R8, #724) Tier 1 read. The card lines
  *                                that can be archived or removed. Measures nothing.
+ *   measure-boot-space           Tier 2 change. Starts one background measurement;
+ *                                refused while one is running.
+ *   move-sessions <user> <agent|all> <days> [--folder=<path>]
+ *                                PROPOSES moving sessions older than 2, 7, 14 or
+ *                                30 days. A person must approve it.
+ *   bring-back-sessions <user> <agent|all> [--folder=<path>]
+ *                                PROPOSES bringing moved sessions back. A person
+ *                                must approve it.
+ *   propose-storage-move <homes|agents> <path>
+ *                                PROPOSES moving storage. A person must approve it.
+ *   propose-storage-conversion <homes|agents> <layering|passthrough>
+ *                                PROPOSES a preflight-checked conversion.
+ *   propose-storage-setting <home_cache_location|agent_tmp_location> <value>
+ *                                PROPOSES a storage location change.
  *   archive-boot-data <kind> <user> --folder=<path>
  *                                PROPOSES moving old data of a home off the boot
  *                                disk to an existing folder inside a pool.
@@ -444,6 +461,8 @@ const ADMIN_AGENT_USAGE = [
     'voices' => 'voices -- the voices the speech engine offers, plus the default; hear one with speak --voice=<id>',
     'agents' => 'agents',
     'storage' => 'storage',
+    'storage-settings' => 'storage-settings -- storage paths, engines, pool targets and job state; read-only',
+    'storage-usage' => 'storage-usage [user] -- cached home, agent, history and cache sizes; read-only and starts no measurement',
     'jobs-status' => 'jobs-status [--json] -- the scheduled jobs and the state of each from their last run record (ok, warn, fail, skipped, late, missing, pending); read-only',
     'activities' => 'activities [limit]',
     'settings' => 'settings',
@@ -483,6 +502,12 @@ const ADMIN_AGENT_USAGE = [
     'upgrade-agent' => 'upgrade-agent <agentId> [version] -- PROPOSES ONLY; a human must approve in the Manager UI',
     'consolidate-home' => 'consolidate-home <user> -- PROPOSES ONLY; a human must approve in the Manager UI (closes every session of that user when approved)',
     'boot-space' => 'boot-space -- the Boot disk space lines that can be archived or removed, from the last measurement (nothing is measured)',
+    'measure-boot-space' => 'measure-boot-space -- CHANGES state; starts one background measurement and refuses while one runs',
+    'move-sessions' => 'move-sessions <user> <agent|all> <2|7|14|30> [--folder=<path>] -- PROPOSES ONLY; a person must approve it',
+    'bring-back-sessions' => 'bring-back-sessions <user> <agent|all> [--folder=<path>] -- PROPOSES ONLY; a person must approve it',
+    'propose-storage-move' => 'propose-storage-move <homes|agents> <path> -- PROPOSES ONLY; a person must approve it',
+    'propose-storage-conversion' => 'propose-storage-conversion <homes|agents> <layering|passthrough> -- PROPOSES ONLY; preflight runs first',
+    'propose-storage-setting' => 'propose-storage-setting <home_cache_location|agent_tmp_location> <value> -- PROPOSES ONLY; a person must approve it',
     'archive-boot-data' => 'archive-boot-data <quarantine|opencode_orphans|codex_sessions|agent_sessions|superseded_layers> <user> --folder=<existing folder inside a pool> -- PROPOSES ONLY; a human must approve in the Manager UI',
     'remove-boot-data' => 'remove-boot-data <quarantine|opencode_orphans|codex_sessions|agent_sessions|superseded_layers> <user> -- PROPOSES ONLY; removes for good once a human approves in the Manager UI',
     'propose-move' => 'propose-move <workspaceId> <targetBox> -- PROPOSES ONLY; a person opens the move dialog from the Activity tray and presses Move. Nothing moves until then',
@@ -664,6 +689,13 @@ try {
             exit(0);
         case 'storage':
             $result = AdminMcpTools::call('aicli_get_storage_status', []);
+            break;
+        case 'storage-settings':
+            $result = AdminMcpTools::call('aicli_get_storage_settings', []);
+            break;
+        case 'storage-usage':
+            $user = (string)($argv[2] ?? '');
+            $result = AdminMcpTools::call('aicli_get_storage_usage', $user !== '' ? ['user' => $user] : []);
             break;
         case 'activities':
             $args = [];
@@ -1017,6 +1049,32 @@ try {
         case 'boot-space':
             // BOOT_DISK_SPACE.md R8 (#724). Tier 1: reads the last measurement, measures nothing.
             $result = AdminMcpTools::call('aicli_get_boot_space', []);
+            break;
+        case 'measure-boot-space':
+            $result = AdminMcpTools::call('aicli_measure_boot_space', []);
+            break;
+        case 'move-sessions':
+            $msFolder = '';
+            foreach (array_slice($argv, 5) as $a) if (preg_match('/^--folder=(.*)$/D', (string)$a, $m)) $msFolder = $m[1];
+            $result = AdminMcpTools::call('aicli_move_sessions', [
+                'user' => (string)($argv[2] ?? ''), 'agent' => (string)($argv[3] ?? ''), 'days' => (int)($argv[4] ?? 0), 'folder' => $msFolder,
+            ]);
+            break;
+        case 'bring-back-sessions':
+            $bbFolder = '';
+            foreach (array_slice($argv, 4) as $a) if (preg_match('/^--folder=(.*)$/D', (string)$a, $m)) $bbFolder = $m[1];
+            $result = AdminMcpTools::call('aicli_bring_back_sessions', [
+                'user' => (string)($argv[2] ?? ''), 'agent' => (string)($argv[3] ?? ''), 'folder' => $bbFolder,
+            ]);
+            break;
+        case 'propose-storage-move':
+            $result = AdminMcpTools::call('aicli_propose_storage_path_move', ['kind' => (string)($argv[2] ?? ''), 'path' => (string)($argv[3] ?? '')]);
+            break;
+        case 'propose-storage-conversion':
+            $result = AdminMcpTools::call('aicli_propose_storage_conversion', ['kind' => (string)($argv[2] ?? ''), 'target' => (string)($argv[3] ?? '')]);
+            break;
+        case 'propose-storage-setting':
+            $result = AdminMcpTools::call('aicli_propose_storage_setting', ['key' => (string)($argv[2] ?? ''), 'value' => (string)($argv[3] ?? '')]);
             break;
         case 'archive-boot-data':
             // BOOT_DISK_SPACE.md R8 (#724). Tier 3: proposes only. `archive-boot-data <kind> <user> --folder=<path>`.

@@ -52,8 +52,8 @@
     }
 
     // Pure: the use level of the disk: ok | early | warn | critical. The server gives it
-    // (BootSpaceService::diskLevel, #755). An old measurement file has none, so the card works it out
-    // with the same limits (80, 85 and 95 percent).
+    // (BootSpaceService::diskLevel, #755). An old measurement file has none, so the card uses the
+    // default limits (80, 85 and 95 percent).
     function levelOf(disk, pct) {
         if (disk && /^(ok|early|warn|critical)$/.test(disk.level || '')) return disk.level;
         return pct >= 95 ? 'critical' : (pct >= 85 ? 'warn' : (pct >= 80 ? 'early' : 'ok'));
@@ -155,6 +155,26 @@
             '>Clean up temporary files of closed sessions</button></div>';
     }
 
+    // B3: show a fast-fill line only after six hours of measured growth.
+    function fillRateHtml(data) {
+        var fill = data && data.fill_rate;
+        var sixHourRate = Number(fill && fill.rate_6h_mb_h) || 0;
+        var rate = Number(fill && fill.rate_mb_h) || sixHourRate;
+        if (sixHourRate <= 50) return '';
+        var rawHours = fill.hours_until_full;
+        var hours = rawHours === null || rawHours === undefined ? NaN : Number(rawHours);
+        var line = 'Filling at ' + Math.round(rate) + ' MB an hour';
+        if (Number.isFinite(hours)) line += ' — full in about ' + (hours < 10 ? hours.toFixed(1) : Math.round(hours)) + ' hours';
+        var growth = Array.isArray(data.growth) ? data.growth.filter(function (item) { return Number(item.bytes) > 0; }).slice(0, 3) : [];
+        var growthText = growth.length
+            ? '<div style="margin-top:4px;">Folders that grew most since the last measurement: ' + growth.map(function (item) {
+                return esc(item.label || item.key || 'Storage') + ' (' + human(item.bytes) + ')';
+            }).join(', ') + '.</div>'
+            : '';
+        return '<div data-testid="boot-space-fill-rate" role="status" class="aicli-bs-span" style="padding:10px 12px; margin:6px 0; border:1px solid #ff8c00; border-radius:4px; background:rgba(255,140,0,.10); font-size:12px;">' +
+            '<strong>' + esc(line) + '.</strong>' + growthText + '</div>';
+    }
+
     // Pure: the whole card body. `data` is the answer of get_boot_space.
     function cardHtml(data) {
         var parts = (data && data.parts) || [];
@@ -183,6 +203,7 @@
         // The disk row, the banners and every line share ONE grid (.aicli-bs-grid, ManagerStyles.php).
         return '<div class="aicli-bs-grid" data-testid="boot-space-grid">' +
                 diskHtml(data && data.disk) +
+                fillRateHtml(data) +
                 migrationBanner +
                 tmpWarnHtml(data && data.agent_tmp, migrationBusy) +
                 rows +
@@ -213,6 +234,8 @@
 
     function draw(data) {
         state.data = data;
+        try { document.dispatchEvent(new CustomEvent('aicli:boot-space-data', { detail: data })); } catch (e) { /* no event support */ }
+        tryOpenActivityAction();
         var el = document.getElementById('aicli-boot-space-card');
         if (window.aicliCards) {
             window.aicliCards.setStatus('boot-space', statusText(data));
@@ -402,6 +425,44 @@
     // The last answer of get_boot_space (the fragments read it).
     reg.data = function () { return state.data; };
 
+    function tryOpenActivityAction() {
+        var kind = state.activityAction;
+        if (!kind || !state.data || !Array.isArray(state.data.parts)) return;
+        state.activityAction = '';
+        var migration = state.data.storage_migration;
+        if (migration && ['queued', 'running', 'interrupted'].indexOf(migration.status) !== -1) {
+            if (typeof window.swal === 'function') swal('Storage is busy', 'Wait for the storage migration to finish before opening this action.', 'info');
+            return;
+        }
+        var wanted = kind === 'archive' ? 'archive' : 'move_sessions';
+        var candidates = state.data.parts.filter(function (part) {
+            var actions = [part.action].concat(Array.isArray(part.extra_actions) ? part.extra_actions : []);
+            return actions.some(function (action) {
+                return action && action.enabled && (kind === 'archive'
+                    ? /^archive/.test(String(action.id || ''))
+                    : action.id === wanted);
+            });
+        }).sort(function (a, b) { return (Number(b.bytes) || 0) - (Number(a.bytes) || 0); });
+        var part = candidates[0];
+        var action = part && [part.action].concat(part.extra_actions || []).find(function (entry) {
+            return entry && entry.enabled && (kind === 'archive'
+                ? /^archive/.test(String(entry.id || ''))
+                : entry.id === wanted);
+        });
+        var fn = action && reg.actions[action.id];
+        if (typeof fn === 'function') { fn(part); return; }
+        if (typeof window.swal === 'function') swal('Not available', 'There is no matching storage action on the Boot disk space card.', 'info');
+    }
+
+    reg.openFromActivity = function (kind) {
+        if (kind !== 'archive' && kind !== 'move') return false;
+        state.activityAction = kind;
+        var tabButton = document.querySelector('.aicli-tab-btn[onclick*="storage"]');
+        if (typeof window.switchMainTab === 'function') window.switchMainTab('storage', tabButton);
+        load();
+        return true;
+    };
+
     // Test seams.
     reg.tmpWarnHtml = tmpWarnHtml;
     reg.cardHtml = cardHtml;
@@ -412,6 +473,12 @@
     reg.levelOf = levelOf;
 
     $(function () {
+        var queryAction = '';
+        try { queryAction = new URLSearchParams(window.location.search).get('boot_fill_action') || ''; } catch (e) { /* no URLSearchParams */ }
+        if (queryAction === 'archive' || queryAction === 'move') {
+            try { window.history.replaceState(null, '', window.location.pathname + window.location.hash); } catch (e) { /* keep the query */ }
+            reg.openFromActivity(queryAction);
+        }
         $(document).on('click', '.aicli-tab-btn', function () { setTimeout(maybeLoad, 60); });
         maybeLoad();
         setInterval(function () { if (storageTabVisible() && !document.hidden) load(); }, 60000);

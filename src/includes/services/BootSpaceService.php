@@ -38,9 +38,9 @@ class BootSpaceService
     /** The longest one du call may run (seconds). */
     private const DU_TIMEOUT = 120;
     /**
-     * Boot disk use levels, in percent (docs/specs/BOOT_DISK_SPACE.md R8, #755). The supervisor
-     * script scripts/supervisor/pool-space.sh has the same numbers as its defaults
-     * (AICLI_POOL_EARLY_PCT, AICLI_POOL_WARN_PCT, AICLI_POOL_CLEAR_PCT); a test pins that they match.
+     * Boot disk use levels, in percent (docs/specs/BOOT_DISK_SPACE.md R8, #755; #1050).
+     * These constants are the defaults. levels() reads the saved values; the supervisor
+     * script uses the same defaults when a setting is missing.
      *  - from EARLY_PCT: the card shows a warning and the Activity tray gets one entry (no push notice);
      *  - from WARN_PCT: the person also gets ONE push notice in 6 hours;
      *  - below CLEAR_PCT: the tray entry ends.
@@ -53,6 +53,67 @@ class BootSpaceService
     public const SUPERSEDED_MIN_AGE = 3600;
     /** Same patterns as _smoke_is_test_id in tests/smoke/_common.sh. */
     public const TEST_ID_PATTERNS = ['smktest_*', 'smoketest_*', 'smokeuser*', 'smoke*', 'it[0-9]*', 'soak*', 'realuser*[0-9]*'];
+
+    /** The saved warning levels, with safe defaults for an older config file. */
+    public static function levels(?array $config = null): array
+    {
+        $config = $config ?? ConfigService::getConfig();
+        $read = static function (array $config, string $key, int $default, int $min, int $max): int {
+            $value = $config[$key] ?? $default;
+            if (!is_numeric($value)) return $default;
+            $value = (int)$value;
+            return ($value < $min || $value > $max) ? $default : $value;
+        };
+        $early = $read($config, 'boot_space_early_pct', self::EARLY_PCT, 50, 95);
+        $warn = $read($config, 'boot_space_warn_pct', self::WARN_PCT, 55, 97);
+        $critical = $read($config, 'boot_space_critical_pct', self::CRITICAL_PCT, 60, 99);
+        if ($warn < $early) $warn = $early;
+        if ($critical < $warn) $critical = $warn;
+        return ['early' => $early, 'warn' => $warn, 'critical' => $critical, 'clear' => $early - 3];
+    }
+
+    /**
+     * Calculate fill rates from epoch/free-byte samples. Each rate uses the last
+     * sample at or before its window and the newest sample at or before $now.
+     *
+     * @param array<int,array{epoch?:int,time?:int,free_bytes?:int,freeBytes?:int,0?:int,1?:int}> $samples
+     * @return array{rate_1h_mb_h:float,rate_6h_mb_h:float,rate_mb_h:float,free_bytes:int,sampled_at:int,hours_until_full:?float}
+     */
+    public static function fillRate(array $samples, int $now): array
+    {
+        $rows = [];
+        foreach ($samples as $sample) {
+            if (!is_array($sample)) continue;
+            $epoch = (int)($sample['epoch'] ?? $sample['time'] ?? $sample[0] ?? 0);
+            $free = (int)($sample['free_bytes'] ?? $sample['freeBytes'] ?? $sample[1] ?? -1);
+            if ($epoch <= 0 || $epoch > $now || $free < 0) continue;
+            $rows[] = ['epoch' => $epoch, 'free_bytes' => $free];
+        }
+        usort($rows, static fn(array $a, array $b): int => $a['epoch'] <=> $b['epoch']);
+        $latest = $rows === [] ? ['epoch' => 0, 'free_bytes' => 0] : $rows[count($rows) - 1];
+        $rate = static function (int $window) use ($rows, $latest): float {
+            if (count($rows) < 2 || $latest['epoch'] <= 0) return 0.0;
+            $start = null;
+            foreach ($rows as $row) {
+                if ($row['epoch'] <= $latest['epoch'] - $window) $start = $row;
+            }
+            if ($start === null || $latest['epoch'] <= $start['epoch']) return 0.0;
+            return (($start['free_bytes'] - $latest['free_bytes']) * 3600)
+                / (($latest['epoch'] - $start['epoch']) * 1048576);
+        };
+        $rate1 = $rate(3600);
+        $rate6 = $rate(21600);
+        $rateMax = max(0.0, $rate1, $rate6);
+        $hours = $rateMax > 0.0 ? ($latest['free_bytes'] / 1048576) / $rateMax : null;
+        return [
+            'rate_1h_mb_h' => $rate1,
+            'rate_6h_mb_h' => $rate6,
+            'rate_mb_h' => $rateMax,
+            'free_bytes' => $latest['free_bytes'],
+            'sampled_at' => $latest['epoch'],
+            'hours_until_full' => $hours,
+        ];
+    }
 
     // ---- places ------------------------------------------------------------------
 
@@ -175,12 +236,13 @@ class BootSpaceService
      * The use level of the boot disk: ok | early | warn | critical. $pct is the used percent
      * (rounded to a whole number, as the supervisor script does).
      */
-    public static function diskLevel(float $pct): string
+    public static function diskLevel(float $pct, ?array $config = null): string
     {
+        $levels = self::levels($config);
         $p = (int)round($pct);
-        if ($p >= self::CRITICAL_PCT) return 'critical';
-        if ($p >= self::WARN_PCT) return 'warn';
-        if ($p >= self::EARLY_PCT) return 'early';
+        if ($p >= $levels['critical']) return 'critical';
+        if ($p >= $levels['warn']) return 'warn';
+        if ($p >= $levels['early']) return 'early';
         return 'ok';
     }
 
@@ -195,13 +257,14 @@ class BootSpaceService
      * Between CLEAR_PCT and EARLY_PCT nothing changes (hysteresis).
      * @return array{level:string,tray:string,notify:bool}
      */
-    public static function crossing(string $prevLevel, float $pct, ?int $sinceNotice = null): array
+    public static function crossing(string $prevLevel, float $pct, ?int $sinceNotice = null, ?array $config = null): array
     {
-        $level = self::diskLevel($pct);
+        $levels = self::levels($config);
+        $level = self::diskLevel($pct, $config);
         $p = (int)round($pct);
         $active = in_array($prevLevel, ['early', 'warn', 'critical'], true);
         if ($level === 'ok') {
-            if ($active && $p < self::CLEAR_PCT) return ['level' => 'ok', 'tray' => 'close', 'notify' => false];
+            if ($active && $p < $levels['clear']) return ['level' => 'ok', 'tray' => 'close', 'notify' => false];
             // The hysteresis band: keep the state of the entry.
             return ['level' => $active ? $prevLevel : 'ok', 'tray' => '', 'notify' => false];
         }
@@ -798,7 +861,7 @@ class BootSpaceService
     }
 
     /** Ages (days) of the history figures that the Move old sessions dialog reads from the file. */
-    public const HISTORY_AGES = [30, 90, 180];
+    public const HISTORY_AGES = [2, 7, 14, 30, 90, 180];
 
     /**
      * Measure everything. Slow: du on several GB. Run it in the background only.
@@ -1148,6 +1211,42 @@ class BootSpaceService
         return true;
     }
 
+    /** Compare the latest measurement with the previous one and keep the three largest gains. */
+    private static function growthSince(?array $previous, array $current): array
+    {
+        if ($previous === null || !is_array($previous['parts'] ?? null)) return [];
+        $before = [];
+        foreach ($previous['parts'] as $part) {
+            if (!is_array($part) || !isset($part['key'])) continue;
+            $before[(string)$part['key']] = (int)($part['bytes'] ?? 0);
+        }
+        $growth = [];
+        foreach ((array)($current['parts'] ?? []) as $part) {
+            if (!is_array($part) || !isset($part['key'])) continue;
+            $key = (string)$part['key'];
+            $delta = (int)($part['bytes'] ?? 0) - (int)($before[$key] ?? 0);
+            if ($delta <= 0) continue;
+            $growth[] = ['key' => $key, 'label' => (string)($part['label'] ?? $key), 'bytes' => $delta];
+        }
+        usort($growth, static fn(array $a, array $b): int => $b['bytes'] <=> $a['bytes']);
+        return array_slice($growth, 0, 3);
+    }
+
+    /** Read the supervisor's bounded `epoch free_bytes` ring. */
+    private static function readFillSamples(): array
+    {
+        $state = getenv('AICLI_POOL_STATE_DIR');
+        $state = ($state !== false && $state !== '') ? $state : SecretPaths::stateRoot();
+        $file = rtrim($state, '/') . '/boot-fill-samples';
+        $rows = [];
+        foreach (@file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+            $fields = preg_split('/\s+/', trim($line));
+            if (!is_array($fields) || count($fields) < 2 || !ctype_digit($fields[0]) || !ctype_digit($fields[1])) continue;
+            $rows[] = ['epoch' => (int)$fields[0], 'free_bytes' => (int)$fields[1]];
+        }
+        return $rows;
+    }
+
     /** The last measurement, or null when there is none or the file is damaged. */
     public static function read(): ?array
     {
@@ -1187,7 +1286,9 @@ class BootSpaceService
             $at = (int)($seams['deadline_at'] ?? (time() + MeasureDeadline::seconds()));
             unset($seams['deadline_at']);
             MeasureDeadline::start($at);
+            $previous = self::read();
             $data = self::measure($seams);
+            $data['growth'] = self::growthSince($previous, $data);
             $data['deadline_s'] = max(0, $at - time());   // seconds that were left when it ended
             self::write($data);
         } finally {
@@ -1241,6 +1342,11 @@ class BootSpaceService
         $out['has_data'] = $data !== null;
         $out['age'] = $data !== null ? max(0, $now - (int)$data['measured_at']) : null;
         $out['stale'] = self::isStale($data, $now);
+        $out['level_limits'] = self::levels();
+        if (is_array($out['disk'] ?? null) && (int)($out['disk']['size'] ?? 0) > 0) {
+            $out['disk']['level'] = self::diskLevel(100 * (int)($out['disk']['used'] ?? 0) / (int)$out['disk']['size']);
+        }
+        $out['fill_rate'] = self::fillRate(self::readFillSamples(), $now);
         return $out;
     }
 
@@ -1316,8 +1422,8 @@ class BootSpaceService
 
     /**
      * The conversation history of one plain home from the last measurement:
-     * agentId => {bytes, files, sessions, index_bytes, older_than{30,90,180}, partial}. Null when the
-     * file has no figures for the home.
+     * agentId => {bytes, files, sessions, index_bytes, older_than, workspace_usage, partial}. Null
+     * when the file has no figures for the home. workspace_usage groups known history folder keys.
      * @return array<string,array<string,mixed>>|null
      */
     public static function cachedHistory(string $user, ?array $data = null): ?array

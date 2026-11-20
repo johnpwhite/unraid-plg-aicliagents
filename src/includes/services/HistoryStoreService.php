@@ -290,6 +290,7 @@ class HistoryStoreService
             if ($store['kind'] === 'files') {
                 $units = self::scanUnits($homeDir, $agentId, $deadline, $partial);
                 $row['partial'] = $partial;
+                $workspaceUsage = [];
                 foreach ($units as $u) {
                     $row['bytes'] += $u['bytes'];
                     $row['files'] += count($u['files']);
@@ -301,7 +302,31 @@ class HistoryStoreService
                             $row['older_than'][(int)$d]['sessions']++;
                         }
                     }
+                    $workspaceHint = self::workspaceFolderHint($agentId, $u['files']);
+                    if ($workspaceHint === null) continue;
+                    if (!isset($workspaceUsage[$workspaceHint])) {
+                        $workspaceUsage[$workspaceHint] = [
+                            'bytes' => 0,
+                            'files' => 0,
+                            'sessions' => 0,
+                            'older_than' => [],
+                        ];
+                        foreach ($ages as $d) {
+                            $workspaceUsage[$workspaceHint]['older_than'][(int)$d] = ['files' => 0, 'bytes' => 0, 'sessions' => 0];
+                        }
+                    }
+                    $workspaceUsage[$workspaceHint]['bytes'] += $u['bytes'];
+                    $workspaceUsage[$workspaceHint]['files'] += count($u['files']);
+                    $workspaceUsage[$workspaceHint]['sessions']++;
+                    foreach ($ages as $d) {
+                        if ($u['mtime'] <= self::cutoff((int)$d, $now)) {
+                            $workspaceUsage[$workspaceHint]['older_than'][(int)$d]['files'] += count($u['files']);
+                            $workspaceUsage[$workspaceHint]['older_than'][(int)$d]['bytes'] += $u['bytes'];
+                            $workspaceUsage[$workspaceHint]['older_than'][(int)$d]['sessions']++;
+                        }
+                    }
                 }
+                $row['workspace_usage'] = $workspaceUsage;
             } else {
                 foreach ($store['roots'] as $root) {
                     $t = self::treeSize($homeDir . '/' . $root, $deadline, $partial2);
@@ -314,6 +339,21 @@ class HistoryStoreService
             $out[$agentId] = $row;
         }
         return $out;
+    }
+
+    /** Return a workspace folder key only for history layouts that encode it in the path. */
+    private static function workspaceFolderHint(string $agentId, array $files): ?string
+    {
+        foreach ($files as $file) {
+            $rel = (string)($file['rel'] ?? '');
+            if ($agentId === 'claude-code' && preg_match('#^\\.claude/projects/([^/]+)/#D', $rel, $m) === 1) {
+                return 'claude:' . $m[1];
+            }
+            if ($agentId === 'pi-coder' && preg_match('#^\\.pi/agent/sessions/(--[^/]+--)/#D', $rel, $m) === 1) {
+                return 'pi:' . $m[1];
+            }
+        }
+        return null;
     }
 
     /**

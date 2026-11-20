@@ -111,6 +111,10 @@ The status line shows the kind of storage of the homes and of the agents, for ex
 | **Where homes are stored** | The disk or pool that holds the homes of every user. **Change…** moves them. You are asked first, and the move runs in the background. | /boot/config/plugins/unraid-aicliagents/persistence (the flash drive) | A folder the picker lists as available, or a custom path | Move it to a cache pool for speed and space. See [Home and agent storage](storage.md). | **Change…** opens a picker. **Move storage here** starts the storage move. A confirm dialog "Migrate Storage?" follows. A queued or running storage conversion (**Home storage** or **Agent storage**) blocks the move. Old or replaced home data appears under **Left over** on **Boot disk space** after the move. See "Warning dialogs" below. | No |
 | **Where agents are stored** | The disk or pool that holds the installed agents. **Change…** moves them. You are asked first. | /boot/config/plugins/unraid-aicliagents/persistence (the flash drive) | A folder the picker lists as available, or a custom path | Move it to a cache pool or an Unassigned Device when the flash drive is small. | The same as **Where homes are stored**. | No |
 | **Keep the previous agent version** | After an upgrade, the plugin keeps the last version so you can go back. Turn this off to keep only the version in use and free space on the boot disk. | Yes | Yes; No | Choose No when the boot disk is nearly full and you do not need to roll back. | None. The plugin removes the previous version at its next clean-up. A version that a workspace uses always stays. | No |
+| **Warn when the boot drive is full within** | The Activity tray warns when measured free space may run out within this time. The warning needs both one-hour and six-hour samples, unless the one-hour rate is exceptionally high. | 12 hours | 0 (off); 1 to 72 hours | Raise it to see the warning sooner. | Saves. The tray warns after the next measurement. | Yes, an agent may only raise it. |
+| **Boot drive early warning at** | Shows an early warning in the **Boot disk space** card and the Activity tray. The warning clears three points below this value. | 80 % full | 50 to 95 | Lower it to see the warning sooner. | Saves. The three levels must stay in order. | Yes, an agent may only lower it. |
+| **Boot drive warning with a notice at** | Sends an Unraid notice at this level, at most once in six hours. | 85 % full | 55 to 97 | Lower it to send the notice sooner. | Saves. The three levels must stay in order. | Yes, an agent may only lower it. |
+| **Boot drive critical at** | Sends the Unraid notice with critical severity at this level. | 95 % full | 60 to 99 | Lower it to mark the notice critical sooner. | Saves. The three levels must stay in order. | Yes, an agent may only lower it. |
 
 #### Advanced
 
@@ -487,6 +491,8 @@ The card **RAM disk** shows how full the RAM disk of Unraid is (if it fills up, 
 
 **Homes** shows one card for each home, titled **Home:** and the user name. The status line of a home reads, for example, "Plain folders on the boot disk · no saves needed" or "12 layers · 240 MB unsaved". A banner at the top of the tab shows a storage problem or a running merge. While a merge runs, storage actions pause. Workspaces of that home resume by themselves when it ends.
 
+When **Plain folders** is selected for homes, the persistence folder is on the boot drive, and a pool is mounted, the Storage tab shows an information note. It says that every write goes straight to the boot drive, names the folder and mounted pool paths, and points to **Where homes are stored**. It does not block writes.
+
 ### Boot disk space card: archive and remove
 
 The card **Boot disk space** (see [Home and agent storage](storage.md), "Boot disk space") has four lines that offer **Archive…** and **Remove**. A line shows only while it has something to move. A small **(i)** beside the name of the line gives a short note.
@@ -509,7 +515,19 @@ Both buttons leave an item alone when a program has one of its files open. They 
 | **Restore from an archive…** (bottom of the card) | Opens a dialog in three steps: pick the pool and the folder, pick an archive, then read a check that says how many files are new, the same or different. A different file is kept unless you choose **Replace them with the archived files**. Nothing is copied before you press **Restore**. | Dialog steps. The check and the restore run as background jobs. | None |
 | **Keep the files in the home** / **Replace them with the archived files** | Your choice for files that are in the home with other content. The default is to keep them. | Sent with **Restore**. | None |
 
-The card also warns early about a full boot disk. At 80 % it shows a warning in the card header and under the disk bar, and the Activity tray gets one notice. At 85 % the plugin also sends one Unraid notification in 6 hours. These limits are fixed. They have no setting.
+The card also warns early about a full boot disk. By default, at 80 % full it shows a warning in the card header and under the disk bar, and the Activity tray gets one notice. At 85 % the plugin also sends one Unraid notice in six hours. At 95 % the notice has critical severity. The warning clears three points below the early warning level. Set the levels with **Boot drive early warning at**, **Boot drive warning with a notice at**, and **Boot drive critical at** in the **Storage** card on the **Configuration** tab. Keep the levels in order.
+
+The Activity tray also warns when measured free space may run out within the time set by **Warn when the boot drive is full within**. The default is 12 hours. Set it to 0 to turn this warning off. The plugin uses one-hour and six-hour rates. A very fast one-hour rate can warn by itself. The tray entry offers **Archive…** and **Move old sessions…**. Each button opens its dialog. Nothing moves until you confirm in the dialog.
+
+When the six-hour rate is more than 50 MB an hour, the card shows **Filling at N MB an hour — full in about H hours**. It also names the largest folders that grew since the last measurement. The text is not shown until the card has six hours of samples.
+
+### Storage tools for agents
+
+When **Let agents manage the plugin** is on, an agent can read **Storage status**, **Storage settings** and **Storage usage**. The settings read shows the current storage folders, engines, pool targets and running storage job. The usage read shows the last background measurement, grouped by home and agent. It can name a workspace when the history folder identifies it. It does not measure the disk. An agent can start the same background measurement as **Measure now** on the **Boot disk space** card by using `measure-boot-space` or `aicli_measure_boot_space`. The Activity tray shows the measurement, and the request is refused while another measurement runs.
+
+An agent can propose moving old conversation history or bringing moved history back, moving home or agent storage, changing a home cache or temporary-file location, or converting storage to or from compressed layers. A proposal does not move data or start a conversion. Read it in the Activity tray and approve it there before it runs. The conversion proposal includes any warning about wear on a removable drive. An agent cannot change the main storage paths or make a storage limit less strict.
+
+The added MCP tool names are `aicli_get_storage_settings`, `aicli_get_storage_usage`, `aicli_measure_boot_space`, `aicli_move_sessions`, `aicli_bring_back_sessions`, `aicli_propose_storage_path_move`, `aicli_propose_storage_conversion` and `aicli_propose_storage_setting`. The added terminal commands are `storage-settings`, `storage-usage`, `measure-boot-space`, `move-sessions`, `bring-back-sessions`, `propose-storage-move`, `propose-storage-conversion` and `propose-storage-setting`.
 
 ### Actions on a home card
 
@@ -683,6 +701,8 @@ Open the "..." menu of a workspace row to reach these. On a phone, the menu rows
 <details>
 <summary>Change history</summary>
 
+- **2026-11-20** — Agents can read cached storage use, start a background boot-space measurement and propose storage or history changes for approval in the Activity tray. Spec `docs/specs/STORAGE_AGENT_TOOLS.md`, issue #1052.
+- **2026-11-20** — The Storage card lists the adjustable boot-drive warnings. The Storage tab explains its plain-folder note for homes on the boot drive. Spec `docs/specs/STORAGE_AGENT_TOOLS.md`, issue #1050.
 - **2026-11-16** — New section **Feature switches**: one On or Off setting for each feature that is not core, on the cards Agent Relay, Config Hub, Workspace tools, Backups and clean-up, and Checks and guide, and on the cards Dictation, Agent voice, Automatic continue and SSH keys. Spec `docs/specs/FEATURE_SWITCHES.md`, issue #1010.
 - **2026-11-16** — New settings: **Time limit for a sub-agent**, **When a sub-agent passes its time limit**, **Agents that may run as sub-agents**, **Let a sub-agent start its own sub-agents** (card **Sub-agent workspaces**); **Other agents may read a workspace screen**, **Other agents may type into a workspace**, **Quiet hours for all speech**, **Longest spoken message**, **Also guard these folders**, **Folders the guard leaves alone** (card **General**, part **Advanced**); **Keep old layers after a conversion for** (card **Storage**); **Keep Relay messages for** (card **Relay notices**). A workspace has the menu item **Agent rights and limits…**. Spec `docs/specs/SETTINGS_2026_11.md`, issue #1005.
 - **2026-11-16** — The card **Script runs**, part **Advanced**, has five new settings for a restricted run: **CPU cores of a restricted run**, **Memory of a restricted run**, **Processes of a restricted run**, **Network of a restricted run** and **Local addresses a restricted run may reach**. Each entry in **Authorised scripts** can set its own value. Spec `docs/specs/SETTINGS_2026_11.md`, issue #1005.

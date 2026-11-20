@@ -13,6 +13,21 @@
  * </module_context>
  */
 require_once __DIR__ . '/SettingsCard.php'; // aicli_card_open(), aicli_help_btn(), aicli_help_panel().
+$aicliPlainBootStorageNotice = '';
+try {
+    $aicliHomePersist = \AICliAgents\Services\StoragePathResolver::homePersistPathFromConfig($config);
+    if ((string)($config['storage_backend_homes'] ?? 'layering') === 'passthrough'
+        && \AICliAgents\Services\BootSpaceService::onBootDisk($aicliHomePersist)) {
+        $aicliMountedPools = \AICliAgents\Services\HistoryMoveService::mountedPools();
+        if ($aicliMountedPools) {
+            $aicliPoolPaths = array_map(static fn(array $pool): string => (string)$pool['path'], $aicliMountedPools);
+            $aicliPlainBootStorageNotice = 'Plain-folder homes are stored on the boot drive at '
+                . $aicliHomePersist . '. Every write goes straight to the boot drive. The data stays after a restart, '
+                . 'but uses boot drive space. A pool is available at: ' . implode(', ', $aicliPoolPaths)
+                . '. To move home data to a pool, change Where homes are stored in Configuration.';
+        }
+    }
+} catch (\Throwable $e) { /* The informational note is optional. */ }
 ?>
 <!-- TAB 3: STORAGE -->
 <div id="tab-storage" class="aicli-tab-content aicli-layout">
@@ -20,6 +35,13 @@ require_once __DIR__ . '/SettingsCard.php'; // aicli_card_open(), aicli_help_btn
 
         <!-- Phase 4a: Boot Integrity Banner (populated by JS on tab open) -->
         <div id="aicli-boot-integrity-banner" style="display:none; margin-bottom:12px;"></div>
+
+        <?php if ($aicliPlainBootStorageNotice !== ''): ?>
+        <div role="note" data-testid="plain-home-boot-note" style="margin-bottom:12px; padding:10px 14px; border:1px solid rgba(230,162,60,.55); border-radius:6px; background:rgba(230,162,60,.10); font-size:12px;">
+            <i class="fa fa-info-circle" aria-hidden="true"></i>
+            <?=htmlspecialchars($aicliPlainBootStorageNotice, ENT_QUOTES, 'UTF-8')?>
+        </div>
+        <?php endif; ?>
 
         <!-- #131: home consolidation in-progress banner (toggled by the
              get_force_reclaim_state poll). Storage actions are guarded while it shows. -->

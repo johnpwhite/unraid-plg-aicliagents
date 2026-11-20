@@ -434,6 +434,50 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                             </select>
                             <?=aicli_help_panel('keep-previous-version')?>
                         </dd>
+
+                        <dt>Warn when the boot drive is full within <?=aicli_help_btn('boot-fill-warn-hours', 'Warn when the boot drive is full within')?></dt>
+                        <dd>
+                            <div class="input-row">
+                                <input type="number" name="boot_fill_warn_hours" aria-label="Warn when the boot drive is full within" data-testid="boot-fill-warn-hours"
+                                       value="<?=htmlspecialchars((string)($config['boot_fill_warn_hours'] ?? '12'), ENT_QUOTES, 'UTF-8')?>"
+                                       min="0" max="72" step="1" style="width: 110px !important; flex-shrink: 0;" <?=$autoSave?>>
+                                <span style="font-size:11px; opacity:0.7; margin-left:8px;">hours · 0 turns off this warning</span>
+                            </div>
+                            <?=aicli_help_panel('boot-fill-warn-hours')?>
+                        </dd>
+
+                        <dt>Boot drive early warning at <?=aicli_help_btn('boot-space-early-pct', 'Boot drive early warning at')?></dt>
+                        <dd>
+                            <div class="input-row">
+                                <input type="number" name="boot_space_early_pct" aria-label="Boot drive early warning at" data-testid="boot-space-early-pct"
+                                       value="<?=htmlspecialchars((string)($config['boot_space_early_pct'] ?? '80'), ENT_QUOTES, 'UTF-8')?>" data-last-valid="<?=htmlspecialchars((string)($config['boot_space_early_pct'] ?? '80'), ENT_QUOTES, 'UTF-8')?>"
+                                       min="50" max="95" step="1" style="width: 110px !important; flex-shrink: 0;" onchange="aicliBootSpaceLevelsChanged(this)">
+                                <span style="font-size:11px; opacity:0.7; margin-left:8px;">percent full</span>
+                            </div>
+                            <?=aicli_help_panel('boot-space-early-pct')?>
+                        </dd>
+
+                        <dt>Boot drive warning with a notice at <?=aicli_help_btn('boot-space-warn-pct', 'Boot drive warning with a notice at')?></dt>
+                        <dd>
+                            <div class="input-row">
+                                <input type="number" name="boot_space_warn_pct" aria-label="Boot drive warning with a notice at" data-testid="boot-space-warn-pct"
+                                       value="<?=htmlspecialchars((string)($config['boot_space_warn_pct'] ?? '85'), ENT_QUOTES, 'UTF-8')?>" data-last-valid="<?=htmlspecialchars((string)($config['boot_space_warn_pct'] ?? '85'), ENT_QUOTES, 'UTF-8')?>"
+                                       min="55" max="97" step="1" style="width: 110px !important; flex-shrink: 0;" onchange="aicliBootSpaceLevelsChanged(this)">
+                                <span style="font-size:11px; opacity:0.7; margin-left:8px;">percent full</span>
+                            </div>
+                            <?=aicli_help_panel('boot-space-warn-pct')?>
+                        </dd>
+
+                        <dt>Boot drive critical at <?=aicli_help_btn('boot-space-critical-pct', 'Boot drive critical at')?></dt>
+                        <dd>
+                            <div class="input-row">
+                                <input type="number" name="boot_space_critical_pct" aria-label="Boot drive critical at" data-testid="boot-space-critical-pct"
+                                       value="<?=htmlspecialchars((string)($config['boot_space_critical_pct'] ?? '95'), ENT_QUOTES, 'UTF-8')?>" data-last-valid="<?=htmlspecialchars((string)($config['boot_space_critical_pct'] ?? '95'), ENT_QUOTES, 'UTF-8')?>"
+                                       min="60" max="99" step="1" style="width: 110px !important; flex-shrink: 0;" onchange="aicliBootSpaceLevelsChanged(this)">
+                                <span style="font-size:11px; opacity:0.7; margin-left:8px;">percent full</span>
+                            </div>
+                            <?=aicli_help_panel('boot-space-critical-pct')?>
+                        </dd>
                     </dl>
             <?=aicli_adv_open('storage', 'Storage')?>
                     <?php /* Phase 5: hidden when every home is a plain folder. The saved kind decides at render time (this style rule, no flash); aicliRenderKindState() in ManagerScripts.php then follows the real storage status. */ ?>

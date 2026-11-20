@@ -77,6 +77,11 @@ Read tools (no confirmation needed, no tray entry):
 - `aicli_list_agents` — every installed agent, with its version, channel,
   and update state.
 - `aicli_get_storage_status` — storage layer counts and storage health.
+- `aicli_get_storage_settings` — live storage folders, engines, cache and
+  temporary folder settings, mounted pool targets, and running storage jobs.
+- `aicli_get_storage_usage` — home, agent, history, cache and database sizes
+  from the last background measurement. It never starts a measurement. Pass
+  `user` to read one home; if no measurement exists, ask a person to start one.
 - `aicli_list_activities` — the Activity tray, including anything waiting
   for a human to approve.
 - `aicli_get_settings` — the plugin's config keys, grouped and described.
@@ -215,6 +220,10 @@ Destructive tools (PROPOSE only — read "Destructive tools" below first):
   archive folder must already exist inside a pool. Nothing moves until a human
   approves.
 
+`aicli_measure_boot_space` (CLI: `measure-boot-space`) starts one background
+measurement. It refuses while a measurement runs. Ask the user before you
+start it.
+
 ## Home backup
 
 `aicli_backup_home` (CLI: `backup-home <user>`) copies a user's home to a
@@ -261,6 +270,8 @@ Read actions (no confirmation needed):
 - `workspace [id]`
 - `agents`
 - `storage`
+- `storage-settings`
+- `storage-usage [user]`
 - `activities [limit]`
 - `settings`
 - `logs [context] [lines]`
@@ -292,6 +303,7 @@ Change actions (CHANGE actions: read "Confirm before you change" first):
 - `set-channel <agentId> <channel> [pinnedVersion]`
 - `check-updates`
 - `set-setting <key> <value>`
+- `measure-boot-space`
 - `speak <text...> [--voice=<id>]`
 - `send-input <workspaceId> [--no-enter] [--force] <text...>`
 - `persist-home [user]`
@@ -310,6 +322,11 @@ Destructive actions (PROPOSE only — read "Destructive tools" below first):
 - `consolidate-home <user>`
 - `archive-boot-data <kind> <user> --folder=<path>` and `remove-boot-data <kind> <user>` (read first: `boot-space`)
 - `propose-move <workspaceId> <targetBox>`
+- `move-sessions <user> <agent|all> <2|7|14|30> [--folder=<path>]`
+- `bring-back-sessions <user> <agent|all> [--folder=<path>]`
+- `propose-storage-move <homes|agents> <path>`
+- `propose-storage-conversion <homes|agents> <layering|passthrough>`
+- `propose-storage-setting <home_cache_location|agent_tmp_location> <value>`
 
 Run `$AICLI_ADMIN_COMMAND help` for the exact shape of every action, including
 which values each optional argument accepts.
@@ -369,6 +386,46 @@ relaunches each one with its conversation resumed. Say so plainly when you
 propose it, and prefer `aicli_persist_home` when the goal is only to save
 data. Neither tool has a force switch; while a home is already being
 consolidated, both refuse.
+
+## Storage paths and session history
+
+Use `aicli_get_storage_settings` (CLI: `storage-settings`) to read the current
+storage folders, engines, cache and temporary folder settings, mounted pool
+targets, and storage job state. Use `aicli_get_storage_usage` (CLI:
+`storage-usage [user]`) for sizes from the last background measurement. This
+read does not scan a home or start a measurement. Ask the user before you call
+`aicli_measure_boot_space` (CLI: `measure-boot-space`); it starts the same
+background measurement as the Boot disk space card and refuses if one runs.
+
+Before you propose a session move, read the cached usage figures. Call
+`aicli_move_sessions` (CLI: `move-sessions <user> <agent|all> <2|7|14|30>
+[--folder=<path>]`) to propose moving old sessions. The folder defaults to
+`history_move_path`. A supplied folder must be below a mounted pool. One
+`all` proposal lists the size and count for each movable agent; database
+history stays in place. This move does not close sessions. Call
+`aicli_bring_back_sessions` (CLI: `bring-back-sessions <user> <agent|all>
+[--folder=<path>]`) to propose returning moved sessions. Existing files stay
+in place and are not overwritten. Both actions wait for a person's approval.
+
+`aicli_propose_storage_path_move` (CLI:
+`propose-storage-move <homes|agents> <path>`) uses the Storage tab's target
+checks. Approval closes the sessions that use the selected storage, saves
+their changes, copies the data, and relaunches the sessions. A proposal states
+the estimated copy size when the last measurement has that size.
+
+`aicli_propose_storage_conversion` (CLI:
+`propose-storage-conversion <homes|agents> <layering|passthrough>`) runs the
+conversion preflight before it proposes. If the preflight refuses, report its
+message unchanged. A person's approval also supplies any removable-drive wear
+acknowledgement. Never supply that acknowledgement from an agent call.
+
+Only `home_cache_location` and `agent_tmp_location` use
+`aicli_propose_storage_setting` (CLI:
+`propose-storage-setting <home_cache_location|agent_tmp_location> <value>`).
+Direct `set-setting` calls for these keys are refused. Pool paths must be
+folders below a mounted pool. `home_cache_ram_mb` is person-only. Ask the user
+before you propose any storage move or location change, then wait for the
+person to approve it in the Activity tray.
 
 `aicli_propose_workspace_move` (CLI: `propose-move <workspaceId> <targetBox>`) proposes moving a
 top-level workspace, with its sub-agents, to another Unraid server that is linked to this one. It

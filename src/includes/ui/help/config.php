@@ -89,6 +89,18 @@ HTML,
     'history-move-path' => <<<'HTML'
 <p>"Move old sessions" on the Storage tab moves old agent conversations here to free the boot disk. A moved conversation cannot be resumed, and is not reachable while the array is stopped. Leave this empty until you move sessions. For example: /mnt/cache/aicli-history.</p>
 HTML,
+    'boot-fill-warn-hours' => <<<'HTML'
+<p>The Activity tray warns when measured free space is likely to run out within this many hours. The plugin needs samples across both one hour and six hours. 0 turns this warning off. The default is 12 hours.</p>
+HTML,
+    'boot-space-early-pct' => <<<'HTML'
+<p>The Storage card and Activity tray show an early warning when the boot disk reaches this percent full. The warning clears three points below this value. The default is 80. Keep this value below the notice and critical values.</p>
+HTML,
+    'boot-space-warn-pct' => <<<'HTML'
+<p>The plugin sends an Unraid notice when the boot disk reaches this percent full. It sends no more than one notice in six hours. The default is 85. Keep this value above the early warning and below the critical value.</p>
+HTML,
+    'boot-space-critical-pct' => <<<'HTML'
+<p>The Unraid notice uses critical severity when the boot disk reaches this percent full. The default is 95. Keep this value above the other two levels.</p>
+HTML,
     'responsive-priority' => <<<'HTML'
 <p>Gives the Unraid web page and the terminals a higher priority than the plugin's own background work. Docker containers, virtual machines and the array are not changed. Off puts everything back.</p>
 HTML,

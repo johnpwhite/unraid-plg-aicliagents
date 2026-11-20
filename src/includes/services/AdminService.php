@@ -58,6 +58,12 @@ class AdminService {
     /** Test seam for a failed backup target lookup. Unset in production. */
     public static ?\Closure $backupTargetResolverForTests = null;
 
+    /** Test seams for storage reads and migration approval. Unset in production. */
+    public static ?\Closure $storageJobStateReaderForTests = null;
+    public static ?\Closure $storageTargetValidatorForTests = null;
+    public static ?\Closure $storageMigrationPreflightForTests = null;
+    public static ?\Closure $storageMigrationStartForTests = null;
+
     /**
      * getLogs() hard cap on returned lines. TerminalHandler::getLog() (the
      * Debug Console's backing call) allows up to 2000 — that is a scrollable
@@ -611,17 +617,21 @@ class AdminService {
             'consolidate_stage_path'            => ['group' => 'consolidate', 'description' => 'Work folder for storage jobs: a folder on a pool or array disk for temporary copies during a merge or a conversion to plain folders when the boot disk has no room. Empty means the plugin chooses one. Never RAM, never the boot disk.'],
 
             // BOOT_DISK_SPACE.md R5: caches of plain-folder homes
-            'home_cache_location' => ['group' => 'consolidate', 'description' => 'Cache location for plain-folder homes: ram (default) keeps the npm, pip and tool caches of a plain-folder home in RAM, so they do not fill the boot disk; pool keeps them in a folder on a pool.'],
+            'home_cache_location' => ['group' => 'consolidate', 'description' => 'Cache location for plain-folder homes: ram (default) keeps the npm, pip and tool caches of a plain-folder home in RAM, so they do not fill the boot disk; pool keeps them in a folder on a mounted pool. An agent can only propose a change; a person approves it.'],
             'home_cache_path'     => ['group' => 'consolidate', 'description' => 'Cache folder on a pool: the folder under /mnt/<pool> that holds the caches of plain-folder homes when the cache location is pool. When the pool is not mounted, the caches use RAM.'],
             'home_cache_ram_mb'   => ['group' => 'consolidate', 'description' => 'RAM cache size per home, in MB (256 to 8192, default 1024): the most RAM the caches of one plain-folder home can use.'],
             // BOOT_DISK_SPACE.md R6
             'history_move_path'                 => ['group' => 'consolidate', 'description' => 'Folder for moved sessions: a folder under a pool (/mnt/<pool>/...) that receives old conversation sessions moved out of a home. Empty means none is chosen yet. Moved sessions cannot be resumed, and are not reachable while the array is stopped.'],
+            'boot_space_early_pct'              => ['group' => 'storage', 'description' => 'Boot drive early warning level, in percent full (50 to 95, default 80). An agent may lower it to warn earlier.'],
+            'boot_space_warn_pct'               => ['group' => 'storage', 'description' => 'Boot drive warning level, in percent full (55 to 97, default 85). An agent may lower it to warn earlier.'],
+            'boot_space_critical_pct'           => ['group' => 'storage', 'description' => 'Boot drive critical level, in percent full (60 to 99, default 95). An agent may lower it to warn earlier.'],
+            'boot_fill_warn_hours'              => ['group' => 'storage', 'description' => 'Warn when the boot drive may fill within this many hours (0 to 72, default 12; 0 turns the warning off). An agent may raise the value but cannot turn the warning off.'],
 
             // RESPONSIVE_PRIORITY.md
             'responsive_priority'               => ['group' => 'general', 'description' => 'Keep the terminal responsive: 1 gives the Unraid web page (nginx, php-fpm, emhttpd) and the plugin terminals (ttyd, tmux) a higher priority, and the plugin background work a lower one. 0 is off (default) and puts every changed process back. Docker containers, virtual machines and array services are never changed. Changes only on the Settings page — an agent cannot change it.'],
 
             // AGENT_TEMP_FOLDER.md
-            'agent_tmp_location'               => ['group' => 'general', 'description' => 'Agent temporary folder: where agent sessions keep temporary files. ram (default) is /tmp, which is memory on Unraid. pool uses the folder agent_tmp_path on a mounted pool or disk (never under /mnt/user). boot uses a folder on the boot disk and only works when the boot disk is internal, not a USB stick. Changes only on the Settings page — an agent cannot change it.'],
+            'agent_tmp_location'               => ['group' => 'general', 'description' => 'Agent temporary folder: where agent sessions keep temporary files. ram (default) is /tmp, which is memory on Unraid. pool uses the folder agent_tmp_path on a mounted pool or disk (never under /mnt/user). boot uses a folder on the boot disk and only works when the boot disk is internal, not a USB stick. An agent can only propose a change; a person approves it.'],
             'agent_tmp_path'                   => ['group' => 'general', 'description' => 'Agent temporary folder on a pool: a full path under a mounted pool or disk, for example /mnt/cache/agent-tmp. Used when agent_tmp_location is pool. A path under /mnt/user or /mnt/user0 is refused.'],
             'agent_tmp_warn_mb'                => ['group' => 'general', 'description' => 'Warn when agent temporary files in RAM pass this size, in MB (default 1024). The Boot disk space card then shows a warning with a clean-up button.'],
 
@@ -983,13 +993,15 @@ class AdminService {
     /**
      * The Tier 2 allow-list for aicli_set_setting, spelled out as a constant per
      * PLUGIN_MANAGEMENT_TOOLS.md's non-negotiable #4: "Only keys that are safe for
-     * an agent to change." Every key here is a cosmetic/verbosity preference with
-     * NO effect on where data lives, who owns it, or when it moves:
+     * an agent to change." Every key has a fixed enum, range or path rule. The
+     * storage paths in A6 are limited to folders under mounted pools. Changes to
+     * home_cache_location and agent_tmp_location require a person-approved proposal.
+     * Other allowed keys include:
      *   - theme / font_size: terminal display only (font_size bounds mirror the
      *     Configuration tab's own <input min="8" max="32">, ManagerConfigTab.php).
      *   - debug_log_format: log shape only.
-     * Deliberately EXCLUDED, per the spec's own examples and beyond: storage paths
-     * (home_storage_path/agent_storage_path), the user account (user), anything
+     * Deliberately EXCLUDED, per the spec's own examples and beyond: the main
+     * persistence paths (home_storage_path/agent_storage_path), the user account (user), anything
      * that starts a storage/consolidate operation or changes a dirty-data
      * threshold, the supervisor switch/cadence, boot-integrity checks, and BOTH
      * cron-schedule keys — the latter are written verbatim into a crontab file
@@ -1098,6 +1110,16 @@ class AdminService {
         'transient_error_backoff_minutes' => ['regex' => '/^(?:[1-9]\d?|1[01]\d|120)(?:,(?:[1-9]\d?|1[01]\d|120)){0,2}$/D', 'hint' => 'one to three whole minutes from 1 to 120, separated by commas (for example 1,5,15)'],
         'transient_error_max_continues'   => ['min' => 0, 'max' => 10],
         'relay_gate_sampling_enabled'     => ['0', '1'],
+        // STORAGE_AGENT_TOOLS.md A6: paths must point inside a mounted pool.
+        'home_cache_path'                 => ['regex' => '#^$|^/mnt/[A-Za-z0-9._-]+/[A-Za-z0-9._ /+-]+$#D', 'allowEmpty' => true, 'hint' => 'empty, or a folder under a mounted pool; not /boot or /mnt/user'],
+        'home_cache_ram_mb'               => ['min' => 256, 'max' => 8192],
+        'agent_tmp_path'                  => ['regex' => '#^$|^/mnt/[A-Za-z0-9._-]+/[A-Za-z0-9._ /+-]+$#D', 'allowEmpty' => true, 'hint' => 'empty, or a folder under a mounted pool; not /boot or /mnt/user'],
+        'history_move_path'               => ['regex' => '#^$|^/mnt/[A-Za-z0-9._-]+/[A-Za-z0-9._ /+-]+$#D', 'allowEmpty' => true, 'hint' => 'empty, or a folder under a mounted pool; not /boot or /mnt/user'],
+        // STORAGE_AGENT_TOOLS.md A6: Part B owns the settings page behaviour.
+        'boot_space_early_pct'            => ['min' => 50, 'max' => 95],
+        'boot_space_warn_pct'             => ['min' => 55, 'max' => 97],
+        'boot_space_critical_pct'         => ['min' => 60, 'max' => 99],
+        'boot_fill_warn_hours'            => ['min' => 0, 'max' => 72],
     ];
 
     /** AGENT_SELF_SERVICE.md R6: the one dynamic key family, `node_memory_<agentId>` (Store tab bounds). */
@@ -1994,6 +2016,11 @@ class AdminService {
         // may use are person-only. node_memory_<agentId> is matched by settingDirectionRule().
         'voicemail_max_per_workspace'     => ['kind' => 'person_only'],
         'voicemail_max_age_days'          => ['kind' => 'person_only'],
+        'home_cache_ram_mb'               => ['kind' => 'person_only'],
+        'boot_space_early_pct'            => ['kind' => 'lower'],
+        'boot_space_warn_pct'             => ['kind' => 'lower'],
+        'boot_space_critical_pct'         => ['kind' => 'lower'],
+        'boot_fill_warn_hours'            => ['kind' => 'higher'],
     ];
 
     /**
@@ -2137,6 +2164,20 @@ class AdminService {
         return implode('|', $rule);
     }
 
+    /** A storage folder must be below a mounted pool, not on the share view or at its root. */
+    private static function storageFolderSettingError(string $value): ?string {
+        if ($value === '') return null;
+        require_once __DIR__ . '/HistoryMoveService.php';
+        if (!HistoryMoveService::destinationShapeOk($value)) return 'The path must be a full folder path with no `..` parts.';
+        $root = rtrim(getenv('AICLI_MNT_ROOT') ?: '/mnt', '/');
+        $path = rtrim($value, '/');
+        if (strpos($path, $root . '/') !== 0 || strpos(substr($path, strlen($root) + 1), '/') === false) {
+            return 'Choose a folder under a mounted pool, not the pool itself.';
+        }
+        if (!HistoryMoveService::destinationMounted($path)) return HistoryMoveService::REFUSE_ARRAY_STOPPED;
+        return null;
+    }
+
     /**
      * Change ONE plugin config key — never the whole file (non-negotiable #4).
      * $key must be on SETTINGS_ALLOWLIST; anything else is refused with a message
@@ -2159,15 +2200,23 @@ class AdminService {
      */
     public static function setSetting(string $key, $value): array {
         try {
+            // STORAGE_AGENT_TOOLS.md A6: these two move where live data is written, so they are not on the allow-list.
+            if (in_array($key, ['home_cache_location', 'agent_tmp_location'], true)) {
+                return ['error' => 'Changing this storage location needs a human-approved proposal. Use aicli_propose_storage_setting.'];
+            }
             if (self::settingRule($key) === null) {
                 return ['error' => "'$key' is not on the Tier 2 settings allow-list (docs/specs/PLUGIN_MANAGEMENT_TOOLS.md). "
                     . 'Only these keys can be changed by a Plugin Management tool: ' . implode(', ', self::allowedSettingKeys()) . ', node_memory_<agentId>. '
-                    . 'Storage paths, the user account, and anything that moves or schedules data are not on this Tier 2 allow-list — change them from the Manager UI.'];
+                    . 'Main persistence paths, the user account, and anything that schedules or moves data are not on this Tier 2 allow-list — change them from the Manager UI. Cache and temporary folder paths have a mounted-pool rule; location changes need a person-approved proposal.'];
             }
             $value = (string)$value;
             if (!self::settingValueAllowed($key, $value)) {
                 $allowed = self::settingAllowedDescription((array)self::settingRule($key));
                 return ['error' => "'$value' is not a valid value for '$key'. Allowed: $allowed."];
+            }
+            if (in_array($key, ['home_cache_path', 'agent_tmp_path', 'history_move_path'], true)) {
+                $pathError = self::storageFolderSettingError($value);
+                if ($pathError !== null) return ['error' => $pathError];
             }
 
             // HOME_BACKUP.md: backup_target's regex only checks shape (an absolute
@@ -2746,10 +2795,442 @@ class AdminService {
         'aicli_set_workspace_env'  => 'executeApprovedSetWorkspaceEnv',
         'aicli_run_authorise_script' => 'executeApprovedRunScript',
         'aicli_run_start'            => 'executeApprovedRunStart',
+        'aicli_move_sessions'         => 'executeApprovedMoveSessions',
+        'aicli_bring_back_sessions'   => 'executeApprovedBringBackSessions',
+        'aicli_propose_storage_path_move' => 'executeApprovedStoragePathMove',
+        'aicli_propose_storage_conversion' => 'executeApprovedStorageConversion',
+        'aicli_propose_storage_setting' => 'executeApprovedStorageSetting',
         // #996: an automatic install found a changed vendor install script and did not run it. Not an agent tool:
         // only InstallerScriptTrust::propose() writes this item. Only a person's Approve runs the script.
         InstallerScriptTrust::TOOL     => 'executeApprovedAgentInstaller',
     ];
+
+    // ------------------------------------------------------------------
+    // STORAGE_AGENT_TOOLS.md A1-A6 (#1052). Reads use the last background
+    // measurement. Every operation that moves or changes storage waits for a
+    // person's approval in the Activity tray.
+    // ------------------------------------------------------------------
+
+    /** Current storage paths, engines, destinations and running job state. */
+    public static function storageSettings(): array {
+        try {
+            $config = ConfigService::getConfig();
+            require_once __DIR__ . '/StoragePathResolver.php';
+            require_once __DIR__ . '/StorageBackendPolicyService.php';
+            require_once __DIR__ . '/StorageBackendMigrationService.php';
+            require_once __DIR__ . '/StoragePathMoveJobService.php';
+            require_once __DIR__ . '/HistoryMoveService.php';
+            $migration = StorageBackendMigrationService::status();
+            $pathMove = ['pending' => StoragePathMoveJobService::hasPending()];
+            if (self::$storageJobStateReaderForTests !== null) {
+                $state = (self::$storageJobStateReaderForTests)();
+                $work = $state['work'] ?? null;
+                $jobs = (array)($state['jobs'] ?? []);
+            } else {
+                $work = SupervisorService::getWorkState();
+                $jobs = SupervisorService::listJobs();
+            }
+            return [
+                'home_storage_path' => StoragePathResolver::homePersistPathFromConfig($config),
+                'agent_storage_path' => StoragePathResolver::agentPersistPathFromConfig($config),
+                'storage_backend_homes' => StorageBackendPolicyService::kindMode($config, StorageBackendPolicyService::KIND_HOMES),
+                'storage_backend_agents' => StorageBackendPolicyService::kindMode($config, StorageBackendPolicyService::KIND_AGENTS),
+                'home_cache_location' => (string)($config['home_cache_location'] ?? 'ram'),
+                'home_cache_path' => (string)($config['home_cache_path'] ?? ''),
+                'home_cache_ram_mb' => (int)($config['home_cache_ram_mb'] ?? 1024),
+                'agent_tmp_location' => (string)($config['agent_tmp_location'] ?? 'ram'),
+                'agent_tmp_path' => (string)($config['agent_tmp_path'] ?? ''),
+                'history_move_path' => (string)($config['history_move_path'] ?? ''),
+                'mounted_pools' => HistoryMoveService::mountedPools(),
+                'storage_job' => [
+                    'migration' => $migration,
+                    'path_move' => $pathMove,
+                    'supervisor' => is_array($work) ? $work : [],
+                    'queued_jobs' => $jobs,
+                    'running' => in_array((string)($migration['status'] ?? ''), ['queued', 'running'], true)
+                        || !empty($pathMove['pending']) || $jobs !== []
+                        || (string)($work['state'] ?? '') === 'running',
+                ],
+            ];
+        } catch (\Throwable $e) {
+            return self::failure('storageSettings', $e);
+        }
+    }
+
+    /** Cached storage usage. This method never starts a measurement or walks a home. */
+    public static function storageUsage(string $user = ''): array {
+        try {
+            $data = BootSpaceService::read();
+            $users = array_unique(array_merge(array_keys((array)($data['history'] ?? [])), array_keys((array)($data['caches'] ?? []))));
+            sort($users, SORT_STRING);
+            if ($user !== '') {
+                if (!preg_match('/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/D', $user)) return ['error' => 'Enter a valid home name.'];
+                $users = in_array($user, $users, true) ? [$user] : [];
+            }
+            $homes = [];
+            $workspaces = ConfigService::getWorkspaces()['sessions'] ?? [];
+            foreach ($users as $name) {
+                $history = BootSpaceService::cachedHistory((string)$name, $data) ?? [];
+                $cache = BootSpaceService::cachedCache((string)$name, $data);
+                $agentRows = [];
+                foreach ($history as $agentId => $row) {
+                    $store = HistoryStoreService::stores()[$agentId] ?? null;
+                    $workspaceUsage = [];
+                    foreach ((array)($row['workspace_usage'] ?? []) as $folderKey => $usage) {
+                        if (!is_array($usage)) continue;
+                        $workspaceUsage[] = [
+                            'folder_key' => (string)$folderKey,
+                            'workspace' => self::knownWorkspaceForHistoryHint($workspaces, (string)$name, (string)$agentId, (string)$folderKey),
+                            'bytes' => (int)($usage['bytes'] ?? 0),
+                            'files' => (int)($usage['files'] ?? 0),
+                            'sessions' => (int)($usage['sessions'] ?? 0),
+                            'older_than' => (array)($usage['older_than'] ?? []),
+                        ];
+                    }
+                    $agentRows[$agentId] = [
+                        'label' => (string)($store['label'] ?? $agentId),
+                        'kind' => (string)($store['kind'] ?? 'unknown'),
+                        'bytes' => (int)($row['bytes'] ?? 0),
+                        'files' => (int)($row['files'] ?? 0),
+                        'sessions' => (int)($row['sessions'] ?? 0),
+                        'index_bytes' => (int)($row['index_bytes'] ?? 0),
+                        'older_than' => (array)($row['older_than'] ?? []),
+                        'partial' => !empty($row['partial']),
+                        'workspace_usage' => $workspaceUsage,
+                    ];
+                }
+                $homes[$name] = ['history' => $agentRows, 'caches' => $cache];
+            }
+            $agents = [];
+            foreach ((array)($data['agents'] ?? []) as $row) {
+                if (!is_array($row)) continue;
+                $id = (string)($row['id'] ?? '');
+                if ($id === '') continue;
+                $agents[$id] = [
+                    'name' => (string)($row['name'] ?? $id),
+                    'storage' => (string)($row['storage'] ?? ''),
+                    'current_bytes' => (int)($row['current_bytes'] ?? 0),
+                    'previous_bytes' => (int)($row['previous_bytes'] ?? 0),
+                    'total_bytes' => (int)($row['total_bytes'] ?? 0),
+                ];
+            }
+            return [
+                'measured_at' => (int)($data['measured_at'] ?? 0),
+                'has_data' => $data !== null,
+                'partial' => !empty($data['partial']),
+                'history_ages' => [2, 7, 14, 30],
+                'homes' => $homes,
+                'agents' => $agents,
+                'agent_tmp' => BootSpaceService::cachedAgentTmp($data),
+                'message' => $data === null ? 'No storage measurement is available. Ask a person to start one with measure-boot-space.' : '',
+            ];
+        } catch (\Throwable $e) {
+            return self::failure('storageUsage', $e);
+        }
+    }
+
+    /** Match a history folder key to a current workspace only when its path encoding is known. */
+    private static function knownWorkspaceForHistoryHint(array $sessions, string $user, string $agentId, string $folderKey): ?array {
+        foreach ($sessions as $session) {
+            if (!is_array($session) || (string)($session['user'] ?? 'root') !== $user || (string)($session['agentId'] ?? '') !== $agentId) continue;
+            $path = (string)($session['path'] ?? '');
+            if ($path === '') continue;
+            $slug = preg_replace('/[^A-Za-z0-9]/', '-', $path) ?? '';
+            $expected = $agentId === 'claude-code'
+                ? 'claude:' . $slug
+                : ($agentId === 'pi-coder' ? 'pi:--' . trim($slug, '-') . '--' : '');
+            if ($expected !== '' && $expected === $folderKey) {
+                return ['id' => (string)($session['id'] ?? ''), 'name' => (string)($session['name'] ?? ''), 'path' => $path];
+            }
+        }
+        return null;
+    }
+
+    /** Start the Boot disk space measurement without starting a second worker. */
+    public static function measureBootSpace(): array {
+        if (BootSpaceService::isMeasuring()) return ['error' => 'A storage measurement is already running.'];
+        return BootSpaceService::startMeasure()
+            ? ['started' => true, 'message' => 'The storage measurement started. Watch the Boot disk space card for the result.']
+            : ['error' => 'A storage measurement is already running.'];
+    }
+
+    private static function validStorageUser(string $user): bool {
+        return preg_match('/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/D', $user) === 1;
+    }
+
+    private static function validateHistoryDestination(string $dest): ?string {
+        require_once __DIR__ . '/HistoryMoveService.php';
+        if (!HistoryMoveService::destinationShapeOk($dest)) return 'The folder for moved sessions is not valid.';
+        $root = rtrim(getenv('AICLI_MNT_ROOT') ?: '/mnt', '/');
+        $relative = substr(rtrim($dest, '/'), strlen($root) + 1);
+        if (strpos(rtrim($dest, '/'), $root . '/') !== 0 || strpos($relative, '/') === false) {
+            return 'Choose a folder inside a mounted pool, not the pool itself.';
+        }
+        if (!HistoryMoveService::destinationMounted($dest)) return HistoryMoveService::REFUSE_ARRAY_STOPPED;
+        return null;
+    }
+
+    private static function historyHomeDir(string $user): string {
+        $env = getenv('AICLI_HISTORY_HOME_DIR');
+        if ($env !== false && $env !== '') return rtrim($env, '/');
+        return UtilityService::getWorkDir($user) . '/home';
+    }
+
+    /** Validate a session move and describe the cached selection. */
+    public static function validateMoveSessions(string $user, string $agent, int $days, string $folder = ''): array {
+        $user = trim($user); $agent = trim($agent); $folder = trim($folder);
+        if (!self::validStorageUser($user)) return ['error' => 'Enter a valid home name.'];
+        if (!in_array($days, [2, 7, 14, 30], true)) return ['error' => 'Choose an age of 2, 7, 14 or 30 days.'];
+        $stores = HistoryStoreService::stores();
+        if ($agent !== 'all' && !isset($stores[$agent])) return ['error' => 'Unknown agent.'];
+        $config = ConfigService::getConfig();
+        $dest = $folder !== '' ? $folder : (string)($config['history_move_path'] ?? '');
+        if ($dest === '') return ['error' => 'Choose a folder for moved sessions first.'];
+        $destinationError = self::validateHistoryDestination($dest);
+        if ($destinationError !== null) return ['error' => $destinationError];
+        if (StorageBackendMigrationService::isMigrationInProgress()) return ['error' => 'Wait for the storage migration to finish before moving conversation history.'];
+        $history = BootSpaceService::cachedHistory($user);
+        if ($history === null) return ['error' => 'No cached history measurement is available for this home. Ask a person to start one with measure-boot-space.'];
+        $selected = $agent === 'all' ? array_keys($stores) : [$agent];
+        $items = []; $bytes = 0; $files = 0; $sessions = 0;
+        foreach ($selected as $id) {
+            $store = $stores[$id];
+            $row = $history[$id] ?? null;
+            if ($store['kind'] !== 'files') {
+                $items[$id] = ['label' => $store['label'], 'movable' => false, 'reason' => 'This agent stores history in a database.'];
+                continue;
+            }
+            if (!is_array($row) || !isset($row['older_than'][$days])) {
+                return ['error' => 'The last measurement does not include the requested age. Ask a person to start one with measure-boot-space.'];
+            }
+            $age = $row['older_than'][$days];
+            $items[$id] = ['label' => $store['label'], 'movable' => true, 'bytes' => (int)$age['bytes'], 'files' => (int)$age['files'], 'sessions' => (int)$age['sessions']];
+            $bytes += (int)$age['bytes']; $files += (int)$age['files']; $sessions += (int)$age['sessions'];
+        }
+        if ($files < 1) return ['error' => 'The last measurement lists no movable sessions for this request.'];
+        $parts = [];
+        foreach ($items as $id => $entry) {
+            $parts[] = !empty($entry['movable'])
+                ? $entry['label'] . ': ' . (int)$entry['sessions'] . ' sessions, ' . BootSpaceService::human((int)$entry['bytes'])
+                : $entry['label'] . ': not movable (database history)';
+        }
+        $description = 'Move sessions older than ' . $days . ' days for ' . $user . ' to ' . $dest . '. ' . implode('; ', $parts)
+            . '. About ' . $files . ' files and ' . BootSpaceService::human($bytes) . ' will move. No session closes. A person must approve this request.';
+        return ['description' => $description, 'params' => ['user' => $user, 'agent' => $agent, 'days' => $days, 'dest' => $dest, 'items' => $items]];
+    }
+
+    public static function proposeMoveSessions(string $user, string $agent, int $days, string $folder = ''): array {
+        $check = self::validateMoveSessions($user, $agent, $days, $folder);
+        return isset($check['error']) ? $check : self::proposePending('aicli_move_sessions', $check['description'], $check['params']);
+    }
+
+    /** Validate a bring-back request and guard the boot disk before proposing. */
+    public static function validateBringBackSessions(string $user, string $agent, string $folder = ''): array {
+        $user = trim($user); $agent = trim($agent); $folder = trim($folder);
+        if (!self::validStorageUser($user)) return ['error' => 'Enter a valid home name.'];
+        $stores = HistoryStoreService::stores();
+        if ($agent !== 'all' && !isset($stores[$agent])) return ['error' => 'Unknown agent.'];
+        $config = ConfigService::getConfig();
+        $dest = $folder !== '' ? $folder : (string)($config['history_move_path'] ?? '');
+        if ($dest === '') return ['error' => 'Choose a folder for moved sessions first.'];
+        $destinationError = self::validateHistoryDestination($dest);
+        if ($destinationError !== null) return ['error' => $destinationError];
+        if (StorageBackendMigrationService::isMigrationInProgress()) return ['error' => 'Wait for the storage migration to finish before bringing sessions back.'];
+        $moved = HistoryMoveService::movedSummary($dest, $user);
+        $selected = $agent === 'all' ? $moved : (isset($moved[$agent]) ? [$agent => $moved[$agent]] : []);
+        if ($selected === []) return ['error' => 'No moved sessions were found for this request.'];
+        $bytes = 0; $files = 0; $items = [];
+        foreach ($selected as $id => $row) {
+            $label = (string)($stores[$id]['label'] ?? $id);
+            $items[$id] = ['label' => $label, 'files' => (int)$row['files'], 'bytes' => (int)$row['bytes']];
+            $files += (int)$row['files']; $bytes += (int)$row['bytes'];
+        }
+        $home = self::historyHomeDir($user);
+        $refusal = BootSpaceService::writeGuard($home, $bytes, 'bringing the sessions back', ['no_track' => true]);
+        if ($refusal !== null) return ['error' => $refusal];
+        $description = 'Bring back ' . $files . ' moved session files (' . BootSpaceService::human($bytes) . ') for ' . $user . ' from ' . $dest
+            . '. ' . implode('; ', array_map(static fn($id, $row) => $row['label'] . ': ' . $row['files'] . ' files, ' . BootSpaceService::human($row['bytes']), array_keys($items), array_values($items)))
+            . '. Existing files are not overwritten. A person must approve this request.';
+        return ['description' => $description, 'params' => ['user' => $user, 'agent' => $agent, 'dest' => $dest, 'items' => $items, 'bytes' => $bytes]];
+    }
+
+    public static function proposeBringBackSessions(string $user, string $agent, string $folder = ''): array {
+        $check = self::validateBringBackSessions($user, $agent, $folder);
+        return isset($check['error']) ? $check : self::proposePending('aicli_bring_back_sessions', $check['description'], $check['params']);
+    }
+
+    /** Validate a target for a path move using the Storage tab's target rule. */
+    public static function validateStoragePathMove(string $kind, string $path): array {
+        $kind = trim($kind); $path = trim($path);
+        if (!in_array($kind, ['homes', 'agents'], true)) return ['error' => 'Choose homes or agents.'];
+        if ($path === '') return ['error' => 'Enter a storage folder.'];
+        if (StorageBackendMigrationService::isMigrationInProgress()) return ['error' => 'A storage job is already running. Wait for it to finish.'];
+        if (StoragePathMoveJobService::hasPending()) return ['error' => 'A storage path move is already queued. Wait for it to finish.'];
+        $config = ConfigService::getConfig();
+        $configKey = $kind === 'homes' ? 'home_storage_path' : 'agent_storage_path';
+        $current = $kind === 'homes' ? StoragePathResolver::homePersistPathFromConfig($config) : StoragePathResolver::agentPersistPathFromConfig($config);
+        if ($path === $current) return ['error' => 'That is already the current storage folder.'];
+        $targetKind = $kind === 'homes' ? 'home' : 'agent';
+        $check = self::$storageTargetValidatorForTests !== null
+            ? (self::$storageTargetValidatorForTests)($targetKind, $path, $config)
+            : StorageTargetService::validateTarget($targetKind, $path, $config);
+        if (empty($check['ok'])) return ['error' => (string)($check['message'] ?? 'The storage folder is not available.')];
+        $resolved = (string)($check['resolved_path'] ?: $path);
+        $data = BootSpaceService::read();
+        $bytes = 0;
+        foreach ((array)($data['parts'] ?? []) as $part) {
+            $key = (string)($part['key'] ?? '');
+            if (($kind === 'homes' && strpos($key, 'home:') === 0) || ($kind === 'agents' && strpos($key, 'agents:') === 0)) $bytes += (int)($part['bytes'] ?? 0);
+        }
+        $size = $data === null ? 'the size is not available from the last measurement' : 'about ' . BootSpaceService::human($bytes) . ' from the last measurement';
+        $description = 'Move ' . $kind . ' storage from ' . $current . ' to ' . $resolved . '. The move closes the sessions that use this storage, saves their changes, copies ' . $size . ', then relaunches the sessions. A person must approve this request.';
+        return ['description' => $description, 'params' => ['kind' => $kind, 'path' => $resolved, 'old_path' => $current, 'estimated_bytes' => $bytes, 'config_key' => $configKey]];
+    }
+
+    public static function proposeStoragePathMove(string $kind, string $path): array {
+        $check = self::validateStoragePathMove($kind, $path);
+        return isset($check['error']) ? $check : self::proposePending('aicli_propose_storage_path_move', $check['description'], $check['params']);
+    }
+
+    /** Run the migration preflight before proposing a backend conversion. */
+    public static function validateStorageConversion(string $kind, string $target): array {
+        $kind = trim($kind); $target = trim($target);
+        if (!in_array($kind, ['homes', 'agents'], true)) return ['error' => 'Choose homes or agents.'];
+        if (!in_array($target, ['layering', 'passthrough'], true)) return ['error' => 'Choose layering or passthrough.'];
+        $check = self::storageConversionPreflight($target, ConfigService::getConfig(), $kind);
+        if (($check['status'] ?? '') !== 'ok') return ['error' => (string)($check['message'] ?? 'The storage conversion is refused.')];
+        $wearAcknowledgementRequired = !empty($check['requires_acknowledgement']);
+        $description = (string)$check['message'];
+        if ($wearAcknowledgementRequired) {
+            $description .= ' A person must approve this request to acknowledge the removable-drive wear warning.';
+        } else {
+            $description .= ' A person must approve this conversion.';
+        }
+        return ['description' => $description, 'params' => [
+            'kind' => $kind,
+            'target' => $target,
+            'wear_acknowledgement_required' => $wearAcknowledgementRequired,
+        ]];
+    }
+
+    public static function proposeStorageConversion(string $kind, string $target): array {
+        try {
+            $check = self::validateStorageConversion($kind, $target);
+            return isset($check['error']) ? $check : self::proposePending('aicli_propose_storage_conversion', $check['description'], $check['params']);
+        } catch (\Throwable $e) {
+            return self::failure('proposeStorageConversion', $e);
+        }
+    }
+
+    /** Run the migration preflight, with a fixture seam for approval tests. */
+    private static function storageConversionPreflight(string $target, array $config, string $kind): array {
+        if (self::$storageMigrationPreflightForTests !== null) {
+            return (self::$storageMigrationPreflightForTests)($target, $config, $kind);
+        }
+        return StorageBackendMigrationService::preflight($target, $config, [], $kind);
+    }
+
+    /** Only these two storage setting changes can be proposed by an agent. */
+    public static function validateStorageSetting(string $key, string $value): array {
+        if (!in_array($key, ['home_cache_location', 'agent_tmp_location'], true)) return ['error' => 'Only home_cache_location and agent_tmp_location can be proposed here.'];
+        $allowed = $key === 'home_cache_location' ? ['ram', 'pool'] : ['ram', 'pool', 'boot'];
+        if (!in_array($value, $allowed, true)) return ['error' => "Choose one of: " . implode(', ', $allowed) . '.'];
+        $config = ConfigService::getConfig();
+        if ((string)($config[$key] ?? 'ram') === $value) return ['error' => 'That storage location is already set.'];
+        if ($value === 'pool') {
+            $pathKey = $key === 'home_cache_location' ? 'home_cache_path' : 'agent_tmp_path';
+            $path = (string)($config[$pathKey] ?? '');
+            if ($path === '' || self::validateHistoryDestination($path) !== null) return ['error' => 'Choose a folder under a mounted pool before changing this location to pool.'];
+        }
+        if ($key === 'agent_tmp_location' && $value === 'boot' && !AgentTempService::bootAllowed()) return ['error' => 'The boot disk is not an internal disk, so it cannot hold agent temporary files.'];
+        $label = $key === 'home_cache_location' ? 'home cache location' : 'agent temporary folder';
+        return ['description' => 'Change the ' . $label . ' from ' . (string)($config[$key] ?? 'ram') . ' to ' . $value . '. New sessions will use this location. Existing files are not moved. A person must approve this request.',
+            'params' => ['key' => $key, 'value' => $value]];
+    }
+
+    public static function proposeStorageSetting(string $key, string $value): array {
+        $check = self::validateStorageSetting($key, $value);
+        return isset($check['error']) ? $check : self::proposePending('aicli_propose_storage_setting', $check['description'], $check['params']);
+    }
+
+    /** Recheck, then queue the same history supervisor job as the Storage card. */
+    private static function queueHistoryJob(string $op, array $params): array {
+        require_once __DIR__ . '/HistoryJobService.php';
+        require_once __DIR__ . '/SupervisorService.php';
+        require_once __DIR__ . '/ActivityService.php';
+        $user = (string)$params['user']; $agent = (string)$params['agent']; $dest = (string)$params['dest'];
+        $jobId = SupervisorService::generateJobId($op, 'home', $user);
+        if (!HistoryJobService::writeOptions($jobId, [
+            'op' => $op, 'user' => $user, 'agent' => $agent, 'days' => (int)($params['days'] ?? 0),
+            'dest' => $dest, 'home' => self::historyHomeDir($user),
+        ])) return ['error' => 'Could not prepare the job. Try again.'];
+        if (!SupervisorService::enqueue('home', $user, $op, 'user_history', 5, $jobId)) {
+            HistoryJobService::deleteOptions($jobId);
+            return ['error' => 'Could not queue the job. Try again.'];
+        }
+        $label = $op === HistoryJobService::OP_BACK ? "Bringing back old sessions for $user" : 'Moving old sessions of ' . $user . ' to ' . basename($dest);
+        ActivityService::register('storage_job_' . $jobId, 'storage', $label, ['step' => 'Queued', 'progress' => 5, 'meta' => ['jobId' => $jobId, 'cancel' => 'none']]);
+        SupervisorService::wake();
+        return ['job_id' => $jobId, 'message' => 'Queued. Watch the activity tray for progress.'];
+    }
+
+    public static function executeApprovedMoveSessions(array $params): array {
+        $check = self::validateMoveSessions((string)($params['user'] ?? ''), (string)($params['agent'] ?? ''), (int)($params['days'] ?? 0), (string)($params['dest'] ?? ''));
+        if (isset($check['error'])) return $check;
+        $fresh = $check['params'];
+        $queued = self::queueHistoryJob(HistoryJobService::OP_MOVE, $fresh);
+        return isset($queued['error']) ? $queued : ['finishText' => 'The move is queued.', 'job_id' => $queued['job_id']];
+    }
+
+    public static function executeApprovedBringBackSessions(array $params): array {
+        $check = self::validateBringBackSessions((string)($params['user'] ?? ''), (string)($params['agent'] ?? ''), (string)($params['dest'] ?? ''));
+        if (isset($check['error'])) return $check;
+        $fresh = $check['params'];
+        $queued = self::queueHistoryJob(HistoryJobService::OP_BACK, $fresh);
+        return isset($queued['error']) ? $queued : ['finishText' => 'The sessions are coming back.', 'job_id' => $queued['job_id']];
+    }
+
+    public static function executeApprovedStoragePathMove(array $params): array {
+        $check = self::validateStoragePathMove((string)($params['kind'] ?? ''), (string)($params['path'] ?? ''));
+        if (isset($check['error'])) return $check;
+        if (isset($params['old_path']) && (string)$params['old_path'] !== (string)$check['params']['old_path']) {
+            return ['error' => 'The current storage folder changed after this request. Propose the move again.'];
+        }
+        $kind = (string)$check['params']['kind']; $config = ConfigService::getConfig();
+        require_once __DIR__ . '/../handlers/StorageHandler.php';
+        $result = $kind === 'homes'
+            ? \AICliAgents\Handlers\StorageHandler::queuePathMove($config, '', (string)$check['params']['path'])
+            : \AICliAgents\Handlers\StorageHandler::queuePathMove($config, (string)$check['params']['path'], '');
+        if (($result['status'] ?? '') !== 'queued') return ['error' => (string)($result['message'] ?? 'The storage move was not queued.')];
+        return ['finishText' => 'The storage move is queued. The sessions will close and relaunch around the move.', 'job_id' => (string)($result['job_id'] ?? '')];
+    }
+
+    public static function executeApprovedStorageConversion(array $params): array {
+        $check = self::validateStorageConversion((string)($params['kind'] ?? ''), (string)($params['target'] ?? ''));
+        if (isset($check['error'])) return $check;
+        $kind = (string)$check['params']['kind']; $target = (string)$check['params']['target'];
+        $config = ConfigService::getConfig();
+        $preflight = self::storageConversionPreflight($target, $config, $kind);
+        if (($preflight['status'] ?? '') !== 'ok') return ['error' => (string)($preflight['message'] ?? 'The storage conversion is refused.')];
+        $acknowledged = !empty($params['wear_acknowledgement_required']);
+        if (!empty($preflight['requires_acknowledgement']) && !$acknowledged) {
+            return ['error' => 'The target now needs a removable-drive wear acknowledgement. Propose the conversion again so a person can review and approve the warning.'];
+        }
+        $result = self::$storageMigrationStartForTests !== null
+            ? (self::$storageMigrationStartForTests)($target, $acknowledged, $config, $kind)
+            : StorageBackendMigrationService::startAsync($target, $acknowledged, $config, [], $kind);
+        if (($result['status'] ?? '') !== 'queued') return ['error' => (string)($result['message'] ?? 'The storage conversion was not queued.')];
+        return ['finishText' => 'The storage conversion is queued.', 'job_id' => (string)($result['job_id'] ?? '')];
+    }
+
+    public static function executeApprovedStorageSetting(array $params): array {
+        $check = self::validateStorageSetting((string)($params['key'] ?? ''), (string)($params['value'] ?? ''));
+        if (isset($check['error'])) return $check;
+        $key = (string)$check['params']['key']; $value = (string)$check['params']['value'];
+        if (!ConfigService::saveConfig([$key => $value])) return ['error' => 'Write failed.'];
+        self::emitEvent('settings.changed', ['name' => $key], "Setting '$key' changed", ['key' => $key, 'value' => $value, 'changed' => true]);
+        return ['finishText' => 'The storage location setting changed.'];
+    }
 
     /** R10: a person approved an unknown or changed script. Stores its hash on the Authorised scripts list. @param array<string,mixed> $params @return array<string,mixed> */
     public static function executeApprovedRunScript(array $params): array {

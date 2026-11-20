@@ -150,7 +150,7 @@ Press a file. A text file opens in the file viewer in the same page. Another fil
 | **Full page** | Hides the header. The X button leaves this mode. |
 | **Close** | Asks "Discard changes?" when you have unsaved edits. |
 
-On a phone, **Copy bookmark link**, **Full page** and the secret toggle sit in a **More actions** menu. A file under `/tmp` is read-only. A file over 5 MB opens cut at 5 MB and **Save** stays off, so that the plugin cannot save half a file.
+On a phone, **Copy bookmark link**, **Full page** and the secret toggle sit in a **More actions** menu. A file under `/tmp` is read-only. A file over 5 MB opens cut at 5 MB and **Save** stays off, so that the plugin cannot save half a file. Press **Print** to print the file as it is shown (Markdown with its tables and check boxes, HTML as the page, or plain text in a monospace font), using the browser's print dialog for PDF export.
 
 #### Drop a token file for a running session
 

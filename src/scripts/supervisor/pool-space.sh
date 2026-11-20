@@ -1,25 +1,29 @@
 #!/bin/bash
 source "$(dirname "${BASH_SOURCE[0]}")/../storage/resolve_paths.sh" || { echo 'resolve_paths.sh missing' >&2; exit 1; }
 # pool-space.sh — warn early when the file system that holds the persistence
-# folder (the boot disk) fills up (Forgejo #393,
+# folder (the boot disk) fills up (Forgejo #393, #1050,
 # docs/specs/HARD_STOP_RESILIENCE.md R9).
 #
 # Sourced by aicli-supervisor.sh. The supervisor calls _pool_space_tick on
 # every tick. The function acts only every 300 seconds:
-#   - At or above AICLI_POOL_EARLY_PCT (default 80) and below the warn limit: it
+#   - At or above the configured early limit (default 80) and below the warn limit: it
 #     keeps one Activity tray entry (pool_space_<mount>, status waiting) and the
 #     card shows a warning. It sends NO push notice (#755).
-#   - At or above AICLI_POOL_WARN_PCT (default 85): the same tray entry, and ONE
+#   - At or above the configured warn limit (default 85): the same tray entry, and ONE
 #     push notice per 6 hours that names the free space and the biggest users.
 #     A rise from 80 to 86 gives one notice, not two.
-#   - Below AICLI_POOL_CLEAR_PCT (default 77): it finishes the tray entry.
+#   - Below three points under the early limit (default 77): it finishes the tray entry.
 #   - Between the clear limit and the early limit: it changes nothing (hysteresis).
-# The numbers match BootSpaceService::EARLY_PCT, WARN_PCT and CLEAR_PCT; a PHP test pins that.
+# The default levels match BootSpaceService. A PHP test pins the defaults.
+#   - A fast fill keeps one `boot_fill_rate` entry until the drive stays above
+#     twice the configured time limit for one hour.
 # Every step is best effort. The function always returns 0.
 #
 # Test overrides (environment): AICLI_POOL_PERSIST_PATH, AICLI_POOL_STATE_DIR,
 # AICLI_POOL_NOW (epoch seconds), AICLI_POOL_DF_CMD (replaces df),
-# AICLI_POOL_EARLY_PCT, AICLI_POOL_WARN_PCT, AICLI_POOL_CLEAR_PCT, AICLI_POOL_INTERVAL, AICLI_BOOT_SPACE_FILE.
+# AICLI_POOL_EARLY_PCT, AICLI_POOL_WARN_PCT, AICLI_POOL_CRITICAL_PCT,
+# AICLI_POOL_CLEAR_PCT, AICLI_POOL_WARN_HOURS, AICLI_POOL_BOOT_TIME,
+# AICLI_POOL_INTERVAL, AICLI_BOOT_SPACE_FILE.
 
 _POOL_SPACE_LAST=0   # epoch of the last check in this process
 
@@ -28,6 +32,7 @@ _POOL_SPACE_LAST=0   # epoch of the last check in this process
 # without php, or without the manager include. A test replaces this function.
 _pool_space_php() {
     [ -z "${AICLI_JOBS_DIR:-}" ] || return 0
+    local afford="${4:-0}"
     local inc="${AICLI_MANAGER_PHP:-/usr/local/emhttp/plugins/unraid-aicliagents/src/includes/AICliAgentsManager.php}"
     [ -f "$inc" ] || return 0
     command -v php >/dev/null 2>&1 || return 0
@@ -43,10 +48,21 @@ _pool_space_php() {
             if ($argv[2] === "close") {
                 \AICliAgents\Services\ActivityService::finish($op);
             } else {
+                $meta = ["entity" => "pool/" . $op];
+                if ($argv[5] === "1") $meta["bootFillActions"] = true;
+                if ($op === "boot_fill_rate") $meta["bootFillRate"] = true;
                 \AICliAgents\Services\ActivityService::register($op, "storage", $argv[4],
-                    ["meta" => ["entity" => "pool/" . $op]]);
-                \AICliAgents\Services\ActivityService::wait($op, "Waiting for free space");
-            }' -- "$inc" "$1" "$2" "${3:-}" >/dev/null 2>&1
+                    ["meta" => $meta]);
+                \AICliAgents\Services\ActivityService::wait($op, $op === "boot_fill_rate"
+                    ? "Monitoring the boot drive fill rate" : "Waiting for free space");
+                if ($argv[2] === "open" && $op === "boot_fill_rate") {
+                    try {
+                        \AICliAgents\Services\VoiceService::speak(
+                            "The boot drive is filling fast. Open Storage to choose Archive or Move old sessions.",
+                            ["workspaceId" => "", "agentId" => "", "name" => "Storage Supervisor"]);
+                    } catch (\Throwable $e) { /* Best effort. */ }
+                }
+            }' -- "$inc" "$1" "$2" "${3:-}" "$afford" >/dev/null 2>&1
     ) || true
 }
 
@@ -74,6 +90,71 @@ _pool_space_cached_old_mb() {
     b="$(grep -o '"key":"agents:old"[^}]*' "$f" 2>/dev/null | head -n 1 | grep -o '"bytes":[0-9]*' | head -n 1 | sed 's/[^0-9]//g')"
     case "$b" in ''|*[!0-9]*) return 0 ;; esac
     printf '%s\n' $(( b / 1048576 ))
+}
+
+# Keep one day of free-space samples. A reboot starts a new history, and a
+# clock that moves backwards cannot make a sample from the future look current.
+_pool_space_sample() {
+    local state="$1" now="$2" free_bytes="$3" boot tmp sorted
+    local file="$state/boot-fill-samples"
+    boot="${AICLI_POOL_BOOT_TIME:-}"
+    if [[ ! "$boot" =~ ^[0-9]+$ ]]; then
+        boot="$(awk '$1 == "btime" { print $2; exit }' /proc/stat 2>/dev/null)"
+    fi
+    if [[ ! "$boot" =~ ^[0-9]+$ ]]; then boot="$now"; fi
+    tmp="$file.tmp.$$"
+    : > "$tmp" 2>/dev/null || return 0
+    if [ -f "$file" ]; then
+        awk -v boot="$boot" -v now="$now" -v oldest="$((now - 86400))" \
+            '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $1 >= boot && $1 >= oldest && $1 <= now { print $1, $2 }' \
+            "$file" >> "$tmp" 2>/dev/null || true
+    fi
+    printf '%s %s\n' "$now" "$free_bytes" >> "$tmp" 2>/dev/null || true
+    sorted="$file.sorted.$$"
+    sort -n -k1,1 "$tmp" 2>/dev/null | awk '!seen[$1]++' | tail -n 288 > "$sorted" 2>/dev/null || true
+    if [ -s "$sorted" ]; then mv -f "$sorted" "$file" 2>/dev/null || true; else rm -f "$sorted"; fi
+    rm -f "$tmp" 2>/dev/null || true
+}
+
+# Print rate1_MB_per_hour rate6_MB_per_hour hours_until_full. A negative rate
+# means free space grew. A rate is zero until its full time window is available.
+_pool_space_fill_stats() {
+    local file="$1" now="$2"
+    awk -v now="$now" '
+        $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $1 <= now { t[++n]=$1; f[n]=$2 }
+        END {
+            if (n < 2) { print "0 0 0"; exit }
+            last=n
+            for (i=1; i<n; i++) { if (t[i] <= now-3600) one=i }
+            for (i=1; i<n; i++) { if (t[i] <= now-21600) six=i }
+            r1=0; r6=0
+            if (one > 0 && t[last] > t[one]) r1=(f[one]-f[last])*3600/(t[last]-t[one])/1048576
+            if (six > 0 && t[last] > t[six]) r6=(f[six]-f[last])*3600/(t[last]-t[six])/1048576
+            rate=(r1 > r6 ? r1 : r6)
+            ttf=(rate > 0 ? f[last]/1048576/rate : 0)
+            printf "%.4f %.4f %.4f\n", r1, r6, ttf
+        }' "$file" 2>/dev/null
+}
+
+_pool_space_growth_text() {
+    local f="${AICLI_BOOT_SPACE_FILE:-${MOUNT_ROOT}/.boot_space.json}" now="${1:-$(date +%s)}"
+    [ -f "$f" ] && command -v jq >/dev/null 2>&1 || return 0
+    jq -r --argjson now "$now" 'select((.measured_at // 0) >= ($now - 3600)) | (.growth // [])[:3][] | select((.bytes // 0) > 0) | "\(.label // "A folder") grew by \((((.bytes + 524288) / 1048576) | floor)) MB"' "$f" 2>/dev/null \
+        | paste -sd ', ' -
+}
+
+_pool_space_fill_label() {
+    local r1="$1" r6="$2" ttf="$3" growth="$4" rate hours label
+    rate="$(awk -v a="$r1" -v b="$r6" 'BEGIN { if (a > b) printf "%.0f", a; else printf "%.0f", b }')"
+    if awk -v a="$r1" -v b="$r6" 'BEGIN { exit !((a > 0) || (b > 0)) }'; then
+        hours="$(awk -v h="$ttf" 'BEGIN { if (h < 10) printf "%.1f", h; else printf "%.0f", h }')"
+        label="The boot drive is filling at ${rate} MB an hour and will be full in about ${hours} hours."
+    else
+        label="The boot drive is not filling at the current measured rate."
+    fi
+    [ -z "$growth" ] || label+=" The folders that grew most are: ${growth}."
+    label+=" Open Storage, Boot disk space. Choose Archive… or Move old sessions…."
+    printf '%s\n' "$label"
 }
 
 # _pool_space_scan <persist dir> — measure the biggest users. It sets two variables:
@@ -154,15 +235,29 @@ _pool_space_tick() {
     fi
     local state="${AICLI_POOL_STATE_DIR:-${MOUNT_ROOT}}"
     local interval="${AICLI_POOL_INTERVAL:-300}"
-    local early="${AICLI_POOL_EARLY_PCT:-80}" warn="${AICLI_POOL_WARN_PCT:-85}" clear="${AICLI_POOL_CLEAR_PCT:-77}"
-    local now line size used avail mount pct free_mb safe op marker last_pct users msg label d advice band_now band_was
+    local early="${AICLI_POOL_EARLY_PCT:-}" warn="${AICLI_POOL_WARN_PCT:-}" critical="${AICLI_POOL_CRITICAL_PCT:-}"
+    local clear="${AICLI_POOL_CLEAR_PCT:-}" fill_warn_hours="${AICLI_POOL_WARN_HOURS:-}"
+    local now line size used avail mount pct free_mb free_bytes safe op marker last_pct users msg label d advice band_now band_was
+    local sample_file stats rate1 rate6 ttf growth fill_marker opened close_since fast above fill_label severity
     now="${AICLI_POOL_NOW:-$(date +%s)}"
     case "$interval" in ''|*[!0-9]*) interval=300 ;; esac
+    [ -n "$early" ] || early="$(_rp_read_cfg boot_space_early_pct 2>/dev/null)"
+    [ -n "$warn" ] || warn="$(_rp_read_cfg boot_space_warn_pct 2>/dev/null)"
+    [ -n "$critical" ] || critical="$(_rp_read_cfg boot_space_critical_pct 2>/dev/null)"
+    [ -n "$fill_warn_hours" ] || fill_warn_hours="$(_rp_read_cfg boot_fill_warn_hours 2>/dev/null)"
     case "$early" in ''|*[!0-9]*) early=80 ;; esac
     case "$warn" in ''|*[!0-9]*) warn=85 ;; esac
-    case "$clear" in ''|*[!0-9]*) clear=77 ;; esac
+    case "$critical" in ''|*[!0-9]*) critical=95 ;; esac
+    case "$fill_warn_hours" in ''|*[!0-9]*) fill_warn_hours=12 ;; esac
+    case "$clear" in ''|*[!0-9]*) clear=$((early - 3)) ;; esac
+    [ "$early" -ge 50 ] && [ "$early" -le 95 ] || early=80
+    [ "$warn" -ge 55 ] && [ "$warn" -le 97 ] || warn=85
+    [ "$critical" -ge 60 ] && [ "$critical" -le 99 ] || critical=95
+    [ "$fill_warn_hours" -le 72 ] || fill_warn_hours=12
     # The warn limit is never below the early limit.
     [ "$warn" -ge "$early" ] || warn="$early"
+    [ "$critical" -ge "$warn" ] || critical="$warn"
+    [ "$clear" -lt "$early" ] || clear=$((early - 3))
     [ $(( now - _POOL_SPACE_LAST )) -ge "$interval" ] || return 0
     _POOL_SPACE_LAST="$now"
 
@@ -180,6 +275,7 @@ _pool_space_tick() {
     case "$avail" in ''|*[!0-9]*) return 0 ;; esac
     [ "$size" -gt 0 ] || return 0
     free_mb="$avail"
+    free_bytes=$(( avail * 1048576 ))
     pct=$(( (used * 100 + size / 2) / size ))
     [ -n "$mount" ] || mount="boot"
     safe="${mount//[^a-zA-Z0-9_-]/_}"
@@ -203,7 +299,8 @@ _pool_space_tick() {
             if [ $(( now - last_pct )) -ge 21600 ]; then
                 echo "$now" > "$d" 2>/dev/null || true
                 if declare -f _supervisor_notify >/dev/null 2>&1; then
-                    _supervisor_notify "warning" "AICliAgents: the boot disk is ${pct}% full" "$msg" "$op" 21600 "/AICliAgentsManager#boot-space" || true
+                    severity="warning"; [ "$pct" -lt "$critical" ] || severity="critical"
+                    _supervisor_notify "$severity" "AICliAgents: the boot disk is ${pct}% full" "$msg" "$op" 21600 "/AICliAgentsManager#boot-space" || true
                 fi
             fi
         fi
@@ -215,7 +312,7 @@ _pool_space_tick() {
         case "$last_pct" in
             ''|*[!0-9]*)
                 echo "$pct" > "$marker" 2>/dev/null || true
-                _pool_space_php open "$op" "$label" || true ;;
+                _pool_space_php open "$op" "$label" "$([ "$pct" -ge "$warn" ] && echo 1 || echo 0)" || true ;;
             *)
                 d=$(( pct - last_pct )); [ "$d" -ge 0 ] || d=$(( -d ))
                 # A band change (early to warn or back) refreshes the text even for one point.
@@ -223,7 +320,7 @@ _pool_space_tick() {
                 band_was=0; [ "$last_pct" -lt "$warn" ] || band_was=1
                 if [ "$d" -ge 2 ] || [ "$band_now" != "$band_was" ]; then
                     echo "$pct" > "$marker" 2>/dev/null || true
-                    _pool_space_php refresh "$op" "$label" || true
+                    _pool_space_php refresh "$op" "$label" "$([ "$pct" -ge "$warn" ] && echo 1 || echo 0)" || true
                 fi ;;
         esac
     elif [ "$pct" -lt "$clear" ]; then
@@ -232,6 +329,59 @@ _pool_space_tick() {
             rm -f "$state/.${op}.notified" 2>/dev/null || true
             _pool_space_php close "$op" "" || true
         fi
+    fi
+
+    # Keep a bounded history and raise a separate entry only when the rates
+    # meet the two-window rule, or the one-hour rate is exceptionally high.
+    sample_file="$state/boot-fill-samples"
+    _pool_space_sample "$state" "$now" "$free_bytes"
+    stats="$(_pool_space_fill_stats "$sample_file" "$now")"
+    read -r rate1 rate6 ttf <<< "$stats"
+    rate1="${rate1:-0}"; rate6="${rate6:-0}"; ttf="${ttf:-0}"
+    growth="$(_pool_space_growth_text "$now")"
+    fill_marker="$state/.boot_fill_rate.tray"
+    fast=0
+    if [ "$fill_warn_hours" -gt 0 ]; then
+        fast="$(awk -v r1="$rate1" -v r6="$rate6" -v ttf="$ttf" -v free="$free_bytes" -v limit="$fill_warn_hours" 'BEGIN {
+            t1=(r1 > 0 ? free/1048576/r1 : 0); t6=(r6 > 0 ? free/1048576/r6 : 0)
+            if ((r1 > 0 && r6 > 0 && t1 < limit && t6 < limit) || (r1 > 0 && t1 < limit/4)) print 1; else print 0
+        }')"
+    fi
+    fill_label="$(_pool_space_fill_label "$rate1" "$rate6" "$ttf" "$growth")"
+    if [ -f "$fill_marker" ]; then
+        opened=0; close_since=0; read -r opened close_since < "$fill_marker" 2>/dev/null || true
+        case "$opened" in ''|*[!0-9]*) opened="$now" ;; esac
+        case "$close_since" in ''|*[!0-9]*) close_since=0 ;; esac
+        above="$(awk -v r1="$rate1" -v r6="$rate6" -v ttf="$ttf" -v limit="$fill_warn_hours" 'BEGIN {
+            if (limit <= 0) print 1;
+            else if (r1 <= 0 && r6 <= 0) print 1;
+            else if (ttf > 2*limit) print 1;
+            else print 0
+        }')"
+        if [ "$fill_warn_hours" -eq 0 ]; then
+            rm -f "$fill_marker" 2>/dev/null || true
+            _pool_space_php close boot_fill_rate "" || true
+        elif [ "$above" = 1 ]; then
+            if [ "$close_since" -eq 0 ]; then
+                close_since="$now"
+                printf '%s %s\n' "$opened" "$close_since" > "$fill_marker" 2>/dev/null || true
+                _pool_space_php refresh boot_fill_rate "$fill_label" 1 || true
+            elif [ $((now - close_since)) -ge 3600 ]; then
+                rm -f "$fill_marker" 2>/dev/null || true
+                _pool_space_php close boot_fill_rate "" || true
+            else
+                _pool_space_php refresh boot_fill_rate "$fill_label" 1 || true
+            fi
+        else
+            if [ "$close_since" -ne 0 ]; then
+                close_since=0
+                printf '%s 0\n' "$opened" > "$fill_marker" 2>/dev/null || true
+            fi
+            _pool_space_php refresh boot_fill_rate "$fill_label" 1 || true
+        fi
+    elif [ "$fast" = 1 ]; then
+        printf '%s 0\n' "$now" > "$fill_marker" 2>/dev/null || true
+        _pool_space_php open boot_fill_rate "$fill_label" 1 || true
     fi
     return 0
 }

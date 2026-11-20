@@ -1211,6 +1211,15 @@
                     var opId = el.getAttribute('data-opid') || '';
                     var isLocal = el.getAttribute('data-local') === '1';
                     if (act === 'toggle') { self._open = !self._open; self._render(); return; }
+                    if (act === 'boot_fill_archive' || act === 'boot_fill_move') {
+                        var fillKind = act === 'boot_fill_archive' ? 'archive' : 'move';
+                        if (window.aicliBootSpace && typeof window.aicliBootSpace.openFromActivity === 'function') {
+                            window.aicliBootSpace.openFromActivity(fillKind);
+                        } else {
+                            window.location.href = '/Settings/AICliAgentsManager?boot_fill_action=' + fillKind + '#boot-space';
+                        }
+                        return;
+                    }
                     // RELAY_WAITING_PILL.md "Planned changes (2026-09-11)": Dismiss is
                     // now server-wide, through the SAME dismiss_activity action every
                     // other row uses — the server records the dismissal beside the
@@ -1340,7 +1349,12 @@
             // An approved proposal is being carried out. The row has no Dismiss and no
             // Cancel until it ends: a Dismiss now would drop the outcome of the action.
             var approved = a.status === 'approved';
+            var bootFillEntry = !!(a.meta && (a.meta.bootFillRate || a.meta.bootFillActions));
             var btns = '';
+            if (bootFillEntry) {
+                btns += '<button class="btn force" data-act="boot_fill_archive" data-opid="' + esc(a.opId) + '" title="Opens the Archive dialog. Nothing moves until you confirm there.">Archive&hellip;</button>';
+                btns += '<button class="btn" data-act="boot_fill_move" data-opid="' + esc(a.opId) + '" title="Opens the Move old sessions dialog. Nothing moves until you confirm there.">Move old sessions&hellip;</button>';
+            }
             if (pending && threeWay(a)) {
                 // AGENT_COMMAND_INJECTION.md R5: a command request has three answers. Block is a reject with mode=block.
                 btns += '<button class="btn approve" data-act="approve_activity" data-mode="once" data-opid="' + esc(a.opId) + '"'
@@ -1414,10 +1428,10 @@
                     + ' data-session="' + esc(noteWs) + '" data-note="' + esc(noteId) + '"'
                     + ' title="Opens this workspace and shows the note in its Notebook.">Open note</button>';
             }
-            if (showsCancel(a)) {
+            if (!bootFillEntry && showsCancel(a)) {
                 btns += '<button class="btn" data-act="cancel_activity" data-opid="' + esc(a.opId) + '">Cancel</button>';
             }
-            if (!pending && !approved && !relayWaiting && !reclaimAsk && !reclaimTidy && (!active || a.status === 'stalled')) {
+            if (!bootFillEntry && !pending && !approved && !relayWaiting && !reclaimAsk && !reclaimTidy && (!active || a.status === 'stalled')) {
                 btns += '<button class="btn" data-act="dismiss_activity" data-opid="' + esc(a.opId) + '"'
                     + (isLocal ? ' data-local="1"' : '') + '>Dismiss</button>';
             }

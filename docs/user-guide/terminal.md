@@ -29,6 +29,7 @@ Words used on this page:
 ### Open a file from a link in the terminal
 
 When an agent prints a file path, the terminal makes it a link. Point at the path to see the underline.
+On a phone, tap the path to open the file.
 
 1. Click the path.
 2. Expect: a text file opens in an editor window on top of the terminal. The window has a **Save** button, a button that copies the file contents, and a button that copies a bookmark link to the file. A Markdown file also has **Edit**, **Split** and **Preview** buttons.

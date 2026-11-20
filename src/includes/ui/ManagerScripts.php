@@ -133,6 +133,26 @@ function autoSaveConfig() {
     }, 400);
 }
 
+// BOOT_DISK_SPACE.md #1050: keep the three limits in order before a save.
+function aicliBootSpaceLevelsChanged(el) {
+    var names = ['boot_space_early_pct', 'boot_space_warn_pct', 'boot_space_critical_pct'];
+    var fields = names.map(function (name) { return document.querySelector('[name="' + name + '"]'); });
+    var values = fields.map(function (field) { return field ? Number(field.value) : NaN; });
+    var valid = values.every(function (value) { return Number.isInteger(value); })
+        && values[0] >= 50 && values[0] <= 95
+        && values[1] >= 55 && values[1] <= 97
+        && values[2] >= 60 && values[2] <= 99
+        && values[0] < values[1] && values[1] < values[2];
+    if (!valid) {
+        if (el && el.dataset && el.dataset.lastValid !== undefined) el.value = el.dataset.lastValid;
+        if (typeof window.swal === 'function') swal('Check the boot disk limits', 'Use whole percentages from 50 to 95, 55 to 97, and 60 to 99. The early warning must be below the notice, and the notice must be below the critical notice.', 'warning');
+        return false;
+    }
+    fields.forEach(function (field, index) { field.dataset.lastValid = String(values[index]); });
+    autoSaveConfig();
+    return true;
+}
+
 // The fields of the settings form that a save sends. The three storage drop-downs are left out (#790): their value
 // is a pending choice until the person presses Apply, and a plain save must not carry it.
 function aicliFormFields(form) {

@@ -540,7 +540,7 @@ The check only reads. The restore copies each file, checks the copy with its SHA
 
 ### The warning when the boot disk is nearly full
 
-When the boot disk is 80% full, the card **Boot disk space** shows a warning in its header and under the bar, and the Activity tray gets one notice. This early warning sends no Unraid notification. At 85% the plugin also sends an Unraid notification, once in 6 hours, so one rise from 80% to 86% gives you one notification. The warning ends when the disk falls below 77%. The text names the biggest users, and the advice fits the biggest part:
+By default, when the boot disk is 80% full, the card **Boot disk space** shows a warning in its header and under the bar, and the Activity tray gets one notice. This early warning sends no Unraid notice. At 85% the plugin also sends an Unraid notice, once in six hours. At 95% the notice has critical severity. The warning ends when use falls three points below the early warning level. Change these values with **Boot drive early warning at**, **Boot drive warning with a notice at**, and **Boot drive critical at** in the **Storage** card on the **Configuration** tab. Keep the levels in order. The text names the biggest users, and the advice fits the biggest part:
 
 - Layers are the biggest: "Close all and tidy up merges the layers and frees space."
 - A home in plain folders is the biggest: "Conversation history and caches use most of it. Move old sessions or clear caches."
@@ -548,6 +548,10 @@ When the boot disk is 80% full, the card **Boot disk space** shows a warning in 
 - The agents are the biggest: "The agents use most of it. Remove old agent versions to free space."
 
 Each warning ends with "Open Storage, Boot disk space." The notification is a link: a click opens the **Storage** tab at the card.
+
+The Activity tray also warns when measured free space may run out within the time set by **Warn when the boot drive is full within**. The default is 12 hours. Set it to 0 to turn this warning off. The plugin uses one-hour and six-hour rates. A very fast one-hour rate can warn by itself. The tray entry offers **Archive…** and **Move old sessions…**. Each button opens its dialog. Nothing moves until you confirm in the dialog.
+
+When the six-hour rate is more than 50 MB an hour, the card shows **Filling at N MB an hour — full in about H hours**. It also names the largest folders that grew since the last measurement. The text is not shown until the card has six hours of samples.
 
 ## Temporary files of agents in RAM
 
@@ -742,6 +746,7 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 <details>
 <summary>Change history</summary>
 
+- **2026-11-20** — The **Boot disk space** card and Activity tray show measured fill rates, adjustable warning levels, and the confirmed **Archive…** and **Move old sessions…** actions. Spec `docs/specs/STORAGE_AGENT_TOOLS.md`, issue #1050.
 - **2026-11-19** — While a measure runs, the tooltip of the grey **Measure now** button says a measurement is running, not a storage migration. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1029.
 - **2026-11-17** — A workspace shows **Unraid Starting** only during array startup or while an automatic array start waits for its first mount. A stopped array shows **Storage Unavailable**. Spec `docs/specs/WORKSPACE_PATH_WAIT_RETRY.md`, issue #1016.
 - **2026-11-11** — When the **Boot disk space** report is old, the engine change measures the boot disk once and asks again by itself. A refusal names the **Storage** tab and **Measure now**. Spec `docs/specs/GLOBAL_STORAGE_BACKEND_MIGRATION.md`, issue #953.
