@@ -218,7 +218,9 @@ final class SecretGuardService
             $rel = substr($file, strlen($realRoot) + 1);
             // A database path is known from its store path or suffix. Do not
             // open it here; the SQLite staging pass owns detached copies.
-            if (self::isPotentialSqlitePath($rel)) {
+            // #1064: an extensionless file under a store counts as a database only
+            // when its 16-byte header says SQLite; a text file there (OWNERS) is text.
+            if (self::isSqliteCandidate($rel, $file)) {
                 if (preg_match('/\.(?:db|sqlite|sqlite3)$/i', basename($rel)) !== 1) {
                     return self::textStageFailure($user, $rel, 'sqlite_unstaged');
                 }
@@ -322,9 +324,10 @@ final class SecretGuardService
                     continue;
                 }
             }
+            $sqliteCandidate = false;
             if (self::isTextArtifact($rel)) {
                 $result = self::scrubTextFile($file, $known, $stat);
-            } elseif (self::isPotentialSqlitePath($rel)) {
+            } elseif (($sqliteCandidate = self::isSqliteCandidate($rel, $file))) {
                 $result = self::isSqlite($file)
                     ? self::scrubSqlite($file, $known)
                     : ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'sqlite_invalid'];
@@ -332,7 +335,7 @@ final class SecretGuardService
                 $result = self::scrubTextFile($file, $known, $stat);
             }
             if (!$result['ok']) {
-                $failure = (string)($result['error'] ?? (self::isPotentialSqlitePath($rel) ? 'sqlite_redaction_failed' : 'text_redaction_failed'));
+                $failure = (string)($result['error'] ?? ($sqliteCandidate ? 'sqlite_redaction_failed' : 'text_redaction_failed'));
                 $skipped[] = $rel;
                 break;
             }
@@ -502,6 +505,19 @@ final class SecretGuardService
             if (strpos($relative, $prefix) === 0 && strpos($base, '.') === false) return true;
         }
         return false;
+    }
+
+    /**
+     * #1064: whether to handle a candidate file as a database. A *.db, *.sqlite
+     * or *.sqlite3 file always is (an invalid one fails as sqlite_invalid). An
+     * extensionless file under a known store is one only when its header says
+     * SQLite: plugin caches there hold text files such as OWNERS or LICENSE,
+     * and each one failed the whole save as "sqlite_invalid".
+     */
+    private static function isSqliteCandidate(string $relative, string $file): bool
+    {
+        if (preg_match('/\\.(?:db|sqlite|sqlite3)$/i', basename($relative)) === 1) return true;
+        return self::isPotentialSqlitePath($relative) && self::isSqlite($file);
     }
 
     private static function isSqlite(string $file): bool
