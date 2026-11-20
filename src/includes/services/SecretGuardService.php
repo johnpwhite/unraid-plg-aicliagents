@@ -646,6 +646,10 @@ final class SecretGuardService
         $counts = [];
         $changed = false;
         $inTransaction = false;
+        // #1064: a corrupt copy made each SQLite3 call print a PHP warning ("file is not
+        // a database") into the log. Every call is checked by its return value below, so
+        // only SQLite3 warnings are silenced, for this scrub only; others pass through.
+        set_error_handler(static fn(int $no, string $message): bool => strpos($message, 'SQLite3') === 0);
         try {
             $db = new \SQLite3($database, SQLITE3_OPEN_READWRITE);
             $db->busyTimeout(5000);
@@ -756,6 +760,8 @@ final class SecretGuardService
             $reason = $e->getMessage();
             if (!preg_match('/^(?:sqlite_[a-z_]+|scrub_deadline_exceeded)$/D', $reason)) $reason = 'sqlite_redaction_failed';
             return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => $reason];
+        } finally {
+            restore_error_handler();
         }
     }
 
