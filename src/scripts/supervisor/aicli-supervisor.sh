@@ -4614,20 +4614,33 @@ _activity_sweep_tick() {
 
 # SECRET_GUARD.md (#1017): check whether any live home is due for a redaction
 # sweep. The PHP service applies the configured per-home interval and settings.
+# The sweep runs in the BACKGROUND (#1062), like the agent generation sweep. Run
+# inline, it held the work loop for up to 25 s per tick, so a queued job was not
+# picked up within 20 s (release-gate smoke 49). A home that needed more than
+# 25 s was killed every time, never advanced its interval, and was swept again
+# 30 s later. The time limit is now above the service's own scrub deadline
+# (MAX_SCRUB_SECONDS, 300 s). A sweep still running when the next one is due is
+# skipped; runDueSweep also refuses a second run with its own lock.
 _SECRET_GUARD_SWEEP_LAST=0
+_SECRET_GUARD_SWEEP_PID=""
 _secret_guard_sweep_tick() {
     [ "$(command -v php)" ] || return 0
     local now; now=$(date +%s)
     [ $(( now - _SECRET_GUARD_SWEEP_LAST )) -ge 30 ] || return 0
+    if [ -n "$_SECRET_GUARD_SWEEP_PID" ] && kill -0 "$_SECRET_GUARD_SWEEP_PID" 2>/dev/null; then
+        return 0
+    fi
     _SECRET_GUARD_SWEEP_LAST="$now"
-    local sweeper="/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/storage/secret-guard.php"
+    local sweeper="${AICLI_SECRET_GUARD_SWEEPER:-/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/storage/secret-guard.php}"
     [ -f "$sweeper" ] || return 0
     (
         if [ -n "${SUP_LOCK_FD:-}" ]; then
             exec {SUP_LOCK_FD}>&-
         fi
-        timeout 25 php -d display_errors=0 "$sweeper" sweep >/dev/null 2>&1
-    ) || true
+        timeout 330 php -d display_errors=0 "$sweeper" sweep >/dev/null 2>&1
+    ) >/dev/null 2>&1 &
+    _SECRET_GUARD_SWEEP_PID=$!
+    return 0
 }
 
 # SCHEDULED_CONTINUE.md (#234): fire due scheduled Continues. Same 30s cadence and
