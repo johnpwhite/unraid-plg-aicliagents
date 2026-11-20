@@ -25,6 +25,7 @@ class GooseProjector extends VendorProjector {
     public function agentId(): string { return 'goose'; }
     public function relPath(): string { return '.config/goose/config.yaml'; }
     public function label(): string   { return 'Goose'; }
+    public function supportsServerEnvironment(): bool { return true; }
 
     public function desired(array $servers): array {
         if (empty($servers)) return [];

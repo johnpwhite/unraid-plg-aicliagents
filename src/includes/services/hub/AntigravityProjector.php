@@ -2,7 +2,7 @@
 /**
  * <module_context>
  *     <name>AntigravityProjector</name>
- *     <description>Antigravity CLI MCP projection into ~/.gemini/antigravity-cli/mcp_config.json
+ *     <description>Antigravity CLI MCP projection into ~/.gemini/config/mcp_config.json
  *     (the global config path per the official Antigravity CLI docs; the workspace
  *     path is .agents/mcp_config.json, out of scope for HOME projection). Uses the
  *     "mcpServers" JSON key; stdio is the de facto {command,args,env}. IMPORTANT:
@@ -19,7 +19,7 @@ namespace AICliAgents\Services\Hub;
 class AntigravityProjector extends JsonMcpProjector {
 
     public function agentId(): string { return 'antigravity-cli'; }
-    public function relPath(): string { return '.gemini/antigravity-cli/mcp_config.json'; }
+    public function relPath(): string { return '.gemini/config/mcp_config.json'; }
     public function label(): string   { return 'Antigravity CLI'; }
 
     protected function vendorValue(array $def): array {

@@ -167,7 +167,7 @@ The menu lists these items in four groups. The groups have a line between them. 
 | **Add to favourites** or **Update favourite** | Always. | Saves this agent and this folder as a favourite. The text is **Update favourite** when the favourite exists. |
 | **Details** | Only on a screen that cannot hover, such as a phone. | Opens the details sheet. |
 | **Workspace settings** | Always. | Opens **Workspace settings** with the tabs **Variables**, **Terminal** and **Start options** for this workspace. See [Workspace settings and automation](workspace-settings-and-automation.md). |
-| **Protection settings…** | Always. | Opens a dialog with one row for each protection of the share guard. Each row is **Use the server default**, **On** or **Off** for this workspace. Turning a protection Off asks first. A change applies from the next start. See [The share guard](share-guard.md). |
+| **Protection settings…** | Always. | Opens a dialog with one row for each share and secret protection. Each row is **Use the server default**, **On** or **Off** for this workspace. Turning a protection Off asks first. Secret routing applies when the workspace starts; save and sweep choices apply at the next home save or timed sweep. A shared home keeps the strictest saved-workspace choice. Unsupported MCP environments show a shell-access warning. See [The share guard](share-guard.md). |
 | **Move to another server…** | The workspace is a top-level workspace, and moving is on for the server and for this workspace. | Opens the move dialog. See "Move a workspace to another server". |
 | **Voice** (section) | Always. | **Open voice mail**, the choices **Speak**, **Voice mail** and **Off** for this workspace, **Spoken name…** and **Voice…**. See [Voice](voice.md). |
 | **Relay** (section): **Inbox**, **Settings** | Always. | The message history of this workspace, and the topics that it listens to. See [Agent Relay](relay.md). |
@@ -380,6 +380,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-11-18** — **Protection settings…** includes the secret protections. A shared home keeps the strictest saved-workspace choice. Secret routing applies at workspace start; home-save and sweep choices apply at the next save or sweep. Spec `docs/specs/SECRET_GUARD.md`, issue #1017.
 - **2026-11-17** — A workspace shows **Unraid Starting** only during array startup or while an automatic array start waits for its first mount. A stopped array shows **Storage Unavailable**. Spec `docs/specs/WORKSPACE_PATH_WAIT_RETRY.md`, issue #1016.
 - **2026-11-16** — The row menu has **Move to another server…**, a dialog with the target, the folder, the chat history lines and the days to keep the copy, and a progress view. The row of a moved workspace shows **Open there** and **Roll back**. Spec `docs/specs/WORKSPACE_MOVE_BETWEEN_SERVERS.md`, issue #982.
 - **2026-11-16** — **Close** asks first when the agent is working, and **Undo** stays for a few seconds after a close. **Restart and resume** is in the row menu of every running workspace. **Details** is in the row menu on every device. The picker says which conversation **Resume** opens and has **Choose conversation…** for Claude Code and Codex CLI. Spec `docs/specs/UX_SAFETY_AND_RECOVERY.md`, issue #1004.

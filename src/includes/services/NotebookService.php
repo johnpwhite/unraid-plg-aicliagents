@@ -2018,7 +2018,8 @@ class NotebookService {
                 if (!class_exists('AICliAgents\Services\AgentRelayService', false)) require_once __DIR__ . '/AgentRelayService.php';
                 $r = AgentRelayService::directMessage($from, $to, $text);
             }
-            if (is_array($r) && (($r['status'] ?? '') === 'error' || isset($r['error']))) return ['sent' => false, 'reason' => (string)($r['message'] ?? $r['error'] ?? 'refused')];
+            if (!is_array($r)) return ['sent' => false, 'reason' => 'refused'];
+            if (!AgentRelayService::isAccepted($r)) return ['sent' => false, 'reason' => (string)($r['message'] ?? $r['error'] ?? 'refused')];
             return ['sent' => true, 'reason' => ''];
         } catch (\Throwable $e) {
             return ['sent' => false, 'reason' => 'relay-failed'];

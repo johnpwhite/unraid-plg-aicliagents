@@ -44,14 +44,11 @@ on the server (every agent runs as root): keep to it.
   background watcher, and you must not hand-roll an `inotifywait` (it watches the
   wrong path and, subscribing only to `close_write`, silently drops every message,
   since the relay writes temp-file-then-rename which surfaces as `moved_to`).
-- **`status: ok` means stored, not delivered.** A send to a live session returns
-  `status: ok`. A send to an offline/dead session returns
-  `status: recipient_offline` with `delivered: false` — the message is stored
-  in the inbox. When the workspace is saved, the plugin also queues a notice and
-  types it when the workspace starts and its pane is ready; the reply then has
-  `will_deliver_on_start: true`. **Do not send the message again**: a second
-  send makes a duplicate. Never treat a returned message id as proof of
-  delivery; check the status.
+- **`status: queued` means the message and any required delivery work are saved.** A
+  terminal notice or linked-box network call starts in the background. If the
+  recipient is not running, `will_deliver_on_start: true` confirms that its
+  notice is queued. **Do not send the message again**: a second send makes a
+  duplicate. Use `relay_message_status` to read the final state.
 - **A workspace id stays the same when the workspace restarts.** Run `contacts`
   before a send to find the right id, and to see that the workspace exists. A name
   that fails to resolve is a strong signal that the workspace is gone (a missing
@@ -68,17 +65,17 @@ on the server (every agent runs as root): keep to it.
   recipient is the LAST argument here, not the first. `direct` always opens a NEW
   thread; `reply` continues the thread id you read from your inbox. Calling
   `reply` with only two arguments prints the `direct` usage.
-- **`delivered:false` with `recipient_online:true` means QUEUED, not lost.** The
-  notice is held while the peer pane is busy and re-fires by itself; the message
-  is already durable in their inbox. Look for `deferred:true` and `defer_reason`.
-  Do not resend — a resend adds noise and changes nothing.
+- **A queued message is not lost.** The message is already durable in the
+  recipient inbox. The existing background drain checks the pane before it
+  types a notice, and the existing supervisor tick retries if the first drain
+  cannot complete. Do not resend.
 - **A request you sent can be cancelled — by you only.** While it is still
   `pending` or `acknowledged`, run `relay_cancel_request` (or
   `$AICLI_RELAY_COMMAND cancel-request <request-id>`). A resolved, failed or
   cancelled request never changes again. Pass `client_request_id` to
   `relay_request` when you may retry: a repeat returns the first request.
-- **After `queued_for_peer` (or any stored message), read the state; never resend.** A message to
-  a linked box that is not reachable is sent automatically later. Run
+- **After `queued` (or any stored message), read the state; never resend.** A message to
+  a linked box is sent automatically after the local outbox write. Run
   `relay_message_status` (or `$AICLI_RELAY_COMMAND status <message-id>`; `sent [N]` lists your
   last N messages) to see its state: queued, forwarded, deferred, delivered,
   recipient_offline, rejected, expired or peer_unlinked, with one plain sentence. You

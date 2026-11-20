@@ -36,6 +36,17 @@ class AgentRelayService {
     /** Topic a never-configured workspace starts subscribed to (see subscriptions()). */
     const DEFAULT_SUBSCRIPTION = 'agent.message';
     const MAX_SUMMARY = 2048;
+    /** Current and compatible statuses that mean a direct message was durably accepted. */
+    const ACCEPTED_MESSAGE_STATUSES = ['ok', 'queued', 'recipient_offline', 'queued_for_peer'];
+
+    /** True when a send result means its message was saved for delivery. */
+    public static function isAccepted(array $result): bool {
+        if (isset($result['error'])) return false;
+        $status = (string)($result['status'] ?? '');
+        return !in_array($status, ['error', 'recipient_gone'], true)
+            && in_array($status, self::ACCEPTED_MESSAGE_STATUSES, true);
+    }
+
     /**
      * Per-participant index directories beside the thread store, so an agent can
      * watch or read exactly one path holding only its own mail. Received and sent
@@ -2292,7 +2303,6 @@ class AgentRelayService {
         $envelope=self::storeAndDeliverDirect($message);
         if ((string)($envelope['id'] ?? '')===$id) {
             self::rememberDirect($sender,$recipient,$summary,$explicitThread,$clientKey,$id,$threadId);
-            self::patchSentCopies($threadId,$id,['local_state'=>self::localStateOf($envelope),'local_state_at'=>gmdate('c')]);
         }
         $note=self::freshContextNote($sender,$recipient); if ($note!==null) $envelope['recipient_context']=$note; // DRAWER_RESTART_AS_NEW.md
         return $envelope;
@@ -2370,8 +2380,9 @@ class AgentRelayService {
      * RELAY_LINKED_BOXES.md §5: THE delivery path for a direct message to a
      * LOCAL workspace. The local sender path and the inbound linked-box path
      * both call this, so a forwarded message gets the same store, inbox,
-     * readiness gate, deferral, waiting pill and notice as a local one. There
-     * is no second delivery path (RegressionGuardsTest pins this).
+     * readiness gate, deferred queue and notice as a local one. There is no
+     * second delivery path (RegressionGuardsTest pins this). This call queues
+     * the notice before it returns; a detached drain performs the terminal work.
      *
      * $message is fully validated by the caller: ids, sizes, sender identity.
      */
@@ -2385,36 +2396,34 @@ class AgentRelayService {
         if ($sender==='' || $recipient==='') return ['status'=>'error','message'=>'Could not save private message.'];
         if (!self::storeDirect($message)) return ['status'=>'error','message'=>'Could not save private message.'];
         $senderName=(string)($message['sender_name'] ?? '');
-        // A stored message is not a delivered message. Return status 'ok' ONLY when
-        // the recipient is a live session; an offline recipient returns
-        // 'recipient_offline' (delivered=false) so no caller can read status==='ok'
-        // as proof it will be seen. The message is still written + indexed either way
-        // — offline is a loud warning, not a silent drop (mvp-dmoe: a DM to a dead
-        // session used to return ok with a message id and vanish; #139).
         $online = ProcessManager::isRunning($recipient);
-        $delivered = false; $deferReason = '';
-        if ($online) foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
-            if (($w['id'] ?? '')===$recipient && self::shouldPasteTo((string)($w['agentId'] ?? ''),$recipient)) {
-                // #148: honour the real delivery status. A 'deferred' notice (pane was
-                // mid-decision) is NOT delivered yet — it is queued and re-fires on the
-                // next drain — so delivered stays false rather than falsely claiming ok.
-                $dres = TmuxService::deliverTrustedRelayDirect((string)($w['agentId'] ?? ''),$recipient,$sender,$senderName);
-                if (($dres['status'] ?? '') === 'ok') $delivered = true;
-                // Carry WHY it was held so the sender can say "queued" honestly instead
-                // of guessing between queued and dropped (mvp-dmoe report, 2026-09-08).
-                elseif (($dres['status'] ?? '') === 'deferred') $deferReason = (string)($dres['reason'] ?? 'not-ready');
-            }
-        }
-        // AGENT_SPAWN_WORKSPACE.md R9: a SAVED workspace that is not running gets its notice queued. It is typed when
-        // the workspace runs and its pane is ready. Nothing is queued for an id that is not a saved workspace.
         $queued = false;
-        if (!$online) foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
-            if (($w['id'] ?? '')===$recipient && (string)($w['agentId'] ?? '')!=='') {
-                $queued = TmuxService::queueNoticeForStoppedWorkspace((string)$w['agentId'],$recipient,$sender,$senderName);
-                break;
-            }
+        $agentId = '';
+        foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
+            if (($w['id'] ?? '') !== $recipient || (string)($w['agentId'] ?? '') === '') continue;
+            $agentId = (string)$w['agentId'];
+            // Queue first. The detached drain can start at once, while the
+            // supervisor tick remains the recovery path after a crash. Respect
+            // the existing per-workspace choice for terminal notices.
+            if (self::shouldPasteTo($agentId, $recipient)) $queued = TmuxService::queueTrustedRelayDirect(
+                $agentId,
+                $recipient,
+                $sender,
+                $senderName,
+                $id,
+                $threadId,
+                $online
+            );
+            break;
         }
-        return self::deliveryEnvelope($online, $delivered, $id, $threadId, $deferReason, $queued);
+
+        // The sender index must show the queued state before the detached drain
+        // can finish and write its final state.
+        $localState = $queued ? 'queued' : 'stored';
+        self::setDirectLocalState($threadId, $id, $localState);
+        if ($queued) TmuxService::kickRelayDrain($agentId, $recipient);
+
+        return self::deliveryEnvelope($online, $id, $threadId, !$online && $queued);
     }
 
     /** The canonical copy of one direct message, or null. */
@@ -2457,12 +2466,34 @@ class AgentRelayService {
         return $ok;
     }
 
+    /** Write the local terminal-notice result onto the sender's copy. */
+    public static function setDirectLocalState(string $threadId, string $id, string $state): bool {
+        if (!preg_match('/^dm_[a-f0-9]{24}$/D',$threadId) || !preg_match('/^msg_[a-f0-9]{24}$/D',$id)) return false;
+        return (bool)self::locked('direct-local-'.$id, function () use ($threadId, $id, $state): bool {
+            $m=self::directMessageRecord($threadId,$id); if ($m===null) return false;
+            $sender=self::cleanId((string)($m['sender_session'] ?? ''));
+            $previous=(string)($m['local_state'] ?? '');
+            // A completed result must survive a late queued or stored write.
+            if ($previous!==$state && in_array($previous,self::LOCAL_FINAL_STATES,true)) return true;
+            $patch=['local_state'=>$state,'local_state_at'=>gmdate('c')];
+            $ok=AtomicWriteService::writeJson(self::path("direct/$threadId/$id.json"),array_merge($m,$patch));
+            if ($sender!=='') foreach (glob(self::path("direct/_sent/$sender/*_$id.json")) ?: [] as $f) {
+                $entry=self::readJson($f,[]); if (!$entry) continue;
+                $ok=AtomicWriteService::writeJson($f,array_merge($entry,$patch)) && $ok;
+            }
+            if ($ok && $previous!==$state && in_array($state,self::LOCAL_FINAL_STATES,true)) self::recordDeliveryUpdate(array_merge($m,$patch),$state,'');
+            return $ok;
+        }, false);
+    }
+
     // ---- #1008: sent-message state, delivery updates and the duplicate guard (docs/specs/RELAY_LINKED_BOXES.md, 2026-11-16) ----
 
-    /** States of a linked-box message that no later tick changes (a failed one may be sent again). */
-    const DM_FINAL_STATES = ['delivered','rejected','expired','peer_unlinked'];
+    /** Linked-box results after the peer has accepted or refused the durable message. */
+    const DM_FINAL_STATES = ['forwarded','delivered','deferred','recipient_offline','rejected','expired','peer_unlinked'];
     /** A failed final state: the message did not arrive, so a new send is not a duplicate. */
     const DM_FAILED_STATES = ['rejected','expired','peer_unlinked'];
+    /** Local results after a terminal notice or inbox delivery has completed. */
+    const LOCAL_FINAL_STATES = ['stored','delivered'];
     /** Window of a client_key, and of identical text without a key. */
     const DM_KEY_WINDOW = 86400;
     const DM_TEXT_WINDOW = 600;
@@ -2472,26 +2503,6 @@ class AgentRelayService {
     const DELIVERY_UPDATE_KEEP = 604800;
 
     public static function validClientKey(string $key): bool { return (bool)preg_match('/^[A-Za-z0-9_-]{1,64}$/D',$key); }
-
-    /** The local state the sender sees for a message to a workspace of this box. */
-    private static function localStateOf(array $envelope): string {
-        if (($envelope['status'] ?? '')==='recipient_offline') return 'recipient_offline';
-        if (!empty($envelope['delivered'])) return 'delivered';
-        if (!empty($envelope['deferred'])) return 'deferred';
-        return 'stored';
-    }
-
-    /** Merge $patch into the canonical file and the sender's _sent entry of one message. */
-    private static function patchSentCopies(string $threadId, string $id, array $patch): bool {
-        $m=self::directMessageRecord($threadId,$id); if ($m===null) return false;
-        $ok=AtomicWriteService::writeJson(self::path("direct/$threadId/$id.json"),array_merge($m,$patch));
-        $sender=self::cleanId((string)($m['sender_session'] ?? ''));
-        if ($sender!=='') foreach (glob(self::path("direct/_sent/$sender/*_$id.json")) ?: [] as $f) {
-            $entry=self::readJson($f,[]); if (!$entry) continue;
-            $ok=AtomicWriteService::writeJson($f,array_merge($entry,$patch)) && $ok;
-        }
-        return $ok;
-    }
 
     private static function idemFile(string $sender, string $recipient, string $kind, string $value, string $thread): string {
         $hash=sha1($kind.'|'.$recipient.'|'.($kind==='k' ? $value : $thread.'|'.$value));
@@ -2532,9 +2543,10 @@ class AgentRelayService {
     public static function sentStateText(string $state, bool $linked, string $reason = ''): string {
         if (!$linked) {
             switch ($state) {
-                case 'delivered': return 'The notice was typed into the recipient terminal. The recipient reads the message from its inbox.';
-                case 'deferred': return 'Stored. The recipient pane was busy. The notice is sent when the pane is free.';
-                case 'recipient_offline': return 'Stored. The recipient workspace is not running. The notice is sent when it starts.';
+                case 'queued': return 'Saved and queued. The notice is sent when the recipient is ready.';
+                case 'delivered': return 'The message reached the recipient. Its notice was typed or the recipient read the inbox.';
+                case 'deferred': return 'Saved. The recipient pane was busy. The notice is sent when the pane is free.';
+                case 'recipient_offline': return 'Saved. The recipient workspace is not running. The notice is sent when it starts.';
             }
             return 'Stored in the recipient inbox.';
         }
@@ -2559,7 +2571,7 @@ class AgentRelayService {
         $row=['id'=>(string)$m['id'],'thread_id'=>(string)($m['thread_id'] ?? ''),'recipient_session'=>(string)($m['recipient_session'] ?? ''),
             'created_at'=>(string)($m['created_at'] ?? ''),'scope'=>$linked ? 'linked_box' : 'local','state'=>$state,
             'state_at'=>(string)($linked ? ($m['remote_state_at'] ?? '') : ($m['local_state_at'] ?? '')),
-            'final'=>$linked ? in_array($state,self::DM_FINAL_STATES,true) : true,
+            'final'=>$linked ? in_array($state,self::DM_FINAL_STATES,true) : in_array($state,self::LOCAL_FINAL_STATES,true),
             'state_text'=>self::sentStateText($state,$linked,$reason),
             'preview'=>mb_strimwidth((string)($m['summary'] ?? ''),0,80,'...')];
         if ($reason!=='') $row['reason']=$reason;
@@ -2630,8 +2642,9 @@ class AgentRelayService {
             if (!empty($e['read_at'])) { if (time()-(int)@filemtime($f) > self::DELIVERY_UPDATE_KEEP) @unlink($f); continue; }
             if (count($out)>=20) continue;
             $reason=(string)($e['reason'] ?? '');
+            $linked=RelayPeerService::isPeerContactId((string)($e['recipient_session'] ?? ''));
             $item=['type'=>'delivery_update','message_id'=>$e['message_id'],'thread_id'=>$e['thread_id'],'recipient_session'=>$e['recipient_session'],
-                'state'=>$e['state'],'state_text'=>self::sentStateText((string)$e['state'],true,$reason),'at'=>$e['at'],'preview'=>(string)($e['preview'] ?? '')];
+                'state'=>$e['state'],'state_text'=>self::sentStateText((string)$e['state'],$linked,$reason),'at'=>$e['at'],'preview'=>(string)($e['preview'] ?? '')];
             if ($reason!=='') $item['reason']=$reason;
             $out[]=$item;
             AtomicWriteService::writeJson($f,$e+['read_at'=>gmdate('c')]);
@@ -2639,38 +2652,17 @@ class AgentRelayService {
         return $out;
     }
 
-    /**
-     * Delivery envelope for a stored DM. status is 'ok' ONLY for a live recipient;
-     * an offline one returns 'recipient_offline' (delivered=false) so no caller can
-     * treat status==='ok' as "will be read". The message is stored + indexed either
-     * way — offline is a warning, not a drop. Pure, so the contract is unit-testable
-     * without a real process. relay-agent.php exits non-zero on any non-'ok' status,
-     * so an offline send surfaces loudly at the CLI too.
-     */
-    public static function deliveryEnvelope(bool $online, bool $delivered, string $id, string $threadId, string $deferReason = '', bool $queued = false): array {
-        if (!$online) {
-            // R9: the workspace id does not change when a workspace restarts, and a second send makes a duplicate.
-            // When the notice was queued, say so (will_deliver_on_start); otherwise say that the message waits in the inbox.
-            $env = [
-                'status'=>'recipient_offline','delivered'=>false,'recipient_online'=>false,
-                'id'=>$id,'thread_id'=>$threadId,
-            ];
-            if ($queued) {
-                $env['will_deliver_on_start'] = true;
-                $env['message'] = 'Saved. That workspace is not running. The message is delivered when it starts. Do not send it again.';
-            } else {
-                $env['message'] = 'Saved in the inbox of that workspace. The workspace is not running, and no notice could be queued. The message waits in the inbox until the workspace reads it. Do not send it again.';
-            }
-            return $env;
-        }
-        $env = ['status'=>'ok','delivered'=>$delivered,'recipient_online'=>true,'id'=>$id,'thread_id'=>$threadId];
-        // delivered=false alone could not be told apart from a drop, so a caller either
-        // resent forever or wrongly concluded the peer never got it. Say so explicitly.
-        if (!$delivered && $deferReason !== '') {
-            $env['deferred'] = true;
-            $env['defer_reason'] = $deferReason;
-            $env['message'] = 'Stored and QUEUED. The recipient pane was busy (' . $deferReason . '), so the notice was not pushed live. It is durable in their inbox and re-fires automatically when the pane frees. Do not resend.';
-        }
+    /** The immediate acknowledgement after the message and any notice queue are durable. */
+    public static function deliveryEnvelope(bool $online, string $id, string $threadId, bool $willDeliverOnStart = false): array {
+        $env = [
+            'status'=>'queued',
+            'delivered'=>false,
+            'recipient_online'=>$online,
+            'id'=>$id,
+            'thread_id'=>$threadId,
+            'message'=>'Saved and queued. It is delivered when the recipient is ready. Do not send it again.',
+        ];
+        if ($willDeliverOnStart) $env['will_deliver_on_start'] = true;
         return $env;
     }
     /**
@@ -2911,7 +2903,7 @@ class AgentRelayService {
      * notice in it names a message that is already in the inbox, so the read will show it.
      * A message that arrives after this point is not in the picture and keeps its notice.
      *
-     * @return array<string,array<string,int>>
+     * @return array<string,array<string,array{count:int,messages:array<string,string>}>>
      */
     private static function noticeReadBegin(string $sid): array {
         return class_exists(TmuxService::class) ? TmuxService::pendingRelaySnapshot($sid) : [];
@@ -2920,7 +2912,7 @@ class AgentRelayService {
      * Any inbox read tells the notice ledger that this workspace has looked, and removes the
      * held notices (the pending file and the waiting pill) that the read covered (#902).
      *
-     * @param array<string,array<string,int>> $mark the picture from noticeReadBegin()
+     * @param array<string,array<string,array{count:int,messages:array<string,string>}>> $mark the picture from noticeReadBegin()
      */
     private static function noticeRead(string $sid, array $mark = []): void {
         if (class_exists(RelayNoticeLedger::class)) RelayNoticeLedger::clear($sid);

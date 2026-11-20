@@ -2534,6 +2534,30 @@ _pseudofile_merge_args() {
     esac
 }
 
+# _secret_guard_json <ok|skipped|files> <json> — read one result of secret-guard.php.
+# It uses PHP, not jq: the plugin does not assume jq exists (the secret guard needs
+# PHP anyway). Before this, a host or container without jq failed every home save
+# while the secret guard was on (#1017).
+#   ok      → 0 when .ok is true
+#   skipped → 0 when .skipped is true
+#   files   → 0 when .ok is true and .files is a list of strings; prints one per line
+_secret_guard_json() {
+    command php -r '
+$j = json_decode((string)$argv[2], true);
+if (!is_array($j)) exit(1);
+if ($argv[1] === "ok") exit(($j["ok"] ?? null) === true ? 0 : 1);
+if ($argv[1] === "skipped") exit(($j["skipped"] ?? null) === true ? 0 : 1);
+if ($argv[1] !== "files") exit(2);
+if (($j["ok"] ?? null) !== true || !is_array($j["files"] ?? null)) exit(1);
+$out = "";
+foreach ($j["files"] as $f) {
+    if (!is_string($f) || strpbrk($f, "\r\n") !== false) exit(1);
+    $out .= $f . "\n";
+}
+echo $out;
+exit(0);' -- "$1" "$2"
+}
+
 # bake_via_pseudofile_merge <type> <id> <persist_path> <lower_dir> <sqlite_stage> <kind> <db-paths...>
 #
 # Bakes a SquashFS layer from <lower_dir>, replacing each detected SQLite DB
@@ -2562,6 +2586,9 @@ bake_via_pseudofile_merge() {
     if [ ! -d "$lower_dir" ] || [ ! -d "$sqlite_stage" ]; then
         echo "[bake_via_pseudofile_merge] ERROR: lower_dir or sqlite_stage missing" >&2
         return 1
+    fi
+    if [ "$type" = "home" ] && [ "${AICLI_SECRET_GUARD_SNAPSHOT:-0}" = "1" ]; then
+        export AICLI_SECRET_GUARD_STARTED_AT="${AICLI_SECRET_GUARD_STARTED_AT:-$(date +%s)}"
     fi
 
     # These files are consumed by mksquashfs through -ef/-pf. Keep them beside
@@ -2617,6 +2644,20 @@ bake_via_pseudofile_merge() {
             rm -rf "$merge_root" 2>/dev/null
             return 1
         fi
+        if [ "$type" = "home" ] && [ "${AICLI_SECRET_GUARD_SNAPSHOT:-0}" = "1" ]; then
+            local sqlite_guard_json
+            if ! sqlite_guard_json=$(php "${AICLI_SECRET_GUARD_CLI:-${_SO_DIR:-}/secret-guard.php}" scrub-sqlite "$staged" "$id" "$rel" 2>/dev/null) \
+                || ! _secret_guard_json ok "$sqlite_guard_json"; then
+                echo "[bake_via_pseudofile_merge] ERROR: secret guard could not redact a staged SQLite database" >&2
+                rm -rf "$merge_root" 2>/dev/null
+                return 1
+            fi
+            if _secret_guard_json skipped "$sqlite_guard_json"; then
+                echo "[bake_via_pseudofile_merge] ERROR: secret guard did not check the detached SQLite copy" >&2
+                rm -rf "$merge_root" 2>/dev/null
+                return 1
+            fi
+        fi
         read -r mode uid gid < <(stat -c '%a %u %g' "$staged" 2>/dev/null) || {
             echo "[bake_via_pseudofile_merge] ERROR: cannot stat SQLite backup: $staged" >&2
             rm -rf "$merge_root" 2>/dev/null
@@ -2633,6 +2674,39 @@ bake_via_pseudofile_merge() {
         printf '%s f %s %s %s cat %s\n' "$quoted_rel" "$mode" "$uid" "$gid" "$quoted_stage" >> "$pseudo_file"
     done
 
+    if [ "$type" = "home" ] && [ "${AICLI_SECRET_GUARD_SNAPSHOT:-0}" = "1" ]; then
+        local redacted_stage="$merge_root/redacted" redacted_json redacted_files redacted_rel redacted_file original mode uid gid quoted_rel quoted_stage
+        mkdir -p "$redacted_stage" || { rm -rf "$merge_root" 2>/dev/null; return 1; }
+        if ! redacted_json=$(php "${AICLI_SECRET_GUARD_CLI:-${_SO_DIR:-}/secret-guard.php}" stage-text "$lower_dir" "$redacted_stage" "$id" 2>/dev/null); then
+            echo "[bake_via_pseudofile_merge] ERROR: secret guard could not stage redacted files" >&2
+            rm -rf "$merge_root" 2>/dev/null
+            return 1
+        fi
+        if ! redacted_files=$(_secret_guard_json files "$redacted_json"); then
+            echo "[bake_via_pseudofile_merge] ERROR: secret guard returned an invalid text staging result" >&2
+            rm -rf "$merge_root" 2>/dev/null
+            return 1
+        fi
+        while IFS= read -r redacted_rel; do
+            [ -n "$redacted_rel" ] || continue
+            case "$redacted_rel" in /*|../*|*/../*|*/..|*$'\n'*|*$'\r'*)
+                echo "[bake_via_pseudofile_merge] ERROR: secret guard returned an unsafe path" >&2
+                rm -rf "$merge_root" 2>/dev/null
+                return 1
+                ;;
+            esac
+            redacted_file="$redacted_stage/$redacted_rel"
+            original="$lower_dir/$redacted_rel"
+            [ -f "$redacted_file" ] && [ -f "$original" ] || { rm -rf "$merge_root" 2>/dev/null; return 1; }
+            read -r mode uid gid < <(stat -c '%a %u %g' "$original" 2>/dev/null) || { rm -rf "$merge_root" 2>/dev/null; return 1; }
+            _pseudo_quote "$redacted_rel" >/dev/null || { rm -rf "$merge_root" 2>/dev/null; return 1; }
+            quoted_rel="$(_pseudo_quote "$redacted_rel")"
+            quoted_stage="$(_pseudo_quote "$redacted_file")"
+            printf '%s\n' "$redacted_rel" >> "$exclude_file"
+            printf '%s f %s %s %s cat %s\n' "$quoted_rel" "$mode" "$uid" "$gid" "$quoted_stage" >> "$pseudo_file"
+        done <<< "$redacted_files"
+    fi
+
     local base_args="${MKSQUASHFS_ARGS:-${_AWL_DEFAULT_ARGS:--comp xz -Xbcj x86 -Xdict-size 100% -b 1M -no-exports -noappend}}"
     local final_args
     final_args="$(_pseudofile_merge_args "$base_args" "$exclude_file" "$pseudo_file")"
@@ -2641,6 +2715,10 @@ bake_via_pseudofile_merge() {
         rm -rf "$merge_root" 2>/dev/null
         echo "[bake_via_pseudofile_merge] ERROR: atomic_write_layer failed" >&2
         return 1
+    fi
+
+    if [ "$type" = "home" ] && [ "${AICLI_SECRET_GUARD_SNAPSHOT:-0}" = "1" ]; then
+        php "${AICLI_SECRET_GUARD_CLI:-${_SO_DIR:-}/secret-guard.php}" save-complete "$id" >/dev/null 2>&1 || true
     fi
 
     rm -rf "$merge_root" 2>/dev/null
@@ -2903,12 +2981,24 @@ bake_via_hardlink_merge() {
         rm -f "$_dest-wal" "$_dest-shm" "$_dest-journal"
     done
 
+    if [ "$type" = "home" ] && [ "${AICLI_SECRET_GUARD_SNAPSHOT:-0}" = "1" ]; then
+        if ! php "${AICLI_SECRET_GUARD_CLI:-${_SO_DIR:-}/secret-guard.php}" scrub-snapshot "$merge_out" "$id" >/dev/null 2>&1; then
+            echo "[bake_via_hardlink_merge] ERROR: secret guard refused the home snapshot" >&2
+            rm -rf "$merge_out" 2>/dev/null
+            return 1
+        fi
+    fi
+
     local base_args="${MKSQUASHFS_ARGS:-${_AWL_DEFAULT_ARGS:--comp xz -Xbcj x86 -Xdict-size 100% -b 1M -no-exports -noappend}}"
     local result=""
     if ! result=$(MKSQUASHFS_ARGS="$base_args" atomic_write_layer "$type" "$id" "$persist_path" "$merge_out" "$kind"); then
         rm -rf "$merge_out" 2>/dev/null
         echo "[bake_via_hardlink_merge] ERROR: atomic_write_layer failed" >&2
         return 1
+    fi
+
+    if [ "$type" = "home" ] && [ "${AICLI_SECRET_GUARD_SNAPSHOT:-0}" = "1" ]; then
+        php "${AICLI_SECRET_GUARD_CLI:-${_SO_DIR:-}/secret-guard.php}" save-complete "$id" >/dev/null 2>&1 || true
     fi
 
     rm -rf "$merge_out" 2>/dev/null

@@ -1,0 +1,75 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+$manager = getenv('AICLI_MANAGER_PHP');
+$manager = ($manager !== false && $manager !== '') ? $manager : dirname(__DIR__, 2) . '/includes/AICliAgentsManager.php';
+if (!is_file($manager)) {
+    fwrite(STDERR, "Secret guard manager is unavailable.\n");
+    exit(1);
+}
+require_once $manager;
+
+use AICliAgents\Services\SecretGuardService;
+
+$command = (string)($argv[1] ?? '');
+$json = static function (array $value): void {
+    echo json_encode($value, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+};
+
+switch ($command) {
+    case 'policy':
+        $protection = (string)($argv[2] ?? '');
+        if ($protection === 'secretSnapshot') {
+            exit(SecretGuardService::enabledForHome($protection, (string)($argv[3] ?? '')) ? 0 : 1);
+        }
+        if ($protection === 'secretMcp') {
+            exit(SecretGuardService::enabledForPath($protection, (string)($argv[3] ?? ''), (string)($argv[4] ?? '')) ? 0 : 1);
+        }
+        fwrite(STDERR, "Unknown secret guard policy.\n");
+        exit(64);
+
+    case 'scrub-snapshot':
+        $root = (string)($argv[2] ?? '');
+        $user = (string)($argv[3] ?? '');
+        $result = SecretGuardService::scrubSnapshot($root, $user, array_slice($argv, 4));
+        $json($result);
+        exit(!empty($result['ok']) ? 0 : 1);
+
+    case 'stage-text':
+        $root = (string)($argv[2] ?? '');
+        $stage = (string)($argv[3] ?? '');
+        $user = (string)($argv[4] ?? '');
+        if (!SecretGuardService::enabledForHome('secretSnapshot', $user)) {
+            $json(['ok' => true, 'files' => [], 'counts' => []]);
+            exit(0);
+        }
+        $result = SecretGuardService::stageTextFiles($root, $stage, $user);
+        $json($result);
+        exit(!empty($result['ok']) ? 0 : 1);
+
+    case 'scrub-sqlite':
+        $file = (string)($argv[2] ?? '');
+        $user = (string)($argv[3] ?? '');
+        if (!SecretGuardService::enabledForHome('secretSnapshot', $user)) {
+            $json(['ok' => true, 'changed' => false, 'counts' => []]);
+            exit(0);
+        }
+        $result = SecretGuardService::scrubDetachedSqlite($file, (string)($argv[4] ?? basename($file)), $user);
+        $json($result);
+        exit(!empty($result['ok']) ? 0 : 1);
+
+    case 'save-complete':
+        SecretGuardService::saveCompleted((string)($argv[2] ?? ''));
+        $json(['ok' => true]);
+        exit(0);
+
+    case 'sweep':
+        $result = SecretGuardService::runDueSweep();
+        $json($result);
+        exit(($result['status'] ?? '') === 'failed' ? 1 : 0);
+
+    default:
+        fwrite(STDERR, "Usage: secret-guard.php policy|scrub-snapshot|stage-text|scrub-sqlite|save-complete|sweep ...\n");
+        exit(64);
+}

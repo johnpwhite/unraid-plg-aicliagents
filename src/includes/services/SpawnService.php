@@ -1824,7 +1824,7 @@ class SpawnService
                     // #975: a failed message must not leave an auto-close sub-agent open forever.
                     $res = ['status' => 'error'];
                 }
-                $notified = in_array((string)($res['status'] ?? ''), ['ok', 'recipient_offline'], true);
+                $notified = AgentRelayService::isAccepted($res);
             }
             if ($autoClose) {
                 self::updateRecord($callerId, static function (array $rec): array {

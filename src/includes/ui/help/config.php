@@ -372,4 +372,13 @@ HTML,
     'codex-remote-switch' => <<<'HTML'
 <p>Off stops the Codex app-server for the phone and refuses every phone command. On lets the ChatGPT app on an iPhone direct Codex on this server, with the permissions of the plugin user. Codex may have full file access and asks for approval on request.</p>
 HTML,
+    'secret-mcp-only' => <<<'HTML'
+<p>For agents with a supported MCP environment, vault values go only to the selected server. Other agents keep the old shell access and show a warning. Turn this off only when you accept that agent shells can receive vault values.</p>
+HTML,
+    'secret-snapshot-redaction' => <<<'HTML'
+<p>Before a home save or backup, the plugin removes token patterns and known vault values from saved agent files. It checks a separate copy of each SQLite database while its agent runs. A failed check stops the save or backup.</p>
+HTML,
+    'secret-live-sweep' => <<<'HTML'
+<p>The plugin checks live homes at this interval. It skips open files and files whose owner agent runs. It does not wait for home storage locks. A later sweep checks skipped files.</p>
+HTML,
 ];

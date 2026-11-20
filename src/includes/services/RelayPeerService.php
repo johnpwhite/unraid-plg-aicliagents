@@ -36,7 +36,7 @@ class RelayPeerService {
     const BACKOFF = [5, 15, 30, 60, 120, 300];
     const EXPIRE_AFTER = 604800;          // 7 days
     const QUEUE_NOTICE_AFTER = 300;       // tray entry after 5 minutes
-    const IMMEDIATE_BUDGET = 3;           // first send attempt from directMessage()
+    const IMMEDIATE_BUDGET = 3;           // detached first send attempt
     const CONTACTS_MAX = 500;
     const SEEN_MAX = 5000;
     /** remote_state values a sender can see (spec §5). */
@@ -44,6 +44,8 @@ class RelayPeerService {
 
     /** True inside relay-http-server.php: the listener must never call out. */
     public static bool $inListener = false;
+    /** Test seam: captures the detached outbox kick instead of starting a worker. */
+    public static $deliveryKicker = null;
     /** Test seam: the clock. */
     public static ?int $now = null;
 
@@ -580,7 +582,11 @@ class RelayPeerService {
         ];
         $env2 = AgentRelayService::storeAndDeliverDirect($message);
         if (($env2['status'] ?? '') === 'error') return $out('retry', 'store_failed');
-        $state = ($env2['status'] ?? '') === 'recipient_offline' ? 'recipient_offline'
+        // A queue-first local acknowledgement already means the remote box has
+        // stored the message. Keep the recipient's online state for the sender,
+        // while preserving the older response forms during mixed-version links.
+        $state = ($env2['status'] ?? '') === 'recipient_offline'
+            || (($env2['status'] ?? '') === 'queued' && empty($env2['recipient_online'])) ? 'recipient_offline'
             : (!empty($env2['delivered']) ? 'delivered' : (!empty($env2['deferred']) ? 'deferred' : 'forwarded'));
         $result = ['state' => $state] + (!empty($env2['defer_reason']) ? ['reason' => (string)$env2['defer_reason']] : []);
         self::rememberSeen($row['id'], $id, $result);
@@ -784,7 +790,7 @@ class RelayPeerService {
 
     /**
      * Sender side of a DM to a linked-box workspace. Stores the sender's copy
-     * locally, writes the outbox entry, then tries one send at once.
+     * locally and writes the outbox entry before it starts detached delivery.
      */
     public static function sendDirect(array $message): array {
         $recipient = (string)$message['recipient_session'];
@@ -805,48 +811,36 @@ class RelayPeerService {
         $file = self::outboxDir($peerId) . '/' . gmdate('Ymd\THis\Z', self::now()) . '_' . $message['id'] . '.json';
         if (!AtomicWriteService::writeJson($file, $env)) return ['status' => 'error', 'message' => 'Could not queue the message for ' . RelayPeerStore::displayName($row) . '.'];
         RelayPeerStore::audit($peerId, 'queued', ['id' => $message['id'], 'thread_id' => $message['thread_id'], 'sender' => $message['sender_session']]);
-
-        $state = 'queued'; $reason = '';
-        if (!self::$inListener && $row['state'] === 'linked') {
-            // #332: a box that answered in the last ONLINE_WINDOW is tried at
-            // once, even inside a back-off window. The back-off is for the
-            // background tick against a box that is away; it made a send right
-            // after the tick (or the pairing) reported the box online come back
-            // "queued_for_peer … not reachable now" until the next sync. One
-            // attempt per send, bounded by IMMEDIATE_BUDGET, as before.
-            $stats = self::flush($peerId, self::IMMEDIATE_BUDGET, self::peerOnline($row));
-            // Another process (the supervisor tick) holds the outbox lock and is
-            // sending now. Wait briefly for it, then try once more, so this
-            // message does not wait for the next tick.
-            for ($i = 0; ($stats['stopped'] ?? '') === 'busy' && $i < 10; $i++) {
-                usleep(200000);
-                $stats = self::flush($peerId, self::IMMEDIATE_BUDGET, self::peerOnline($row));
-            }
-            $m = AgentRelayService::directMessageRecord($message['thread_id'], $message['id']);
-            $state = (string)($m['remote_state'] ?? 'queued'); $reason = (string)($m['remote_reason'] ?? '');
-            // #1008: the sender learns this final state from the reply below; no delivery update item is needed.
-            if (in_array($state, AgentRelayService::DM_FINAL_STATES, true)) AgentRelayService::markDeliveryUpdateRead((string)$message['sender_session'], (string)$message['id']);
-        }
-        return self::senderEnvelope($row, $message, $state, $reason);
+        self::kickPeerDelivery($peerId);
+        return self::senderEnvelope($row, $message);
     }
 
-    /** What the sending agent is told, in the style of AgentRelayService::deliveryEnvelope(). */
-    public static function senderEnvelope(array $row, array $message, string $state, string $reason = ''): array {
-        $box = RelayPeerStore::displayName($row);
-        $base = ['id' => $message['id'], 'thread_id' => $message['thread_id'], 'box' => $box, 'remote_state' => $state];
-        switch ($state) {
-            case 'delivered': return ['status' => 'ok', 'delivered' => true, 'recipient_online' => true] + $base;
-            case 'forwarded': return ['status' => 'ok', 'delivered' => false, 'recipient_online' => true] + $base
-                + ['message' => "Stored on $box. The recipient reads it from its inbox."];
-            case 'deferred': return ['status' => 'ok', 'delivered' => false, 'recipient_online' => true, 'deferred' => true, 'defer_reason' => $reason] + $base
-                + ['message' => "Stored on $box and QUEUED there. The recipient pane was busy ($reason); the notice re-fires when it frees. Do not resend."];
-            case 'recipient_offline': return ['status' => 'recipient_offline', 'delivered' => false, 'recipient_online' => false] + $base
-                + ['message' => "Stored on $box, but that workspace is not running there. It sees the message when it starts."];
-            case 'rejected': return ['status' => 'error', 'delivered' => false] + $base + ['reason' => $reason,
-                'message' => "$box refused the message ($reason). It was not delivered."];
+    /** Start the existing peer outbox consumer in a detached one-shot PHP process. */
+    private static function kickPeerDelivery(string $peerId): bool {
+        if (is_callable(self::$deliveryKicker)) return (bool)(self::$deliveryKicker)($peerId);
+        // Unit tests redirect the Relay store to a private folder. Do not let a
+        // detached worker outlive that folder or touch the fixture state.
+        if (getenv('AICLI_RELAY_STATE_DIR') !== false && getenv('AICLI_RELAY_STATE_DIR') !== '') return false;
+        try {
+            $script = dirname(__DIR__, 2) . '/scripts/relay-agent.php';
+            return UtilityService::spawnDetached([UtilityService::cliPhpBinary(), $script, 'peer-kick', $peerId], '/dev/null', true) > 0;
+        } catch (\Throwable $e) {
+            return false;
         }
-        return ['status' => 'queued_for_peer', 'delivered' => false, 'recipient_online' => false] + $base
-            + ['message' => "Stored and queued for $box, which is not reachable now. It is sent automatically when $box answers. Do not resend: read its state later with relay_message_status (message id above)."];
+    }
+
+    /** The immediate acknowledgement after the local copy and peer outbox are durable. */
+    public static function senderEnvelope(array $row, array $message): array {
+        $box = RelayPeerStore::displayName($row);
+        return [
+            'status' => 'queued',
+            'delivered' => false,
+            'id' => $message['id'],
+            'thread_id' => $message['thread_id'],
+            'box' => $box,
+            'remote_state' => 'queued',
+            'message' => "Saved and queued for $box. It is sent when the other box is ready. Do not resend it. Read its state with relay_message_status.",
+        ];
     }
 
     /**

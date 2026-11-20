@@ -632,6 +632,13 @@ _backup_sqlite_fixup() {
     return 0
 }
 
+# Redact a detached snapshot tree before it becomes a backup or restore safety copy.
+_backup_secret_guard_scrub() {
+    local user="${1:-}" tree="${2:-}" cli="${AICLI_SECRET_GUARD_CLI:-${STORAGE_DIR}/secret-guard.php}"
+    [ -f "$cli" ] && [ -d "$tree" ] || return 1
+    php "$cli" scrub-snapshot "$tree" "$user" "${@:3}" >/dev/null 2>&1
+}
+
 # _backup_sqlite_copy <live_db> <snapshot_db> — 0 when the snapshot's file
 # now holds a checked Online Backup copy of the live database.
 _backup_sqlite_copy() {
@@ -961,6 +968,24 @@ _backup_home_execute() {
         [ "${#BK_SQLITE_LIVE[@]}" -gt 0 ] && \
             _backup_debug_log "WARN" "Backup of $entity: ${#BK_SQLITE_LIVE[@]} database(s) changed during the backup and could not be copied through the SQLite backup API; the snapshot holds a live file copy that can be inconsistent: $(printf '%s, ' "${BK_SQLITE_LIVE[@]}" | cut -c1-1000)"
     fi
+    if php "${AICLI_SECRET_GUARD_CLI:-${STORAGE_DIR}/secret-guard.php}" policy secretSnapshot "$user" >/dev/null 2>&1; then
+        if [ "${#BK_SQLITE_LIVE[@]}" -gt 0 ]; then
+            rm -rf "$snap_dir" 2>/dev/null || true
+            rm -f "$excludes_file" 2>/dev/null || true
+            lifecycle_log "error" "supervisor" "backup_secret_guard_sqlite_copy_failed" "{\"entity\":\"$entity\",\"database_count\":${#BK_SQLITE_LIVE[@]}}" 2>/dev/null || true
+            _backup_ledger "storage.backup.failed" "$user" "home backup of $user failed: SQLite copy could not be checked" '{"cause":"secret_guard_sqlite_copy_failed"}'
+            if [ "$warm" -eq 0 ]; then job_ledger_set_phase "$job_id" "relaunching" 2>/dev/null || true; _backup_relaunch_home "$user" "$BK_NUDGE"; fi
+            exit 1
+        fi
+    fi
+    if ! _backup_secret_guard_scrub "$user" "$snap_dir/tree" "${BK_SQLITE_LIVE[@]:-}"; then
+        rm -rf "$snap_dir" 2>/dev/null || true
+        rm -f "$excludes_file" 2>/dev/null || true
+        lifecycle_log "error" "supervisor" "backup_secret_guard_failed" "{\"entity\":\"$entity\"}" 2>/dev/null || true
+        _backup_ledger "storage.backup.failed" "$user" "home backup of $user failed: secret check failed" '{"cause":"secret_guard_failed"}'
+        if [ "$warm" -eq 0 ]; then job_ledger_set_phase "$job_id" "relaunching" 2>/dev/null || true; _backup_relaunch_home "$user" "$BK_NUDGE"; fi
+        exit 1
+    fi
     _backup_log_verify "$entity" "passed"
 
     local finished_iso; finished_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -968,6 +993,7 @@ _backup_home_execute() {
             "$started_iso" "$finished_iso" "${BK_RSYNC_FILES:-0}" "${BK_RSYNC_BYTES:-0}" "$excludes_file"; then
         log_warn "Home backup for $entity: could not write backup.json (the snapshot tree is still on disk at $snap_dir)"
     fi
+    php "${AICLI_SECRET_GUARD_CLI:-${STORAGE_DIR}/secret-guard.php}" save-complete "$user" >/dev/null 2>&1 || true
     rm -f "$excludes_file" 2>/dev/null || true
     _BK_ABORT_SNAP=""
 
@@ -1101,9 +1127,15 @@ _restore_safety_snapshot() {
         _backup_log_verify "home/$user" "failed"
         return 1
     fi
+    if ! _backup_secret_guard_scrub "$user" "$snap_dir/tree"; then
+        rm -rf "$snap_dir" 2>/dev/null || true
+        rm -f "$excludes_file" 2>/dev/null || true
+        return 1
+    fi
     finished_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     _backup_write_manifest "$snap_dir" "$user" "$(_backup_hosting_mode "$user")" "cold" "0" "[]" \
         "$started_iso" "$finished_iso" "${BK_RSYNC_FILES:-0}" "${BK_RSYNC_BYTES:-0}" "$excludes_file" "pre-restore"
+    php "${AICLI_SECRET_GUARD_CLI:-${STORAGE_DIR}/secret-guard.php}" save-complete "$user" >/dev/null 2>&1 || true
     rm -f "$excludes_file" 2>/dev/null || true
 
     # A labelled safety snapshot is a normal snapshot for retention purposes

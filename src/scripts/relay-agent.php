@@ -3,7 +3,7 @@
 /**
  * Relay self-service control for an already-running agent workspace.
  * Identity is the launch-injected AICLI_SESSION_ID; callers never supply one.
- * Usage: relay-agent.php <topics|subscriptions|inbox|contacts|direct|reply|status|sent|create|update|archive|delete|join|leave|publish|request|request-status|cancel-request|ack|resolve|fail|drain-all|peer-sync> ...
+ * Usage: relay-agent.php <topics|subscriptions|inbox|contacts|direct|reply|status|sent|create|update|archive|delete|join|leave|publish|request|request-status|cancel-request|ack|resolve|fail|drain-all|drain-one|peer-sync|peer-kick> ...
  *
  * A contact on a linked box has an id like peer_<12 hex>__<session id> and the
  * name "<workspace> @ <box>". direct and reply take it like any other id.
@@ -92,7 +92,7 @@ $description = $argv[3] ?? '';
 // #664 R-145: every action but the session-agnostic maintenance ones acts AS a
 // session. With no AICLI_SESSION_ID it must stop with an error, not write
 // anything under an empty id.
-$relayAgentMaintenance = ['drain-all', 'peer-sync', 'sweep-orphans', 'purge-test-traces', 'http-listener-reconcile', 'help', '--help', '-h'];
+$relayAgentMaintenance = ['drain-all', 'drain-one', 'peer-sync', 'peer-kick', 'sweep-orphans', 'purge-test-traces', 'http-listener-reconcile', 'help', '--help', '-h'];
 if ($session === '' && !in_array($action, $relayAgentMaintenance, true)) {
     echo json_encode(['status'=>'error', 'message'=>'AICLI_SESSION_ID is not set, so this shell is not a Relay session. Run this command from an agent workspace.'], JSON_UNESCAPED_SLASHES) . PHP_EOL;
     exit(1);
@@ -135,6 +135,13 @@ switch ($action) {
     // live sessions. Driven by the supervisor tick so a queued notice surfaces even
     // when no Manager browser tab is open to run the drawer poll.
     case 'drain-all':     $result = ['status'=>'ok', 'drain'=>TmuxService::drainAllPendingRelay()]; break;
+    // Queue-first direct send: this one-shot worker is the fast path. The
+    // supervisor's drain-all tick remains the recovery path after a crash.
+    case 'drain-one':
+        $drainAgent = (string)($argv[2] ?? ''); $drainSession = (string)($argv[3] ?? '');
+        $drain = TmuxService::drainPendingRelay($drainAgent, $drainSession);
+        $result = ($drain['status'] ?? '') === 'error' ? ['status'=>'error','drain'=>$drain] : ['status'=>'ok','drain'=>$drain];
+        break;
     // RELAY_LINKED_BOXES.md §3: the supervisor's _relay_peer_tick. Sends each
     // linked box's outbox and refreshes hello + contacts every 60 s. Does
     // nothing when linked boxes are off or no box is paired.
@@ -143,6 +150,13 @@ switch ($action) {
         // WORKSPACE_MOVE_BETWEEN_SERVERS.md (slice 4): the move supervisor rides on this tick (late confirm, lost abort,
         // retire that did not start, expired archives and forwards). It never fails the sync.
         try { $result['move'] = \AICliAgents\Services\WorkspaceMoveRecovery::tick(false); } catch (\Throwable $e) { $result['move'] = ['error' => 'move_tick_failed']; }
+        break;
+    // Queue-first direct send: send the peer outbox once. The supervisor's
+    // peer-sync tick retries failures and messages that remain queued.
+    case 'peer-kick':
+        $peerId = (string)($argv[2] ?? '');
+        if (!\AICliAgents\Services\RelayPeerStore::validId($peerId)) { $result = ['status'=>'error','message'=>'Invalid linked-box id.']; break; }
+        $result = ['status'=>'ok','flush'=>\AICliAgents\Services\RelayPeerService::flush($peerId, \AICliAgents\Services\RelayPeerService::IMMEDIATE_BUDGET, true)];
         break;
     // #331: bring the Relay HTTP listener into the stored state (start or stop),
     // stopping any listener of an older generation. Run by the activation of a
@@ -166,11 +180,11 @@ switch ($action) {
             . "inbox: unread items only. Options: --all (older items too), --message-id ID (one exact message), --limit N, --before ID|TIME, --after ID|TIME.\n"
             . "direct <recipient_session_id> <message> [client_key]   (opens a new thread; pass client_key when you may retry: a repeat returns the first message)\n"
             . "reply <thread_id> <message> <recipient_session_id> [client_key]   (keeps one thread; the recipient follows the message)\n"
-            . "status <message_id>   state of one message you sent. sent [N]   the newest N (default 10, max 50). After queued_for_peer, read the state here and never resend.\n"
+            . "status <message_id>   state of one message you sent. sent [N]   the newest N (default 10, max 50). After queued, read the state here and never resend.\n"
             . "request <topic> <summary> [ack_seconds] [resolve_seconds] [client_request_id]\n"
             . "cancel-request <request_id> [note]"];
         break;
-    default: $result = ['status'=>'error', 'message'=>'Unknown action. Use topics, subscriptions, inbox, contacts, direct, reply, status, sent, create, update, archive, delete, join, leave, publish, request, request-status, cancel-request, ack, resolve, fail, help, drain-all, peer-sync, sweep-orphans, or purge-test-traces. Message shapes: "direct <recipient_session_id> <message>" and "reply <thread_id> <message> <recipient_session_id>".'];
+    default: $result = ['status'=>'error', 'message'=>'Unknown action. Use topics, subscriptions, inbox, contacts, direct, reply, status, sent, create, update, archive, delete, join, leave, publish, request, request-status, cancel-request, ack, resolve, fail, help, drain-all, drain-one, peer-sync, peer-kick, sweep-orphans, or purge-test-traces. Message shapes: "direct <recipient_session_id> <message>" and "reply <thread_id> <message> <recipient_session_id>".'];
 }
 echo json_encode($result, JSON_UNESCAPED_SLASHES) . PHP_EOL;
-exit(($result['status'] ?? 'error') === 'ok' ? 0 : 1);
+exit(\AICliAgents\Services\AgentRelayService::isAccepted($result) ? 0 : 1);

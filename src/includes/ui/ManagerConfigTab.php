@@ -26,8 +26,15 @@ $protectionKeys = [['guard_shell', '1'], ['guard_hooks', '1'], ['guard_view_help
 $protectionsGuardOn = (string)($config['shfs_guard'] ?? '1') === '1';
 $protectionsOn = 0;
 foreach ($protectionKeys as [$pk, $pd]) { if ($protectionsGuardOn && (string)($config[$pk] ?? $pd) === '1') $protectionsOn++; }
-$stProtections = 'Share guard: ' . ($protectionsGuardOn ? 'On' : 'Off') . ' · ' . $protectionsOn . ' of ' . count($protectionKeys) . ' protections on · Agents may manage the plugin: ' . ((string)($config['admin_tools_enabled'] ?? '0') === '1' ? 'On' : 'Off');
-$protectionsWarn = !$protectionsGuardOn;
+$secretProtectionKeys = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep'];
+$secretProtectionsOn = 0;
+foreach ($secretProtectionKeys as $sk) { if ((string)($config[$sk] ?? '1') === '1') $secretProtectionsOn++; }
+$secretSweepStatus = \AICliAgents\Services\SecretGuardService::sweepStatus();
+$secretSweepStatusText = (int)$secretSweepStatus['at'] > 0
+    ? 'Last sweep: ' . gmdate('Y-m-d H:i:s', (int)$secretSweepStatus['at']) . ' UTC · ' . (int)$secretSweepStatus['files'] . ' file(s) changed'
+    : 'Last sweep: not run yet';
+$stProtections = 'Share guard: ' . ($protectionsGuardOn ? 'On' : 'Off') . ' · ' . $protectionsOn . ' of ' . count($protectionKeys) . ' share protections on · Secret guard: ' . $secretProtectionsOn . ' of ' . count($secretProtectionKeys) . ' protections on · Agents may manage the plugin: ' . ((string)($config['admin_tools_enabled'] ?? '0') === '1' ? 'On' : 'Off');
+$protectionsWarn = !$protectionsGuardOn || $secretProtectionsOn < count($secretProtectionKeys);
 $cardKindWord = static fn($v): string => (string)($v ?? 'layering') === 'passthrough' ? 'Plain folders' : 'Compressed layers';
 $stStorage = 'Homes: ' . $cardKindWord($config['storage_backend_homes'] ?? null)
     . ' · Agents: ' . $cardKindWord($config['storage_backend_agents'] ?? null);
@@ -343,6 +350,38 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                                 <?=mk_option($config['guard_view_caps'] ?? '1', "0", _('Off'))?>
                             </select>
                             <?=aicli_help_panel('guard-view-caps')?>
+                        </dd>
+                        <?php /* SECRET_GUARD.md (#1017): these protections have their own workspace overrides and do not depend on the share guard master switch. */ ?>
+                        <dt>Keep vault secrets out of agent shells <?=aicli_help_btn('secret-mcp-only', 'Keep vault secrets out of agent shells')?></dt>
+                        <dd>
+                            <select name="secret_mcp_only" data-aicli-weaker="0" data-aicli-protection="Keep vault secrets out of agent shells" data-aicli-confirm-text="Turning this Off sends permitted vault values to the agent shell. An agent may save its shell environment in command history or logs." aria-label="Keep vault secrets out of agent shells" data-testid="secret-mcp-only" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['secret_mcp_only'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['secret_mcp_only'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <div class="aicli-settings-help">A vault value goes only to the Config Hub MCP server that uses it. An agent without a supported MCP environment shows a warning and keeps the old shell access.</div>
+                            <?=aicli_help_panel('secret-mcp-only')?>
+                        </dd>
+
+                        <dt>Remove secrets from saved agent files <?=aicli_help_btn('secret-snapshot-redaction', 'Remove secrets from saved agent files')?></dt>
+                        <dd>
+                            <select name="secret_snapshot_redaction" data-aicli-weaker="0" data-aicli-protection="Remove secrets from saved agent files" data-aicli-confirm-text="Turning this Off means a home save or backup can keep token values and exact vault values in saved agent files on the USB drive or in a home backup." aria-label="Remove secrets from saved agent files" data-testid="secret-snapshot-redaction" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['secret_snapshot_redaction'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['secret_snapshot_redaction'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <div class="aicli-settings-help">Before a home save or backup, the plugin replaces token patterns and exact vault values in agent files. It checks a detached SQLite copy while the agent runs. A failed check stops the save or backup.</div>
+                            <?=aicli_help_panel('secret-snapshot-redaction')?>
+                        </dd>
+
+                        <dt>Sweep live homes for secrets <?=aicli_help_btn('secret-live-sweep', 'Sweep live homes for secrets')?></dt>
+                        <dd>
+                            <select name="secret_live_sweep" data-aicli-weaker="0" data-aicli-protection="Sweep live homes for secrets" data-aicli-confirm-text="Turning this Off stops the timed check of agent files in live homes." aria-label="Sweep live homes for secrets" data-testid="secret-live-sweep" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['secret_live_sweep'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['secret_live_sweep'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <div class="input-row" style="margin-top:6px;"><label for="secret_sweep_interval_minutes">Secret sweep interval</label><input type="number" name="secret_sweep_interval_minutes" id="secret_sweep_interval_minutes" aria-label="Secret sweep interval" data-testid="secret-sweep-interval" value="<?=htmlspecialchars((string)($config['secret_sweep_interval_minutes'] ?? '15'), ENT_QUOTES, 'UTF-8')?>" min="1" max="1440" step="1" style="width:7em;" <?=$autoSave?>><span style="opacity:0.75; font-size:11px;">minutes (1 to 1440)</span></div>
+                            <div class="aicli-settings-help">The timed sweep skips open files and files whose owner agent runs. A later sweep checks them after the file closes or the agent stops.</div>
+                            <?=aicli_help_panel('secret-live-sweep')?>
+                            <div data-testid="secret-sweep-status" style="margin-top:6px; font-size:11px; opacity:0.75;"><?=htmlspecialchars($secretSweepStatusText, ENT_QUOTES, 'UTF-8')?></div>
                         </dd>
                         <?php /* UX_SAFETY_AND_RECOVERY.md R1: ask before Close stops an agent that is working. Default On. Only a person changes it. It saves at once, with no question: it is a confirmation, not a protection of the server. */ ?>
                         <dt>Ask before closing a busy workspace <?=aicli_help_btn('confirm-close-busy', 'Ask before closing a busy workspace')?></dt>

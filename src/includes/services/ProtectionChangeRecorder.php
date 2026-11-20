@@ -31,6 +31,11 @@ final class ProtectionChangeRecorder {
         'guard_view_ssh'                => 'Share guard: ssh',
         'guard_view_docker'             => 'Share guard: docker',
         'guard_view_caps'               => 'Share guard: capabilities',
+        // SECRET_GUARD.md (#1017).
+        'secret_mcp_only'               => 'Vault secrets stay out of agent shells',
+        'secret_snapshot_redaction'     => 'Remove secrets from saved agent files',
+        'secret_live_sweep'             => 'Sweep live homes for secrets',
+        'secret_sweep_interval_minutes' => 'Secret sweep interval (minutes)',
         // Confirmations (UX_SAFETY_AND_RECOVERY.md).
         'confirm_close_busy'           => 'Ask before closing a busy workspace',
         // Agent tools and agent write rights.
@@ -224,7 +229,8 @@ final class ProtectionChangeRecorder {
     /** The words that the tray and the ledger show for a value. Never a secret value. */
     public static function show(string $key, string $value): string {
         // A 0/1 switch ABOUT secrets (notebook_allow_prod_secrets) holds no secret: show On or Off.
-        if ($key !== 'notebook_allow_prod_secrets' && preg_match(self::SECRET_NAME, $key) === 1) return '(hidden)';
+        $secretGuardSetting = in_array($key, ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'secret_sweep_interval_minutes'], true);
+        if (!$secretGuardSetting && $key !== 'notebook_allow_prod_secrets' && preg_match(self::SECRET_NAME, $key) === 1) return '(hidden)';
         if (isset(self::WORDS[$key][$value])) return self::WORDS[$key][$value];
         if ($value === '') return 'empty';
         if (($value === '0' || $value === '1') && self::isFlag($key)) return $value === '1' ? 'On' : 'Off';
@@ -232,7 +238,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|codex_remote_(show|restrict|ip_pin))$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|codex_remote_(show|restrict|ip_pin))$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */

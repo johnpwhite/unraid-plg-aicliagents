@@ -2,7 +2,7 @@
 /**
  * <module_context>
  *     <name>GuardPolicy</name>
- *     <description>The one resolver of the share-filesystem guard protections (docs/specs/SHFS_RECURSIVE_READ_GUARD.md R18, Forgejo #972). Each protection is a separate choice: a server default on the Settings page and an override in the workspace record (`protections`, values on or off; a missing name means "use the server default"). effectiveProtections() turns the master switch, the server keys and one workspace record into six booleans: shell, hooks, view, viewSsh, viewDocker, viewCaps. The values are fixed when the workspace starts.</description>
+ *     <description>The resolver for share-filesystem and secret protections (docs/specs/SHFS_RECURSIVE_READ_GUARD.md R18 and docs/specs/SECRET_GUARD.md, Forgejo #972 and #1017). Each protection is a separate choice: a server default on the Settings page and an override in the workspace record (`protections`, values on or off; a missing name means "use the server default"). effectiveProtections() returns six share protections and three secret protections. The `shfs_guard` master switch controls only the share protections. The values are fixed when the workspace starts.</description>
  *     <dependencies>ConfigService (getConfig), SpawnService (hasParent), ShfsView (the config test seam)</dependencies>
  *     <constraints>Pure but for the config read. An unknown protection name or value is ignored (never "on" by accident). The legacy record field `guardExempt: true` without `protections` reads as shell off and hooks off. Only a person writes `protections` (ConfigService::setWorkspaceProtections); no agent tool reaches it.</constraints>
  * </module_context>
@@ -13,7 +13,9 @@ namespace AICliAgents\Services;
 class GuardPolicy
 {
     /** The protection names, in the order of the UI. */
-    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps'];
+    public const SHARE_NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps'];
+    public const SECRET_NAMES = ['secretMcp', 'secretSnapshot', 'secretSweep'];
+    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'secretMcp', 'secretSnapshot', 'secretSweep'];
 
     /** Protection name => the server key. `view` has two keys: see serverKey(). */
     public const SERVER_KEYS = [
@@ -22,11 +24,14 @@ class GuardPolicy
         'viewSsh'    => 'guard_view_ssh',
         'viewDocker' => 'guard_view_docker',
         'viewCaps'   => 'guard_view_caps',
+        'secretMcp' => 'secret_mcp_only',
+        'secretSnapshot' => 'secret_snapshot_redaction',
+        'secretSweep' => 'secret_live_sweep',
     ];
     public const KEY_VIEW_HELPERS = 'guard_view_helpers';
     public const KEY_VIEW_PARENTS = 'guard_view_parents';
 
-    /** Server key => default ('1' on, '0' off). Also the list of every guard_* key of the config. */
+    /** Server key => default ('1' on, '0' off) for share and secret protections. */
     public const DEFAULTS = [
         'guard_shell'          => '1',
         'guard_hooks'          => '1',
@@ -35,6 +40,9 @@ class GuardPolicy
         'guard_view_ssh'       => '1',
         'guard_view_docker'    => '1',
         'guard_view_caps'      => '1',
+        'secret_mcp_only' => '1',
+        'secret_snapshot_redaction' => '1',
+        'secret_live_sweep' => '1',
     ];
 
     /** @return array<string,mixed> the plugin config (the ShfsView seam first, for tests) */
@@ -108,24 +116,27 @@ class GuardPolicy
     }
 
     /**
-     * What is on for one workspace record. The master switch Off gives all false.
+     * What is on for one workspace record. The master switch affects the share protections only.
      * @param array<string,mixed> $workspaceRecord
      * @param array<string,mixed>|null $config the plugin config (null reads it)
-     * @return array{shell:bool,hooks:bool,view:bool,viewSsh:bool,viewDocker:bool,viewCaps:bool}
+     * @return array<string,bool>
      */
     public static function effectiveProtections(array $workspaceRecord, ?array $config = null): array
     {
         $config = $config ?? self::config();
-        if (!self::masterOn($config)) {
-            return ['shell' => false, 'hooks' => false, 'view' => false, 'viewSsh' => false, 'viewDocker' => false, 'viewCaps' => false];
-        }
         $defaults = self::serverDefaults(SpawnService::hasParent($workspaceRecord), $config);
         $over = self::overrides($workspaceRecord);
         $out = [];
         foreach (self::NAMES as $name) {
-            $out[$name] = isset($over[$name]) ? $over[$name] === 'on' : $defaults[$name];
+            $value = isset($over[$name]) ? $over[$name] === 'on' : $defaults[$name];
+            // The share-guard master switch controls only share protections. The
+            // independent secret protections stay on when the share guard is off.
+            if (!$value || (in_array($name, self::SHARE_NAMES, true) && !self::masterOn($config))) {
+                $out[$name] = false;
+            } else {
+                $out[$name] = true;
+            }
         }
-        /** @var array{shell:bool,hooks:bool,view:bool,viewSsh:bool,viewDocker:bool,viewCaps:bool} $out */
         return $out;
     }
 

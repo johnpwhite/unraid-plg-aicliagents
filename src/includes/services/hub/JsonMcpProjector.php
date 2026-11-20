@@ -21,6 +21,8 @@ abstract class JsonMcpProjector extends VendorProjector {
 
     const TOP_KEY = 'mcpServers';
 
+    public function supportsServerEnvironment(): bool { return true; }
+
     /** Top-level object key that holds the server map. Overridden by vendors that
      *  use a different root key (OpenCode/Kilo use "mcp", not "mcpServers"). */
     protected function topKey(): string { return self::TOP_KEY; }

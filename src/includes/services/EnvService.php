@@ -2,7 +2,7 @@
 /**
  * <module_context>
  *     <name>EnvService</name>
- *     <description>General env vars store: agent-wide defaults + per-(workspace,agent) overrides. Manifest-seeded defaults via AgentRegistry's `default_envs` field — additive, sidecar-tracked, never overwrites a user value, never auto-removes when the manifest entry disappears in a later version, honours user deletions across upgrades. Builds the launch-time effective-env merge across all 5 tiers (incl. SecretService secrets) — single source of truth that both TerminalService and aicli-shell.sh consume.</description>
+ *     <description>General env vars store: agent-wide defaults + per-(workspace,agent) overrides. Manifest-seeded defaults via AgentRegistry's `default_envs` field — additive, sidecar-tracked, never overwrites a user value, never auto-removes when the manifest entry disappears in a later version, honours user deletions across upgrades. Builds the launch-time effective-env merge. Vault secrets enter the shell only when the server or workspace policy allows the legacy fallback; otherwise HubProjector sends them to the selected MCP server.</description>
  *     <dependencies>ConfigService, AtomicWriteService, SecretService, AgentRegistry, ValidationService, LogService</dependencies>
  *     <constraints>Static methods only. Follows ArgsService path-hashing conventions. Validates every key (shape + reserved-name deny-list); sanitises every value (strips control chars, caps at 4 KB).</constraints>
  * </module_context>
@@ -277,18 +277,28 @@ class EnvService {
             }
         }
 
-        // Tier 2: agent secrets vault (global flat secrets.cfg)
-        // #993: getAgentFacingSecrets() drops every plugin-internal key (Relay credentials, the agent-home git
-        // token, the voice engine keys). An agent reads untrusted text, so it must never hold them.
-        // $vaultAllow = null: all other keys. An array (restricted run): only those keys.
-        foreach (SecretService::getAgentFacingSecrets($vaultAllow) as $k => $v) {
-            $env[$k] = $v;
+        // SECRET_GUARD.md (#1017): with MCP-only routing enabled, vault values
+        // stay in the per-server Config Hub entry. Only an agent without a
+        // server-environment surface keeps the old shell fallback.
+        $mcpOnly = SecretGuardService::enabledForPath('secretMcp', $path, $agentId);
+        $shellFallback = SecretGuardService::shellFallbackNotice($agentId);
+        $shellVaultAllowed = !$mcpOnly || $shellFallback;
+
+        // Tier 2: agent secrets vault (global flat secrets.cfg). Preserve the
+        // allow-list for restricted runs and fallback agents.
+        if ($shellVaultAllowed) {
+            foreach (SecretService::getAgentFacingSecrets($vaultAllow) as $k => $v) {
+                $env[$k] = $v;
+            }
         }
 
         // Tier 3 + 5: workspace tiers — only when we have a workspace
         if ($path !== null && $path !== '') {
-            foreach (SecretService::getWorkspaceSecrets($path, $agentId) as $k => $v) {
-                $env[$k] = $v;
+            if ($shellVaultAllowed) {
+                foreach (SecretService::getWorkspaceSecrets($path, $agentId) as $k => $v) {
+                    if ($vaultAllow !== null && !in_array((string)$k, $vaultAllow, true)) continue;
+                    $env[$k] = $v;
+                }
             }
         }
 

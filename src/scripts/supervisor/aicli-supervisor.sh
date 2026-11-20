@@ -4612,6 +4612,24 @@ _activity_sweep_tick() {
     ) || true
 }
 
+# SECRET_GUARD.md (#1017): check whether any live home is due for a redaction
+# sweep. The PHP service applies the configured per-home interval and settings.
+_SECRET_GUARD_SWEEP_LAST=0
+_secret_guard_sweep_tick() {
+    [ "$(command -v php)" ] || return 0
+    local now; now=$(date +%s)
+    [ $(( now - _SECRET_GUARD_SWEEP_LAST )) -ge 30 ] || return 0
+    _SECRET_GUARD_SWEEP_LAST="$now"
+    local sweeper="/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/storage/secret-guard.php"
+    [ -f "$sweeper" ] || return 0
+    (
+        if [ -n "${SUP_LOCK_FD:-}" ]; then
+            exec {SUP_LOCK_FD}>&-
+        fi
+        timeout 25 php -d display_errors=0 "$sweeper" sweep >/dev/null 2>&1
+    ) || true
+}
+
 # SCHEDULED_CONTINUE.md (#234): fire due scheduled Continues. Same 30s cadence and
 # lock-drop + timeout wrapper as _activity_sweep_tick (never stall the queue).
 _SCHEDULED_CONTINUE_LAST=0
@@ -5002,6 +5020,7 @@ _work_tick() {
     # Step 1d: EVENT_FIRST_RECONCILIATION.md — the activity watchdog sweep,
     # rate-limited to 30 s internally, runs with no browser open.
     _activity_sweep_tick
+    _secret_guard_sweep_tick
     _scheduled_continue_tick
     _quota_detect_tick
     _spawn_sweep_tick

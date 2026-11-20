@@ -28,6 +28,9 @@ abstract class VendorProjector {
     /** Human label for the UI (e.g. 'Claude Code'). */
     abstract public function label(): string;
 
+    /** True when stdio MCP entries have a per-server environment field. */
+    public function supportsServerEnvironment(): bool { return false; }
+
     /**
      * Project-relative MCP config file the agent reads in a workspace, for the asset tree,
      * or null when there is none. Default: the home path, unless it lies in a home-only

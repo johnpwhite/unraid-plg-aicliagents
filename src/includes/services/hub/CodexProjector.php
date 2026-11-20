@@ -28,6 +28,7 @@ class CodexProjector extends VendorProjector {
     public function agentId(): string { return 'codex-cli'; }
     public function relPath(): string { return '.codex/config.toml'; }
     public function label(): string   { return 'Codex CLI'; }
+    public function supportsServerEnvironment(): bool { return true; }
 
     /**
      * Second managed block (#688). It holds the `[shell_environment_policy]` table. Codex builds

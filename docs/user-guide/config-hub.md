@@ -83,6 +83,8 @@ At this point nothing has changed in any agent file. The server is only stored.
 
 An environment variable can hold the text `{SECRET_KEY}`. At **Apply to agents**, the Config Hub replaces it with the value of that key from your secrets (see [Agent Store](agent-store.md)). The Config Hub keeps the placeholder in its own copy. After you save, the values of environment variables show masked.
 
+When **Keep vault secrets out of agent shells** is On, a vault value goes only to the MCP server that names it. The Config Hub keeps the placeholder in its own copy. The plugin removes resolved values from home saves, backups and timed live-home sweeps. An agent without a supported MCP environment keeps the old shell access and shows a warning in **Protection settings…**.
+
 To change a server, press the pencil icon. To remove one, press the trash icon. A removed server leaves the agent files at the next **Apply to agents**.
 
 ### Log in to a remote server
@@ -377,6 +379,7 @@ The Config Hub keeps its store in the agent home, in a folder that is part of th
 <details>
 <summary>Change history</summary>
 
+- **2026-11-18** — A vault value goes only to its selected MCP server when **Keep vault secrets out of agent shells** is On. Home saves, backups and timed live-home sweeps remove token patterns and exact vault values. Spec `docs/specs/SECRET_GUARD.md`, issue #1017.
 - **2026-11-16** — The Config Hub writes MCP servers for Pi Coder 1.0 and later. Pi older than 1.0 is skipped with a reason. Spec `docs/specs/AGENT_CAPABILITY_VERSIONS.md`, issue #958.
 - **2026-11-11** — Pi MCP support and a CLI-readable global MCP config path are not verified, so the Config Hub does not write Pi MCP servers. Spec `docs/specs/AGENT_CAPABILITY_VERSIONS.md`, issue #961.
 

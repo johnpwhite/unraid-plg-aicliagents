@@ -1947,6 +1947,13 @@ _BAKE_START_NS="$(date +%s%N 2>/dev/null || echo 0)"
 # Source shared storage functions (guard_path, check_disk_space, etc.)
 source "$_SO_DIR/common.sh"
 
+AICLI_SECRET_GUARD_CLI="$_SO_DIR/secret-guard.php"
+AICLI_SECRET_GUARD_SNAPSHOT=0
+if [ "$TYPE" = "home" ] && php "$AICLI_SECRET_GUARD_CLI" policy secretSnapshot "$ID" >/dev/null 2>&1; then
+    AICLI_SECRET_GUARD_SNAPSHOT=1
+    export AICLI_SECRET_GUARD_SNAPSHOT AICLI_SECRET_GUARD_CLI
+fi
+
 # WP #922: snapshot debug.log to Flash on non-zero exit. Skips on exit 2 (which
 # commit_stack.sh uses for "baked but mount busy — ZRAM flush deferred").
 install_failure_trap "$TYPE" "$ID" "commit_stack"
@@ -2331,7 +2338,7 @@ fi
 # content). The others are consistent: the hardlink in the merge tree is used
 # as it is, and the space check counts only the staged ones.
 _SQLITE_ALL_COUNT=$(printf '%s\n' "$SQLITE_DBS" | awk 'NF{c++}END{print c+0}')
-if [ "$_SQLITE_ALL_COUNT" -gt 0 ]; then
+if [ "$_SQLITE_ALL_COUNT" -gt 0 ] && [ "${AICLI_SECRET_GUARD_SNAPSHOT:-0}" != "1" ]; then
     # shellcheck disable=SC2086 — intentional word-splitting on the path list
     SQLITE_DBS=$(AICLI_SQLITE_READ_ROOT="$_SQLITE_READ_ROOT" sqlite_dbs_needing_stage "$UPPER_DIR" $SQLITE_DBS 2>/dev/null)
     log "SQLite: $_SQLITE_ALL_COUNT database(s) in upper, $(printf '%s\n' "$SQLITE_DBS" | awk 'NF{c++}END{print c+0}') need a staged copy"
@@ -2342,6 +2349,12 @@ fi
 # `[: integer expected` stderr warning. awk handles empty input cleanly.
 SQLITE_DB_COUNT=$(printf '%s\n' "$SQLITE_DBS" | awk 'NF{c++}END{print c+0}')
 SQLITE_STAGE=""
+
+if [ "${AICLI_SECRET_GUARD_SNAPSHOT:-0}" = "1" ] && [ "$SQLITE_DB_COUNT" -eq 0 ]; then
+    SQLITE_STAGE="$(sqlite_stage_path "$_SQLITE_STAGE_ROOT" "" "$TYPE" "$ID" "${BASHPID:-$$}")"
+    rm -rf "$SQLITE_STAGE" 2>/dev/null
+    mkdir -p "$SQLITE_STAGE" || { rm -f "$MARKER"; error "Could not create the secret-scrub staging folder"; exit 1; }
+fi
 
 if [ "$SQLITE_DB_COUNT" -gt 0 ]; then
     log "Detected $SQLITE_DB_COUNT SQLite DB(s) in upper — backing up via Online Backup API"
@@ -2417,7 +2430,7 @@ _AWL_DEFAULT_ARGS="-comp xz -Xbcj x86 -Xdict-size 100% -b 1M -no-exports -noappe
 AICLI_BAKE_MANIFEST_OUT="$_BAKE_MANIFEST"
 
 NEW_BASENAME=""
-if [ "$SQLITE_DB_COUNT" -gt 0 ] && [ -n "$SQLITE_STAGE" ] && [ -d "$SQLITE_STAGE" ]; then
+if { [ "$SQLITE_DB_COUNT" -gt 0 ] || [ "${AICLI_SECRET_GUARD_SNAPSHOT:-0}" = "1" ]; } && [ -n "$SQLITE_STAGE" ] && [ -d "$SQLITE_STAGE" ]; then
     log "Baking changes to $PERSIST_PATH/ (atomic delta, hardlink-merge with $SQLITE_DB_COUNT SQLite backup(s))..."
     # GitHub #9: UPPER_DIR is the live home overlay's OWN upperdir throughout
     # this whole bake (apps keep writing to it) — the old overlay merge would
@@ -3098,6 +3111,13 @@ fi
 # Source shared storage functions (guard_path, check_disk_space, etc.)
 source "$_SO_DIR/common.sh"
 
+AICLI_SECRET_GUARD_CLI="$_SO_DIR/secret-guard.php"
+AICLI_SECRET_GUARD_SNAPSHOT=0
+if [ "$TYPE" = "home" ] && php "$AICLI_SECRET_GUARD_CLI" policy secretSnapshot "$ID" >/dev/null 2>&1; then
+    AICLI_SECRET_GUARD_SNAPSHOT=1
+    export AICLI_SECRET_GUARD_SNAPSHOT AICLI_SECRET_GUARD_CLI
+fi
+
 # WP #922: snapshot debug.log to Flash on non-zero exit. Survives /tmp rotation
 # so the next investigator has actual evidence. Skips on exit 2 (deferred).
 install_failure_trap "$TYPE" "$ID" "consolidate_layers"
@@ -3583,6 +3603,16 @@ if [ -n "$_SWEPT" ]; then
     log "Removed stage folder(s) of ended processes: $(printf '%s' "$_SWEPT" | tr '\n' ' ')"
 fi
 
+if [ "$TYPE" = "home" ] && [ "${AICLI_SECRET_GUARD_SNAPSHOT:-0}" = "1" ] && [ "$SQLITE_DB_COUNT" -eq 0 ]; then
+    SQLITE_STAGE="$(sqlite_stage_path "$_SQLITE_STAGE_ROOT" "consol" "$TYPE" "$ID" "${BASHPID:-$$}")"
+    rm -rf "$SQLITE_STAGE" 2>/dev/null
+    if ! mkdir -p "$SQLITE_STAGE" 2>/dev/null; then
+        rm -f "$CONSOLIDATE_MARKER"
+        error "Could not create the secret-scrub staging folder"
+        exit 1
+    fi
+fi
+
 if [ "$SQLITE_DB_COUNT" -gt 0 ]; then
     log "Detected $SQLITE_DB_COUNT SQLite DB(s) in merged view — backing up via Online Backup API"
     update_task_status "Backing up SQLite DBs..." 35 ""
@@ -3653,7 +3683,8 @@ FINAL_NAME=""
 # failure line below can name it (its stderr is lost inside $(...)).
 export AICLI_AWL_REASON_FILE="$(mktemp "${TMPDIR:-/tmp}/aicli-awl-reason.XXXXXX" 2>/dev/null || true)"
 _awl_reason_text() { [ -n "${AICLI_AWL_REASON_FILE:-}" ] && [ -s "$AICLI_AWL_REASON_FILE" ] && head -c2200 "$AICLI_AWL_REASON_FILE" | tr '\n' ' '; rm -f "${AICLI_AWL_REASON_FILE:-}" 2>/dev/null; return 0; }
-if [ "$SQLITE_DB_COUNT" -gt 0 ] && [ -n "$SQLITE_STAGE" ] && [ -d "$SQLITE_STAGE" ]; then
+if { [ "$SQLITE_DB_COUNT" -gt 0 ] || [ "${AICLI_SECRET_GUARD_SNAPSHOT:-0}" = "1" ]; } \
+   && [ -n "$SQLITE_STAGE" ] && [ -d "$SQLITE_STAGE" ]; then
     log "Consolidating via no-mount pseudo-file merge ($SQLITE_DB_COUNT SQLite backup(s) shadow live DBs)..."
     _consol_phase "writing"
     update_task_status "Baking consolidated volume..." 40 ""

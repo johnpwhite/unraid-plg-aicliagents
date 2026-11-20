@@ -2,7 +2,7 @@
 /**
  * run-user-prepare.php — prepare the home of the restricted run user for one launch (docs/specs/AGENT_RUN_ENTRY_POINT.md R16, finding 4).
  *
- *   php run-user-prepare.php <agentId> <home> <signin-home>
+ *   php run-user-prepare.php <agentId> <home> <signin-home> [vault-key-list-json]
  *   php run-user-prepare.php --sync-signin <session-home> <signin-home>
  *
  * It runs AS THE RUN USER (aicli-run), started with a clean environment. It projects the Config Hub choices into a new home,
@@ -37,7 +37,7 @@ if ($mode === '--sync-signin') {
     exit(0);
 }
 if (preg_match('/^[a-z0-9][a-z0-9_-]{0,40}$/D', $agentId) !== 1 || $home === '' || $home[0] !== '/' || $authHome === '' || $authHome[0] !== '/') {
-    fwrite(STDERR, "usage: run-user-prepare.php <agentId> <home> <signin-home>\n");
+    fwrite(STDERR, "usage: run-user-prepare.php <agentId> <home> <signin-home> [vault-key-list-json]\n");
     exit(2);
 }
 if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
@@ -47,6 +47,15 @@ if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
 }
 
 require_once dirname(__DIR__, 2) . '/includes/AICliAgentsManager.php';
+$vaultKeys = null;
+if (array_key_exists(4, $argv)) {
+    $decodedVaultKeys = json_decode((string)$argv[4], true);
+    if (!is_array($decodedVaultKeys) || array_values($decodedVaultKeys) !== $decodedVaultKeys) {
+        fwrite(STDERR, "run-user-prepare.php: invalid vault key allow-list\n");
+        exit(2);
+    }
+    $vaultKeys = \AICliAgents\Services\AgentRunService::cleanVaultKeys($decodedVaultKeys);
+}
 
 $copied = \AICliAgents\Services\RunUserService::copySigninFiles($authHome, $home);
 if (empty($copied['ok'])) {
@@ -61,7 +70,7 @@ if (!$neutral['ok']) {
     fwrite(STDERR, 'run-user-prepare.php: ' . $neutral['reason'] . "\n");
     exit(4);
 }
-$result = \AICliAgents\Services\Hub\HubProjector::projectRunUserForLaunch($agentId, null, $home);
+$result = \AICliAgents\Services\Hub\HubProjector::projectRunUserForLaunch($agentId, null, $home, $vaultKeys);
 if (($result['status'] ?? '') !== 'ok' && !($agentId === 'terminal' && ($result['status'] ?? '') === 'skipped')) {
     fwrite(STDERR, 'run-user-prepare.php: Config Hub projection failed (' . (string)($result['reason'] ?? 'unknown') . ")\n");
     exit(5);

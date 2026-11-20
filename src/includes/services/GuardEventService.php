@@ -114,6 +114,9 @@ class GuardEventService
         'viewSsh' => 'hidden ssh keys',
         'viewDocker' => 'docker mount check',
         'viewCaps' => 'dropped admin powers',
+        'secretMcp' => 'vault secrets stay out of agent shells',
+        'secretSnapshot' => 'saved agent files redact secrets',
+        'secretSweep' => 'live-home secret sweep',
     ];
 
     /**

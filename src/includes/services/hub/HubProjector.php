@@ -61,6 +61,16 @@ class HubProjector {
         // hub.mcp, minimum 1.0.0, in AgentCapabilityVersions).
     ];
 
+    /**
+     * True when <agentId> has no projectable MCP config surface (MCP_EXEMPT). A method, not a
+     * direct constant read: the list can be empty, and a caller must still work when it is not.
+     */
+    public static function isMcpExempt(string $agentId): bool {
+        /** @var array<string,string> $exempt */
+        $exempt = self::MCP_EXEMPT;
+        return array_key_exists($agentId, $exempt);
+    }
+
     /** Agents with no verified global instruction-file surface. */
     const INSTRUCTION_EXEMPT = [
         'nanocoder' => 'Nanocoder only reads project-local AGENTS.md and non-standard project skills; the hub must not write an invented global file.',
@@ -684,11 +694,11 @@ class HubProjector {
     }
 
     /** Project user Config Hub choices into the restricted run user's home only. */
-    public static function projectRunUserForLaunch(string $agentId, ?array $installedOverride = null, ?string $homeOverride = null): array {
+    public static function projectRunUserForLaunch(string $agentId, ?array $installedOverride = null, ?string $homeOverride = null, ?array $vaultAllow = null): array {
         if ($agentId === '' || $agentId === 'terminal') return ['status' => 'skipped', 'reason' => 'no_managed_agent'];
         $home = $homeOverride ?? (\AICliAgents\Services\SecretPaths::stateRoot() . '/work/aicli-run/home');
         try {
-            $result = self::projectAll([$agentId], $installedOverride, $home, true);
+            $result = self::projectAll([$agentId], $installedOverride, $home, true, $vaultAllow);
         } catch (\Throwable $e) {
             \AICliAgents\Services\LogService::log(
                 "Run-user Hub projection before launch of '$agentId' failed: " . $e->getMessage(),
@@ -710,11 +720,11 @@ class HubProjector {
     /** True while projectAll() runs for the restricted run user: no target may pass a link (finding 4). */
     private static bool $refuseLinks = false;
 
-    public static function projectAll(?array $targetAgentIds = null, ?array $installedOverride = null, ?string $homeOverride = null, bool $restrictedRunUser = false): array {
+    public static function projectAll(?array $targetAgentIds = null, ?array $installedOverride = null, ?string $homeOverride = null, bool $restrictedRunUser = false, ?array $vaultAllow = null): array {
         $previous = self::$refuseLinks;
         self::$refuseLinks = $restrictedRunUser;
         try {
-            return self::projectAllUnchecked($targetAgentIds, $installedOverride, $homeOverride, $restrictedRunUser);
+            return self::projectAllUnchecked($targetAgentIds, $installedOverride, $homeOverride, $restrictedRunUser, $vaultAllow);
         } finally {
             self::$refuseLinks = $previous;
         }
@@ -735,7 +745,7 @@ class HubProjector {
         return false;
     }
 
-    private static function projectAllUnchecked(?array $targetAgentIds, ?array $installedOverride, ?string $homeOverride, bool $restrictedRunUser): array {
+    private static function projectAllUnchecked(?array $targetAgentIds, ?array $installedOverride, ?string $homeOverride, bool $restrictedRunUser, ?array $vaultAllow): array {
         $homeInfo = self::resolveHome($homeOverride);
         if (!$homeInfo['ok']) {
             return ['status' => 'error', 'reason' => 'home_unavailable',
@@ -785,7 +795,7 @@ class HubProjector {
                 ];
                 continue;
             }
-            $requestedServers = self::enabledServersFor($servers, $agentId);
+            $requestedServers = self::enabledServersFor($servers, $agentId, $restrictedRunUser ? $vaultAllow : null);
             $agentServers = $requestedServers;
             if ($restrictedRunUser) {
                 unset($agentServers['aicli-admin'], $agentServers['aicli-relay']);
@@ -1945,20 +1955,20 @@ class HubProjector {
     }
 
     /** Servers enabled for an agent, env and header {KEY} placeholders resolved for projection. */
-    private static function enabledServersFor(array $servers, string $agentId): array {
+    private static function enabledServersFor(array $servers, string $agentId, ?array $vaultAllow = null): array {
         $out = [];
         foreach ($servers as $name => $def) {
             if (!empty($def['disabled'])) continue; // switched off for every agent
             if (!in_array($agentId, $def['enabledFor'] ?? [], true)) continue;
             if (!empty($def['env']) && is_array($def['env'])) {
-                $def['env'] = self::resolvePlaceholders($def['env']);
+                $def['env'] = self::resolvePlaceholders($def['env'], $vaultAllow);
             }
             if (!empty($def['headers']) && is_array($def['headers'])) {
-                $def['headers'] = self::resolvePlaceholders($def['headers']);
+                $def['headers'] = self::resolvePlaceholders($def['headers'], $vaultAllow);
             }
             // #590: a URL keeps its secret as {KEY} in the store, like env and headers.
             if (!empty($def['url']) && is_string($def['url'])) {
-                $def['url'] = self::resolvePlaceholders([$def['url']])[0];
+                $def['url'] = self::resolvePlaceholders([$def['url']], $vaultAllow)[0];
             }
             $out[$name] = $def;
         }
@@ -1970,10 +1980,11 @@ class HubProjector {
      * projection time. Resolved values go to vendor files only — the canonical
      * store always keeps the placeholder form. Unknown keys stay literal.
      */
-    public static function resolvePlaceholders(array $env): array {
+    public static function resolvePlaceholders(array $env, ?array $vaultAllow = null): array {
         $secrets = null; // lazy — only read the vault if a placeholder exists
         foreach ($env as $k => $v) {
-            $env[$k] = preg_replace_callback('/\{([A-Z][A-Z0-9_]{1,127})\}/', function ($m) use (&$secrets) {
+            $env[$k] = preg_replace_callback('/\{([A-Z][A-Z0-9_]{1,127})\}/', function ($m) use (&$secrets, $vaultAllow) {
+                if ($vaultAllow !== null && !in_array($m[1], $vaultAllow, true)) return $m[0];
                 if ($secrets === null) $secrets = SecretService::getAgentSecrets();
                 // #993: a plugin-internal key is never written into an agent file, even when a placeholder names it.
                 return (array_key_exists($m[1], $secrets) && !SecretService::isInternalKey($m[1])) ? $secrets[$m[1]] : $m[0];

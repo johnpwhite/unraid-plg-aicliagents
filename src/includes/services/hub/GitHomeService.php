@@ -521,9 +521,13 @@ class GitHomeService {
             }
             usort($pairs, static fn($a, $b) => strlen($b[0]) <=> strlen($a[0]));
             foreach ($pairs as [$val, $ph]) $content = str_replace($val, $ph, $content);
-            return $content;
+            // Redact token-shaped values that are not in the vault before Git stores this MCP file.
+            return \AICliAgents\Services\SecretGuardService::redactText($content, [])['text'];
         }
-        foreach ($valid as $k => $v) $content = str_replace('{' . $k . '}', $v, $content);
+        foreach ($valid as $k => $v) {
+            if (\AICliAgents\Services\SecretService::isInternalKey($k)) continue;
+            $content = str_replace('{' . $k . '}', $v, $content);
+        }
         return $content;
     }
 

@@ -1129,13 +1129,15 @@ class TerminalService {
         // ttyd/runuser processes, world-readable in `ps` / /proc/<pid>/cmdline, so
         // merging vault + workspace secrets into $env here leaked every secret to
         // any local user. It was also redundant: the wrapper's RUN_SCRIPT injects
-        // the SAME 5-tier effective-env merge (secrets included)
+        // the SAME effective-env merge for the shell (general variables plus
+        // vault values allowed by the secret-MCP policy)
         // off-argv via effective-env-export.php — for BOTH the headless
         // ensure-session tmux create and the ttyd attach (same session) — plus
         // _aicli_load_envs re-applies it every run-loop iteration. So $env carries
         // ONLY the non-secret plugin-internal launch vars (AICLI_*, AGENT_ID,
-        // BINARY, …) set above; the agent still gets its full env, just from the
-        // environment (RUN_SCRIPT), never argv. See ENV_AND_SECRETS_TIERS.md.
+        // BINARY, …) set above; general variables still reach the agent through
+        // RUN_SCRIPT and never argv. MCP-only vault values go through the selected
+        // server environment instead. See ENV_AND_SECRETS_TIERS.md and SECRET_GUARD.md.
 
         if ($runUserView) {
             // R18: a run as the run user cannot run the root commands and cannot read the plugin state, so it gets neither
@@ -1183,9 +1185,10 @@ class TerminalService {
                 return ['ok' => false, 'reason' => 'run_user_home_failed'];
             }
             $authHome = UtilityService::getWorkDir(RunUserService::USER) . '/home';
-            $prepared = ($agentAlreadyRunning || $reusedSigninHome)
-                ? ['ok' => true, 'reason' => $agentAlreadyRunning ? 'agent_alive' : 'reused_signin_home']
-                : RunUserService::prepareHomeAsRunUser((string)$agentId, $runUserHome, (string)$id, $authHome);
+            $vaultKeys = isset($runMeta['vaultKeys']) ? (array)$runMeta['vaultKeys'] : null;
+            $prepared = $agentAlreadyRunning
+                ? ['ok' => true, 'reason' => 'agent_alive']
+                : RunUserService::prepareHomeAsRunUser((string)$agentId, $runUserHome, (string)$id, $authHome, $vaultKeys);
             if (empty($prepared['ok'])) {
                 LogService::log("Run-user home preparation for $id failed ({$prepared['reason']}); the agent was not started.", LogService::LOG_ERROR, 'TerminalService');
                 self::recordStartFailure($actId, $agentName, 'The sign-in files or Config Hub choices could not be prepared for this run.', self::START_RECOVERY, $startMeta);

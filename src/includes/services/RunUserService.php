@@ -2237,12 +2237,12 @@ final class RunUserService
      *
      * @return array{ok:bool,reason:string}
      */
-    public static function prepareHomeAsRunUser(string $agentId, string $homePath, string $workspaceId = '', string $authHome = ''): array
+    public static function prepareHomeAsRunUser(string $agentId, string $homePath, string $workspaceId = '', string $authHome = '', ?array $vaultKeys = null): array
     {
         if (preg_match('/^[a-z0-9][a-z0-9_-]{0,40}$/D', $agentId) !== 1 || $homePath === '' || $homePath[0] !== '/' || $authHome === '') return ['ok' => false, 'reason' => 'bad_arguments'];
         $hubDir = self::path('hubDir', \AICliAgents\Services\Hub\HubStore::baseDir());
         if (!is_dir($hubDir) || is_link($hubDir) || @realpath($hubDir) !== $hubDir) $hubDir = '';
-        $argv = self::prepareCommand($agentId, $homePath, $hubDir, $workspaceId, $authHome);
+        $argv = self::prepareCommand($agentId, $homePath, $hubDir, $workspaceId, $authHome, $vaultKeys);
         if (defined('AICLI_TEST_TMP')) {
             if (self::$childRunnerForTests === null) return ['ok' => true, 'reason' => 'test_no_child'];
             $rc = (int)(self::$childRunnerForTests)($argv);
@@ -2263,7 +2263,7 @@ final class RunUserService
      *
      * @return list<string>
      */
-    public static function prepareCommand(string $agentId, string $homePath, string $hubDir = '', string $workspaceId = '', string $authHome = ''): array
+    public static function prepareCommand(string $agentId, string $homePath, string $hubDir = '', string $workspaceId = '', string $authHome = '', ?array $vaultKeys = null): array
     {
         $src = dirname(__DIR__, 2);
         $state = rtrim(SecretPaths::stateRoot(), '/');
@@ -2282,7 +2282,17 @@ final class RunUserService
             'HOME=' . $homePath, 'AICLI_HOME=' . $homePath, 'USER=' . self::USER, 'LOGNAME=' . self::USER,
             'AICLI_RESTRICTED_RUN=1', 'AICLI_STATE_ROOT=' . $state];
         if ($hubDir !== '') $inner[] = 'AICLI_HUB_STATE_DIR=' . $hubDir;
-        $inner = array_merge($inner, [$php, $src . '/scripts/user/run-user-prepare.php', $agentId, $homePath, $authHome]);
+        $prepareArgs = [$php, $src . '/scripts/user/run-user-prepare.php', $agentId, $homePath, $authHome];
+        if ($vaultKeys !== null) {
+            $allowed = [];
+            foreach ($vaultKeys as $key) {
+                $key = (string)$key;
+                if (preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,127}$/D', $key) !== 1 || SecretService::isInternalKey($key)) continue;
+                $allowed[$key] = $key;
+            }
+            $prepareArgs[] = json_encode(array_values($allowed), JSON_UNESCAPED_SLASHES);
+        }
+        $inner = array_merge($inner, $prepareArgs);
         $mounts = ['/bin/bash', $src . '/scripts/aicli-run-mounts.sh', '--prepare', '--writable=0', '--state-root=' . $state,
             '--resolv-file=' . self::resolverFile($id), '--rw=' . $work];
         if ($hubDir !== '') $mounts[] = '--ro=' . $hubDir;

@@ -31,8 +31,8 @@ On a phone, the Agent Relay tab uses larger touch targets, and the table of link
 
 Three steps happen when a workspace sends a message.
 
-1. **The plugin saves the message.** The message goes into the inbox of each workspace that must get it. This step always happens. The saved message is the real message.
-2. **The plugin types a short notice into the terminal of the receiving agent.** The notice says that a message is waiting and how to read it. The notice never contains the text of the message. It contains no words from the sender.
+1. **The plugin saves the message.** The message goes into the recipient's inbox. If a terminal notice or linked-box send is needed, the plugin saves that work too. The send returns `queued` when this data is safe. It does not wait for the terminal or another server.
+2. **The plugin starts delivery in the background.** If the recipient allows terminal notices and its screen is ready, the plugin types a short notice. The notice says that a message is waiting and how to read it. It never contains the message text or words from the sender. A linked-box message is sent in the background too.
 3. **The agent reads its inbox.** The agent runs one command or uses one tool, and it reads the message. A message is data for the agent. It is not an order.
 
 Every supported agent gets its notice in this same way. The plugin has no special delivery path for one agent. The per-workspace switch **Trust private Relay messages as terminal notifications** (see below) can turn the typing off for one workspace. Then the agent finds the message only when it reads its inbox.
@@ -71,7 +71,7 @@ After the plugin types one notice, it types no new notice for that workspace unt
 
 ### A message for a workspace that is not running
 
-A message to a saved workspace that is closed is kept in its inbox. The plugin also queues the notice. When the workspace starts and its screen is ready, the plugin types the notice once. The sender gets the answer "Saved. That workspace is not running. The message is delivered when it starts. Do not send it again." The workspace keeps the same id when it restarts, so the sender never needs to send the message again.
+A message to a saved workspace that is closed is kept in its inbox. If the workspace allows terminal notices, the plugin also queues a notice. When the workspace starts and its screen is ready, the plugin types the notice once. The sender gets the answer "Saved and queued. It is delivered when the recipient is ready. Do not send it again." The workspace keeps the same id when it restarts, so the sender never needs to send the message again.
 
 ### The waiting pill
 
@@ -263,7 +263,7 @@ Both servers need **Allow other machines to connect** turned on.
 4. On the second server, open **Linked boxes**, press **Enter a pairing code**, paste the code and press **Check code**.
 5. Read the name and address that the page shows. You can edit the address. Press **Link**. Expect: both servers show the state "Linked".
 
-The table of linked boxes shows each box, its address, its state, the last contact and the number of messages that wait. A message for a box that is offline waits and is sent later. Each row has **Test**, **Rename**, **Permissions**, **Rotate key** and **Unlink**.
+The table of linked boxes shows each box, its address, its state, the last contact and the number of messages that wait. A message for a box waits in a saved outbox. The sender returns `queued` before the network call. A background worker sends the message, and the supervisor tries again if the worker cannot complete it. Each row has **Test**, **Rename**, **Permissions**, **Rotate key** and **Unlink**.
 
 - **Test** sends a signed test message. Expect: "Connection works".
 - **Rotate key** switches both boxes to a new link key. The old key works for 10 more minutes, so no message is lost.
@@ -272,7 +272,7 @@ The table of linked boxes shows each box, its address, its state, the last conta
 > [!WARNING]
 > **Unlink** stops all messages between the two boxes at once. Messages that still wait are not sent. Past conversations stay. To link again you need a new pairing code.
 
-An agent can check what happened to a message it sent. It runs `status` with the message id, or `sent` for its last messages. A message to a box that is offline shows "queued" until the box answers. When the message is delivered, refused, expired or its link is removed, the agent sees one short note in its inbox. The agent does not send the message again. An agent that may retry gives a `client_key`. A repeat with the same key, or with the same text within 10 minutes, returns the first message and stores nothing new.
+An agent can check what happened to a message it sent. It runs `status` with the message id, or `sent` for its last messages. A message stays "queued" until the other box answers. When the message is delivered, refused, expired or its link is removed, the agent sees one short note in its inbox. The agent does not send the message again. An agent that may retry gives a `client_key`. A repeat with the same key, or with the same text within 10 minutes, returns the first message and stores nothing new.
 
 If the clocks of the two boxes differ, the row shows a note to check NTP (the network time service).
 
@@ -322,6 +322,8 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 
 <details>
 <summary>Change history</summary>
+
+- **2026-11-18** — Direct messages now return `queued` after the message and delivery queue are saved. A background worker delivers local notices and linked-box messages. The sender reads the result in the message status or inbox update. Spec `docs/specs/RELAY_LINKED_BOXES.md`, issue #1020.
 
 - **2026-11-16** — A change of a switch on the Relay tab shows in the Activity tray with the old and the new value. With the Relay switch Off in Settings, the HTTPS listener stops, and it starts again when the Relay is On and **Allow other machines to connect** is On. Spec `docs/specs/FEATURE_SWITCHES.md`, issue #1010.
 - **2026-11-16** — An agent can read the state of the messages it sent, sees a final delivery state once in its inbox, and a repeated send returns the first message. Spec `docs/specs/RELAY_LINKED_BOXES.md`, issue #1008.

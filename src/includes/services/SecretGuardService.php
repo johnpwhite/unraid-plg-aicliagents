@@ -1,0 +1,1000 @@
+<?php
+/**
+ * <module_context>
+ *     <name>SecretGuardService</name>
+ *     <description>Keeps vault credentials out of agent shells and redacts secret-shaped values from agent home artifacts before storage, backup, and scheduled live-home sweeps (docs/specs/SECRET_GUARD.md, Forgejo #1017).</description>
+ *     <dependencies>GuardPolicy, SecretService, RedactionService, ConfigService, ProcessManager, ActivityService, EventLedger</dependencies>
+ *     <constraints>Never logs a matched value. Snapshot redaction only touches a detached tree. A live artifact is not changed while it is open or its owner agent runs. Durable snapshot callers fail closed.</constraints>
+ * </module_context>
+ */
+
+namespace AICliAgents\Services;
+
+require_once __DIR__ . '/RedactionService.php';
+
+final class SecretGuardService
+{
+    public static ?array $knownSecretsForTests = null;
+    /** @var callable(string):bool|null */
+    public static $agentRunningProbeForTests = null;
+    /** @var callable(string):bool|null */
+    public static $sqliteHeaderProbeForTests = null;
+    /** @var callable(string,array):array|null */
+    public static $sqliteScrubProbeForTests = null;
+    /** @var callable(string):bool|null */
+    public static $sqliteOwnerRunningProbeForTests = null;
+    /** @var callable(string):?resource|null */
+    public static $homeLockProbeForTests = null;
+    /** @var callable():array|null Maps "device:inode" to true for open files. */
+    public static $openFileInodesProbeForTests = null;
+    /** @var callable(string):array|false|null */
+    public static $fileStatProbeForTests = null;
+    /** @var callable():bool|null */
+    public static $runningAsRootProbeForTests = null;
+    /** @var callable(string,int,int,int):bool|null */
+    public static $fileMetadataRestoreProbeForTests = null;
+    /** @var callable():int|null */
+    public static $clockProbeForTests = null;
+
+    private const MAX_SCRUB_SECONDS = 300;
+    private static ?int $scrubStartedAt = null;
+    private const INTERVAL_KEY = 'secret_sweep_interval_minutes';
+    private const CONFIG_MCP_PATHS = [
+        '.claude.json', '.gemini/settings.json', '.qwen/settings.json',
+        '.config/opencode/opencode.json', '.local/share/opencode2-xdg/config/opencode/opencode.json',
+        '.config/kilo/kilo.jsonc', '.gemini/config/mcp_config.json', '.factory/mcp.json',
+        '.config/nanocoder/.mcp.json', '.pi/agent/mcp.json', '.copilot/mcp-config.json',
+        '.codex/config.toml', '.config/goose/config.yaml', '.grok/config.toml', '.kimi-code/mcp.json',
+    ];
+
+    /** Find the protection policy for one workspace path. Unknown workspaces use the server default. */
+    public static function enabledForPath(string $protection, ?string $path, string $agentId): bool
+    {
+        $config = ConfigService::getConfig();
+        foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $workspace) {
+            if (!is_array($workspace) || (string)($workspace['agentId'] ?? '') !== $agentId) continue;
+            if (self::normalPath((string)($workspace['path'] ?? '')) !== self::normalPath((string)$path)) continue;
+            $effective = GuardPolicy::effectiveProtections($workspace, $config);
+            return (bool)($effective[$protection] ?? false);
+        }
+        $defaults = GuardPolicy::serverDefaults(false, $config);
+        return (bool)($defaults[$protection] ?? false);
+    }
+
+    /** A home is shared by several workspaces. Keep the strictest stored workspace policy for that home. */
+    public static function enabledForHome(string $protection, string $user = ''): bool
+    {
+        $config = ConfigService::getConfig();
+        $found = false;
+        foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $workspace) {
+            if (!is_array($workspace)) continue;
+            if ($user !== '' && isset($workspace['user']) && (string)$workspace['user'] !== $user) continue;
+            $found = true;
+            $effective = GuardPolicy::effectiveProtections($workspace, $config);
+            if (!empty($effective[$protection])) return true;
+        }
+        if ($found) return false;
+        return (bool)(GuardPolicy::serverDefaults(false, $config)[$protection] ?? false);
+    }
+
+    /** A supported local MCP projector carries a per-server environment map. Unknown future vendors use the warned fallback. */
+    public static function supportsMcpEnvironment(string $agentId): bool
+    {
+        if ($agentId === '' || $agentId === 'terminal') return false;
+        $vendors = Hub\HubProjector::supportedVendors();
+        return isset($vendors[$agentId])
+            && !Hub\HubProjector::isMcpExempt($agentId)
+            && $vendors[$agentId]->supportsServerEnvironment();
+    }
+
+    public static function shellFallbackNotice(string $agentId): bool
+    {
+        return $agentId !== '' && $agentId !== 'terminal' && !self::supportsMcpEnvironment($agentId);
+    }
+
+    /**
+     * Redact token shapes and exact vault values. Return the safe text and counts by marker type.
+     * Exact secret values are treated as literal strings, never as regular expressions.
+     * @return array{text:string,counts:array<string,int>}
+     */
+    public static function redactText(string $text, ?array $knownSecrets = null): array
+    {
+        $counts = [];
+        $patterns = [
+            'private_key' => '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\\z)/s',
+            'github_pat' => '/\\bgithub_pat_[A-Za-z0-9_]{8,}\\b/',
+            'ghp' => '/\\bghp_[A-Za-z0-9_]{8,}\\b/',
+            'gho' => '/\\bgho_[A-Za-z0-9_]{8,}\\b/',
+            'ghu' => '/\\bghu_[A-Za-z0-9_]{8,}\\b/',
+            'ghs' => '/\\bghs_[A-Za-z0-9_]{8,}\\b/',
+            'ghr' => '/\\bghr_[A-Za-z0-9_]{8,}\\b/',
+            'sk_ant' => '/\\bsk-ant-[A-Za-z0-9_-]{8,}\\b/',
+            'sk' => '/\\bsk-[A-Za-z0-9_-]{8,}\\b/',
+            'slack' => '/\\bxox[abpr]-[A-Za-z0-9-]{8,}\\b/',
+            'aws' => '/\\bAKIA[0-9A-Z]{16}\\b/',
+            'glpat' => '/\\bglpat-[A-Za-z0-9_-]{8,}\\b/',
+        ];
+        foreach ($patterns as $type => $pattern) {
+            $n = 0;
+            $text = (string)preg_replace($pattern, '[REDACTED:' . $type . ']', $text, -1, $n);
+            if ($n > 0) $counts[$type] = ($counts[$type] ?? 0) + $n;
+        }
+
+        $knownSecrets = $knownSecrets ?? self::knownSecrets();
+        $values = [];
+        foreach ($knownSecrets as $value) {
+            $value = (string)$value;
+            if ($value === '') continue;
+            $values[$value] = true;
+            foreach (preg_split('/\R/', $value) ?: [] as $line) {
+                if (strlen($line) >= RedactionService::MIN_VALUE_LEN) $values[$line] = true;
+            }
+            // SQLite .dump doubles apostrophes inside SQL string literals.
+            $escaped = str_replace("'", "''", $value);
+            if ($escaped !== $value) $values[$escaped] = true;
+        }
+        uksort($values, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
+        foreach (array_keys($values) as $value) {
+            $n = 0;
+            $text = str_replace($value, '[REDACTED:vault]', $text, $n);
+            if ($n > 0) $counts['vault'] = ($counts['vault'] ?? 0) + $n;
+        }
+        return ['text' => $text, 'counts' => $counts];
+    }
+
+    /** Scrub a detached snapshot tree. A failure means its caller must not persist it. */
+    public static function scrubSnapshot(string $root, string $user = '', array $initialSkipped = []): array
+    {
+        if (!self::enabledForHome('secretSnapshot', $user)) {
+            return ['ok' => true, 'changed' => [], 'counts' => [], 'skipped' => []];
+        }
+        $result = self::scrubTree($root, true, 'snapshot', $user);
+        foreach ($initialSkipped as $file) {
+            $file = (string)$file;
+            if ($file !== '' && !in_array($file, $result['skipped'], true)) $result['skipped'][] = $file;
+        }
+        if ($initialSkipped !== []) self::recordSummary('snapshot', ['ok' => (bool)$result['ok'], 'changed' => $result['changed'], 'counts' => $result['counts'], 'skipped' => $result['skipped']], $user);
+        return $result;
+    }
+
+    /** Scrub one live home. Open SQLite stores are skipped; no live database is opened or changed. */
+    public static function sweepLiveHome(string $root, string $user = ''): array
+    {
+        if (!self::enabledForHome('secretSweep', $user)) {
+            return ['ok' => true, 'changed' => [], 'counts' => [], 'skipped' => []];
+        }
+        $locks = self::acquireSweepLocks($user);
+        if ($locks === false) {
+            $result = ['ok' => true, 'changed' => [], 'counts' => [], 'skipped' => ['home (storage lock held)']];
+            self::recordSummary('sweep', $result);
+            return $result;
+        }
+        try {
+            return self::scrubTree($root, false, 'sweep', $user);
+        } finally {
+            foreach (array_reverse($locks) as $lock) {
+                if (is_resource($lock)) { flock($lock, LOCK_UN); fclose($lock); }
+            }
+        }
+    }
+
+    /** Take the same per-home mount and bake locks as storage operations, without waiting. */
+    private static function acquireSweepLocks(string $user): array|false
+    {
+        if (self::$homeLockProbeForTests !== null) {
+            $lock = (self::$homeLockProbeForTests)($user);
+            return is_resource($lock) ? [$lock] : false;
+        }
+        $safe = preg_replace('/[^A-Za-z0-9_.-]/', '_', $user) ?: 'root';
+        $paths = [
+            rtrim(SecretPaths::stateRoot(), '/') . '/home_mount_' . $safe . '.lock',
+            '/var/run/aicli-bake-home-' . $safe . '.lock',
+        ];
+        $locks = [];
+        foreach ($paths as $path) {
+            $fp = @fopen($path, 'c');
+            if (!$fp || !flock($fp, LOCK_EX | LOCK_NB)) {
+                if ($fp) fclose($fp);
+                foreach (array_reverse($locks) as $held) { flock($held, LOCK_UN); fclose($held); }
+                return false;
+            }
+            $locks[] = $fp;
+        }
+        return $locks;
+    }
+
+    /** Stage changed text candidates from a mounted home view for a pseudo-file bake. */
+    public static function stageTextFiles(string $root, string $stage, string $user = ''): array
+    {
+        $realRoot = realpath($root);
+        if ($realRoot === false || !is_dir($realRoot) || is_link($root) || !is_dir($stage)) {
+            return self::textStageFailure($user, 'home', 'home_unavailable');
+        }
+        self::beginScrub();
+        $known = self::knownSecrets();
+        $files = [];
+        $counts = [];
+        foreach (self::candidateFiles($realRoot) as $file) {
+            $rel = substr($file, strlen($realRoot) + 1);
+            // A database path is known from its store path or suffix. Do not
+            // open it here; the SQLite staging pass owns detached copies.
+            if (self::isPotentialSqlitePath($rel)) {
+                if (preg_match('/\.(?:db|sqlite|sqlite3)$/i', basename($rel)) !== 1) {
+                    return self::textStageFailure($user, $rel, 'sqlite_unstaged');
+                }
+                continue;
+            }
+            if (strpbrk($rel, "\r\n") !== false) return self::textStageFailure($user, $rel, 'unsafe_filename');
+            if (self::deadlineExceeded()) return self::textStageFailure($user, $rel, 'scrub_deadline_exceeded');
+            $stat = self::fileStat($file);
+            if ($stat === false || (($stat['mode'] & 0170000) !== 0100000)) continue;
+            $dest = rtrim($stage, '/') . '/' . $rel;
+            if (!is_dir(dirname($dest)) && !@mkdir(dirname($dest), 0700, true)) {
+                return self::textStageFailure($user, $rel, 'stage_write_failed');
+            }
+            $tmp = @tempnam(dirname($dest), '.secret-guard-');
+            if ($tmp === false) return self::textStageFailure($user, $rel, 'stage_write_failed');
+            $result = self::redactTextFileToPath($file, $tmp, $known, $stat);
+            if (empty($result['ok'])) {
+                @unlink($tmp);
+                return self::textStageFailure($user, $rel, self::deadlineExceeded() ? 'scrub_deadline_exceeded' : 'text_read_failed');
+            }
+            if (empty($result['changed'])) {
+                @unlink($tmp);
+                continue;
+            }
+            if (!@chmod($tmp, $stat['mode'] & 07777) || !@rename($tmp, $dest)) {
+                @unlink($tmp);
+                return self::textStageFailure($user, $rel, 'stage_write_failed');
+            }
+            $after = self::fileStat($file);
+            if ($after === false || $after['ino'] !== $stat['ino'] || $after['size'] !== $stat['size'] || $after['mtime'] !== $stat['mtime']) {
+                @unlink($dest);
+                return self::textStageFailure($user, $rel, 'text_changed_during_scan');
+            }
+            $files[] = $rel;
+            foreach ($result['counts'] as $type => $count) $counts[$type] = ($counts[$type] ?? 0) + $count;
+        }
+        if (self::deadlineExceeded()) {
+            return self::textStageFailure($user, $rel ?? 'home', 'scrub_deadline_exceeded');
+        }
+        self::recordSummary('snapshot', ['ok' => true, 'changed' => $files, 'skipped' => [], 'counts' => $counts], $user);
+        return ['ok' => true, 'files' => $files, 'counts' => $counts];
+    }
+
+    /** Redact a detached SQLite file supplied by an Online Backup API stage. */
+    public static function scrubDetachedSqlite(string $file, string $relative = '', string $user = ''): array
+    {
+        if (!is_file($file) || is_link($file)) {
+            $name = $relative !== '' ? $relative : basename($file);
+            self::recordSummary('snapshot', ['ok' => false, 'changed' => [], 'skipped' => [$name], 'counts' => [], 'error' => 'sqlite_file_unavailable'], $user);
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'sqlite_file_unavailable'];
+        }
+        self::beginScrub();
+        if (!self::isSqlite($file)) {
+            $result = ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'sqlite_invalid'];
+            self::recordSummary('snapshot', ['ok' => false, 'changed' => [], 'skipped' => [$relative !== '' ? $relative : basename($file)], 'counts' => [], 'error' => $result['error']], $user);
+            return $result;
+        }
+        $result = self::scrubSqlite($file, self::knownSecrets());
+        if (!empty($result['changed']) || empty($result['ok'])) {
+            $name = $relative !== '' ? $relative : basename($file);
+            self::recordSummary('snapshot', ['ok' => (bool)$result['ok'], 'changed' => !empty($result['changed']) ? [$name] : [], 'skipped' => empty($result['ok']) ? [$name] : [], 'counts' => $result['counts'] ?? [], 'error' => $result['error'] ?? 'sqlite_redaction_failed'], $user);
+        }
+        return $result;
+    }
+
+    /** @return array{ok:bool,changed:list<string>,counts:array<string,int>,skipped:list<string>,error?:string} */
+    public static function scrubTree(string $root, bool $detached, string $scope = 'snapshot', string $user = ''): array
+    {
+        $realRoot = realpath($root);
+        if ($realRoot === false || !is_dir($realRoot) || is_link($root)) {
+            $failure = ['ok' => false, 'changed' => [], 'counts' => [], 'skipped' => ['home'], 'error' => 'home_unavailable'];
+            self::recordSummary($scope, $failure, $user);
+            return $failure;
+        }
+        $known = self::knownSecrets();
+        self::beginScrub();
+        // One /proc snapshot per live sweep. Detached save copies do not need it.
+        $openInodes = $detached ? [] : self::openFileInodes();
+        $changed = [];
+        $skipped = [];
+        $total = [];
+        $failure = null;
+        foreach (self::candidateFiles($realRoot) as $file) {
+            $rel = substr($file, strlen($realRoot) + 1);
+            $stat = @lstat($file);
+            if ($stat === false || (($stat['mode'] & 0170000) !== 0100000)) continue;
+            if (self::deadlineExceeded()) {
+                $failure = 'scrub_deadline_exceeded';
+                $skipped[] = $rel;
+                break;
+            }
+            if (!$detached) {
+                if ($openInodes === false) {
+                    $failure = 'open_file_scan_failed';
+                    $skipped[] = $rel;
+                    break;
+                }
+                $inode = self::inodeKey($stat);
+                if (($inode !== null && isset($openInodes[$inode])) || self::knownOwnerAgentRunning($rel)) {
+                    $skipped[] = $rel;
+                    continue;
+                }
+            }
+            if (self::isTextArtifact($rel)) {
+                $result = self::scrubTextFile($file, $known, $stat);
+            } elseif (self::isPotentialSqlitePath($rel)) {
+                $result = self::isSqlite($file)
+                    ? self::scrubSqlite($file, $known)
+                    : ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'sqlite_invalid'];
+            } else {
+                $result = self::scrubTextFile($file, $known, $stat);
+            }
+            if (!$result['ok']) {
+                $failure = (string)($result['error'] ?? (self::isPotentialSqlitePath($rel) ? 'sqlite_redaction_failed' : 'text_redaction_failed'));
+                $skipped[] = $rel;
+                break;
+            }
+            if (!empty($result['changed'])) $changed[] = $rel;
+            foreach (($result['counts'] ?? []) as $type => $count) $total[$type] = ($total[$type] ?? 0) + (int)$count;
+        }
+        $summary = ['ok' => $failure === null, 'changed' => $changed, 'counts' => $total, 'skipped' => $skipped];
+        if ($failure !== null) $summary['error'] = $failure;
+        self::recordSummary($scope, $summary, $user);
+        return $summary;
+    }
+
+    /** Run the due sweep for the configured live home. Called from the supervisor work tick. */
+    public static function runDueSweep(?int $now = null): array
+    {
+        $now = $now ?? time();
+        $config = ConfigService::getConfig();
+        $minutes = self::normaliseInterval($config[self::INTERVAL_KEY] ?? 15);
+        $state = rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep.ts';
+        $lock = rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep.lock';
+        $fp = @fopen($lock, 'c');
+        if (!$fp || !flock($fp, LOCK_EX | LOCK_NB)) {
+            if ($fp) fclose($fp);
+            return ['status' => 'busy'];
+        }
+        try {
+            $results = [];
+            $storageLockBusy = false;
+            foreach (StorageMetricsService::homeUserIds() as $user) {
+                $user = (string)$user;
+                $safeUser = preg_replace('/[^A-Za-z0-9_-]/', '_', $user);
+                $userState = rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep-' . $safeUser . '.ts';
+                $last = is_file($userState) ? (int)trim((string)@file_get_contents($userState)) : 0;
+                if ($last > 0 && $now - $last < $minutes * 60) continue;
+                if (!self::enabledForHome('secretSweep', $user)) continue;
+                $home = StoragePathResolver::homeMount($user);
+                if (!is_dir($home)) {
+                    $results[$user] = ['ok' => false, 'error' => 'home_unavailable'];
+                    continue;
+                }
+                $result = self::sweepLiveHome($home, $user);
+                $results[$user] = $result;
+                if (self::sweepCanAdvanceInterval($result)) {
+                    @file_put_contents($userState, (string)$now, LOCK_EX);
+                } elseif (self::storageLockBlockedSweep($result)) {
+                    $storageLockBusy = true;
+                }
+            }
+            if ($results === []) return ['status' => 'not_due'];
+            foreach ($results as $result) if (empty($result['ok'])) return ['status' => 'failed', 'homes' => $results];
+            // A storage operation may be holding the home mount or bake lock.
+            // Do not advance the global "last sweep" marker or that home's
+            // interval; the supervisor will retry on its next work tick.
+            if ($storageLockBusy) return ['status' => 'busy', 'homes' => $results];
+            $changedFiles = 0;
+            foreach ($results as $result) $changedFiles += count($result['changed'] ?? []);
+            @file_put_contents($state, json_encode(['at' => $now, 'files' => $changedFiles]), LOCK_EX);
+            return ['status' => 'swept', 'homes' => $results];
+        } finally {
+            flock($fp, LOCK_UN);
+            fclose($fp);
+        }
+    }
+
+    /** A busy storage lock is an incomplete sweep and must be retried promptly. */
+    private static function storageLockBlockedSweep(array $result): bool
+    {
+        return in_array('home (storage lock held)', $result['skipped'] ?? [], true);
+    }
+
+    private static function sweepCanAdvanceInterval(array $result): bool
+    {
+        return !empty($result['ok']) && !self::storageLockBlockedSweep($result);
+    }
+
+    public static function normaliseInterval($value): int
+    {
+        if (!is_scalar($value) || preg_match('/^\\d{1,4}$/D', (string)$value) !== 1) return 15;
+        $minutes = (int)$value;
+        return ($minutes >= 1 && $minutes <= 1440) ? $minutes : 15;
+    }
+
+    /** Last completed timed sweep, with no file contents or secret values. */
+    public static function sweepStatus(): array
+    {
+        $path = rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep.ts';
+        $raw = is_file($path) ? @file_get_contents($path) : false;
+        $status = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($status)) return ['at' => 0, 'files' => 0];
+        return ['at' => max(0, (int)($status['at'] ?? 0)), 'files' => max(0, (int)($status['files'] ?? 0))];
+    }
+
+    /** @return array<string,string> */
+    private static function knownSecrets(): array
+    {
+        if (self::$knownSecretsForTests !== null) return self::$knownSecretsForTests;
+        return RedactionService::loadKnownSecrets();
+    }
+
+    private static function normalPath(string $path): string
+    {
+        return rtrim(str_replace('\\', '/', trim($path)), '/');
+    }
+
+    /** @return list<string> */
+    private static function candidateFiles(string $root): array
+    {
+        $roots = [
+            '.codex', '.claude', '.gemini', '.qwen', '.factory', '.pi', '.copilot', '.kimi-code', '.grok',
+            '.config/opencode', '.config/kilo', '.config/nanocoder', '.config/goose',
+            '.local/share/opencode2-xdg/data/opencode', '.local/share/opencode', '.local/share/aicli-opencode',
+            '.local/share/kilo', '.local/share/goose', '.local/share/nanocoder',
+        ];
+        $out = [];
+        $seen = [];
+        foreach ($roots as $relative) {
+            $dir = $root . '/' . $relative;
+            if (!is_dir($dir) || is_link($dir)) continue;
+            $it = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::SELF_FIRST
+            );
+            foreach ($it as $entry) {
+                if ($entry->isLink() || !$entry->isFile()) continue;
+                $path = $entry->getPathname();
+                if (!self::candidateRelative(substr($path, strlen($root) + 1), $path)) continue;
+                if (isset($seen[$path])) continue;
+                $seen[$path] = true;
+                $out[] = $path;
+            }
+        }
+        foreach (self::CONFIG_MCP_PATHS as $relative) {
+            $path = $root . '/' . $relative;
+            if (is_file($path) && !is_link($path) && !isset($seen[$path])) $out[] = $path;
+        }
+        return $out;
+    }
+
+    private static function candidateRelative(string $relative, string $_file): bool
+    {
+        return self::isPotentialSqlitePath($relative) || self::isTextArtifact($relative);
+    }
+
+    private static function isTextArtifact(string $relative): bool
+    {
+        if (in_array($relative, self::CONFIG_MCP_PATHS, true)) return true;
+        if (strpos($relative, '.codex/shell_snapshots/') === 0) return true;
+        if (strpos($relative, '.local/share/opencode2-xdg/data/opencode/shell/') === 0 && substr($relative, -4) === '.out') return true;
+        $base = basename($relative);
+        if (preg_match('/(?:^|[-_.])(?:opencode|agent|session|debug).*\\.log$/i', $base) === 1 || substr($base, -4) === '.log') return true;
+        if (substr($relative, -6) === '.jsonl' || substr($relative, -4) === '.out') return true;
+        return substr($relative, -5) === '.json'
+            && preg_match('#/(?:sessions|chats|conversations)/#', '/' . $relative) === 1;
+    }
+
+    private static function isPotentialSqlitePath(string $relative): bool
+    {
+        $base = basename($relative);
+        if (preg_match('/\\.(?:db|sqlite|sqlite3)$/i', $base) === 1) return true;
+        // Known SQLite stores may use an extensionless database. Select text
+        // artifacts first, then protect any uncertain file under these stores.
+        foreach ([
+            '.codex/', '.local/share/opencode/', '.local/share/aicli-opencode/',
+            '.local/share/opencode2-xdg/data/opencode/', '.local/share/kilo/',
+            '.local/share/goose/', '.local/share/kilocode/',
+        ] as $prefix) {
+            if (strpos($relative, $prefix) === 0 && strpos($base, '.') === false) return true;
+        }
+        return false;
+    }
+
+    private static function isSqlite(string $file): bool
+    {
+        if (self::$sqliteHeaderProbeForTests !== null) return (bool)(self::$sqliteHeaderProbeForTests)($file);
+        $fp = @fopen($file, 'rb');
+        if (!$fp) return false;
+        $header = fread($fp, 16);
+        fclose($fp);
+        return $header === "SQLite format 3\0";
+    }
+
+    /** @param array<string,string> $known @param array<string,int> $stat */
+    private static function scrubTextFile(string $file, array $known, array $stat): array
+    {
+        $tmp = @tempnam(dirname($file), '.secret-guard-');
+        if ($tmp === false) return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'stage_write_failed'];
+        $result = self::redactTextFileToPath($file, $tmp, $known, $stat);
+        if (empty($result['ok'])) {
+            @unlink($tmp);
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => self::deadlineExceeded() ? 'scrub_deadline_exceeded' : 'text_read_failed'];
+        }
+        if (empty($result['changed'])) {
+            @unlink($tmp);
+            return ['ok' => true, 'changed' => false, 'counts' => []];
+        }
+        $current = self::fileStat($file);
+        if ($current === false || $current['ino'] !== $stat['ino'] || $current['size'] !== $stat['size'] || $current['mtime'] !== $stat['mtime']) {
+            @unlink($tmp);
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'text_changed_during_scan'];
+        }
+        $ok = self::restoreFileMetadata($tmp, $stat) && @rename($tmp, $file);
+        if (!$ok) @unlink($tmp);
+        return ['ok' => $ok, 'changed' => $ok, 'counts' => $ok ? $result['counts'] : [], 'error' => $ok ? '' : 'stage_write_failed'];
+    }
+
+    /** Stream one line at a time. A PEM block is held only until its end marker. */
+    private static function redactTextFileToPath(string $file, string $output, array $known, array $stat): array
+    {
+        $in = @fopen($file, 'rb');
+        $out = @fopen($output, 'wb');
+        if (!$in || !$out) {
+            if (is_resource($in)) fclose($in);
+            if (is_resource($out)) fclose($out);
+            return ['ok' => false, 'changed' => false, 'counts' => []];
+        }
+        $counts = [];
+        $changed = false;
+        $pem = '';
+        $inPem = false;
+        $ok = true;
+        while (!feof($in)) {
+            if (self::deadlineExceeded()) { $ok = false; break; }
+            $line = fgets($in);
+            if ($line === false) {
+                if (!feof($in)) $ok = false;
+                break;
+            }
+            if (self::deadlineExceeded()) { $ok = false; break; }
+            if ($inPem) {
+                $pem .= $line;
+                if (preg_match('/-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/', $line) === 1) {
+                    $ok = self::writeRedactedChunk($out, $pem, $known, $counts, $changed);
+                    $pem = '';
+                    $inPem = false;
+                    if (!$ok) break;
+                }
+                continue;
+            }
+            if (preg_match('/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/', $line) === 1
+                && preg_match('/-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/', $line) !== 1) {
+                $pem = $line;
+                $inPem = true;
+                continue;
+            }
+            $ok = self::writeRedactedChunk($out, $line, $known, $counts, $changed);
+            if (!$ok) break;
+        }
+        if ($ok && $inPem) $ok = self::writeRedactedChunk($out, $pem, $known, $counts, $changed);
+        if (self::deadlineExceeded()) $ok = false;
+        if (!fflush($out)) $ok = false;
+        fclose($in);
+        fclose($out);
+        $after = self::fileStat($file);
+        if ($after === false || $after['ino'] !== $stat['ino'] || $after['size'] !== $stat['size'] || $after['mtime'] !== $stat['mtime']) $ok = false;
+        return ['ok' => $ok, 'changed' => $changed, 'counts' => $counts];
+    }
+
+    /** @param array<string,int> $counts */
+    private static function writeRedactedChunk($out, string $chunk, array $known, array &$counts, bool &$changed): bool
+    {
+        $redacted = self::redactText($chunk, $known);
+        if ($redacted['text'] !== $chunk) $changed = true;
+        foreach ($redacted['counts'] as $type => $count) $counts[$type] = ($counts[$type] ?? 0) + $count;
+        $length = strlen($redacted['text']);
+        $written = 0;
+        while ($written < $length) {
+            $n = @fwrite($out, substr($redacted['text'], $written, 65536));
+            if (!is_int($n) || $n < 1) return false;
+            $written += $n;
+        }
+        return true;
+    }
+
+    /** Restore the original mode and, for root, the original owner and group. */
+    private static function restoreFileMetadata(string $file, array $stat): bool
+    {
+        $uid = (int)($stat['uid'] ?? -1);
+        $gid = (int)($stat['gid'] ?? -1);
+        $mode = (int)($stat['mode'] ?? 0) & 07777;
+        if (self::runningAsRoot()) {
+            $restored = self::$fileMetadataRestoreProbeForTests !== null
+                ? (bool)(self::$fileMetadataRestoreProbeForTests)($file, $uid, $gid, $mode)
+                : (@chown($file, $uid) && @chgrp($file, $gid));
+            return $restored && @chmod($file, $mode);
+        }
+        return @chmod($file, $mode);
+    }
+
+    /** Sanitize each matching text value in a detached SQLite copy. */
+    private static function scrubSqlite(string $database, array $known): array
+    {
+        if (self::$sqliteScrubProbeForTests !== null) return (self::$sqliteScrubProbeForTests)($database, $known);
+        if (!class_exists('SQLite3')) return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'sqlite_extension_unavailable'];
+        $db = null;
+        $counts = [];
+        $changed = false;
+        $inTransaction = false;
+        try {
+            $db = new \SQLite3($database, SQLITE3_OPEN_READWRITE);
+            $db->busyTimeout(5000);
+            if (!$db->exec('PRAGMA temp_store=FILE')) throw new \RuntimeException('sqlite_temp_store_failed');
+            if (!$db->exec('BEGIN IMMEDIATE')) throw new \RuntimeException('sqlite_begin_failed');
+            $inTransaction = true;
+            $tables = $db->query("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+            if (!$tables) throw new \RuntimeException('sqlite_table_scan_failed');
+            $tableRows = [];
+            while (($table = $tables->fetchArray(SQLITE3_ASSOC)) !== false) $tableRows[] = $table;
+            $tables->finalize();
+            $tableNumber = 0;
+            foreach ($tableRows as $table) {
+                if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
+                $tableName = (string)($table['name'] ?? '');
+                if ($tableName === '') continue;
+                $tableSql = (string)($table['sql'] ?? '');
+                $quotedTable = self::quoteSqliteIdentifier($tableName);
+                $info = $db->query('PRAGMA table_info(' . $quotedTable . ')');
+                if (!$info) throw new \RuntimeException('sqlite_table_info_failed');
+                $columns = [];
+                while (($column = $info->fetchArray(SQLITE3_ASSOC)) !== false) {
+                    $columns[] = ['name' => (string)($column['name'] ?? ''), 'type' => strtoupper((string)($column['type'] ?? '')), 'pk' => (int)($column['pk'] ?? 0)];
+                }
+                $info->finalize();
+                $primary = array_values(array_filter($columns, static fn(array $column): bool => $column['pk'] > 0));
+                usort($primary, static fn(array $a, array $b): int => $a['pk'] <=> $b['pk']);
+                $rowid = preg_match('/\\bWITHOUT\\s+ROWID\\b/i', $tableSql) !== 1 ? self::availableRowidAlias($columns) : null;
+                if ($rowid === null && $primary === []) throw new \RuntimeException('sqlite_row_identity_unavailable');
+                $keyColumns = $rowid !== null ? [$rowid] : array_column($primary, 'name');
+                foreach ($columns as $column) {
+                    if (!preg_match('/(?:TEXT|CHAR|CLOB|BLOB)/', $column['type'])) continue;
+                    if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
+                    $quotedColumn = self::quoteSqliteIdentifier($column['name']);
+                    [$filter, $bindings] = self::sqliteCandidateFilter($quotedColumn, $known);
+                    $quotedTemp = self::quoteSqliteIdentifier('secret_guard_candidates_' . $tableNumber++);
+                    $keySelect = [];
+                    foreach ($keyColumns as $index => $keyColumn) {
+                        $keyExpression = $rowid !== null ? $rowid : self::quoteSqliteIdentifier($keyColumn);
+                        $keySelect[] = $keyExpression . ' AS ' . self::quoteSqliteIdentifier('k' . $index);
+                        $keySelect[] = 'typeof(' . $keyExpression . ') AS ' . self::quoteSqliteIdentifier('t' . $index);
+                    }
+                    $create = $db->prepare('CREATE TEMP TABLE ' . $quotedTemp . ' AS SELECT ' . implode(', ', $keySelect) . ' FROM ' . $quotedTable . ' WHERE ' . $filter);
+                    if (!$create) throw new \RuntimeException('sqlite_candidate_scan_failed');
+                    foreach ($bindings as $name => $value) $create->bindValue($name, $value, SQLITE3_TEXT);
+                    $createResult = $create->execute();
+                    if (!$createResult) throw new \RuntimeException('sqlite_candidate_scan_failed');
+                    $createResult->finalize();
+                    $create->close();
+                    if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
+                    $keys = $db->query('SELECT * FROM ' . $quotedTemp);
+                    if (!$keys) throw new \RuntimeException('sqlite_candidate_read_failed');
+                    $where = [];
+                    foreach ($keyColumns as $index => $keyColumn) $where[] = self::quoteSqliteIdentifier($keyColumn) . ' = :key' . $index;
+                    $whereSql = implode(' AND ', $where);
+                    $read = $db->prepare('SELECT ' . $quotedColumn . ', typeof(' . $quotedColumn . ') FROM ' . $quotedTable . ' WHERE ' . $whereSql . ' LIMIT 1');
+                    $write = $db->prepare('UPDATE ' . $quotedTable . ' SET ' . $quotedColumn . ' = :value WHERE ' . $whereSql);
+                    if (!$read || !$write) throw new \RuntimeException('sqlite_row_prepare_failed');
+                    while (($keyRow = $keys->fetchArray(SQLITE3_NUM)) !== false) {
+                        if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
+                        foreach ($keyColumns as $index => $_keyColumn) {
+                            $keyValue = $keyRow[$index] ?? null;
+                            $keyKind = (string)($keyRow[count($keyColumns) + $index] ?? 'text');
+                            $read->bindValue(':key' . $index, $keyValue, self::sqliteBindType($keyValue, $keyKind));
+                        }
+                        $rowResult = $read->execute();
+                        if (!$rowResult) throw new \RuntimeException('sqlite_row_read_failed');
+                        $row = $rowResult->fetchArray(SQLITE3_NUM);
+                        $rowResult->finalize();
+                        if ($row === false || $row[0] === null || !in_array((string)($row[1] ?? ''), ['text', 'blob'], true)) continue;
+                        $original = (string)$row[0];
+                        $redacted = self::redactText($original, $known);
+                        if ($redacted['text'] === $original) continue;
+                        $write->bindValue(':value', $redacted['text'], (string)$row[1] === 'blob' ? SQLITE3_BLOB : SQLITE3_TEXT);
+                        foreach ($keyColumns as $index => $_keyColumn) {
+                            $keyValue = $keyRow[$index] ?? null;
+                            $keyKind = (string)($keyRow[count($keyColumns) + $index] ?? 'text');
+                            $write->bindValue(':key' . $index, $keyValue, self::sqliteBindType($keyValue, $keyKind));
+                        }
+                        $updateResult = $write->execute();
+                        if (!$updateResult) throw new \RuntimeException('sqlite_row_update_failed');
+                        $updateResult->finalize();
+                        $changed = true;
+                        foreach ($redacted['counts'] as $kind => $count) $counts[$kind] = ($counts[$kind] ?? 0) + $count;
+                    }
+                    $keys->finalize();
+                    $read->close();
+                    $write->close();
+                    if (!$db->exec('DROP TABLE ' . $quotedTemp)) throw new \RuntimeException('sqlite_candidate_cleanup_failed');
+                }
+            }
+            if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
+            if (!$db->exec('COMMIT')) throw new \RuntimeException('sqlite_commit_failed');
+            $inTransaction = false;
+            $check = $db->query('PRAGMA quick_check');
+            if (!$check) throw new \RuntimeException('sqlite_quick_check_failed');
+            $checkRow = $check->fetchArray(SQLITE3_NUM);
+            $check->finalize();
+            if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
+            if (($checkRow[0] ?? '') !== 'ok') throw new \RuntimeException('sqlite_quick_check_failed');
+            $db->close();
+            return ['ok' => true, 'changed' => $changed, 'counts' => $counts];
+        } catch (\Throwable $e) {
+            if ($db instanceof \SQLite3) {
+                if ($inTransaction) @$db->exec('ROLLBACK');
+                @$db->close();
+            }
+            $reason = $e->getMessage();
+            if (!preg_match('/^(?:sqlite_[a-z_]+|scrub_deadline_exceeded)$/D', $reason)) $reason = 'sqlite_redaction_failed';
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => $reason];
+        }
+    }
+
+    /** @param list<array{name:string,type:string,pk:int}> $columns */
+    private static function availableRowidAlias(array $columns): ?string
+    {
+        $names = array_map(static fn(array $column): string => strtolower($column['name']), $columns);
+        foreach (['_rowid_', 'rowid', 'oid'] as $alias) if (!in_array($alias, $names, true)) return $alias;
+        return null;
+    }
+
+    private static function sqliteBindType($value, string $kind): int
+    {
+        if ($kind === 'blob') return SQLITE3_BLOB;
+        if ($kind === 'integer') return SQLITE3_INTEGER;
+        if ($kind === 'float' || $kind === 'real') return SQLITE3_FLOAT;
+        if ($value === null || $kind === 'null') return SQLITE3_NULL;
+        return SQLITE3_TEXT;
+    }
+
+    /** @return array{0:string,1:array<string,string>} */
+    private static function sqliteCandidateFilter(string $column, array $known): array
+    {
+        $terms = [];
+        $bindings = [];
+        $index = 0;
+        $needles = [];
+        foreach ($known as $secret) {
+            $secret = (string)$secret;
+            if ($secret === '') continue;
+            $needles[$secret] = true;
+            foreach (preg_split('/\R/', $secret) ?: [] as $line) {
+                if (strlen($line) >= RedactionService::MIN_VALUE_LEN) $needles[$line] = true;
+            }
+        }
+        foreach (array_keys($needles) as $secret) {
+            $placeholder = ':secret' . $index++;
+            $terms[] = 'instr(CAST(' . $column . ' AS BLOB), CAST(' . $placeholder . ' AS BLOB)) > 0';
+            $bindings[$placeholder] = $secret;
+        }
+        $patterns = ['%github!_pat!_%', '%ghp!_%', '%gho!_%', '%ghu!_%', '%ghs!_%', '%ghr!_%', '%sk-ant-%', '%sk-%', '%xoxa-%', '%xoxb-%', '%xoxp-%', '%xoxr-%', '%AKIA________________%', '%glpat-%', '%-----BEGIN %PRIVATE KEY%-----%'];
+        foreach ($patterns as $pattern) {
+            $placeholder = ':pattern' . $index++;
+            $terms[] = 'CAST(' . $column . ' AS TEXT) LIKE ' . $placeholder . " ESCAPE '!'";
+            $bindings[$placeholder] = $pattern;
+        }
+        return [implode(' OR ', $terms), $bindings];
+    }
+
+    private static function quoteSqliteIdentifier(string $value): string
+    {
+        return '"' . str_replace('"', '""', $value) . '"';
+    }
+
+    /** A one-pass stat seam lets tests exercise sizes above the former cap. */
+    private static function fileStat(string $file): array|false
+    {
+        if (self::$fileStatProbeForTests !== null) {
+            $stat = (self::$fileStatProbeForTests)($file);
+            return is_array($stat) ? $stat : false;
+        }
+        $stat = @lstat($file);
+        return is_array($stat) ? $stat : false;
+    }
+
+    /** Read open inode identities once for one live sweep. */
+    private static function openFileInodes(): array|false
+    {
+        if (self::$openFileInodesProbeForTests !== null) {
+            $inodes = (self::$openFileInodesProbeForTests)();
+            if (array_is_list($inodes)) return array_fill_keys(array_map('strval', $inodes), true);
+            return $inodes;
+        }
+        if (!is_dir('/proc')) return false;
+        $descriptors = glob('/proc/[0-9]*/fd/[0-9]*');
+        if (!is_array($descriptors) || $descriptors === []) return false;
+        $inodes = [];
+        foreach ($descriptors as $descriptor) {
+            $stat = @stat($descriptor);
+            $key = is_array($stat) ? self::inodeKey($stat) : null;
+            if ($key !== null) $inodes[$key] = true;
+        }
+        return $inodes;
+    }
+
+    private static function inodeKey(array $stat): ?string
+    {
+        if (!isset($stat['dev'], $stat['ino'])) return null;
+        return (string)$stat['dev'] . ':' . (string)$stat['ino'];
+    }
+
+    private static function knownOwnerAgentRunning(string $relative): bool
+    {
+        if (self::$sqliteOwnerRunningProbeForTests !== null) return self::owningAgentRunning($relative);
+        return self::ownerAgentsForSqlite($relative) !== null && self::owningAgentRunning($relative);
+    }
+
+    private static function runningAsRoot(): bool
+    {
+        if (self::$runningAsRootProbeForTests !== null) return (bool)(self::$runningAsRootProbeForTests)();
+        return function_exists('posix_geteuid') && posix_geteuid() === 0;
+    }
+
+    private static function now(): int
+    {
+        return self::$clockProbeForTests !== null ? (int)(self::$clockProbeForTests)() : time();
+    }
+
+    /**
+     * The clock and test probe can change between calls.
+     * @phpstan-impure
+     */
+    private static function deadlineExceeded(): bool
+    {
+        return self::$scrubStartedAt !== null && self::now() - self::$scrubStartedAt >= self::MAX_SCRUB_SECONDS;
+    }
+
+    private static function beginScrub(): void
+    {
+        $started = getenv('AICLI_SECRET_GUARD_STARTED_AT');
+        self::$scrubStartedAt = (is_string($started) && ctype_digit($started)) ? (int)$started : self::now();
+    }
+
+    private static function textStageFailure(string $user, string $relative, string $reason): array
+    {
+        $result = ['ok' => false, 'changed' => [], 'counts' => [], 'skipped' => [$relative], 'error' => $reason];
+        self::recordSummary('snapshot', $result, $user);
+        return ['ok' => false, 'files' => [], 'counts' => [], 'skipped' => [$relative], 'error' => $reason];
+    }
+
+    /** Call after the layer or backup is durable. It clears the one alert for this save cycle. */
+    public static function saveCompleted(string $user): void
+    {
+        $id = self::saveFailureActivityId($user);
+        if (class_exists(ActivityService::class)) ActivityService::dismiss($id);
+        @unlink(self::saveFailureMarker($user));
+    }
+
+    private static function saveFailureActivityId(string $user): string
+    {
+        return 'secret_guard_save_' . substr(hash('sha256', $user !== '' ? $user : 'root'), 0, 24);
+    }
+
+    private static function saveFailureMarker(string $user): string
+    {
+        return rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-save-failure-' . substr(hash('sha256', $user !== '' ? $user : 'root'), 0, 24) . '.json';
+    }
+
+    private static function raiseSaveFailure(string $user, string $relative, string $reason): void
+    {
+        $marker = self::saveFailureMarker($user);
+        if (is_file($marker)) return;
+        $root = dirname($marker);
+        if (!is_dir($root) && !@mkdir($root, 0700, true)) return;
+        $safeName = self::redactText($relative, self::knownSecrets())['text'];
+        $message = 'Secret check failed for ' . $safeName . ': ' . self::failureReason($reason) . '. The next scheduled save will try again.';
+        try {
+            if (class_exists(ActivityService::class)) {
+                ActivityService::fail(self::saveFailureActivityId($user), $message, 'Fix the file or storage issue, then wait for the next scheduled save.', [
+                    'type' => 'storage',
+                    'label' => 'Home save needs attention',
+                    'meta' => ['tool' => 'secret_guard', 'kind' => 'notice', 'user' => $user],
+                ]);
+            }
+            @file_put_contents($marker, json_encode(['file' => $safeName, 'reason' => $reason, 'at' => self::now()], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+        } catch (\Throwable $e) {
+            if (class_exists(LogService::class)) LogService::log('secret guard failure notice could not be recorded', LogService::LOG_WARN, 'SecretGuardService');
+        }
+    }
+
+    private static function failureReason(string $reason): string
+    {
+        return [
+            'home_unavailable' => 'the home is not available',
+            'text_read_failed' => 'a text file could not be read',
+            'text_redaction_failed' => 'a text file could not be redacted',
+            'stage_write_failed' => 'the staged file could not be written',
+            'text_write_failed' => 'the redacted file could not be written',
+            'text_changed_during_scan' => 'a file changed during the scan',
+            'sqlite_unstaged' => 'a SQLite file has no checked backup copy',
+            'sqlite_file_unavailable' => 'a checked SQLite copy is not available',
+            'sqlite_invalid' => 'a SQLite file is invalid',
+            'sqlite_extension_unavailable' => 'SQLite support is unavailable',
+            'sqlite_temp_store_failed' => 'temporary SQLite storage could not be prepared',
+            'sqlite_quick_check_failed' => 'the SQLite integrity check failed',
+            'scrub_deadline_exceeded' => 'the five minute scrub limit was reached',
+        ][$reason] ?? 'the secret check could not finish';
+    }
+
+    private static function owningAgentRunning(string $relative): bool
+    {
+        if (self::$sqliteOwnerRunningProbeForTests !== null) return (self::$sqliteOwnerRunningProbeForTests)($relative);
+        $agents = self::ownerAgentsForSqlite($relative);
+        foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $workspace) {
+            if (!is_array($workspace)) continue;
+            if ($agents !== null && !in_array((string)($workspace['agentId'] ?? ''), $agents, true)) continue;
+            $id = (string)($workspace['id'] ?? '');
+            if ($id !== '' && (self::$agentRunningProbeForTests !== null
+                    ? (self::$agentRunningProbeForTests)($id)
+                    : ProcessManager::isRunning($id))) return true;
+        }
+        return false;
+    }
+
+    /** @return list<string>|null */
+    private static function ownerAgentsForSqlite(string $relative): ?array
+    {
+        $map = [
+            '.claude.json' => ['claude-code'],
+            'opencode2-xdg' => ['opencode2'], 'aicli-opencode2' => ['opencode2'],
+            '.config/opencode/' => ['opencode'], '.local/share/opencode/' => ['opencode'], 'aicli-opencode' => ['opencode'], '/opencode/' => ['opencode'],
+            '.local/share/kilo/' => ['kilocode'], '.local/share/goose/' => ['goose'],
+            '.codex/' => ['codex-cli'], '.claude/' => ['claude-code'], '.gemini/' => ['gemini-cli', 'antigravity-cli'],
+            '.qwen/' => ['qwen-code'], '.factory/' => ['factory-cli'], '.pi/' => ['pi-coder'],
+            '.copilot/' => ['gh-copilot'], '.kimi-code/' => ['kimi-code'], '.grok/' => ['grok-build'],
+            '.config/goose/' => ['goose'], '.config/kilo/' => ['kilocode'], '.config/nanocoder/' => ['nanocoder'],
+        ];
+        foreach ($map as $needle => $agents) {
+            if (strpos($relative, $needle) !== false) return $agents;
+        }
+        return null;
+    }
+
+    /** @param array<string,mixed> $summary */
+    private static function recordSummary(string $scope, array $summary, string $user = ''): void
+    {
+        if (($summary['changed'] ?? []) === [] && ($summary['skipped'] ?? []) === [] && !empty($summary['ok'])) return;
+        $changed = self::safeRelativeNames(array_slice(array_values($summary['changed'] ?? []), 0, 40));
+        $skipped = self::safeRelativeNames(array_slice(array_values($summary['skipped'] ?? []), 0, 40));
+        $counts = $summary['counts'] ?? [];
+        $summaryText = 'Secret guard ' . $scope . ': ' . (int)array_sum($counts) . ' match(es) in ' . count($changed) . ' file(s)';
+        if ($changed !== []) $summaryText .= '; changed: ' . implode(', ', $changed);
+        if ($skipped !== []) $summaryText .= '; skipped: ' . implode(', ', $skipped);
+        $error = (string)($summary['error'] ?? '');
+        if (empty($summary['ok'])) $summaryText .= '; save refused' . ($error !== '' ? ': ' . $error : '');
+        $data = ['scope' => $scope, 'counts' => $counts, 'changed' => $changed, 'skipped' => $skipped, 'ok' => (bool)($summary['ok'] ?? false)];
+        if ($error !== '') $data['error'] = $error;
+        try {
+            if (class_exists(EventLedger::class)) EventLedger::append('secret_guard.scrubbed', [], $summaryText, $data, ['type' => 'system', 'user' => 'secret-guard']);
+            if (empty($summary['ok']) && $scope === 'snapshot') {
+                $relative = (string)($skipped[0] ?? 'home');
+                self::raiseSaveFailure($user, $relative, $error !== '' ? $error : 'text_redaction_failed');
+            } elseif (!empty($summary['ok']) && class_exists(ActivityService::class)) {
+                $op = 'secret_guard_' . preg_replace('/[^A-Za-z0-9]/', '', $scope) . '_' . bin2hex(random_bytes(4));
+                ActivityService::register($op, 'admin', 'Agent files checked for secrets', ['meta' => ['tool' => 'secret_guard', 'kind' => 'record']]);
+                ActivityService::finish($op, $summaryText);
+            }
+        } catch (\Throwable $e) {
+            if (class_exists(LogService::class)) LogService::log('secret guard activity record failed', LogService::LOG_WARN, 'SecretGuardService');
+        }
+    }
+
+    /** Remove token-shaped or vault values from paths before they enter activity records. */
+    private static function safeRelativeNames(array $paths): array
+    {
+        return array_map(static fn($path): string => self::redactText((string)$path, self::knownSecrets())['text'], $paths);
+    }
+}

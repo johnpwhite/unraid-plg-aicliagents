@@ -181,6 +181,12 @@ class ConfigService {
             'guard_view_ssh'                       => '1',
             'guard_view_docker'                    => '1',
             'guard_view_caps'                      => '1',
+            // SECRET_GUARD.md (#1017): route vault values to MCP server entries, scrub durable snapshots,
+            // and sweep live homes. All protections default on; only the Settings UI can change them.
+            'secret_mcp_only'                      => '1',
+            'secret_snapshot_redaction'            => '1',
+            'secret_live_sweep'                    => '1',
+            'secret_sweep_interval_minutes'        => '15',
             // UX_SAFETY_AND_RECOVERY.md R1: ask before Close stops an agent that is working. A person changes it on
             // Settings only (not on the Tier 2 allow-list). 1 = ask (default), 0 = close at once.
             'confirm_close_busy'                    => '1',
@@ -676,6 +682,16 @@ class ConfigService {
         // RESPONSIVE_PRIORITY.md: responsive_priority is 0 or 1. Anything else is 0.
         if (array_key_exists('responsive_priority', $newConfig)) {
             $newConfig['responsive_priority'] = ((string)$newConfig['responsive_priority'] === '1') ? '1' : '0';
+        }
+
+        // SECRET_GUARD.md (#1017): protections are binary, and a bad sweep interval keeps the safe default.
+        foreach (['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep'] as $secretGuardKey) {
+            if (array_key_exists($secretGuardKey, $newConfig)) {
+                $newConfig[$secretGuardKey] = ((string)$newConfig[$secretGuardKey] === '0') ? '0' : '1';
+            }
+        }
+        if (array_key_exists('secret_sweep_interval_minutes', $newConfig)) {
+            $newConfig['secret_sweep_interval_minutes'] = (string)SecretGuardService::normaliseInterval($newConfig['secret_sweep_interval_minutes']);
         }
 
         // AGENT_SPAWN_WORKSPACE.md: the helper-workspace settings. The two switches are 0 or 1. Each cap is a

@@ -427,6 +427,7 @@ class UtilityHandler {
             'protections' => (object)\AICliAgents\Services\GuardPolicy::overrides($record),
             'defaults' => \AICliAgents\Services\GuardPolicy::serverDefaults(\AICliAgents\Services\SpawnService::hasParent($record)),
             'masterOn' => \AICliAgents\Services\GuardPolicy::masterOn(),
+            'secretMcpFallback' => \AICliAgents\Services\SecretGuardService::shellFallbackNotice((string)($record['agentId'] ?? '')),
         ];
     }
 

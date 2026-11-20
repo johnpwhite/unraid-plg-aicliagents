@@ -11,6 +11,7 @@
 
     var CARD = 'protections';
     var PROTECTION_NAMES = ['guard_shell', 'guard_hooks', 'guard_view_helpers', 'guard_view_ssh', 'guard_view_docker', 'guard_view_caps'];
+    var SECRET_PROTECTION_NAMES = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep'];
 
     /** The value that the select had when the page loaded, or after the last accepted change. */
     function previousValue(el) {
@@ -53,7 +54,10 @@
         var on = 0;
         PROTECTION_NAMES.forEach(function (n) { if (guardOn && selectValue(form, n, '1') === '1') on++; });
         var admin = selectValue(form, 'admin_tools_enabled', '0') === '1' ? 'On' : 'Off';
+        var secretOn = 0;
+        SECRET_PROTECTION_NAMES.forEach(function (n) { if (selectValue(form, n, '1') === '1') secretOn++; });
         return 'Share guard: ' + (guardOn ? 'On' : 'Off') + ' · ' + on + ' of ' + PROTECTION_NAMES.length
+            + ' share protections on · Secret guard: ' + secretOn + ' of ' + SECRET_PROTECTION_NAMES.length
             + ' protections on · Agents may manage the plugin: ' + admin;
     }
 
@@ -61,7 +65,8 @@
         var cards = window.aicliCards;
         if (!cards || !form) return;
         if (cards.setStatus) cards.setStatus(CARD, statusText(form));
-        if (cards.setWarning) cards.setWarning(CARD, selectValue(form, 'shfs_guard', '1') !== '1', 'Guard is off');
+        var secretOff = SECRET_PROTECTION_NAMES.some(function (n) { return selectValue(form, n, '1') !== '1'; });
+        if (cards.setWarning) cards.setWarning(CARD, selectValue(form, 'shfs_guard', '1') !== '1' || secretOff, 'Some protections are off');
     }
 
     function accept(el) {

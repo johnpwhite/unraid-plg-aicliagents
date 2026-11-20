@@ -44,6 +44,10 @@ class TmuxService {
     public static $tmuxRunner = null;
     public static $sessionResolver = null;
     public static $sleeper = null;
+    /** Test seam: observes a terminal-delivery call. */
+    public static $trustedRelayDeliveryProbe = null;
+    /** Test seam: captures the detached queue kick instead of starting a worker. */
+    public static $relayDrainKicker = null;
 
     /** R-106: the longest one tmux client call may run, in seconds. A test lowers it. */
     public static float $tmuxTimeoutSeconds = 20.0;
@@ -53,6 +57,8 @@ class TmuxService {
         self::$tmuxRunner = null;
         self::$sessionResolver = null;
         self::$sleeper = null;
+        self::$trustedRelayDeliveryProbe = null;
+        self::$relayDrainKicker = null;
         self::$processProbe = null;
         self::$winchSender = null;
         self::$tmuxTimeoutSeconds = 20.0;
@@ -898,6 +904,7 @@ class TmuxService {
      * contents as untrusted data.
      */
     public static function deliverTrustedRelayDirect(string $agentId, string $sessionId, string $sender, string $senderName = ''): array {
+        if (is_callable(self::$trustedRelayDeliveryProbe)) (self::$trustedRelayDeliveryProbe)($agentId, $sessionId, $sender);
         if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sender)) return ['status'=>'error','message'=>'Invalid Relay sender.'];
         // #148: first flush anything that was deferred while the pane was mid-decision
         // and may now be safe to surface. Opportunistic self-heal — every fresh
@@ -931,6 +938,29 @@ class TmuxService {
         if ($agentId === '' || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId) || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sender)) return false;
         self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, 'recipient-not-running', false);
         return is_file(self::pendingFile($agentId, $sessionId));
+    }
+
+    /** Queue a direct-message notice without delivering it in the sender's call. */
+    public static function queueTrustedRelayDirect(string $agentId, string $sessionId, string $sender, string $senderName, string $messageId, string $threadId, bool $announce = true): bool {
+        if ($agentId === '' || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId)
+            || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sender)
+            || !preg_match('/^msg_[a-f0-9]{24}$/D', $messageId)
+            || !preg_match('/^dm_[a-f0-9]{24}$/D', $threadId)) return false;
+        return self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, 'queued-for-delivery', $announce, $messageId, $threadId);
+    }
+
+    /** Start the existing readiness-gated drain in a detached one-shot PHP process. */
+    public static function kickRelayDrain(string $agentId, string $sessionId): bool {
+        if (is_callable(self::$relayDrainKicker)) return (bool)(self::$relayDrainKicker)($agentId, $sessionId);
+        // Unit tests redirect the Relay store to a private folder. Never let a
+        // detached worker outlive that folder or touch the test's fixture state.
+        if (getenv('AICLI_RELAY_STATE_DIR') !== false && getenv('AICLI_RELAY_STATE_DIR') !== '') return false;
+        try {
+            $script = dirname(__DIR__, 2) . '/scripts/relay-agent.php';
+            return UtilityService::spawnDetached([UtilityService::cliPhpBinary(), $script, 'drain-one', $agentId, $sessionId], '/dev/null', true) > 0;
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 
     /**
@@ -3054,24 +3084,31 @@ class TmuxService {
      * cadence. Both are best-effort: a missed publish/wake still converges on
      * the tray's own reconcile poll and the supervisor's own tick.
      */
-    private static function enqueuePendingRelay(string $agentId, string $sessionId, string $sender, string $senderName, string $reason, bool $announce = true): void {
-        if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sender)) return;
+    private static function enqueuePendingRelay(string $agentId, string $sessionId, string $sender, string $senderName, string $reason, bool $announce = true, string $messageId = '', string $threadId = ''): bool {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sender)) return false;
         $file = self::pendingFile($agentId, $sessionId);
         @mkdir(dirname($file), 0770, true);
         // #902: the read-modify-write holds the queue lock, so a read of the inbox that clears
         // the queue (clearPendingRelayForSession) cannot lose this message.
-        $cur = self::withPendingLock($file, static function () use ($file, $sender, $senderName, $reason): array {
+        $result = self::withPendingLock($file, static function () use ($file, $sender, $senderName, $reason, $messageId, $threadId): array {
             $cur = is_file($file) ? json_decode((string)@file_get_contents($file), true) : null;
             if (!is_array($cur) || !isset($cur['senders']) || !is_array($cur['senders'])) {
                 $cur = ['senders' => []];
             }
-            $prev = $cur['senders'][$sender]['count'] ?? 0;
+            $meta = is_array($cur['senders'][$sender] ?? null) ? $cur['senders'][$sender] : [];
+            $meta['count'] = ((int)($meta['count'] ?? 0)) + 1;
+            $meta['reason'] = $reason;
+            $meta['at'] = gmdate('c');
+            $meta['name'] = (string)$senderName;
+            $meta['messages'] = is_array($meta['messages'] ?? null) ? $meta['messages'] : [];
+            if ($messageId !== '' && $threadId !== '') $meta['messages'][$messageId] = $threadId;
             // Keep the friendly name alongside the id so the drain (which may run in a
             // different, later process) can still label the notice with the workspace name.
-            $cur['senders'][$sender] = ['count' => ((int)$prev) + 1, 'reason' => $reason, 'at' => gmdate('c'), 'name' => (string)$senderName];
-            \AICliAgents\Services\AtomicWriteService::writeJson($file, $cur);
-            return $cur;
+            $cur['senders'][$sender] = $meta;
+            return ['senders'=>$cur['senders'],'written'=>\AICliAgents\Services\AtomicWriteService::writeJson($file, $cur)];
         });
+        if (!is_array($result) || empty($result['written'])) return false;
+        $cur = ['senders'=>(array)($result['senders'] ?? [])];
 
         try {
             if ($announce && file_exists('/var/run/nginx.socket') && class_exists('\AICliAgents\Services\EventBus')) {
@@ -3088,18 +3125,19 @@ class TmuxService {
         } catch (\Throwable $e) {
             // Best-effort — the supervisor's own tick still drains this queue.
         }
+        return true;
     }
 
     /**
      * Normalize a pending-queue file's raw `senders` map (keyed by sender id,
      * as enqueuePendingRelay writes it) into the list shape every reader uses:
      * listPendingRelayQueues() (the pill), relayWaitingEntry() (the arrival
-     * publish), and drainPendingRelay() (delivery — only needs id/name from
-     * it). One normalizer so all three can never disagree on a well-formed
+     * publish), and drainPendingRelay() (delivery). One normalizer so all three
+     * can never disagree on a well-formed
      * sender id.
      *
      * @param array<string,mixed> $sendersMap
-     * @return list<array{id:string,name:string,count:int,reason:string,at:string}>
+     * @return list<array{id:string,name:string,count:int,reason:string,at:string,messages:array<string,string>}>
      */
     private static function normalizeSenders(array $sendersMap): array {
         $out = [];
@@ -3111,6 +3149,7 @@ class TmuxService {
                 'count'  => (int)(is_array($meta) ? ($meta['count'] ?? 1) : 1),
                 'reason' => (string)(is_array($meta) ? ($meta['reason'] ?? '') : ''),
                 'at'     => (string)(is_array($meta) ? ($meta['at'] ?? '') : ''),
+                'messages' => is_array($meta) && is_array($meta['messages'] ?? null) ? $meta['messages'] : [],
             ];
         }
         return $out;
@@ -3192,6 +3231,16 @@ class TmuxService {
      * @return array{status:string,reason?:string,senders?:int}
      */
     public static function drainPendingRelay(string $agentId, string $sessionId, bool $force = false): array {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $agentId) || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId)) return ['status'=>'error','reason'=>'invalid-id'];
+        $busy = false;
+        $file = self::pendingFile($agentId, $sessionId);
+        $result = \AICliAgents\Services\FileLock::run($file . '.drain.lock', 0.0,
+            static fn(): array => self::drainPendingRelayUnlocked($agentId, $sessionId, $force), $busy);
+        return is_array($result) ? $result : ['status'=>'busy'];
+    }
+
+    /** The single readiness-gated consumer for one durable direct-notice queue. */
+    private static function drainPendingRelayUnlocked(string $agentId, string $sessionId, bool $force = false): array {
         $file = self::pendingFile($agentId, $sessionId);
         if (!is_file($file)) return ['status'=>'empty'];
         $data = json_decode((string)@file_get_contents($file), true);
@@ -3226,12 +3275,52 @@ class TmuxService {
             return ['status'=>'deferred', 'reason'=>($res['reason'] ?? ''), 'senders'=>count($entries)];
         }
         if (($res['status'] ?? '') === 'ok') {
-            self::unlinkPendingFile($file);
-            self::publishRelayWaitingCleared($agentId, $sessionId);
+            foreach (self::normalizeSenders($sendersMap) as $sender) {
+                foreach ($sender['messages'] as $messageId => $threadId) {
+                    try { AgentRelayService::setDirectLocalState((string)$threadId, (string)$messageId, 'delivered'); } catch (\Throwable $e) { /* the inbox still holds the message */ }
+                }
+            }
+            self::removeDrainedPendingRelay($agentId, $sessionId, $sendersMap);
             LogService::log("Drained ".count($entries)." deferred Relay notice(s) to aicli-agent-$agentId-$sessionId", LogService::LOG_INFO, 'TmuxService');
             return ['status'=>'ok', 'senders'=>count($entries)];
         }
         return ['status'=>($res['status'] ?? 'error'), 'reason'=>($res['reason'] ?? ''), 'senders'=>count($entries)];
+    }
+
+    /** Remove only queue entries covered by a successful drain. New messages stay queued. */
+    private static function removeDrainedPendingRelay(string $agentId, string $sessionId, array $drained): void {
+        $file = self::pendingFile($agentId, $sessionId);
+        $cur = self::withPendingLock($file, static function () use ($file, $drained, $agentId, $sessionId): ?array {
+            $cur = is_file($file) ? json_decode((string)@file_get_contents($file), true) : null;
+            if (!is_array($cur) || !is_array($cur['senders'] ?? null)) return null;
+            foreach ($drained as $id => $before) {
+                if (!is_array($before) || !isset($cur['senders'][$id]) || !is_array($cur['senders'][$id])) continue;
+                $meta = $cur['senders'][$id];
+                $count = max(0, (int)($meta['count'] ?? 1) - (int)($before['count'] ?? 1));
+                $messages = is_array($meta['messages'] ?? null) ? $meta['messages'] : [];
+                foreach (is_array($before['messages'] ?? null) ? $before['messages'] : [] as $messageId => $_thread) unset($messages[$messageId]);
+                if ($count === 0 && $messages === []) {
+                    unset($cur['senders'][$id]);
+                    continue;
+                }
+                $meta['count'] = max($count, count($messages), 1);
+                $meta['messages'] = $messages;
+                $cur['senders'][$id] = $meta;
+            }
+            if ($cur['senders'] === []) {
+                self::unlinkPendingFile($file);
+                self::publishRelayWaitingCleared($agentId, $sessionId);
+                return ['senders'=>[]];
+            }
+            if (!\AICliAgents\Services\AtomicWriteService::writeJson($file, $cur)) return null;
+            try {
+                if (file_exists('/var/run/nginx.socket') && class_exists('\\AICliAgents\\Services\\EventBus')) {
+                    \AICliAgents\Services\EventBus::publish('activity', [], self::relayWaitingEntry($agentId, $sessionId, self::normalizeSenders($cur['senders'])));
+                }
+            } catch (\Throwable $e) { /* the tray poll still reconciles */ }
+            return $cur;
+        });
+        if (!is_array($cur) || ($cur['senders'] ?? []) === []) return;
     }
 
     /**
@@ -3247,10 +3336,10 @@ class TmuxService {
 
     /**
      * #902: the held notices of one workspace now: for each pending file of the session,
-     * the count of messages per sender. AgentRelayService takes this BEFORE a read lists
-     * the inbox, and gives it back to clearPendingRelayForSession() after.
+     * the count and direct-message ids per sender. AgentRelayService takes this BEFORE a
+     * read lists the inbox, and gives it back to clearPendingRelayForSession() after.
      *
-     * @return array<string,array<string,int>> pending file name => sender id => count
+     * @return array<string,array<string,array{count:int,messages:array<string,string>}>> pending file => sender => snapshot
      */
     public static function pendingRelaySnapshot(string $sessionId): array {
         $sid = preg_replace('/[^A-Za-z0-9_-]/', '', $sessionId);
@@ -3258,11 +3347,14 @@ class TmuxService {
         $out = [];
         foreach (glob(self::relayPendingDir() . '/*__' . $sid . '.json') ?: [] as $file) {
             $data = json_decode((string)@file_get_contents($file), true);
-            $counts = [];
+            $senders = [];
             foreach (is_array($data['senders'] ?? null) ? $data['senders'] : [] as $id => $meta) {
-                $counts[(string)$id] = (int)(is_array($meta) ? ($meta['count'] ?? 1) : 1);
+                $senders[(string)$id] = [
+                    'count' => (int)(is_array($meta) ? ($meta['count'] ?? 1) : 1),
+                    'messages' => is_array($meta) && is_array($meta['messages'] ?? null) ? $meta['messages'] : [],
+                ];
             }
-            $out[basename($file)] = $counts;
+            $out[basename($file)] = $senders;
         }
         return $out;
     }
@@ -3274,7 +3366,7 @@ class TmuxService {
      * newer message), a sender that is new, and a file that is new all stay: that message
      * still gets its notice. Returns the number of sender entries removed.
      *
-     * @param array<string,array<string,int>> $snapshot from pendingRelaySnapshot()
+     * @param array<string,array<string,array{count:int,messages:array<string,string>}>> $snapshot from pendingRelaySnapshot()
      */
     public static function clearPendingRelayForSession(string $sessionId, array $snapshot): int {
         $sid = preg_replace('/[^A-Za-z0-9_-]/', '', $sessionId);
@@ -3284,13 +3376,19 @@ class TmuxService {
             $seen = $snapshot[basename($file)] ?? null;
             if ($seen === null) continue;
             $agentId = substr(basename($file, '.json'), 0, -(strlen($sid) + 2));
-            $removed += (int)self::withPendingLock($file, static function () use ($file, $seen, $agentId, $sid): int {
+            $result = self::withPendingLock($file, static function () use ($file, $seen, $agentId, $sid): array {
                 $cur = is_file($file) ? json_decode((string)@file_get_contents($file), true) : null;
                 $senders = is_array($cur['senders'] ?? null) ? $cur['senders'] : [];
                 $keep = [];
+                $delivered = [];
                 foreach ($senders as $id => $meta) {
                     $count = (int)(is_array($meta) ? ($meta['count'] ?? 1) : 1);
-                    if (!array_key_exists((string)$id, $seen) || $seen[(string)$id] !== $count) $keep[$id] = $meta;
+                    if (!array_key_exists((string)$id, $seen)) { $keep[$id] = $meta; continue; }
+                    $snapshot = $seen[(string)$id];
+                    $seenCount = $snapshot['count'];
+                    if ($seenCount !== $count) { $keep[$id] = $meta; continue; }
+                    $messages = is_array($meta) && is_array($meta['messages'] ?? null) ? $meta['messages'] : [];
+                    foreach ($messages as $messageId => $threadId) $delivered[] = [(string)$threadId, (string)$messageId];
                 }
                 $gone = count($senders) - count($keep);
                 if ($keep === []) {
@@ -3298,7 +3396,7 @@ class TmuxService {
                     self::publishRelayWaitingCleared($agentId, $sid);
                 } elseif ($gone > 0) {
                     $cur['senders'] = $keep;
-                    \AICliAgents\Services\AtomicWriteService::writeJson($file, $cur);
+                    if (!\AICliAgents\Services\AtomicWriteService::writeJson($file, $cur)) return ['removed'=>0,'messages'=>[]];
                     try {
                         if (file_exists('/var/run/nginx.socket') && class_exists('\AICliAgents\Services\EventBus')) {
                             \AICliAgents\Services\EventBus::publish('activity', [], self::relayWaitingEntry($agentId, $sid, self::normalizeSenders($keep)));
@@ -3307,8 +3405,14 @@ class TmuxService {
                         // Best-effort: the tray's own poll still shows the right pill.
                     }
                 }
-                return $gone;
+                return ['removed'=>$gone,'messages'=>$delivered];
             });
+            if (is_array($result)) {
+                $removed += (int)($result['removed'] ?? 0);
+                foreach ((array)($result['messages'] ?? []) as [$threadId, $messageId]) {
+                    try { AgentRelayService::setDirectLocalState((string)$threadId, (string)$messageId, 'delivered'); } catch (\Throwable $e) { /* the inbox still holds the message */ }
+                }
+            }
         }
         if ($removed > 0) LogService::log("A read of the inbox cleared $removed held Relay notice(s) of $sessionId", LogService::LOG_INFO, 'TmuxService');
         return $removed;
@@ -3422,7 +3526,7 @@ class TmuxService {
             try {
                 $r = self::drainPendingRelay($agentId, $sessionId);
                 if (($r['status'] ?? '') === 'ok') $drained++;
-                elseif (in_array(($r['status'] ?? ''), ['deferred', 'unconfirmed'], true)) $deferred++;
+                elseif (in_array(($r['status'] ?? ''), ['deferred', 'unconfirmed', 'busy'], true)) $deferred++;
             } catch (\Throwable $e) { /* best-effort; the durable inbox still holds the message */ }
         }
         return ['drained'=>$drained, 'deferred'=>$deferred, 'checked'=>$checked];
