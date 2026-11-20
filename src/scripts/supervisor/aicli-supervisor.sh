@@ -4633,11 +4633,15 @@ _secret_guard_sweep_tick() {
     _SECRET_GUARD_SWEEP_LAST="$now"
     local sweeper="${AICLI_SECRET_GUARD_SWEEPER:-/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/storage/secret-guard.php}"
     [ -f "$sweeper" ] || return 0
+    # The subshell closes the lock fd, then REPLACES itself with the sweep (exec).
+    # Without exec it stayed a copy of the supervisor (same command line) for the
+    # whole sweep, so a process count of the supervisor saw a third instance
+    # (release-gate smoke 118, 21 Nov 2026).
     (
         if [ -n "${SUP_LOCK_FD:-}" ]; then
             exec {SUP_LOCK_FD}>&-
         fi
-        timeout 330 php -d display_errors=0 "$sweeper" sweep >/dev/null 2>&1
+        exec timeout 330 php -d display_errors=0 "$sweeper" sweep >/dev/null 2>&1
     ) >/dev/null 2>&1 &
     _SECRET_GUARD_SWEEP_PID=$!
     return 0
