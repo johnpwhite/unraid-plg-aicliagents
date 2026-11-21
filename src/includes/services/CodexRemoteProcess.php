@@ -39,6 +39,7 @@ final class CodexRemoteProcess {
     public static $workspaceReadyProbeForTests = null;
     public static ?string $controlDirForTests = null;
     public static ?string $workspaceSocketDirForTests = null;
+    public static ?string $workspaceSocketProcRootForTests = null;
 
     // ---- places ----------------------------------------------------------------------
 
@@ -217,12 +218,35 @@ final class CodexRemoteProcess {
 
     /** Remove a socket only when it is a stale Unix socket with no listener. */
     public static function canRemoveStaleWorkspaceSocket(string $socket, ?callable $connectProbe = null): bool {
-        if (!file_exists($socket) && !is_link($socket)) return true;
-        if (is_link($socket) || !self::isUnixSocketPath($socket)) return false;
-        if ($connectProbe !== null) return !(bool)$connectProbe($socket);
-        $connection = @stream_socket_client('unix://' . $socket, $errno, $error, 0.2, STREAM_CLIENT_CONNECT);
-        if (!is_resource($connection)) return true;
-        @fclose($connection);
+        $stat = @lstat($socket);
+        if (!is_array($stat)) return !file_exists($socket) && !is_link($socket);
+        if (($stat['mode'] & 0170000) !== 0140000) return false;
+        if ($connectProbe !== null) {
+            if ((bool)$connectProbe($socket)) return false;
+        } else {
+            $connection = @stream_socket_client('unix://' . $socket, $errno, $error, 0.2, STREAM_CLIENT_CONNECT);
+            if (is_resource($connection)) { @fclose($connection); return false; }
+        }
+        return self::workspaceSocketHasLiveOwner($socket) === false;
+    }
+
+    /** Return null when the kernel socket table is unavailable, true for a live owner, and false only for a dead path. */
+    private static function workspaceSocketHasLiveOwner(string $socket): ?bool {
+        $procRoot = self::$workspaceSocketProcRootForTests ?? '/proc';
+        $raw = @file_get_contents(rtrim($procRoot, '/') . '/net/unix');
+        if (!is_string($raw)) return null;
+        $lines = explode("\n", $raw);
+        $header = preg_split('/\s+/', trim((string)array_shift($lines)));
+        if ($header !== ['Num', 'RefCount', 'Protocol', 'Flags', 'Type', 'St', 'Inode', 'Path']) return null;
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line === '') continue;
+            $fields = preg_split('/\s+/', $line, 8);
+            if (!is_array($fields) || count($fields) < 7
+                || !preg_match('/^[0-9a-fA-F]{16}:$/D', (string)($fields[0] ?? ''))) return null;
+            $path = (string)($fields[7] ?? '');
+            if ($path === $socket || str_starts_with($path, $socket . ' ')) return true;
+        }
         return false;
     }
 
@@ -275,21 +299,22 @@ final class CodexRemoteProcess {
     }
 
     private static function archiveStaleWorkspaceSocket(string $socket): bool {
-        if (!file_exists($socket) && !is_link($socket)) return true;
-        if (is_link($socket)) return false;
         $stat = @lstat($socket);
-        if (!is_array($stat)) return true;
+        if (!is_array($stat)) return !file_exists($socket) && !is_link($socket);
         $type = $stat['mode'] & 0170000;
         if ($type === 0140000) {
             if (!self::canRemoveStaleWorkspaceSocket($socket)) return false;
-        } elseif ($type !== 0100000) return false;
+        } elseif ($type !== 0100000 || self::workspaceSocketHasLiveOwner($socket) !== false) return false;
         return self::archiveWorkspaceArtifact($socket, 'stale');
     }
 
     /** Keep an unreadable record or stale socket for review instead of deleting it. */
     private static function archiveWorkspaceArtifact(string $path, string $label): bool {
-        if (!file_exists($path) && !is_link($path)) return true;
-        if (is_link($path)) return false;
+        $stat = @lstat($path);
+        if (!is_array($stat)) return !file_exists($path) && !is_link($path);
+        $type = $stat['mode'] & 0170000;
+        if ($type === 0120000) return false;
+        if ($type === 0140000 && !self::canRemoveStaleWorkspaceSocket($path)) return false;
         try { $suffix = bin2hex(random_bytes(4)); }
         catch (\Throwable $e) { $suffix = (string)getmypid(); }
         $archive = $path . '.' . $label . '-' . time() . '-' . $suffix;
@@ -582,14 +607,10 @@ final class CodexRemoteProcess {
     private static function stopWorkspaceRecord(array $record, string $file, int $budgetSeconds): array {
         $pid = (int)($record['pid'] ?? 0);
         if (!self::workspaceRecordMatches($record)) {
-            if (self::workspaceRecordIdentityAlive($record) || !self::canRemoveStaleWorkspaceSocket((string)($record['socket'] ?? ''))) {
+            if (self::workspaceRecordIdentityAlive($record) || !self::archiveStaleWorkspaceSocket((string)($record['socket'] ?? ''))) {
                 return ['ok' => false, 'stopped' => [], 'left' => [$pid], 'message' => 'The workspace app-server identity cannot be verified. Process id: ' . $pid . '.'];
             }
             @unlink($file);
-            $workspaceId = (string)($record['workspace_id'] ?? '');
-            if (preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId) && (string)($record['socket'] ?? '') === self::workspaceSocket($workspaceId)) {
-                if (file_exists(self::workspaceSocket($workspaceId))) @unlink(self::workspaceSocket($workspaceId));
-            }
             return ['ok' => true, 'stopped' => [], 'left' => [], 'message' => 'stopped'];
         }
         self::signal($pid, 15);
@@ -599,8 +620,10 @@ final class CodexRemoteProcess {
         $deadline = microtime(true) + 3.0;
         while (self::workspaceRecordMatches($record) && microtime(true) < $deadline) usleep(100000);
         if (self::workspaceRecordMatches($record)) return ['ok' => false, 'stopped' => [], 'left' => [$pid], 'message' => 'The workspace app-server did not exit. Process id: ' . $pid . '.'];
+        if (!self::archiveStaleWorkspaceSocket((string)($record['socket'] ?? ''))) {
+            return ['ok' => false, 'stopped' => [$pid], 'left' => [], 'message' => 'The workspace app-server stopped, but its socket owner cannot be proven dead.'];
+        }
         @unlink($file);
-        @unlink((string)$record['socket']);
         return ['ok' => true, 'stopped' => [$pid], 'left' => [], 'message' => 'stopped'];
     }
 
@@ -810,12 +833,11 @@ final class CodexRemoteProcess {
             if (self::targetMatches($t)) {
                 $live[] = $t;
             } elseif (!empty($t['workspace']) && (self::workspaceRecordIdentityAlive((array)$t['rec'])
-                || !self::canRemoveStaleWorkspaceSocket((string)$t['socket']))) {
+                || !self::archiveStaleWorkspaceSocket((string)$t['socket']))) {
                 // A live but mismatched PID or a listening socket needs operator review. Do not unlink either.
                 $unverifiedWorkspaceRecords[] = basename((string)$t['file']);
             } else {
                 @unlink($t['file']);
-                if (!empty($t['workspace']) && file_exists((string)$t['socket'])) @unlink((string)$t['socket']);
             }
         }
         foreach ($live as $t) self::signal((int)$t['rec']['pid'], 15);
@@ -839,8 +861,11 @@ final class CodexRemoteProcess {
             $pid = (int)$t['rec']['pid'];
             if (self::targetMatches($t)) $leftPids[] = $pid; else {
                 $stopped[] = $pid;
+                if (!empty($t['workspace']) && !self::archiveStaleWorkspaceSocket((string)$t['socket'])) {
+                    $unverifiedWorkspaceRecords[] = basename((string)$t['file']);
+                    continue;
+                }
                 @unlink($t['file']);
-                if (!empty($t['workspace'])) @unlink((string)$t['socket']);
             }
         }
         $ok = $leftPids === [] && $unverifiedWorkspaceRecords === [];
