@@ -661,11 +661,16 @@ final class SecretGuardService
             $tableRows = [];
             while (($table = $tables->fetchArray(SQLITE3_ASSOC)) !== false) $tableRows[] = $table;
             $tables->finalize();
+            $shadow = self::sqliteShadowTables($db, $tableRows);
             $tableNumber = 0;
             foreach ($tableRows as $table) {
                 if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
                 $tableName = (string)($table['name'] ?? '');
                 if ($tableName === '') continue;
+                // #1065: a full-text index keeps its data in shadow tables. SQLite refuses an
+                // UPDATE there ("may not be modified"), and their binary index blobs must not be
+                // rewritten. The virtual table itself is scrubbed; SQLite keeps its index in step.
+                if (isset($shadow[strtolower($tableName)])) continue;
                 $tableSql = (string)($table['sql'] ?? '');
                 $quotedTable = self::quoteSqliteIdentifier($tableName);
                 $info = $db->query('PRAGMA table_info(' . $quotedTable . ')');
@@ -763,6 +768,36 @@ final class SecretGuardService
         } finally {
             restore_error_handler();
         }
+    }
+
+    /**
+     * #1065: the shadow tables of every virtual table (FTS3/4/5 and others), lower-case
+     * name => true. PRAGMA table_list (SQLite 3.37+) marks them as type "shadow". When the
+     * pragma is missing, the known FTS3/4/5 shadow names of each virtual table are used.
+     *
+     * @param list<array<string,mixed>> $tableRows rows of sqlite_master (name, sql)
+     * @return array<string,true>
+     */
+    private static function sqliteShadowTables(\SQLite3 $db, array $tableRows): array
+    {
+        $shadow = [];
+        $list = $db->query('PRAGMA table_list');
+        if ($list) {
+            while (($row = $list->fetchArray(SQLITE3_ASSOC)) !== false) {
+                if ((string)($row['type'] ?? '') === 'shadow' && (string)($row['schema'] ?? 'main') === 'main') {
+                    $shadow[strtolower((string)($row['name'] ?? ''))] = true;
+                }
+            }
+            $list->finalize();
+        }
+        foreach ($tableRows as $table) {
+            if (preg_match('/^\s*CREATE\s+VIRTUAL\s+TABLE\b/i', (string)($table['sql'] ?? '')) !== 1) continue;
+            $base = strtolower((string)($table['name'] ?? ''));
+            foreach (['data', 'idx', 'content', 'docsize', 'config', 'segments', 'segdir', 'stat'] as $suffix) {
+                $shadow[$base . '_' . $suffix] = true;
+            }
+        }
+        return $shadow;
     }
 
     /** @param list<array{name:string,type:string,pk:int}> $columns */
