@@ -1,0 +1,26 @@
+<?php
+declare(strict_types=1);
+
+return [
+    'codex-remote-conversations' => <<<'HTML'
+<p>Choose which saved Codex conversations ChatGPT Remote can show. The default shows conversations from workspaces that are running. You can show conversations from selected workspaces or all saved conversations in this plugin's Codex home.</p>
+HTML,
+    'codex-remote-message-size' => <<<'HTML'
+<p>Reject a message that is larger than this limit. This includes messages from your phone and from Codex. No limit removes this lower limit. The router still limits one message and unfinished input to 64 MiB.</p>
+HTML,
+    'codex-remote-buffer-size' => <<<'HTML'
+<p>When the phone or Codex is slow, the router pauses reads while the other side's queue drains. It closes the phone connection if a complete message cannot fit. No limit removes this lower limit. Each output queue and unfinished input buffer still has a 64 MiB safety limit.</p>
+HTML,
+    'codex-remote-max-connections' => <<<'HTML'
+<p>Refuse new phone connections when this many connections are active or waiting to connect. The default is 16. You can set a value from 1 to 64.</p>
+HTML,
+    'codex-remote-max-connections-device' => <<<'HTML'
+<p>Refuse new connections from one phone when it reaches this limit. The default is 4. You can set a value from 1 to 16.</p>
+HTML,
+    'codex-remote-stalled-timeout' => <<<'HTML'
+<p>Close the phone connection if it cannot receive queued data for this long. This does not stop Codex. Enter 0 for No timeout.</p>
+HTML,
+    'codex-remote-setup-timeout' => <<<'HTML'
+<p>Close the phone connection if the router cannot connect to Codex and finish setup in this time. This does not stop Codex. Enter 0 for No timeout.</p>
+HTML,
+];

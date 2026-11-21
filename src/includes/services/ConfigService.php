@@ -221,9 +221,16 @@ class ConfigService {
             // refuses the forced command and hides the device key controls.
             'codex_remote_enabled'                 => '0',
             'codex_remote_show_default'            => '1',
+            'codex_remote_conversations_default'   => 'running',
             'codex_remote_restrict_default'        => '1',
             'codex_remote_ip_pin_default'          => '0',
             'codex_remote_ip_pin_addr'             => '',
+            'codex_remote_max_message_bytes'       => '16777216',
+            'codex_remote_max_buffer_bytes'        => '33554432',
+            'codex_remote_stalled_timeout'          => '30',
+            'codex_remote_setup_timeout'            => '10',
+            'codex_remote_max_connections'          => '16',
+            'codex_remote_max_connections_per_device' => '4',
             // AGENT_RUN_ENTRY_POINT.md (#745): a script on the server starts an agent run through
             // `aicli-run`. A person changes these on Settings, Script runs only: none is on the agent allow-list.
             // run_enabled is the master switch (off on a fresh install). run_max_concurrent: runs open at one time.
@@ -726,7 +733,7 @@ class ConfigService {
             }
         }
 
-        // CODEX_REMOTE_APP.md (#974): three flags are 0 or 1; the address list is a clean list of IP addresses or ranges, or empty.
+        // CODEX_REMOTE_APP.md (#974): flags are 0 or 1; byte and timeout limits use 0 for No limit.
         foreach (['codex_remote_enabled', 'codex_remote_show_default', 'codex_remote_restrict_default', 'codex_remote_ip_pin_default'] as $crFlag) {
             if (array_key_exists($crFlag, $newConfig)) {
                 $newConfig[$crFlag] = ((string)$newConfig[$crFlag] === '1') ? '1' : '0';
@@ -734,6 +741,29 @@ class ConfigService {
         }
         if (array_key_exists('codex_remote_ip_pin_addr', $newConfig)) {
             $newConfig['codex_remote_ip_pin_addr'] = (string)(CodexRemoteService::cleanFrom((string)$newConfig['codex_remote_ip_pin_addr']) ?? '');
+        }
+        if (array_key_exists('codex_remote_conversations_default', $newConfig)
+            && !in_array((string)$newConfig['codex_remote_conversations_default'], ['running', 'shown', 'all'], true)) {
+            $newConfig['codex_remote_conversations_default'] = 'running';
+        }
+        foreach (['codex_remote_max_message_bytes' => '16777216', 'codex_remote_max_buffer_bytes' => '33554432'] as $crLimit => $crDefault) {
+            if (array_key_exists($crLimit, $newConfig)) {
+                $raw = (string)$newConfig[$crLimit];
+                $newConfig[$crLimit] = preg_match('/^\d{1,10}$/D', $raw) ? (string)min(67108864, (int)$raw) : $crDefault;
+            }
+        }
+        foreach (['codex_remote_stalled_timeout' => '30', 'codex_remote_setup_timeout' => '10'] as $crTimeout => $crDefault) {
+            if (array_key_exists($crTimeout, $newConfig)) {
+                $raw = (string)$newConfig[$crTimeout];
+                $newConfig[$crTimeout] = preg_match('/^\d{1,10}$/D', $raw) ? (string)min(3600, (int)$raw) : $crDefault;
+            }
+        }
+        foreach (['codex_remote_max_connections' => [16, 64], 'codex_remote_max_connections_per_device' => [4, 16]] as $crConnections => [$crDefault, $crMax]) {
+            if (array_key_exists($crConnections, $newConfig)) {
+                $raw = (string)$newConfig[$crConnections];
+                $valid = preg_match('/^\d{1,3}$/D', $raw) === 1 && (int)$raw >= 1 && (int)$raw <= $crMax;
+                $newConfig[$crConnections] = (string)($valid ? (int)$raw : $crDefault);
+            }
         }
 
         // AGENT_RUN_ENTRY_POINT.md: the script-run settings. The two switches are 0 or 1. Each number is inside its

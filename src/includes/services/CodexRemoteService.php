@@ -2,8 +2,8 @@
 /**
  * <module_context>
  *     <name>CodexRemoteService</name>
- *     <description>ChatGPT Remote for Codex workspaces (docs/specs/CODEX_REMOTE_APP.md, #974). It makes the SSH key pair of a phone (ECDSA P-384, PKCS#8 PEM, shown once, never kept), writes the Codex Remote key line to authorized_keys with `restrict` and the forced command, keeps one sidecar entry for each device, holds the per-workspace "Show in ChatGPT Remote" choice, and runs the startup self-check that removes a key whose options were lost (R14).</description>
- *     <dependencies>SshKeyService (authorized_keys path), FileLock, AtomicWriteService, ConfigService, SecretPaths, CodexRemoteProcess, EventLedger, ActivityService, EventActor.</dependencies>
+ *     <description>ChatGPT Remote for Codex (docs/specs/CODEX_REMOTE_APP.md, #974, #1071). It makes the SSH key pair of a phone (ECDSA P-384, PKCS#8 PEM, shown once, never kept), writes a device-bound forced command, stores the conversation filter and router limits, holds the per-workspace "Show in ChatGPT Remote" choice, and checks device key lines at startup.</description>
+ *     <dependencies>SshKeyService (authorized_keys path), FileLock, AtomicWriteService, ConfigService, SecretPaths, CodexRemoteProcess, ProtectionChangeRecorder, EventLedger, ActivityService, EventActor.</dependencies>
  *     <constraints>The private key is returned once and is never written to a file, a log or the sidecar. Keys are tagged `# aicli-codex-remote`, a tag that SshKeyService never touches. Only a person loosens a setting: every mutating method refuses an agent actor. The server defaults are config keys that ProtectionChangeRecorder::KEYS records; no key here is on the agent settings allow-list.</constraints>
  * </module_context>
  */
@@ -16,9 +16,16 @@ final class CodexRemoteService {
     public const TAG = '# aicli-codex-remote';
     public const AGENT_ID = 'codex-cli';
     public const SIDECAR = 'codex_remote.json';
+    public const SAFETY_CEILING_BYTES = 67108864;
+    public const DEFAULT_MAX_PHONE_CONNECTIONS = 16;
+    public const MAX_PHONE_CONNECTIONS = 64;
+    public const DEFAULT_MAX_PHONE_CONNECTIONS_PER_DEVICE = 4;
+    public const MAX_PHONE_CONNECTIONS_PER_DEVICE = 16;
 
     /** Server default keys (plugin config). All are recorded in the Activity tray by ProtectionChangeRecorder. */
-    public const DEFAULT_KEYS = ['codex_remote_enabled', 'codex_remote_show_default', 'codex_remote_restrict_default', 'codex_remote_ip_pin_default', 'codex_remote_ip_pin_addr'];
+    public const DEFAULT_KEYS = ['codex_remote_enabled', 'codex_remote_show_default', 'codex_remote_conversations_default', 'codex_remote_restrict_default', 'codex_remote_ip_pin_default', 'codex_remote_ip_pin_addr',
+        'codex_remote_max_message_bytes', 'codex_remote_max_buffer_bytes', 'codex_remote_stalled_timeout', 'codex_remote_setup_timeout',
+        'codex_remote_max_connections', 'codex_remote_max_connections_per_device'];
 
     /** Test seam: replaces the list of workspace records. */
     public static ?array $workspacesForTests = null;
@@ -48,12 +55,27 @@ final class CodexRemoteService {
 
     public static function defaults(): array {
         $c = ConfigService::getConfig();
+        $maxMessage = self::boundedInteger($c['codex_remote_max_message_bytes'] ?? '16777216', 0, self::SAFETY_CEILING_BYTES) ?? 16777216;
+        $maxBuffer = self::boundedInteger($c['codex_remote_max_buffer_bytes'] ?? '33554432', 0, self::SAFETY_CEILING_BYTES) ?? 33554432;
+        $stalledTimeout = self::boundedInteger($c['codex_remote_stalled_timeout'] ?? '30', 0, 3600) ?? 30;
+        $setupTimeout = self::boundedInteger($c['codex_remote_setup_timeout'] ?? '10', 0, 3600) ?? 10;
+        $maxConnections = self::boundedInteger($c['codex_remote_max_connections'] ?? (string)self::DEFAULT_MAX_PHONE_CONNECTIONS, 1, self::MAX_PHONE_CONNECTIONS) ?? self::DEFAULT_MAX_PHONE_CONNECTIONS;
+        $maxConnectionsPerDevice = self::boundedInteger($c['codex_remote_max_connections_per_device'] ?? (string)self::DEFAULT_MAX_PHONE_CONNECTIONS_PER_DEVICE,
+            1, self::MAX_PHONE_CONNECTIONS_PER_DEVICE) ?? self::DEFAULT_MAX_PHONE_CONNECTIONS_PER_DEVICE;
         return [
             'enabled' => (string)($c['codex_remote_enabled'] ?? '0') === '1',
             'show' => (string)($c['codex_remote_show_default'] ?? '1') !== '0',
+            'conversations' => in_array((string)($c['codex_remote_conversations_default'] ?? 'running'), ['running', 'shown', 'all'], true)
+                ? (string)($c['codex_remote_conversations_default'] ?? 'running') : 'running',
             'restrict' => (string)($c['codex_remote_restrict_default'] ?? '1') !== '0',
             'ip_pin' => (string)($c['codex_remote_ip_pin_default'] ?? '0') === '1',
             'ip_addr' => (string)($c['codex_remote_ip_pin_addr'] ?? ''),
+            'max_message_bytes' => $maxMessage,
+            'max_buffer_bytes' => $maxBuffer,
+            'stalled_timeout' => $stalledTimeout,
+            'setup_timeout' => $setupTimeout,
+            'max_connections' => $maxConnections,
+            'max_connections_per_device' => $maxConnectionsPerDevice,
         ];
     }
 
@@ -63,6 +85,31 @@ final class CodexRemoteService {
         $save = [];
         foreach (['enabled' => 'codex_remote_enabled', 'show' => 'codex_remote_show_default', 'restrict' => 'codex_remote_restrict_default', 'ip_pin' => 'codex_remote_ip_pin_default'] as $field => $key) {
             if (array_key_exists($field, $in)) $save[$key] = ((string)$in[$field] === '1') ? '1' : '0';
+        }
+        if (array_key_exists('conversations', $in)) {
+            if (!in_array((string)$in['conversations'], ['running', 'shown', 'all'], true)) return ['status' => 'error', 'message' => 'Choose a valid conversation setting.'];
+            $save['codex_remote_conversations_default'] = (string)$in['conversations'];
+        }
+        foreach (['max_message_bytes' => 'codex_remote_max_message_bytes', 'max_buffer_bytes' => 'codex_remote_max_buffer_bytes'] as $field => $key) {
+            if (array_key_exists($field, $in)) {
+                $value = self::boundedInteger($in[$field], 0, self::SAFETY_CEILING_BYTES);
+                if ($value === null) return ['status' => 'error', 'message' => 'Enter a byte limit from 0 to ' . self::SAFETY_CEILING_BYTES . '. Use 0 for No limit.'];
+                $save[$key] = (string)$value;
+            }
+        }
+        foreach (['max_connections' => 'codex_remote_max_connections', 'max_connections_per_device' => 'codex_remote_max_connections_per_device'] as $field => $key) {
+            if (!array_key_exists($field, $in)) continue;
+            $max = $field === 'max_connections' ? self::MAX_PHONE_CONNECTIONS : self::MAX_PHONE_CONNECTIONS_PER_DEVICE;
+            $value = self::boundedInteger($in[$field], 1, $max);
+            if ($value === null) return ['status' => 'error', 'message' => 'Enter a connection limit from 1 to ' . $max . '.'];
+            $save[$key] = (string)$value;
+        }
+        foreach (['stalled_timeout' => 'codex_remote_stalled_timeout', 'setup_timeout' => 'codex_remote_setup_timeout'] as $field => $key) {
+            if (array_key_exists($field, $in)) {
+                $value = self::boundedInteger($in[$field], 0, 3600);
+                if ($value === null) return ['status' => 'error', 'message' => 'Enter a timeout from 0 to 3600 seconds. Use 0 for No timeout.'];
+                $save[$key] = (string)$value;
+            }
         }
         if (array_key_exists('ip_addr', $in)) {
             $addr = self::cleanFrom((string)$in['ip_addr']);
@@ -89,6 +136,102 @@ final class CodexRemoteService {
             return true;
         });
         return ['status' => 'ok'];
+    }
+
+    /** Parse one unsigned decimal setting without accepting signs, fractions or overflow. */
+    private static function boundedInteger($raw, int $min, int $max): ?int {
+        $text = is_int($raw) ? (string)$raw : (is_string($raw) ? trim($raw) : '');
+        if (!preg_match('/^\d{1,10}$/D', $text)) return null;
+        $value = (int)$text;
+        return $value >= $min && $value <= $max ? $value : null;
+    }
+
+    /** Effective connection limits: zero means no configured cap. */
+    public static function deviceLimits(string $fingerprint): array {
+        $defaults = self::defaults();
+        $device = self::readSidecar()['devices'][$fingerprint] ?? null;
+        if (!is_array($device)) return ['ok' => false];
+        $values = [];
+        foreach (['message_bytes' => ['max_message_bytes', 'max_message_mode', self::SAFETY_CEILING_BYTES], 'buffer_bytes' => ['max_buffer_bytes', 'max_buffer_mode', self::SAFETY_CEILING_BYTES],
+            'stalled_timeout' => ['stalled_timeout', 'stalled_mode', 3600], 'setup_timeout' => ['setup_timeout', 'setup_mode', 3600]] as $name => [$defaultKey, $modeKey, $max]) {
+            $mode = (string)($device[$modeKey] ?? 'default');
+            $fallback = (int)$defaults[$defaultKey];
+            $custom = self::boundedInteger($device[$name] ?? null, 1, $max);
+            $values[$name] = $mode === 'none' ? 0 : ($mode === 'value' && $custom !== null ? $custom : $fallback);
+        }
+        return ['ok' => true] + $values;
+    }
+
+    /** Save one person's per-device transport limits. A field is "default", "none" or a positive decimal value. */
+    public static function setDeviceLimits(string $fingerprint, array $limits): array {
+        if (($r = self::refuseAgent()) !== null) return $r;
+        $spec = ['message_bytes' => ['max_message_mode', self::SAFETY_CEILING_BYTES], 'buffer_bytes' => ['max_buffer_mode', self::SAFETY_CEILING_BYTES],
+            'stalled_timeout' => ['stalled_mode', 3600], 'setup_timeout' => ['setup_mode', 3600]];
+        $parsed = [];
+        foreach ($spec as $field => [$modeKey, $max]) {
+            if (!array_key_exists($field, $limits)) continue;
+            $raw = (string)$limits[$field];
+            if ($raw === 'default') $parsed[$modeKey] = 'default';
+            elseif ($raw === 'none') $parsed[$modeKey] = 'none';
+            else {
+                $value = self::boundedInteger($raw, 1, $max);
+                if ($value === null) return ['status' => 'error', 'message' => 'A device limit is not valid.'];
+                $parsed[$modeKey] = 'value';
+                $parsed[$field] = $value;
+            }
+        }
+        if ($parsed === []) return ['status' => 'error', 'message' => 'No device limits were sent.'];
+        $out = self::withLock(static function () use ($fingerprint, $parsed): array {
+            $side = self::readSidecar();
+            if (!is_array($side['devices'][$fingerprint] ?? null)) return ['status' => 'error', 'message' => 'Key not found'];
+            $device = $side['devices'][$fingerprint];
+            $auditFrom = self::deviceLimitAuditValue($device, $fingerprint);
+            foreach ($parsed as $key => $value) {
+                $device[$key] = $value;
+                if ($value !== 'value') {
+                    $rawField = ['max_message_mode' => 'message_bytes', 'max_buffer_mode' => 'buffer_bytes',
+                        'stalled_mode' => 'stalled_timeout', 'setup_mode' => 'setup_timeout'][$key] ?? null;
+                    if ($rawField !== null) unset($device[$rawField]);
+                }
+            }
+            $side['devices'][$fingerprint] = $device;
+            self::writeSidecar($side);
+            return ['status' => 'ok', 'audit_from' => $auditFrom, 'audit_to' => self::deviceLimitAuditValue($device, $fingerprint)];
+        });
+        if (!is_array($out)) return ['status' => 'error', 'message' => 'Could not save. Try again.'];
+        if (($out['status'] ?? '') !== 'ok') return $out;
+        $from = (string)($out['audit_from'] ?? '');
+        $to = (string)($out['audit_to'] ?? '');
+        ProtectionChangeRecorder::recordChangeLabelled('codex_remote_device_limits', 'Device router limits', $from, $to);
+        return ['status' => 'ok'];
+    }
+
+    /** A safe, short before-or-after summary for the Activity tray and event ledger. */
+    private static function deviceLimitAuditValue(array $device, string $fingerprint): string {
+        $spec = [
+            'message' => ['max_message_mode', 'message_bytes', self::SAFETY_CEILING_BYTES],
+            'buffer' => ['max_buffer_mode', 'buffer_bytes', self::SAFETY_CEILING_BYTES],
+            'stalled' => ['stalled_mode', 'stalled_timeout', 3600],
+            'setup' => ['setup_mode', 'setup_timeout', 3600],
+        ];
+        $parts = ['device=' . substr(hash('sha256', $fingerprint), 0, 12)];
+        foreach ($spec as $label => [$modeKey, $valueKey, $max]) {
+            $parts[] = $label . '=' . self::deviceLimitOverride($device, $modeKey, $valueKey, $max);
+        }
+        return implode('; ', $parts);
+    }
+
+    private static function deviceLimitOverride(array $device, string $modeKey, string $valueKey, int $max): string {
+        $mode = (string)($device[$modeKey] ?? 'default');
+        if ($mode === 'none') return 'none';
+        if ($mode !== 'value') return 'default';
+        $value = self::boundedInteger($device[$valueKey] ?? null, 1, $max);
+        return $value === null ? 'default' : (string)$value;
+    }
+
+    /** A registered key fingerprint identifies its own connection settings to the phone router. */
+    public static function hasDevice(string $fingerprint): bool {
+        return is_array(self::readSidecar()['devices'][$fingerprint] ?? null);
     }
 
     /** One safe list of IP addresses or ranges for an OpenSSH `from=` option, or null when a part is not valid. '' stays ''. */
@@ -135,13 +278,26 @@ final class CodexRemoteService {
 
     /** The effective value for one Codex workspace record: server default unless an override says on or off. R13: a restricted run is never shown. */
     public static function workspaceVisible(array $ws, ?array $overrides = null, ?bool $showDefault = null): bool {
-        if ((string)($ws['agentId'] ?? '') !== self::AGENT_ID) return false;
-        if ((string)($ws['runAs'] ?? '') !== '' && (string)$ws['runAs'] !== 'root') return false;
-        if (is_array($ws['spawn']['run'] ?? null) && (string)($ws['spawn']['run']['runAs'] ?? 'root') !== 'root') return false;
+        if (!self::workspaceIsUnrestrictedCodex($ws)) return false;
         $overrides ??= self::workspaceOverrides();
         $showDefault ??= self::defaults()['show'];
         $o = $overrides[(string)($ws['id'] ?? '')] ?? 'default';
         return $o === 'on' ? true : ($o === 'off' ? false : $showDefault);
+    }
+
+    private static function workspaceIsUnrestrictedCodex(array $ws): bool {
+        if ((string)($ws['agentId'] ?? '') !== self::AGENT_ID) return false;
+        if ((string)($ws['runAs'] ?? '') !== '' && (string)$ws['runAs'] !== 'root') return false;
+        return !is_array($ws['spawn']['run'] ?? null) || (string)($ws['spawn']['run']['runAs'] ?? 'root') === 'root';
+    }
+
+    /** True only for a known Codex workspace that does not run with restricted-user rights. */
+    public static function isManagedWorkspaceCwd(string $cwd): bool {
+        if ($cwd === '') return false;
+        foreach (self::codexWorkspaces() as $workspace) {
+            if ((string)($workspace['path'] ?? '') === $cwd && self::workspaceIsUnrestrictedCodex($workspace)) return true;
+        }
+        return false;
     }
 
     /** @return list<array<string,mixed>> */
@@ -157,6 +313,60 @@ final class CodexRemoteService {
             if (self::workspaceVisible($w, $over, $def)) return true;
         }
         return false;
+    }
+
+    /** The conversation filter used by every phone request. */
+    public static function conversationMode(): string {
+        return (string)self::defaults()['conversations'];
+    }
+
+    /** Whether the selected conversation mode can use the managed history service. */
+    public static function hasEligibleConversationWorkspace(?callable $runningCheck = null): bool {
+        $mode = self::conversationMode();
+        if ($mode === 'all') return true;
+        if ($mode === 'shown') return self::anyVisible();
+        return self::conversationCwds('running', $runningCheck) !== [];
+    }
+
+    /** @return list<string> exact working directories allowed by the selected filter; null means all saved history */
+    public static function conversationCwds(?string $mode = null, ?callable $runningCheck = null): ?array {
+        $mode ??= self::conversationMode();
+        if ($mode === 'all') return null;
+        if (!in_array($mode, ['running', 'shown'], true)) return [];
+        $paths = [];
+        $overrides = self::workspaceOverrides();
+        $showDefault = self::defaults()['show'];
+        foreach (self::codexWorkspaces() as $workspace) {
+            $id = (string)($workspace['id'] ?? '');
+            $path = (string)($workspace['path'] ?? '');
+            if ($id === '' || $path === '' || !self::workspaceIsUnrestrictedCodex($workspace)) continue;
+            if ($mode === 'shown' && !self::workspaceVisible($workspace, $overrides, $showDefault)) continue;
+            if ($mode === 'running') {
+                try {
+                    $running = $runningCheck !== null ? (bool)$runningCheck($id) : ProcessManager::isRunning($id);
+                    if (!$running) continue;
+                } catch (\Throwable $e) {
+                    continue;
+                }
+            }
+            $paths[$path] = true;
+        }
+        return array_keys($paths);
+    }
+
+    /** A thread's recorded cwd must match an eligible workspace, except All saved conversations in this user's Codex home. */
+    public static function conversationCwdAllowed(string $cwd, ?string $mode = null): bool {
+        if ($cwd === '' || str_contains($cwd, "\0")) return false;
+        $mode ??= self::conversationMode();
+        foreach (self::codexWorkspaces() as $workspace) {
+            $path = (string)($workspace['path'] ?? '');
+            if ($path !== $cwd) continue;
+            $runAs = (string)($workspace['runAs'] ?? ($workspace['spawn']['run']['runAs'] ?? 'root'));
+            if ($runAs !== '' && $runAs !== 'root') return false;
+            if ($mode === 'all') return true;
+        }
+        if ($mode === 'all') return true;
+        return in_array($cwd, self::conversationCwds($mode) ?? [], true);
     }
 
     // ---- key pair ---------------------------------------------------------------------
@@ -219,7 +429,7 @@ final class CodexRemoteService {
      * The effective options of a device: restrict (extra channels off) and the from= list, from the server defaults and
      * the device override. R7, R8. The forced command is always there.
      * @param array<string,mixed> $device
-     * @return array{restrict:bool,from:string}
+     * @return array{restrict:bool,from:string,fingerprint:string}
      */
     public static function effectiveOptions(array $device, ?array $defaults = null): array {
         $defaults ??= self::defaults();
@@ -229,15 +439,16 @@ final class CodexRemoteService {
         $from = '';
         if ($fm === 'on') $from = (string)($device['from_addr'] ?? '');
         elseif ($fm === 'default' && $defaults['ip_pin']) $from = (string)$defaults['ip_addr'];
-        return ['restrict' => $restrict, 'from' => (string)(self::cleanFrom($from) ?? '')];
+        return ['restrict' => $restrict, 'from' => (string)(self::cleanFrom($from) ?? ''), 'fingerprint' => (string)($device['fingerprint'] ?? '')];
     }
 
-    /** The authorized_keys line for one device: [from="..",]restrict,command="<script>" <type> <body> # aicli-codex-remote */
-    public static function keyLine(string $pubkey, array $opts): string {
+    /** The authorized_keys line for one device. Its fixed key fingerprint binds the forced command to router settings. */
+    public static function keyLine(string $pubkey, array $opts, string $fingerprint = ''): string {
         $parts = [];
         if (($opts['from'] ?? '') !== '') $parts[] = 'from="' . $opts['from'] . '"';
         if (!empty($opts['restrict'])) $parts[] = 'restrict';
-        $parts[] = 'command="' . self::FORCED_SCRIPT . '"';
+        $deviceArg = preg_match('/^SHA256:[A-Za-z0-9+\/]{43}$/D', $fingerprint) ? ' --device ' . $fingerprint : '';
+        $parts[] = 'command="' . self::FORCED_SCRIPT . $deviceArg . '"';
         $bits = preg_split('/\s+/', trim($pubkey)) ?: [];
         return implode(',', $parts) . ' ' . ($bits[0] ?? '') . ' ' . ($bits[1] ?? '') . ' ' . self::TAG;
     }
@@ -286,13 +497,24 @@ final class CodexRemoteService {
     /**
      * Does one parsed line carry every option that this device needs? A line that does not is unsafe.
      * @param array{options:array<string,string|true>,type:string,body:string} $parsed
-     * @param array{restrict:bool,from:string} $need
+     * @param array{restrict:bool,from:string,fingerprint:string} $need
      */
     public static function lineIsSafe(array $parsed, array $need): bool {
         $o = $parsed['options'];
-        if (($o['command'] ?? null) !== self::FORCED_SCRIPT) return false;
+        $command = self::FORCED_SCRIPT . ' --device ' . (string)($need['fingerprint'] ?? '');
+        if (($o['command'] ?? null) !== $command) return false;
         if (!empty($need['restrict']) && !isset($o['restrict'])) return false;
         if (($need['from'] ?? '') !== '' && ($o['from'] ?? null) !== $need['from']) return false;
+        return true;
+    }
+
+    /** A phase 1 key line is safe to migrate when it has only the old fixed command and required restrictions. */
+    public static function lineNeedsRouterBinding(array $parsed, array $need): bool {
+        $options = $parsed['options'];
+        if (($options['command'] ?? null) !== self::FORCED_SCRIPT) return false;
+        if (array_diff(array_keys($options), ['command', 'restrict', 'from']) !== []) return false;
+        if (!empty($need['restrict']) && !isset($options['restrict'])) return false;
+        if (($need['from'] ?? '') !== '' && ($options['from'] ?? null) !== $need['from']) return false;
         return true;
     }
 
@@ -401,7 +623,7 @@ final class CodexRemoteService {
         if (!is_dir($dir)) @mkdir($dir, 0700, true);
         $existing = file_exists($file) ? (string)file_get_contents($file) : '';
         if ($existing !== '' && substr($existing, -1) !== "\n") $existing .= "\n";
-        AtomicWriteService::write($file, $existing . self::keyLine((string)$device['pubkey'], self::effectiveOptions($device)) . "\n");
+        AtomicWriteService::write($file, $existing . self::keyLine((string)$device['pubkey'], self::effectiveOptions($device), (string)($device['fingerprint'] ?? '')) . "\n");
     }
 
     /** Remove every line that holds this key body, tagged or not. @return int the lines removed */
@@ -447,16 +669,30 @@ final class CodexRemoteService {
                 if ($body === '') continue;
                 $need = self::effectiveOptions($d, $defaults);
                 $safe = 0;
+                $legacy = 0;
                 $keep = [];
                 $bad = 0;
                 foreach ($lines as $l) {
                     $p = self::parseLine($l);
                     if ($p === null || $p['body'] !== $body) { $keep[] = $l; continue; }
-                    if (self::lineIsSafe($p, $need)) { $safe++; $keep[] = $l; } else { $bad++; }
+                    if (self::lineIsSafe($p, $need)) { $safe++; $keep[] = $l; }
+                    elseif (self::lineNeedsRouterBinding($p, $need)) $legacy++;
+                    else $bad++;
                 }
-                if ($bad > 0) { $lines = $keep; $changedFile = true; }
-                if ($safe > 0) continue;
+                if ($safe > 0) {
+                    if ($bad > 0 || $legacy > 0) { $lines = $keep; $changedFile = true; }
+                    continue;
+                }
+                if ($legacy > 0) {
+                    $lines = $keep;
+                    $lines[] = self::keyLine((string)$d['pubkey'], $need, (string)$fp);
+                    $out['reinstalled'][] = (string)$fp;
+                    $changedFile = true;
+                    continue;
+                }
                 if ($bad > 0) {
+                    $lines = $keep;
+                    $changedFile = true;
                     unset($side['devices'][$fp]);
                     $side['revoked'][] = ['label' => (string)$d['label'], 'fingerprint' => (string)$fp, 'time' => date('Y-m-d H:i'),
                         'reason' => 'The SSH options of this key were lost (no restrict or no forced command). The plugin removed the key.'];
@@ -467,7 +703,7 @@ final class CodexRemoteService {
                     continue;
                 }
                 // No line at all: write the correct one again.
-                $lines[] = self::keyLine((string)$d['pubkey'], $need);
+                $lines[] = self::keyLine((string)$d['pubkey'], $need, (string)$fp);
                 $out['reinstalled'][] = (string)$fp;
                 $changedFile = true;
             }
@@ -505,7 +741,12 @@ final class CodexRemoteService {
             }
             $devices[] = ['label' => (string)$d['label'], 'fingerprint' => (string)$fp, 'date' => (string)($d['date'] ?? ''),
                 'restrict_mode' => (string)($d['restrict_mode'] ?? 'default'), 'from_mode' => (string)($d['from_mode'] ?? 'default'),
-                'from_addr' => (string)($d['from_addr'] ?? ''), 'effective_restrict' => $need['restrict'], 'effective_from' => $need['from'], 'state' => $state];
+                'from_addr' => (string)($d['from_addr'] ?? ''), 'effective_restrict' => $need['restrict'], 'effective_from' => $need['from'], 'state' => $state,
+                'router_limits' => self::deviceLimits((string)$fp),
+                'limit_overrides' => ['message_bytes' => self::deviceLimitOverride($d, 'max_message_mode', 'message_bytes', self::SAFETY_CEILING_BYTES),
+                    'buffer_bytes' => self::deviceLimitOverride($d, 'max_buffer_mode', 'buffer_bytes', self::SAFETY_CEILING_BYTES),
+                    'stalled_timeout' => self::deviceLimitOverride($d, 'stalled_mode', 'stalled_timeout', 3600),
+                    'setup_timeout' => self::deviceLimitOverride($d, 'setup_mode', 'setup_timeout', 3600)]];
         }
         $over = self::workspaceOverrides();
         $workspaces = [];
@@ -519,6 +760,7 @@ final class CodexRemoteService {
             'status' => 'ok',
             'enabled' => $defaults['enabled'],
             'defaults' => $defaults,
+            'conversation_mode' => $defaults['conversations'],
             'devices' => $devices,
             'revoked' => array_values((array)($side['revoked'] ?? [])),
             'workspaces' => $workspaces,
@@ -535,7 +777,7 @@ final class CodexRemoteService {
         $user = (string)(ConfigService::getConfig()['user'] ?? 'root');
         if ($user === '') $user = 'root';
         if (!self::enabled()) return ['ok' => false, 'message' => 'ChatGPT Remote is off.'];
-        if (!self::anyVisible()) return ['ok' => false, 'message' => 'No Codex workspace is shown in ChatGPT Remote.'];
+        if (!self::hasEligibleConversationWorkspace()) return ['ok' => false, 'message' => 'No Codex workspace is available in the selected conversation setting.'];
         $r = CodexRemoteProcess::ensure($user);
         return ['ok' => (bool)$r['ok'], 'message' => (string)$r['message']];
     }

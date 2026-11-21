@@ -12,14 +12,17 @@ umask 077
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CTL="$HERE/codex-remote-ctl.php"
-PROXY_MARKER='__CODEX_REMOTE_PROXY_STDOUT_MARKER_27847FD1-EC29-493A-9C5D-E006E2835AE2__'
 
 refuse() {
     echo "codex-remote: this command is not allowed." >&2
     exit 126
 }
 
-verdict="$(php -d display_errors=0 "$CTL" classify 2>/dev/null)" || verdict=refused
+# Line 1: the verdict word. Line 2 (proxy only, #974): the marker the app expects back, built by the classifier from
+# a checked UUID. It is checked again here and printed as data only.
+verdict=refused; proxy_marker=""
+{ IFS= read -r verdict; IFS= read -r proxy_marker; } < <(php -d display_errors=0 "$CTL" classify 2>/dev/null) || true
+[ -n "$verdict" ] || verdict=refused
 
 # The fixed environment of the app-server and the proxy comes from the plugin, never from the client.
 load_env() {
@@ -57,12 +60,20 @@ case "$verdict" in
     proxy)
         load_env || refuse
         php -d display_errors=0 "$CTL" ensure || exit 1
-        printf '%s\n' "$PROXY_MARKER"
+        [[ "$proxy_marker" =~ ^__CODEX_REMOTE_PROXY_STDOUT_MARKER_([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})__$ ]] || refuse
+        proxy_uuid="${BASH_REMATCH[1]}"
+        [ "$#" -eq 2 ] && [ "$1" = "--device" ] || refuse
+        device_fingerprint="$2"
+        [[ "$device_fingerprint" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || refuse
+        proxy_socket="$(php -d display_errors=0 "$CTL" register "$proxy_uuid" "$device_fingerprint" 2>/dev/null)" || refuse
+        [[ "$proxy_socket" = "$CR_CONTROL"/phone-*.sock && -S "$proxy_socket" ]] || refuse
+        # The app prints its marker with no newline (printf %s), and reads it back the same way.
+        printf '%s' "$proxy_marker"
         # Record this process (it becomes the proxy through exec) so the stop routine can end it: pid and start time.
         if [ -d "$CR_CONTROL" ] && read -r -a _stat < <(sed 's/^.*) //' "/proc/$$/stat" 2>/dev/null) && [ -n "${_stat[19]:-}" ]; then
             printf '%s %s\n' "$$" "${_stat[19]}" > "$CR_CONTROL/proxy-$$.pid" 2>/dev/null || true
         fi
-        run_codex app-server proxy
+        run_codex app-server proxy --sock "$proxy_socket"
         ;;
     *)
         refuse

@@ -1920,6 +1920,9 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                                 <label style="display:flex;align-items:center;gap:4px;">Show Codex workspaces in ChatGPT Remote
                                     <?=aicli_help_btn('codex-remote-show', 'Show workspaces')?>
                                     <select id="aicli-cr-show" data-testid="codex-remote-show-default" style="width:100%;"><option value="1">On</option><option value="0">Off</option></select></label>
+                                <label>Conversations shown in ChatGPT Remote <?=aicli_help_btn('codex-remote-conversations', 'Conversations shown in ChatGPT Remote')?>
+                                    <select id="aicli-cr-conversations" data-testid="codex-remote-conversations" style="width:100%;"><option value="running">Running workspaces only</option><option value="shown">Workspaces set to Show</option><option value="all">All saved conversations</option></select></label>
+                                <?=aicli_help_panel('codex-remote-conversations')?>
                                 <label style="display:flex;align-items:center;gap:4px;">Block extra SSH channels for Remote keys (no PTY, agent, X11 or port forwarding)
                                     <?=aicli_help_btn('codex-remote-restrict', 'Block extra SSH channels')?>
                                     <select id="aicli-cr-restrict" data-testid="codex-remote-restrict-default" style="width:100%;"><option value="1">On (recommended)</option><option value="0">Off</option></select></label>
@@ -1931,6 +1934,22 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                                     <input id="aicli-cr-ipaddr" type="text" placeholder="Address or range, for example 192.168.1.0/24" style="width:100%; padding:6px;" aria-label="Address list for Remote keys">
                                     <span style="margin-left:6px;"><?=aicli_help_btn('codex-remote-ipaddr', 'IP address list')?></span>
                                 </div>
+                                <label>Maximum Remote message size <?=aicli_help_btn('codex-remote-message-size', 'Maximum Remote message size')?>
+                                    <input id="aicli-cr-max-message" type="number" min="0" max="67108864" step="1" style="width:100%;" aria-label="Maximum Remote message size in bytes"></label>
+                                <?=aicli_help_panel('codex-remote-message-size')?>
+                                <label>Maximum Remote output buffer <?=aicli_help_btn('codex-remote-buffer-size', 'Maximum Remote output buffer')?>
+                                    <input id="aicli-cr-max-buffer" type="number" min="0" max="67108864" step="1" style="width:100%;" aria-label="Maximum Remote output buffer in bytes"></label>
+                                <?=aicli_help_panel('codex-remote-buffer-size')?>
+                                <label>Maximum concurrent ChatGPT Remote connections <?=aicli_help_btn('codex-remote-max-connections', 'Maximum concurrent ChatGPT Remote connections')?><input id="aicli-cr-max-connections" type="number" min="1" max="64" step="1" style="width:100%;" aria-label="Maximum concurrent ChatGPT Remote connections"></label>
+                                <?=aicli_help_panel('codex-remote-max-connections')?>
+                                <label>Maximum concurrent connections for one device <?=aicli_help_btn('codex-remote-max-connections-device', 'Maximum concurrent connections for one device')?><input id="aicli-cr-max-connections-device" type="number" min="1" max="16" step="1" style="width:100%;" aria-label="Maximum concurrent connections for one device"></label>
+                                <?=aicli_help_panel('codex-remote-max-connections-device')?>
+                                <label>Remote stalled-client timeout <?=aicli_help_btn('codex-remote-stalled-timeout', 'Remote stalled-client timeout')?>
+                                    <input id="aicli-cr-stalled-timeout" type="number" min="0" max="3600" step="1" style="width:100%;" aria-label="Remote stalled-client timeout in seconds"></label>
+                                <?=aicli_help_panel('codex-remote-stalled-timeout')?>
+                                <label>Remote connection setup timeout <?=aicli_help_btn('codex-remote-setup-timeout', 'Remote connection setup timeout')?>
+                                    <input id="aicli-cr-setup-timeout" type="number" min="0" max="3600" step="1" style="width:100%;" aria-label="Remote connection setup timeout in seconds"></label>
+                                <?=aicli_help_panel('codex-remote-setup-timeout')?>
                                 <div style="margin-left:6px;"><?=aicli_help_btn('codex-remote-save-defaults', 'Save defaults')?></div>
                                 <button type="button" class="aicli-btn-slim" onclick="aicliCrSaveDefaults()" data-testid="codex-remote-save-defaults">Save defaults</button>
                             </dd>
@@ -1982,6 +2001,34 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                         var addr = el('input'); addr.type = 'text'; addr.value = d.from_addr || ''; addr.placeholder = 'Address or range'; addr.style.cssText = 'width:160px;padding:3px;';
                         addr.addEventListener('change', function () { saveDevice(d, rs.value, fromSel.value, addr.value); });
                         line.appendChild(addr);
+                        var limits = {};
+                        ['message_bytes', 'buffer_bytes', 'stalled_timeout', 'setup_timeout'].forEach(function (key) {
+                            limits[key] = String((d.limit_overrides || {})[key] == null ? 'default' : d.limit_overrides[key]);
+                        });
+                        function addLimit(key, label, unit) {
+                            var wrap = el('div', 'display:flex;gap:5px;align-items:center;margin-top:4px;');
+                            wrap.appendChild(el('span', 'font-size:10px;min-width:190px;', label));
+                            var select = document.createElement('select');
+                            option(select, 'default', 'Use server default'); option(select, 'none', unit === 'bytes' ? 'No limit' : 'No timeout'); option(select, 'custom', 'Custom');
+                            var raw = limits[key]; select.value = raw === 'default' || raw === 'none' ? raw : 'custom';
+                            var input = el('input'); input.type = 'number'; input.min = '1'; input.step = '1'; input.style.cssText = 'width:125px;padding:3px;';
+                            input.max = unit === 'bytes' ? '67108864' : '3600';
+                            input.value = select.value === 'custom' ? raw : '';
+                            function changed() {
+                                if (select.value === 'custom') {
+                                    if (!/^[1-9][0-9]*$/.test(input.value)) return;
+                                    limits[key] = input.value;
+                                } else limits[key] = select.value;
+                                saveDeviceLimits(d, limits);
+                            }
+                            select.addEventListener('change', function () { input.disabled = select.value !== 'custom'; changed(); });
+                            input.disabled = select.value !== 'custom'; input.addEventListener('change', changed);
+                            wrap.appendChild(select); wrap.appendChild(input); row.appendChild(wrap);
+                        }
+                        addLimit('message_bytes', 'Maximum Remote message size:', 'bytes');
+                        addLimit('buffer_bytes', 'Maximum Remote output buffer:', 'bytes');
+                        addLimit('stalled_timeout', 'Remote stalled-client timeout:', 'seconds');
+                        addLimit('setup_timeout', 'Remote connection setup timeout:', 'seconds');
                         var rm = el('button'); rm.type = 'button'; rm.className = 'aicli-btn-slim'; rm.title = 'Remove device';
                         var ic = document.createElement('i'); ic.className = 'fa fa-trash-o'; rm.appendChild(ic);
                         rm.addEventListener('click', function () { removeDevice(d); });
@@ -1992,6 +2039,15 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                 function saveDevice(d, restrictMode, fromMode, addr) {
                     crAjax('codex_remote_set_device', { fingerprint: d.fingerprint, restrict_mode: restrictMode, from_mode: fromMode, from_addr: addr }).then(function (r) {
                         if (r.status !== 'ok') swal('Error', r.message || 'Could not save.', 'error');
+                        window.aicliLoadCodexRemote();
+                    });
+                }
+                function saveDeviceLimits(d, limits) {
+                    crAjax('codex_remote_set_device_limits', {
+                        fingerprint: d.fingerprint, message_bytes: limits.message_bytes, buffer_bytes: limits.buffer_bytes,
+                        stalled_timeout: limits.stalled_timeout, setup_timeout: limits.setup_timeout
+                    }).then(function (r) {
+                        if (r.status !== 'ok') swal('Error', r.message || 'Could not save router limits.', 'error');
                         window.aicliLoadCodexRemote();
                     });
                 }
@@ -2053,9 +2109,16 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                         if (window.aicliCards) window.aicliCards.setStatus('codex-remote', data.enabled ? ((data.devices || []).length + ' device' + ((data.devices || []).length === 1 ? '' : 's')) : 'Off');
                         if (!data.enabled) return;
                         $('aicli-cr-show').value = data.defaults.show ? '1' : '0';
+                        $('aicli-cr-conversations').value = data.defaults.conversations || 'running';
                         $('aicli-cr-restrict').value = data.defaults.restrict ? '1' : '0';
                         $('aicli-cr-ippin').value = data.defaults.ip_pin ? '1' : '0';
                         $('aicli-cr-ipaddr').value = data.defaults.ip_addr || '';
+                        $('aicli-cr-max-message').value = data.defaults.max_message_bytes;
+                        $('aicli-cr-max-buffer').value = data.defaults.max_buffer_bytes;
+                        $('aicli-cr-max-connections').value = data.defaults.max_connections;
+                        $('aicli-cr-max-connections-device').value = data.defaults.max_connections_per_device;
+                        $('aicli-cr-stalled-timeout').value = data.defaults.stalled_timeout;
+                        $('aicli-cr-setup-timeout').value = data.defaults.setup_timeout;
                         renderRevoked(data); renderDevices(data); renderWorkspaces(data);
                     }).catch(function () {});
                 };
@@ -2068,7 +2131,13 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                     });
                 });
                 window.aicliCrSaveDefaults = function () {
-                    crAjax('codex_remote_set_defaults', { show: $('aicli-cr-show').value, restrict: $('aicli-cr-restrict').value, ip_pin: $('aicli-cr-ippin').value, ip_addr: $('aicli-cr-ipaddr').value }).then(function (r) {
+                    crAjax('codex_remote_set_defaults', {
+                        show: $('aicli-cr-show').value, conversations: $('aicli-cr-conversations').value,
+                        restrict: $('aicli-cr-restrict').value, ip_pin: $('aicli-cr-ippin').value, ip_addr: $('aicli-cr-ipaddr').value,
+                        max_message_bytes: $('aicli-cr-max-message').value, max_buffer_bytes: $('aicli-cr-max-buffer').value,
+                        max_connections: $('aicli-cr-max-connections').value, max_connections_per_device: $('aicli-cr-max-connections-device').value,
+                        stalled_timeout: $('aicli-cr-stalled-timeout').value, setup_timeout: $('aicli-cr-setup-timeout').value
+                    }).then(function (r) {
                         if (r.status !== 'ok') swal('Error', r.message || 'Could not save.', 'error');
                         window.aicliLoadCodexRemote();
                     });

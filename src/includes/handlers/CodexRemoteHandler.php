@@ -2,7 +2,7 @@
 /**
  * <module_context>
  *     <name>CodexRemoteHandler</name>
- *     <description>AJAX handler for ChatGPT Remote (Codex) on the Settings page (docs/specs/CODEX_REMOTE_APP.md, #974): the status, the server defaults, the per-workspace choice, and the device keys (add, change, remove).</description>
+ *     <description>AJAX handler for ChatGPT Remote (Codex) on the Settings page (docs/specs/CODEX_REMOTE_APP.md, #974, #1071): status, server defaults, per-workspace choices, device keys and per-device router limits.</description>
  *     <dependencies>CodexRemoteService</dependencies>
  *     <constraints>Every action is POST only: none is on ValidationService::READ_ACTIONS, so the CSRF token never sits in a URL. No agent tool, MCP verb or admin CLI reaches these actions, and the service refuses an agent actor as well. The private key of a new device is in the answer of codex_remote_add_device only, with a no-store header; it is never logged and never stored.</constraints>
  * </module_context>
@@ -16,7 +16,7 @@ class CodexRemoteHandler {
 
     public static function actions(): array {
         return ['codex_remote_status', 'codex_remote_add_device', 'codex_remote_remove_device', 'codex_remote_set_defaults',
-            'codex_remote_set_device', 'codex_remote_set_workspace', 'codex_remote_dismiss_revoked'];
+            'codex_remote_set_device', 'codex_remote_set_device_limits', 'codex_remote_set_workspace', 'codex_remote_dismiss_revoked'];
     }
 
     public static function handle(string $action, string $id): ?array {
@@ -27,6 +27,11 @@ class CodexRemoteHandler {
             case 'codex_remote_set_defaults':     return CodexRemoteService::setDefaults(self::defaultsFromPost());
             case 'codex_remote_set_device':
                 return CodexRemoteService::setDevice(self::text('fingerprint'), self::text('restrict_mode'), self::text('from_mode'), self::text('from_addr'));
+            case 'codex_remote_set_device_limits':
+                return CodexRemoteService::setDeviceLimits(self::text('fingerprint'), [
+                    'message_bytes' => self::text('message_bytes'), 'buffer_bytes' => self::text('buffer_bytes'),
+                    'stalled_timeout' => self::text('stalled_timeout'), 'setup_timeout' => self::text('setup_timeout'),
+                ]);
             case 'codex_remote_set_workspace':    return CodexRemoteService::setWorkspaceOverride(self::text('workspace'), self::text('value'));
             case 'codex_remote_dismiss_revoked':  return CodexRemoteService::dismissRevoked();
             default:                              return null;
@@ -42,7 +47,7 @@ class CodexRemoteHandler {
     private static function defaultsFromPost(): array {
         $out = [];
         // #1028: `enabled` is the server switch of the card; without it here, On from the page was never saved.
-        foreach (['enabled', 'show', 'restrict', 'ip_pin', 'ip_addr'] as $k) {
+        foreach (['enabled', 'show', 'restrict', 'ip_pin', 'ip_addr', 'conversations', 'max_message_bytes', 'max_buffer_bytes', 'stalled_timeout', 'setup_timeout'] as $k) {
             if (array_key_exists($k, $_POST) && is_string($_POST[$k])) $out[$k] = trim($_POST[$k]);
         }
         return $out;

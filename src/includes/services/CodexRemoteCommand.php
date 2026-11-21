@@ -27,14 +27,20 @@ final class CodexRemoteCommand {
     /** The fixed answer of the POSIX shell probe. */
     public const POSIX_PROBE_REPLY = "\n__CODEX_REMOTE_POSIX_SHELL_READY__\nLinux\n";
 
-    /** The marker line that the proxy request prints before the proxy starts. */
-    public const PROXY_MARKER = '__CODEX_REMOTE_PROXY_STDOUT_MARKER_27847FD1-EC29-493A-9C5D-E006E2835AE2__';
+    /**
+     * #974 (captured 21 Nov 2026): the proxy request carries a new marker ID on every connection and expects that
+     * marker back, with no newline, before the proxy starts. The classifier replaces exactly one marker ID with
+     * PROXY_MARKER_SLOT and compares the whole text with the stored template; the ID must be a UUID.
+     */
+    public const PROXY_MARKER_PATTERN = '/__CODEX_REMOTE_PROXY_STDOUT_MARKER_([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})__/';
+    public const PROXY_MARKER_SLOT = '__CODEX_REMOTE_PROXY_STDOUT_MARKER_{UUID}__';
 
     /**
-     * The captured POSIX shell-ready probe, byte for byte (the backslash-n pairs are two characters each, as the app sends them).
+     * The captured POSIX shell-ready probe, byte for byte, as the ChatGPT app sends it over SSH (captured on prod02,
+     * 21 Nov 2026, #974). The spec once listed it without the shell quoting ('"'"'), and that text never matched.
      */
     private const POSIX_PROBE_TEXT = <<<'TXT'
-/bin/sh -c 'export PATH=/usr/bin:/bin; printf '\n%s\n' '__CODEX_REMOTE_POSIX_SHELL_READY__'; uname -s'
+/bin/sh -c 'export PATH=/usr/bin:/bin; printf '"'"'\n%s\n'"'"' '"'"'__CODEX_REMOTE_POSIX_SHELL_READY__'"'"'; uname -s'
 TXT;
 
     /** The path of the file with the captured texts of the other three types. */
@@ -74,17 +80,28 @@ TXT;
     /**
      * Classify one command text. $command is null when the client sent no command at all (a shell request).
      * @param array<string,list<string>>|null $override test seam: the allowlist
-     * @return array{verdict:string,hash:string,length:int}
+     * @return array{verdict:string,hash:string,length:int,marker?:string}
      */
     public static function classify(?string $command, ?array $override = null): array {
         $length = $command === null ? 0 : strlen($command);
         $hash = $command === null ? '' : substr(hash('sha256', $command), 0, 16);
         $refused = ['verdict' => self::REFUSED, 'hash' => $hash, 'length' => $length];
         if ($command === null || $command === '' || $length > self::MAX_LENGTH) return $refused;
+        // #974: the proxy text is compared with the marker ID replaced by the slot; exactly one marker is allowed.
+        $proxyText = null;
+        $marker = '';
+        if (preg_match_all(self::PROXY_MARKER_PATTERN, $command, $m) === 1) {
+            $marker = $m[1][0];
+            $proxyText = (string)preg_replace(self::PROXY_MARKER_PATTERN, self::PROXY_MARKER_SLOT, $command, 1);
+        }
         foreach (self::allowlist($override) as $type => $texts) {
+            $candidate = $type === self::PROXY ? $proxyText : $command;
+            if ($candidate === null) continue;
             foreach ($texts as $text) {
-                if (hash_equals($text, $command)) {
-                    return ['verdict' => $type, 'hash' => $hash, 'length' => $length];
+                if (hash_equals($text, $candidate)) {
+                    $v = ['verdict' => $type, 'hash' => $hash, 'length' => $length];
+                    if ($type === self::PROXY) $v['marker'] = '__CODEX_REMOTE_PROXY_STDOUT_MARKER_' . $marker . '__';
+                    return $v;
                 }
             }
         }

@@ -2,9 +2,9 @@
 /**
  * <module_context>
  *     <name>CodexRemoteProcess</name>
- *     <description>The process manager for the Codex app-server that the ChatGPT iPhone app uses (docs/specs/CODEX_REMOTE_APP.md R1, R2, R9, R10, R11, #974). It starts ONE `codex app-server --listen unix://` process with the plugin HOME and CODEX_HOME, records it in a pidfile with its start identity, and stops it with a bounded graceful stop. A signal goes only to a process whose recorded process id AND start time still match and whose command line still names the app-server. It never matches processes by the word codex and never uses pkill.</description>
+ *     <description>The process manager for the Codex history app-server and the PHP phone router. It owns their process identities, readiness, restart and bounded stop.</description>
  *     <dependencies>FileLock, SecretPaths, StorageMountService (array-stop flag).</dependencies>
- *     <constraints>Control folder (mode 0700): codex-remote under the RAM state root. Files: app-server.pid (JSON), app-server.log, blocked (JSON, a start block with an expiry), ctl.lock, proxy-N.pid (one per proxy of the forced command). A start refuses while the array stops or the block marker is fresh, and it re-checks both after it takes the lock, so a start that races with a stop or an upgrade loses. Time-based waits use bounded loops with a deadline. No shell.</constraints>
+ *     <constraints>Control folder (mode 0700): <CODEX_HOME>/app-server-control. It holds the history socket, the router control socket, one-use phone sockets, process records, logs, the start block and the lock. History and router process records include PID and process start time. A signal goes only to a matching recorded identity. A start refuses while the array stops or the block marker is fresh, and it checks again after it takes the lock. No shell.</constraints>
  * </module_context>
  */
 
@@ -29,13 +29,16 @@ final class CodexRemoteProcess {
     public static $readyProbeForTests = null;
     /** @var (callable(string,array<string,string>,string):?int)|null replaces the spawn: fn(binary, env, logFile): ?pid */
     public static $spawnForTests = null;
+    /** @var (callable(string,array<string,string>,string):?int)|null */
+    public static $routerSpawnForTests = null;
     public static ?string $controlDirForTests = null;
 
     // ---- places ----------------------------------------------------------------------
 
     public static function controlDir(): string {
         if (self::$controlDirForTests !== null) return rtrim(self::$controlDirForTests, '/');
-        return rtrim(SecretPaths::stateRoot(), '/') . '/codex-remote';
+        $user = (string)(ConfigService::getConfig()['user'] ?? 'root');
+        return self::codexHome($user === '' ? 'root' : $user) . '/app-server-control';
     }
 
     public static function ensureControlDir(): string {
@@ -123,6 +126,9 @@ final class CodexRemoteProcess {
     // ---- records ---------------------------------------------------------------------
 
     public static function pidfile(): string { return self::controlDir() . '/app-server.pid'; }
+    public static function routerPidfile(): string { return self::controlDir() . '/router.pid'; }
+    public static function historySocket(): string { return self::controlDir() . '/history.sock'; }
+    public static function routerScript(): string { return dirname(__DIR__, 2) . '/scripts/codex-remote-router.php'; }
 
     /** @return array<string,mixed>|null */
     public static function readRecord(): ?array {
@@ -139,7 +145,9 @@ final class CodexRemoteProcess {
 
     public static function isRunning(): bool {
         $r = self::readRecord();
-        return $r !== null && self::recordMatches($r);
+        $router = self::readRouterRecord();
+        return $r !== null && self::recordMatches($r) && $router !== null && self::recordMatches($router, 'codex-remote-router.php')
+            && file_exists(self::historySocket()) && file_exists(self::controlDir() . '/router-control.sock');
     }
 
     // ---- start block -----------------------------------------------------------------
@@ -186,7 +194,17 @@ final class CodexRemoteProcess {
             self::pruneProxyRecords();
             $record = self::readRecord();
             if ($record !== null && self::recordMatches($record)) {
-                return ['ok' => true, 'started' => false, 'message' => 'running', 'pid' => (int)$record['pid']];
+                $env = self::serverEnv($user);
+                if (!self::probeReady(self::codexBinary(), $env)) {
+                    $stopped = self::stopRecorded(self::STOP_BUDGET_SECONDS);
+                    if (!$stopped['ok']) return ['ok' => false, 'started' => false, 'message' => $stopped['message']];
+                    $bin = self::codexBinary();
+                    if (self::$spawnForTests === null && !is_executable($bin)) {
+                        return ['ok' => false, 'started' => false, 'message' => 'Codex is not installed.'];
+                    }
+                    return self::startLocked($user, $bin);
+                }
+                return self::ensureRouterLocked($user, (int)$record['pid'], false);
             }
             $bin = self::codexBinary();
             if (self::$spawnForTests === null && !is_executable($bin)) {
@@ -214,7 +232,7 @@ final class CodexRemoteProcess {
         if ($id === null) return ['ok' => false, 'started' => false, 'message' => 'The Codex app-server exited at once.'];
         self::writeRecord(['pid' => $pid, 'start' => $id['start'], 'codex_home' => $env['CODEX_HOME'], 'home' => $env['HOME'], 'started' => time()]);
         for ($i = 0; $i < self::READY_TRIES; $i++) {
-            if (self::probeReady($bin, $env)) return ['ok' => true, 'started' => true, 'message' => 'started', 'pid' => $pid];
+            if (self::probeReady($bin, $env)) return self::ensureRouterLocked($user, $pid, true);
             if (!self::recordMatches(['pid' => $pid, 'start' => $id['start']])) break;
             usleep(self::READY_SLEEP_US);
         }
@@ -223,11 +241,11 @@ final class CodexRemoteProcess {
         return ['ok' => false, 'started' => false, 'message' => 'The Codex app-server did not become ready.'];
     }
 
-    /** One readiness check: the app's own check, `codex app-server proxy` with stdin from /dev/null, must exit 0. */
+    /** One readiness check through the history socket. */
     private static function probeReady(string $bin, array $env): bool {
         if (self::$readyProbeForTests !== null) return (bool)(self::$readyProbeForTests)($bin, $env);
         $pipes = [];
-        $proc = @proc_open([$bin, 'app-server', 'proxy'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/', $env);
+        $proc = @proc_open([$bin, 'app-server', 'proxy', '--sock', self::historySocket()], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/', $env);
         if (!is_resource($proc)) return false;
         $deadline = microtime(true) + 2.0;
         while (microtime(true) < $deadline) {
@@ -249,7 +267,7 @@ final class CodexRemoteProcess {
         $setsid = is_executable('/usr/bin/setsid') ? '/usr/bin/setsid' : (is_executable('/bin/setsid') ? '/bin/setsid' : null);
         $cmd = ($setsid !== null ? [$setsid] : []);
         // Self-update is off (the plugin owns the Codex version): the same -c override that the workspaces use.
-        array_push($cmd, $bin, '-c', 'check_for_update_on_startup=false', 'app-server', '--listen', 'unix://');
+        array_push($cmd, $bin, '-c', 'check_for_update_on_startup=false', 'app-server', '--listen', 'unix://' . self::historySocket());
         $old = umask(077);
         $pipes = [];
         $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, self::pluginHomeFromEnv($env), $env);
@@ -263,6 +281,95 @@ final class CodexRemoteProcess {
     private static function pluginHomeFromEnv(array $env): string {
         $h = (string)($env['HOME'] ?? '/');
         return is_dir($h) ? $h : '/';
+    }
+
+    /** Start the phone router after the history server is ready. */
+    private static function ensureRouterLocked(string $user, int $serverPid, bool $serverStarted): array {
+        $record = self::readRouterRecord();
+        if ($record !== null && self::recordMatches($record, 'codex-remote-router.php')) {
+            if (file_exists(self::controlDir() . '/router-control.sock')) {
+                return ['ok' => true, 'started' => $serverStarted, 'message' => 'running', 'pid' => $serverPid, 'router_pid' => (int)$record['pid']];
+            }
+            if (!self::stopRouterForReplacement($record)) {
+                return ['ok' => false, 'started' => false, 'message' => 'The phone router is running but not ready to accept connections.'];
+            }
+        }
+        if ($record !== null && !self::recordMatches($record, 'codex-remote-router.php')) @unlink(self::routerPidfile());
+        @unlink(self::controlDir() . '/router-control.sock');
+        $env = self::serverEnv($user);
+        $php = PHP_BINARY !== '' ? PHP_BINARY : '/usr/bin/php';
+        $log = self::controlDir() . '/router.log';
+        $pid = self::$routerSpawnForTests !== null
+            ? (self::$routerSpawnForTests)($php, $env, $log)
+            : self::spawnRouter($php, self::routerScript(), $user, $env, $log);
+        if ($pid === null || $pid <= 1) {
+            self::stopRecorded(self::STOP_BUDGET_SECONDS);
+            return ['ok' => false, 'started' => false, 'message' => 'The phone router did not start.'];
+        }
+        $id = null;
+        for ($i = 0; $i < 20 && $id === null; $i++) {
+            $id = self::identity($pid);
+            if ($id === null) usleep(self::READY_SLEEP_US / 2);
+        }
+        if ($id === null) {
+            self::stopRecorded(self::STOP_BUDGET_SECONDS);
+            return ['ok' => false, 'started' => false, 'message' => 'The phone router exited at once.'];
+        }
+        self::writeRouterRecord(['pid' => $pid, 'start' => $id['start'], 'started' => time()]);
+        for ($i = 0; $i < self::READY_TRIES; $i++) {
+            if (file_exists(self::controlDir() . '/router-control.sock') && self::recordMatches(['pid' => $pid, 'start' => $id['start']], 'codex-remote-router.php')) {
+                return ['ok' => true, 'started' => $serverStarted, 'message' => 'started', 'pid' => $serverPid, 'router_pid' => $pid];
+            }
+            if (!self::recordMatches(['pid' => $pid, 'start' => $id['start']], 'codex-remote-router.php')) break;
+            usleep(self::READY_SLEEP_US);
+        }
+        self::stopRecorded(self::STOP_BUDGET_SECONDS);
+        return ['ok' => false, 'started' => false, 'message' => 'The phone router did not become ready.'];
+    }
+
+    /** Stop only a recorded router whose process identity still matches before replacing its missing socket. */
+    private static function stopRouterForReplacement(array $record): bool {
+        if (!self::recordMatches($record, 'codex-remote-router.php')) {
+            @unlink(self::routerPidfile());
+            return true;
+        }
+        $pid = (int)$record['pid'];
+        self::signal($pid, 15);
+        $deadline = microtime(true) + 3.0;
+        while (self::recordMatches($record, 'codex-remote-router.php') && microtime(true) < $deadline) usleep(100000);
+        if (self::recordMatches($record, 'codex-remote-router.php')) self::signal($pid, 9);
+        $deadline = microtime(true) + 2.0;
+        while (self::recordMatches($record, 'codex-remote-router.php') && microtime(true) < $deadline) usleep(100000);
+        if (self::recordMatches($record, 'codex-remote-router.php')) return false;
+        @unlink(self::routerPidfile());
+        @unlink(self::controlDir() . '/router-control.sock');
+        return true;
+    }
+
+    private static function spawnRouter(string $php, string $script, string $user, array $env, string $log): ?int {
+        if (!is_file($script) || !is_executable($php)) return null;
+        $setsid = is_executable('/usr/bin/setsid') ? '/usr/bin/setsid' : (is_executable('/bin/setsid') ? '/bin/setsid' : null);
+        $cmd = $setsid !== null ? [$setsid] : [];
+        array_push($cmd, $php, '-d', 'display_errors=0', $script, 'run', $user);
+        $old = umask(077);
+        $pipes = [];
+        $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, self::pluginHomeFromEnv($env), $env);
+        umask($old);
+        if (!is_resource($proc)) return null;
+        return (int)(proc_get_status($proc)['pid'] ?? 0) ?: null;
+    }
+
+    private static function writeRouterRecord(array $record): void {
+        self::ensureControlDir();
+        AtomicWriteService::writeJson(self::routerPidfile(), $record);
+        @chmod(self::routerPidfile(), 0600);
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function readRouterRecord(): ?array {
+        $raw = @file_get_contents(self::routerPidfile());
+        $record = is_string($raw) ? json_decode($raw, true) : null;
+        return is_array($record) && (int)($record['pid'] ?? 0) > 1 ? $record : null;
     }
 
     // ---- stop ------------------------------------------------------------------------
@@ -288,6 +395,8 @@ final class CodexRemoteProcess {
     /** @return array{ok:bool,stopped:list<int>,left:list<int>,message:string} */
     private static function stopRecorded(int $budgetSeconds): array {
         $targets = [];
+        $router = self::readRouterRecord();
+        if ($router !== null) $targets[] = ['rec' => $router, 'needle' => 'codex-remote-router.php', 'file' => self::routerPidfile()];
         foreach (self::proxyRecords() as $file => $rec) {
             $targets[] = ['rec' => $rec, 'needle' => null, 'file' => $file];
         }
@@ -320,8 +429,13 @@ final class CodexRemoteProcess {
             if (self::recordMatches($t['rec'], $t['needle'])) $leftPids[] = $pid; else { $stopped[] = $pid; @unlink($t['file']); }
         }
         $ok = $leftPids === [];
+        if ($ok) {
+            @unlink(self::controlDir() . '/router-control.sock');
+            foreach ((array)glob(self::controlDir() . '/phone-*.sock') as $socket) @unlink($socket);
+            @unlink(self::historySocket());
+        }
         return ['ok' => $ok, 'stopped' => $stopped, 'left' => $leftPids,
-            'message' => $ok ? 'stopped' : 'The Codex app-server or a proxy did not exit. Process ids: ' . implode(',', $leftPids) . '.'];
+            'message' => $ok ? 'stopped' : 'The history server, phone router or a proxy did not exit. Process ids: ' . implode(',', $leftPids) . '.'];
     }
 
     /** @return array<string,array{pid:int,start:string}> proxy-N.pid file => record */

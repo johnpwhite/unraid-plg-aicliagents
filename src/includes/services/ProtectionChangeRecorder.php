@@ -56,9 +56,16 @@ final class ProtectionChangeRecorder {
         // ChatGPT Remote for Codex (CODEX_REMOTE_APP.md, #974).
         'codex_remote_enabled'          => 'ChatGPT Remote for Codex',
         'codex_remote_show_default'     => 'Show Codex workspaces in ChatGPT Remote',
+        'codex_remote_conversations_default' => 'Conversations shown in ChatGPT Remote',
         'codex_remote_restrict_default' => 'Block extra SSH channels for Remote keys',
         'codex_remote_ip_pin_default'   => 'Restrict Remote keys to an address',
         'codex_remote_ip_pin_addr'      => 'Address list for Remote keys',
+        'codex_remote_max_message_bytes' => 'Maximum Remote message size',
+        'codex_remote_max_buffer_bytes' => 'Maximum Remote output buffer',
+        'codex_remote_stalled_timeout'  => 'Remote stalled-client timeout',
+        'codex_remote_setup_timeout'    => 'Remote connection setup timeout',
+        'codex_remote_max_connections' => 'Maximum concurrent ChatGPT Remote connections',
+        'codex_remote_max_connections_per_device' => 'Maximum concurrent connections for one ChatGPT Remote device',
         // Script runs (AGENT_RUN_ENTRY_POINT.md).
         'run_enabled'                   => 'Script runs',
         'run_max_concurrent'            => 'Script runs open at one time',
@@ -189,9 +196,9 @@ final class ProtectionChangeRecorder {
     }
 
     /**
-     * Record one change of a protection that is NOT a server-wide config key (for example a per-linked-box
-     * permission). Same ledger event and tray record as record(). Best effort: never throws.
-     * $key must end in _enabled so the words read On or Off; $from and $to are '0' or '1'.
+     * Record one change of a protection or limit that is NOT a server-wide config key (for example a per-linked-box
+     * permission or one device's transport limits). Same ledger event and tray record as record(). Best effort: never throws.
+     * Keep $from and $to short, non-secret and safe to show to a person.
      */
     public static function recordChangeLabelled(string $key, string $label, string $from, string $to): void {
         if ($from === $to) return;
@@ -275,7 +282,7 @@ final class ProtectionChangeRecorder {
         }
         if (class_exists(ActivityService::class)) {
             $opId = 'setting_' . preg_replace('/[^A-Za-z0-9_]/', '', $key) . '_' . bin2hex(random_bytes(3));
-            ActivityService::register($opId, 'admin', $title, ['meta' => [
+            ActivityService::register($opId, 'admin', $title, ['title' => $title, 'meta' => [
                 'tool' => $key, 'kind' => 'record', 'by' => $who['by'],
             ]]);
             ActivityService::finish($opId, $detail);

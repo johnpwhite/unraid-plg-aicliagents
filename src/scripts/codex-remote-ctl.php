@@ -9,10 +9,10 @@ declare(strict_types=1);
  * installer cleanup. It is not an agent tool and it changes no setting.
  *
  *   classify          Read SSH_ORIGINAL_COMMAND from the environment. Print ONE verdict word (posix_probe, version_probe,
- *                     server_check, proxy or refused) and nothing else. Never run the text. A refusal is recorded with a
- *                     hash and a length.
+ *                     server_check, proxy or refused). For proxy only, print a second line: the marker the app expects
+ *                     back (#974; its ID is a checked UUID). Never run the text. A refusal is recorded with a hash and a length.
  *   env               Print HOME, CODEX_HOME, BIN and CONTROL (fixed values) for the forced command script.
- *   ensure            Make sure that the managed app-server runs. Exit 0 when it runs. Exit 1 with a fixed message otherwise.
+ *   ensure            Make sure that the managed history app-server and phone router run. Exit 0 when both run. Exit 1 otherwise.
  *   stop <reason>     array-stop or upgrade. Block new starts, then stop the app-server and the proxies with a bounded wait.
  *                     Exit 0 only when every recorded process has exited.
  *   selfcheck         R14: remove a Codex Remote key whose restrict or forced command is missing. Prints a short summary.
@@ -24,6 +24,7 @@ require_once dirname(__DIR__) . '/includes/AICliAgentsManager.php';
 
 use AICliAgents\Services\CodexRemoteCommand;
 use AICliAgents\Services\CodexRemoteProcess;
+use AICliAgents\Services\CodexRemoteRouter;
 use AICliAgents\Services\CodexRemoteService;
 use AICliAgents\Services\EventActor;
 
@@ -39,6 +40,8 @@ switch ($cmd) {
         if (!CodexRemoteService::enabled()) $v['verdict'] = CodexRemoteCommand::REFUSED;
         if ($v['verdict'] === CodexRemoteCommand::REFUSED) CodexRemoteService::recordRefusal($v);
         echo $v['verdict'], "\n";
+        // #974: the proxy marker (a checked UUID) is the only client-derived value the script receives.
+        if ($v['verdict'] === CodexRemoteCommand::PROXY && isset($v['marker'])) echo $v['marker'], "\n";
         exit(0);
 
     case 'env':
@@ -54,6 +57,12 @@ switch ($cmd) {
             fwrite(STDERR, 'codex-remote: ' . $r['message'] . "\n");
             exit(1);
         }
+        exit(0);
+
+    case 'register':
+        $socket = CodexRemoteRouter::registerConnection((string)($argv[2] ?? ''), (string)($argv[3] ?? ''));
+        if ($socket === null) exit(1);
+        echo $socket, "\n";
         exit(0);
 
     case 'stop':
@@ -77,6 +86,6 @@ switch ($cmd) {
         exit(0);
 
     default:
-        fwrite(STDERR, "usage: codex-remote-ctl.php classify|ensure|stop <array-stop|upgrade>|selfcheck|unblock\n");
+        fwrite(STDERR, "usage: codex-remote-ctl.php classify|env|ensure|register <marker> <fingerprint>|stop <array-stop|upgrade>|selfcheck|unblock\n");
         exit(2);
 }
