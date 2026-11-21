@@ -1904,28 +1904,41 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                         <div id="aicli-cr-revoked" style="margin-bottom:10px;"></div>
                         <div id="aicli-cr-devices" style="margin-bottom:12px; min-height:30px;"></div>
                         <div style="display:flex; gap:8px; flex-direction:column; margin-bottom:12px;">
-                            <input id="aicli-cr-label" type="text" placeholder="Device name (for example My iPhone)" style="width:100%; padding:6px;"
-                                   onkeydown="if(event.key==='Enter'){event.preventDefault();aicliCrAddDevice();}">
+                            <label style="display:flex;align-items:center;gap:4px;">Device name for the phone
+                                <?=aicli_help_btn('codex-remote-label', 'Device name for the phone')?>
+                                <input id="aicli-cr-label" type="text" placeholder="Device name (for example My phone)" style="width:100%; padding:6px; flex:1;"
+                                       onkeydown="if(event.key==='Enter'){event.preventDefault();aicliCrAddDevice();}">
+                            </label>
                             <button type="button" class="aicli-btn-slim" onclick="aicliCrAddDevice()" style="align-self:flex-start;" data-testid="codex-remote-add">
                                 <i class="fa fa-plus"></i> Add device
                             </button>
+                            <span style="margin-left:6px;"><?=aicli_help_btn('codex-remote-add-device', 'Add device')?></span>
                         </div>
                         <dl>
                             <dt>Server defaults</dt>
                             <dd>
-                                <label>Show Codex workspaces in ChatGPT Remote
+                                <label style="display:flex;align-items:center;gap:4px;">Show Codex workspaces in ChatGPT Remote
+                                    <?=aicli_help_btn('codex-remote-show', 'Show workspaces')?>
                                     <select id="aicli-cr-show" data-testid="codex-remote-show-default" style="width:100%;"><option value="1">On</option><option value="0">Off</option></select></label>
-                                <label>Block extra SSH channels for Remote keys (no PTY, agent, X11 or port forwarding)
+                                <label style="display:flex;align-items:center;gap:4px;">Block extra SSH channels for Remote keys (no PTY, agent, X11 or port forwarding)
+                                    <?=aicli_help_btn('codex-remote-restrict', 'Block extra SSH channels')?>
                                     <select id="aicli-cr-restrict" data-testid="codex-remote-restrict-default" style="width:100%;"><option value="1">On (recommended)</option><option value="0">Off</option></select></label>
-                                <label>Restrict Remote keys to an IP address
+                                <label style="display:flex;align-items:center;gap:4px;">Restrict Remote keys to an IP address
+                                    <?=aicli_help_btn('codex-remote-ippin', 'Restrict to IP address')?>
                                     <select id="aicli-cr-ippin" data-testid="codex-remote-ippin-default" style="width:100%;"><option value="0">Off (default)</option><option value="1">On</option></select></label>
-                                <input id="aicli-cr-ipaddr" type="text" placeholder="Address or range, for example 192.168.1.0/24" style="width:100%; padding:6px;" aria-label="Address list for Remote keys">
+                                <div style="display:flex;align-items:center;gap:4px;">
+                                    <label for="aicli-cr-ipaddr" style="flex:0 0 120px;">Address list for Remote keys</label>
+                                    <input id="aicli-cr-ipaddr" type="text" placeholder="Address or range, for example 192.168.1.0/24" style="width:100%; padding:6px;" aria-label="Address list for Remote keys">
+                                    <span style="margin-left:6px;"><?=aicli_help_btn('codex-remote-ipaddr', 'IP address list')?></span>
+                                </div>
+                                <div style="margin-left:6px;"><?=aicli_help_btn('codex-remote-save-defaults', 'Save defaults')?></div>
                                 <button type="button" class="aicli-btn-slim" onclick="aicliCrSaveDefaults()" data-testid="codex-remote-save-defaults">Save defaults</button>
                             </dd>
                             <dt>Codex workspaces</dt>
                             <dd id="aicli-cr-workspaces"></dd>
                         </dl>
                     </div>
+                    <?=aicli_help_panel('codex-remote-workspace-show')?>
             <?=aicli_card_close()?>
             <script>
             (function () {
@@ -2008,7 +2021,18 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                     data.workspaces.forEach(function (w) {
                         var row = el('div', 'display:flex;gap:8px;align-items:center;padding:3px 0;');
                         row.appendChild(el('span', 'flex:1;font-size:12px;', w.name + (w.visible ? '' : ' (hidden)')));
-                        row.appendChild(el('span', 'font-size:10px;', 'Show in ChatGPT Remote:'));
+                        var wsLabel = el('span', 'font-size:10px;', 'Show in ChatGPT Remote:');
+                        row.appendChild(wsLabel);
+                        var wsHelpBtn = document.createElement('button');
+                        wsHelpBtn.type = 'button';
+                        wsHelpBtn.className = 'aicli-help-btn';
+                        wsHelpBtn.setAttribute('data-aicli-help', 'codex-remote-workspace-show');
+                        wsHelpBtn.setAttribute('data-testid', 'help-btn-codex-remote-workspace-show');
+                        wsHelpBtn.setAttribute('aria-label', 'About Show in ChatGPT Remote');
+                        wsHelpBtn.setAttribute('aria-expanded', 'false');
+                        wsHelpBtn.setAttribute('aria-controls', 'aicli-help-codex-remote-workspace-show');
+                        wsHelpBtn.innerHTML = '<i class="fa fa-info-circle" aria-hidden="true"></i>';
+                        row.appendChild(wsHelpBtn);
                         row.appendChild(threeWay(w.override, function (v) {
                             crAjax('codex_remote_set_workspace', { workspace: w.id, value: v }).then(function (r) {
                                 if (r.status !== 'ok') swal('Error', r.message || 'Could not save.', 'error');
@@ -2017,6 +2041,7 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                         }));
                         box.appendChild(row);
                     });
+                    if (window.aicliHelp) window.aicliHelp.attach(box);
                 }
 
                 window.aicliLoadCodexRemote = function () {
@@ -2049,7 +2074,7 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                     });
                 };
                 window.aicliCrAddDevice = function () {
-                    var label = (($('aicli-cr-label') || {}).value || '').trim() || 'My iPhone';
+                    var label = (($('aicli-cr-label') || {}).value || '').trim() || 'My phone';
                     crAjax('codex_remote_add_device', { label: label }).then(function (r) {
                         if (r.status !== 'ok') { swal('Error', r.message || 'Could not add the device.', 'error'); return; }
                         $('aicli-cr-label').value = '';
@@ -2063,7 +2088,7 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                     var back = el('div', 'position:fixed;inset:0;z-index:999999;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;');
                     var box = el('div', 'background:var(--background-color,#fff);color:var(--text-color,#222);max-width:560px;width:100%;padding:16px;border-radius:8px;');
                     box.appendChild(el('h3', '', 'Private key for "' + label + '"'));
-                    box.appendChild(el('p', 'font-size:12px;', 'Copy this key now. The plugin shows it once and keeps no copy. In ChatGPT on your iPhone, add this host, choose Private key and paste the key.'));
+                    box.appendChild(el('p', 'font-size:12px;', 'Copy this key now. The plugin shows it once and keeps no copy. In ChatGPT mobile app (tested on iPhone; Android not tested yet), add this host, choose Private key and paste the key.'));
                     var ta = el('textarea', 'width:100%;height:180px;font-family:monospace;font-size:11px;'); ta.readOnly = true; ta.value = pem; ta.setAttribute('data-testid', 'codex-remote-private-key');
                     box.appendChild(ta);
                     var copy = el('button', 'margin-right:8px;', 'Copy private key'); copy.type = 'button'; copy.className = 'aicli-btn-slim';

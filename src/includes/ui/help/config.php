@@ -370,7 +370,31 @@ HTML,
 <p>Shows the welcome guide to a person who opens the plugin for the first time. Off never shows it.</p>
 HTML,
     'codex-remote-switch' => <<<'HTML'
-<p>Off stops the Codex app-server for the phone and refuses every phone command. On lets the ChatGPT app on an iPhone direct Codex on this server, with the permissions of the plugin user. Codex may have full file access and asks for approval on request.</p>
+<p>Off stops the Codex app-server for the phone and refuses every phone command. On lets the ChatGPT mobile app (tested on iPhone; Android not tested yet) direct Codex on this server, with the permissions of the plugin user. Codex may have full file access and asks for approval on request.</p>
+HTML,
+    'codex-remote-label' => <<<'HTML'
+<p>The device name for the phone or tablet. It shows in the Activity tray, so you can see which device did what. For example: phone or laptop.</p>
+HTML,
+    'codex-remote-add-device' => <<<'HTML'
+<p>Creates a key pair for one phone, installs the public half with its limits and shows the private half once. The private key is shown in a dialog and is not kept by the plugin.</p>
+HTML,
+    'codex-remote-show' => <<<'HTML'
+<p>Shows Codex workspaces in ChatGPT Remote. On shows workspaces in the phone app; Off hides them.</p>
+HTML,
+    'codex-remote-restrict' => <<<'HTML'
+<p>Block extra SSH channels for Remote keys (no PTY, agent, X11 or port forwarding). When on, a phone key cannot open a terminal, forward ports or use your agent. The key still runs only the Codex commands.</p>
+HTML,
+    'codex-remote-ippin' => <<<'HTML'
+<p>Restrict Remote keys to an IP address. When on, a key works only from the address or range that you type. Use it when your phone has a fixed address.</p>
+HTML,
+    'codex-remote-ipaddr' => <<<'HTML'
+<p>Address or range, for example 192.168.1.0/24. Leave empty to allow any address.</p>
+HTML,
+    'codex-remote-save-defaults' => <<<'HTML'
+<p>Save the server defaults for the phone app. On saves the current settings at once.</p>
+HTML,
+    'codex-remote-workspace-show' => <<<'HTML'
+<p>Show in ChatGPT Remote for this workspace. Use server default follows the server setting. On always shows it; Off always hides it.</p>
 HTML,
     'secret-mcp-only' => <<<'HTML'
 <p>For agents with a supported MCP environment, vault values go only to the selected server. Other agents keep the old shell access and show a warning. Turn this off only when you accept that agent shells can receive vault values.</p>
