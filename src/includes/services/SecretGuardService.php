@@ -315,7 +315,7 @@ final class SecretGuardService
             $rel = substr($file, strlen($realRoot) + 1);
             $stat = @lstat($file);
             if ($stat === false || (($stat['mode'] & 0170000) !== 0100000)) continue;
-            if (isset($cache[$rel]) && $cache[$rel] === $stat['size'] . ':' . $stat['mtime']) {
+            if (isset($cache[$rel]) && $cache[$rel] === self::cleanSignature($file, self::isPotentialSqlitePath($rel), false)) {
                 $clean[$rel] = $cache[$rel];
                 continue;
             }
@@ -355,10 +355,10 @@ final class SecretGuardService
             foreach (($result['counts'] ?? []) as $type => $count) $total[$type] = ($total[$type] ?? 0) + (int)$count;
             // A detached copy that was redacted is not recorded: the live file still
             // holds the value and may have the same size and mtime as this copy.
-            // A database is never recorded: in WAL mode new rows go to its -wal file
-            // and the main file keeps its size and mtime.
-            if ($cacheFp !== null && !$sqliteCandidate && (!$detached || empty($result['changed']))) {
-                $signature = self::cleanSignature($file);
+            // A database signature also holds its -wal and -journal size and mtime: in WAL
+            // mode new rows go to the -wal file while the main file keeps its size and mtime.
+            if ($cacheFp !== null && (!$detached || empty($result['changed']))) {
+                $signature = self::cleanSignature($file, self::isPotentialSqlitePath($rel), true);
                 if ($signature !== null) $clean[$rel] = $signature;
             }
         }
@@ -988,7 +988,7 @@ final class SecretGuardService
         if (!is_array($data) || ($data['fp'] ?? '') !== $fingerprint || !is_array($data['files'] ?? null)) return [];
         $out = [];
         foreach ($data['files'] as $rel => $sig) {
-            if (is_string($rel) && is_string($sig) && preg_match('/^\d+:\d+$/D', $sig) === 1) $out[$rel] = $sig;
+            if (is_string($rel) && is_string($sig) && preg_match('/^\d+:\d+(?:;(?:\d+:\d+|-)){0,2}$/D', $sig) === 1) $out[$rel] = $sig;
         }
         return $out;
     }
@@ -1004,14 +1004,28 @@ final class SecretGuardService
         if (!@rename($tmp, $path)) @unlink($tmp);
     }
 
-    /** "size:mtime" of a file that may be recorded as clean, or null when it changed in the last 2 s. */
-    private static function cleanSignature(string $file): ?string
+    /**
+     * #1067: "size:mtime" of a file. For a database it is followed by ";size:mtime" (or
+     * ";-" when absent) of its -wal and -journal files: in WAL mode new rows go to the
+     * -wal file while the main file keeps its size and mtime. With $forRecord, null when
+     * any part changed in the last 2 s (it may still be written; scan it next time).
+     */
+    private static function cleanSignature(string $file, bool $database, bool $forRecord): ?string
     {
-        clearstatcache(true, $file);
-        $stat = @lstat($file);
-        if ($stat === false || (($stat['mode'] & 0170000) !== 0100000)) return null;
-        if (self::now() - (int)$stat['mtime'] < 2) return null;
-        return $stat['size'] . ':' . $stat['mtime'];
+        $parts = [];
+        foreach ($database ? ['', '-wal', '-journal'] : [''] as $suffix) {
+            $path = $file . $suffix;
+            clearstatcache(true, $path);
+            $stat = @lstat($path);
+            if ($stat === false || (($stat['mode'] & 0170000) !== 0100000)) {
+                if ($suffix === '') return null;
+                $parts[] = '-';
+                continue;
+            }
+            if ($forRecord && self::now() - (int)$stat['mtime'] < 2) return null;
+            $parts[] = $stat['size'] . ':' . $stat['mtime'];
+        }
+        return implode(';', $parts);
     }
 
     private static function beginScrub(): void
