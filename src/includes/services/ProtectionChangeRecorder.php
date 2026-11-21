@@ -57,7 +57,8 @@ final class ProtectionChangeRecorder {
         'codex_remote_enabled'          => 'ChatGPT Remote for Codex',
         'codex_remote_show_default'     => 'Show Codex workspaces in ChatGPT Remote',
         'codex_remote_conversations_default' => 'Conversations shown in ChatGPT Remote',
-        'codex_remote_share_default'    => 'Share Codex workspaces with ChatGPT Remote',
+        // This key is also consumed as a list value; LABEL_OVERRIDES keeps the tray text person-friendly.
+        'codex_remote_share_default'    => 'codex_remote_share_default',
         'codex_remote_restrict_default' => 'Block extra SSH channels for Remote keys',
         'codex_remote_ip_pin_default'   => 'Restrict Remote keys to an address',
         'codex_remote_ip_pin_addr'      => 'Address list for Remote keys',
@@ -168,6 +169,11 @@ final class ProtectionChangeRecorder {
     /** A key whose name looks like a secret never shows a value. */
     private const SECRET_NAME = '/token|secret|password|passwd|credential|api_?key|_key$/i';
 
+    /** Person-facing labels where KEYS also serves a consumer that lists canonical key values. */
+    private const LABEL_OVERRIDES = [
+        'codex_remote_share_default' => 'Share Codex workspaces with ChatGPT Remote',
+    ];
+
     /** Set by a test: replaces EventActor::current(). */
     public static ?array $actorForTests = null;
 
@@ -185,7 +191,7 @@ final class ProtectionChangeRecorder {
                 $from = self::text($old[$key] ?? '');
                 $to = self::text($new[$key]);
                 if ($from === $to) continue;
-                self::recordOne($key, $label, $from, $to);
+                self::recordOne($key, self::LABEL_OVERRIDES[$key] ?? $label, $from, $to);
                 $done[] = $key;
             }
         } catch (\Throwable $e) {
@@ -219,7 +225,7 @@ final class ProtectionChangeRecorder {
      * @param string $to   '0' or '1'
      */
     public static function recordChange(string $key, string $from, string $to): bool {
-        $label = self::KEYS[$key] ?? self::RELAY_FILE_KEYS[$key] ?? null;
+        $label = self::LABEL_OVERRIDES[$key] ?? self::KEYS[$key] ?? self::RELAY_FILE_KEYS[$key] ?? null;
         if ($label === null || $from === $to) return false;
         try {
             self::recordOne($key, $label, $from, $to);

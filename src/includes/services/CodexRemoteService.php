@@ -799,6 +799,7 @@ final class CodexRemoteService {
                     'setup_timeout' => self::deviceLimitOverride($d, 'setup_mode', 'setup_timeout', 3600)]];
         }
         $over = self::workspaceOverrides();
+        $shareOver = self::workspaceShareOverrides();
         $workspaces = [];
         foreach (self::codexWorkspaces() as $w) {
             $id = (string)$w['id'];

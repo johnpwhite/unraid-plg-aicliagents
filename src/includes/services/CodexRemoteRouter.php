@@ -649,7 +649,7 @@ final class CodexRemoteRouter {
             if ($id === '' || $cwd === '') continue;
             $status = CodexRemoteProcess::workspaceStatus($id);
             $socket = CodexRemoteProcess::workspaceSocket($id);
-            if (empty($status['available']) || !is_file($socket) || !is_socket($socket)) continue;
+            if (empty($status['available']) || is_link($socket) || @filetype($socket) !== 'socket') continue;
             if (strlen('unix://' . $socket) > 104) continue;
             $out[$id] = ['id' => $id, 'cwd' => $cwd, 'socket_path' => $socket];
         }

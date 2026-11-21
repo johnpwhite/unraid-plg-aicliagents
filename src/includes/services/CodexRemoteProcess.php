@@ -179,7 +179,7 @@ final class CodexRemoteProcess {
     /** Remove a socket only when it is a stale Unix socket with no listener. */
     public static function canRemoveStaleWorkspaceSocket(string $socket, ?callable $connectProbe = null): bool {
         if (!file_exists($socket) && !is_link($socket)) return true;
-        if (!is_socket($socket)) return false;
+        if (is_link($socket) || @filetype($socket) !== 'socket') return false;
         if ($connectProbe !== null) return !(bool)$connectProbe($socket);
         $connection = @stream_socket_client('unix://' . $socket, $errno, $error, 0.2, STREAM_CLIENT_CONNECT);
         if (!is_resource($connection)) return true;
@@ -291,25 +291,30 @@ final class CodexRemoteProcess {
     }
 
     /** Start or reuse the private app-server owned by one shared workspace. */
-    public static function ensureWorkspace(string $workspaceId, string $binary, string $user, string $cwd, array $runtimeEnv = []): array {
+    public static function ensureWorkspace(string $workspaceId, string $binary, string $user, string $cwd, array $runtimeEnv = [], ?string $envPath = null): array {
         if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId) || $cwd === '' || !is_dir($cwd)) {
             return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server inputs are not valid.'];
         }
         $why = self::blockedReason();
         if ($why !== null) return ['ok' => false, 'started' => false, 'message' => $why];
         $dir = self::ensureControlDir();
+        $envPath = $envPath !== null && $envPath !== '' ? $envPath : $cwd;
         $busy = false;
-        $result = FileLock::run($dir . '/ctl.lock', 5.0, static function () use ($workspaceId, $binary, $user, $cwd, $runtimeEnv): array {
+        $result = FileLock::run($dir . '/ctl.lock', 5.0, static function () use ($workspaceId, $binary, $user, $cwd, $runtimeEnv, $envPath): array {
             $again = self::blockedReason();
             if ($again !== null) return ['ok' => false, 'started' => false, 'message' => $again];
             if (!CodexRemoteService::enabled()) return ['ok' => false, 'started' => false, 'message' => 'ChatGPT Remote is off.'];
             $socket = self::workspaceSocket($workspaceId);
             if (strlen('unix://' . $socket) > 104) return ['ok' => false, 'started' => false, 'message' => 'The workspace socket path is too long.'];
             $home = self::pluginHome($user === '' ? 'root' : $user);
-            $env = array_merge(self::serverEnv($user), $runtimeEnv);
+            // Match the terminal's effective environment without putting secrets in argv or logs.
+            // proc_open receives this map as the child environment; the shell RUN_SCRIPT remains the TUI injector.
+            $launchEnv = EnvService::buildLaunchEnv($envPath, CodexRemoteService::AGENT_ID);
+            $env = array_merge(self::serverEnv($user), $launchEnv, $runtimeEnv);
             $env['HOME'] = $home;
             $env['CODEX_HOME'] = $home . '/.codex';
-            $env['PATH'] = (string)($runtimeEnv['PATH'] ?? self::serverEnv($user)['PATH']);
+            $env['PATH'] = rtrim($home, '/') . '/.local/bin:' . dirname($binary)
+                . ':/usr/local/emhttp/plugins/unraid-aicliagents/bin:/usr/local/bin:/usr/bin:/bin';
             $env['LANG'] = (string)($runtimeEnv['LANG'] ?? 'en_US.utf8');
             foreach ($env as $key => $value) {
                 if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', (string)$key) || !is_scalar($value)) unset($env[$key]);

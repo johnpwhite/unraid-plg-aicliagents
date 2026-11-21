@@ -1257,14 +1257,10 @@ class TerminalService {
             $shareRecord['path'] = (string)$path;
             $shareRequested = CodexRemoteService::enabled() && CodexRemoteService::workspaceShareEnabled($shareRecord);
             if ($shareRequested) {
-                $runtimeEnv = EnvService::buildEffectiveEnv((string)$path, (string)$agentId);
-                $runtimeEnv = array_merge($runtimeEnv, $env);
-                $runtimeEnv['HOME'] = (string)$env['AICLI_HOME'];
-                $runtimeEnv['CODEX_HOME'] = rtrim((string)$env['AICLI_HOME'], '/') . '/.codex';
-                $runtimeEnv['PATH'] = rtrim((string)$env['AICLI_HOME'], '/') . '/.local/bin:' . dirname((string)$effectiveBin)
-                    . ':/usr/local/emhttp/plugins/unraid-aicliagents/bin:/usr/local/bin:/usr/bin:/bin';
-                $runtimeEnv['LANG'] = 'en_US.UTF-8';
-                $remote = CodexRemoteProcess::ensureWorkspace((string)$id, (string)$effectiveBin, $username, (string)$env['AICLI_CWD'], $runtimeEnv);
+                // CodexRemoteProcess builds the launch environment and passes it to proc_open as an environment map.
+                // Keep secret values out of this launch command; aicli-shell.sh injects them through its RUN_SCRIPT.
+                $remote = CodexRemoteProcess::ensureWorkspace((string)$id, (string)$effectiveBin, $username,
+                    (string)$env['AICLI_CWD'], $env, (string)$path);
                 if (!empty($remote['ok'])) {
                     $env['AICLI_CODEX_REMOTE_SOCKET'] = (string)$remote['socket'];
                     $shareStarted = true;
