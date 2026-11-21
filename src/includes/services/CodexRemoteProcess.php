@@ -216,18 +216,50 @@ final class CodexRemoteProcess {
         return $identity !== null && $identity['start'] === $start;
     }
 
+    /** Prove a path is absent by checking its parent entry; a failed stat alone is unknown. */
+    private static function workspacePathDefinitelyAbsent(string $path): bool {
+        if ($path === '' || str_contains($path, "\0") || basename($path) === '' || basename($path) === '.' || basename($path) === '..') {
+            return false;
+        }
+        $parent = dirname($path);
+        clearstatcache(true, $parent);
+        $parentStat = @lstat($parent);
+        if (!is_array($parentStat)) return false;
+        if (!isset($parentStat['mode']) || (($parentStat['mode'] & 0170000) !== 0040000) || is_link($parent)) return false;
+        $entries = @scandir($parent);
+        return is_array($entries) && !in_array(basename($path), $entries, true);
+    }
+
     /** Remove a socket only when it is a stale Unix socket with no listener. */
     public static function canRemoveStaleWorkspaceSocket(string $socket, ?callable $connectProbe = null): bool {
+        if ($socket === '' || str_contains($socket, "\0")) return false;
+        clearstatcache(true, $socket);
         $stat = @lstat($socket);
-        if (!is_array($stat)) return !file_exists($socket) && !is_link($socket);
-        if (($stat['mode'] & 0170000) !== 0140000) return false;
-        if ($connectProbe !== null) {
-            if ((bool)$connectProbe($socket)) return false;
+        if (!is_array($stat)) {
+            return self::workspacePathDefinitelyAbsent($socket) && self::workspaceSocketHasLiveOwner($socket) === false;
+        }
+        if (!isset($stat['mode']) || (($stat['mode'] & 0170000) !== 0140000)) return false;
+        $probe = $connectProbe;
+        if ($probe !== null) {
+            try {
+                if ((bool)$probe($socket)) return false;
+            } catch (\Throwable $e) {
+                return false;
+            }
         } else {
+            $errno = 0;
+            $error = '';
             $connection = @stream_socket_client('unix://' . $socket, $errno, $error, 0.2, STREAM_CLIENT_CONNECT);
             if (is_resource($connection)) { @fclose($connection); return false; }
+            if ((int)$errno === 0) return false;
         }
-        return self::workspaceSocketHasLiveOwner($socket) === false;
+        if (self::workspaceSocketHasLiveOwner($socket) !== false) return false;
+        clearstatcache(true, $socket);
+        $after = @lstat($socket);
+        return is_array($after) && isset($after['mode'], $after['dev'], $after['ino'])
+            && (($after['mode'] & 0170000) === 0140000)
+            && (string)$after['dev'] === (string)($stat['dev'] ?? '')
+            && (string)$after['ino'] === (string)($stat['ino'] ?? '');
     }
 
     /** Return null when the kernel socket table is unavailable, true for a live owner, and false only for a dead path. */
@@ -241,11 +273,16 @@ final class CodexRemoteProcess {
         foreach ($lines as $line) {
             $line = trim($line);
             if ($line === '') continue;
+            if (str_ends_with($line, ' ' . $socket) || str_ends_with($line, ' ' . $socket . ' (deleted)')) return true;
             $fields = preg_split('/\s+/', $line, 8);
             if (!is_array($fields) || count($fields) < 7
-                || !preg_match('/^[0-9a-fA-F]{16}:$/D', (string)($fields[0] ?? ''))) return null;
-            $path = (string)($fields[7] ?? '');
-            if ($path === $socket || str_starts_with($path, $socket . ' ')) return true;
+                || !preg_match('/^[0-9a-fA-F]{16}:$/D', (string)($fields[0] ?? ''))
+                || !preg_match('/^[0-9a-fA-F]+$/D', (string)($fields[1] ?? ''))
+                || !preg_match('/^[0-9a-fA-F]+$/D', (string)($fields[2] ?? ''))
+                || !preg_match('/^[0-9a-fA-F]+$/D', (string)($fields[3] ?? ''))
+                || !preg_match('/^[0-9a-fA-F]+$/D', (string)($fields[4] ?? ''))
+                || !preg_match('/^[0-9a-fA-F]+$/D', (string)($fields[5] ?? ''))
+                || !preg_match('/^[0-9]+$/D', (string)($fields[6] ?? ''))) return null;
         }
         return false;
     }
@@ -299,8 +336,10 @@ final class CodexRemoteProcess {
     }
 
     private static function archiveStaleWorkspaceSocket(string $socket): bool {
+        clearstatcache(true, $socket);
         $stat = @lstat($socket);
-        if (!is_array($stat)) return !file_exists($socket) && !is_link($socket);
+        if (!is_array($stat)) return self::canRemoveStaleWorkspaceSocket($socket);
+        if (!isset($stat['mode'])) return false;
         $type = $stat['mode'] & 0170000;
         if ($type === 0140000) {
             if (!self::canRemoveStaleWorkspaceSocket($socket)) return false;
@@ -310,8 +349,10 @@ final class CodexRemoteProcess {
 
     /** Keep an unreadable record or stale socket for review instead of deleting it. */
     private static function archiveWorkspaceArtifact(string $path, string $label): bool {
+        clearstatcache(true, $path);
         $stat = @lstat($path);
-        if (!is_array($stat)) return !file_exists($path) && !is_link($path);
+        if (!is_array($stat)) return self::workspacePathDefinitelyAbsent($path);
+        if (!isset($stat['mode'])) return false;
         $type = $stat['mode'] & 0170000;
         if ($type === 0120000) return false;
         if ($type === 0140000 && !self::canRemoveStaleWorkspaceSocket($path)) return false;
