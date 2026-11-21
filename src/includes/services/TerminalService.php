@@ -1098,6 +1098,9 @@ class TerminalService {
             // rule as the Relay: the command never accepts a session argument.
             'AICLI_ADMIN_COMMAND' => '/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/admin-agent.php',
             'AICLI_CHAT_SESSION_ID' => $resolvedChatId ?: '',
+            // Set only after the matching per-workspace app-server is ready. The shell keeps this fixed endpoint in its
+            // detached tmux run script; no workspace argument or environment override can select a socket.
+            'AICLI_CODEX_REMOTE_SOCKET' => '',
             // SIDE_BY_SIDE_AGENT_INSTALLS.md Phase 1: route through the resolver
             // instead of the literal AGENT_BASE path.
             'NODE_PATH'         => AgentRegistry::agentPath($agentId) . "/node_modules"
@@ -1241,6 +1244,49 @@ class TerminalService {
                 'tmuxDir' => $paths['tmuxDir'] ?? '', 'tmuxDirId' => $paths['tmuxDirId'] ?? ''];
             if ($viewNs === '' || $paths === null) $mountView['folder'] = '';   // fail closed below
         }
+        // CODEX_REMOTE_APP.md phase 2b: start the one plugin-managed app-server before the terminal's Codex client.
+        // The app-server and TUI receive the same plugin identity, workspace environment, home and effective CWD.
+        // A failed server start is a sharing failure only; Codex still starts in its normal local terminal mode.
+        $shareRequested = false;
+        $shareUnavailable = false;
+        $shareStarted = false;
+        if ($agentId === CodexRemoteService::AGENT_ID && !$runUserView && $origin !== self::ORIGIN_BRIDGE_WARM) {
+            $shareRecord = is_array($workspaceRecord) ? $workspaceRecord : [];
+            $shareRecord['id'] = (string)$id;
+            $shareRecord['agentId'] = (string)$agentId;
+            $shareRecord['path'] = (string)$path;
+            $shareRequested = CodexRemoteService::enabled() && CodexRemoteService::workspaceShareEnabled($shareRecord);
+            if ($shareRequested) {
+                $runtimeEnv = EnvService::buildEffectiveEnv((string)$path, (string)$agentId);
+                $runtimeEnv = array_merge($runtimeEnv, $env);
+                $runtimeEnv['HOME'] = (string)$env['AICLI_HOME'];
+                $runtimeEnv['CODEX_HOME'] = rtrim((string)$env['AICLI_HOME'], '/') . '/.codex';
+                $runtimeEnv['PATH'] = rtrim((string)$env['AICLI_HOME'], '/') . '/.local/bin:' . dirname((string)$effectiveBin)
+                    . ':/usr/local/emhttp/plugins/unraid-aicliagents/bin:/usr/local/bin:/usr/bin:/bin';
+                $runtimeEnv['LANG'] = 'en_US.UTF-8';
+                $remote = CodexRemoteProcess::ensureWorkspace((string)$id, (string)$effectiveBin, $username, (string)$env['AICLI_CWD'], $runtimeEnv);
+                if (!empty($remote['ok'])) {
+                    $env['AICLI_CODEX_REMOTE_SOCKET'] = (string)$remote['socket'];
+                    $shareStarted = true;
+                    LogService::log("Shared Codex app-server is ready for workspace $id.", LogService::LOG_INFO, 'TerminalService');
+                } else {
+                    $shareUnavailable = true;
+                    LogService::log("Live Codex sharing is unavailable for workspace $id: " . (string)$remote['message'], LogService::LOG_WARN, 'TerminalService');
+                }
+            }
+        } elseif ($agentId === CodexRemoteService::AGENT_ID && $origin === self::ORIGIN_BRIDGE_WARM) {
+            $remoteStatus = CodexRemoteProcess::workspaceStatus((string)$id);
+            $launchStatus = CodexRemoteProcess::workspaceLaunchStatus((string)$id);
+            if (!empty($remoteStatus['available']) && !empty($launchStatus['shared'])) $env['AICLI_CODEX_REMOTE_SOCKET'] = CodexRemoteProcess::workspaceSocket((string)$id);
+        }
+        if ($agentId === CodexRemoteService::AGENT_ID && !$runUserView && !$reattach && $origin !== self::ORIGIN_BRIDGE_WARM) {
+            CodexRemoteProcess::recordWorkspaceLaunch((string)$id, $shareRequested, $shareStarted, $shareUnavailable);
+        }
+        // The workspace server starts above, after the first env map was built. Rebuild the fixed launch string now so
+        // only the plugin-selected socket reaches ttyd and its detached tmux run script.
+        $envStrParts = [];
+        foreach ($env as $k => $v) $envStrParts[] = $k . '=' . escapeshellarg((string)$v);
+        $envStr = implode(' ', $envStrParts);
         $ensureCmd = self::ensureSessionCommand($activeSrc, $username, $envStr, $shell, $mountView);
         if ($ensureCmd === '' && ($origin !== self::ORIGIN_BRIDGE_WARM || $viewNs === '')) {
             // Fail closed: no private disk view, no agent. (A bridge reconnect runs no ensure command; it needs only the existing view.)

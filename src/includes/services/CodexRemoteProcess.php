@@ -2,9 +2,9 @@
 /**
  * <module_context>
  *     <name>CodexRemoteProcess</name>
- *     <description>The process manager for the Codex history app-server and the PHP phone router. It owns their process identities, readiness, restart and bounded stop.</description>
+ *     <description>The process manager for the Codex history and per-workspace app-servers and the PHP phone router. It owns their process identities, readiness, restart and bounded stop.</description>
  *     <dependencies>FileLock, SecretPaths, StorageMountService (array-stop flag).</dependencies>
- *     <constraints>Control folder (mode 0700): <CODEX_HOME>/app-server-control. It holds the history socket, the router control socket, one-use phone sockets, process records, logs, the start block and the lock. History and router process records include PID and process start time. A signal goes only to a matching recorded identity. A start refuses while the array stops or the block marker is fresh, and it checks again after it takes the lock. No shell.</constraints>
+ *     <constraints>Control folder (mode 0700): <CODEX_HOME>/app-server-control. It holds the history socket, per-workspace sockets, the router control socket, one-use phone sockets, process records, logs, the start block and the lock. Process records include PID and process start time. A signal goes only to a matching recorded identity. A start refuses while the array stops or the block marker is fresh, and it checks again after it takes the lock. No shell.</constraints>
  * </module_context>
  */
 
@@ -14,6 +14,7 @@ final class CodexRemoteProcess {
 
     /** Seconds that a stop waits for a graceful exit before it signals again, and then before it gives up. */
     public const STOP_BUDGET_SECONDS = 15;
+    public const ORPHAN_WORKSPACE_GRACE_SECONDS = 120;
     /** Readiness poll of the start: 50 tries at 0.1 seconds. */
     public const READY_TRIES = 50;
     public const READY_SLEEP_US = 100000;
@@ -31,6 +32,10 @@ final class CodexRemoteProcess {
     public static $spawnForTests = null;
     /** @var (callable(string,array<string,string>,string):?int)|null */
     public static $routerSpawnForTests = null;
+    /** @var (callable(string,array<string,string>,string,string,string):?int)|null */
+    public static $workspaceSpawnForTests = null;
+    /** @var (callable(string,array<string,string>,string):bool)|null */
+    public static $workspaceReadyProbeForTests = null;
     public static ?string $controlDirForTests = null;
 
     // ---- places ----------------------------------------------------------------------
@@ -129,6 +134,10 @@ final class CodexRemoteProcess {
     public static function pidfile(): string { return self::controlDir() . '/app-server.pid'; }
     public static function routerPidfile(): string { return self::controlDir() . '/router.pid'; }
     public static function historySocket(): string { return self::controlDir() . '/history.sock'; }
+    public static function workspaceHash(string $workspaceId): string { return substr(hash('sha256', $workspaceId), 0, 24); }
+    public static function workspaceSocket(string $workspaceId): string { return self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.sock'; }
+    public static function workspacePidfile(string $workspaceId): string { return self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.pid'; }
+    public static function workspaceLaunchFile(string $workspaceId): string { return self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.launch.json'; }
     public static function routerScript(): string { return dirname(__DIR__, 2) . '/scripts/codex-remote-router.php'; }
 
     /** @return array<string,mixed>|null */
@@ -136,6 +145,70 @@ final class CodexRemoteProcess {
         $raw = @file_get_contents(self::pidfile());
         $d = is_string($raw) ? json_decode($raw, true) : null;
         return (is_array($d) && (int)($d['pid'] ?? 0) > 1) ? $d : null;
+    }
+
+    /** @return array<string,mixed>|null */
+    public static function readWorkspaceRecord(string $workspaceId): ?array {
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)) return null;
+        $raw = @file_get_contents(self::workspacePidfile($workspaceId));
+        $record = is_string($raw) ? json_decode($raw, true) : null;
+        return is_array($record) && (string)($record['workspace_id'] ?? '') === $workspaceId
+            && (int)($record['pid'] ?? 0) > 1 ? $record : null;
+    }
+
+    /** A workspace record can signal only the matching app-server at its fixed socket. */
+    public static function workspaceRecordMatches(array $record): bool {
+        $workspaceId = (string)($record['workspace_id'] ?? '');
+        $socket = (string)($record['socket'] ?? '');
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId) || $socket !== self::workspaceSocket($workspaceId)) return false;
+        $pid = (int)($record['pid'] ?? 0);
+        $id = self::identity($pid);
+        return $id !== null && $id['start'] === (string)($record['start'] ?? '')
+            && str_contains($id['cmdline'], 'app-server') && str_contains($id['cmdline'], 'unix://' . $socket);
+    }
+
+    /** True when the recorded PID still has the recorded start identity, even if its command line changed. */
+    private static function workspaceRecordIdentityAlive(array $record): bool {
+        $pid = (int)($record['pid'] ?? 0);
+        $start = (string)($record['start'] ?? '');
+        if ($pid <= 1 || $start === '') return false;
+        $identity = self::identity($pid);
+        return $identity !== null && $identity['start'] === $start;
+    }
+
+    /** Remove a socket only when it is a stale Unix socket with no listener. */
+    public static function canRemoveStaleWorkspaceSocket(string $socket, ?callable $connectProbe = null): bool {
+        if (!file_exists($socket) && !is_link($socket)) return true;
+        if (!is_socket($socket)) return false;
+        if ($connectProbe !== null) return !(bool)$connectProbe($socket);
+        $connection = @stream_socket_client('unix://' . $socket, $errno, $error, 0.2, STREAM_CLIENT_CONNECT);
+        if (!is_resource($connection)) return true;
+        @fclose($connection);
+        return false;
+    }
+
+    /** The Settings card can report whether a workspace server is available without exposing its pid. */
+    public static function workspaceStatus(string $workspaceId): array {
+        $record = self::readWorkspaceRecord($workspaceId);
+        $running = $record !== null && self::workspaceRecordMatches($record);
+        return ['running' => $running, 'available' => $running && file_exists(self::workspaceSocket($workspaceId))];
+    }
+
+    /** Record which mode this terminal launch uses so Settings can explain when a restart applies a new choice. */
+    public static function recordWorkspaceLaunch(string $workspaceId, bool $requested, bool $shared, bool $unavailable = false): void {
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)) return;
+        self::ensureControlDir();
+        AtomicWriteService::writeJson(self::workspaceLaunchFile($workspaceId), ['workspace_id' => $workspaceId, 'requested' => $requested,
+            'shared' => $shared, 'unavailable' => $unavailable, 'started' => time()]);
+        @chmod(self::workspaceLaunchFile($workspaceId), 0600);
+    }
+
+    /** @return array{requested:bool,shared:bool,unavailable:bool}|null */
+    public static function workspaceLaunchStatus(string $workspaceId): ?array {
+        $raw = @file_get_contents(self::workspaceLaunchFile($workspaceId));
+        $record = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($record) || (string)($record['workspace_id'] ?? '') !== $workspaceId) return null;
+        return ['requested' => !empty($record['requested']), 'shared' => !empty($record['shared']), 'unavailable' => !empty($record['unavailable'])];
     }
 
     private static function writeRecord(array $record): void {
@@ -215,6 +288,209 @@ final class CodexRemoteProcess {
         }, $busy);
         if ($busy || !is_array($result)) return ['ok' => false, 'started' => false, 'message' => 'Another start or stop is busy. Try again.'];
         return $result;
+    }
+
+    /** Start or reuse the private app-server owned by one shared workspace. */
+    public static function ensureWorkspace(string $workspaceId, string $binary, string $user, string $cwd, array $runtimeEnv = []): array {
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId) || $cwd === '' || !is_dir($cwd)) {
+            return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server inputs are not valid.'];
+        }
+        $why = self::blockedReason();
+        if ($why !== null) return ['ok' => false, 'started' => false, 'message' => $why];
+        $dir = self::ensureControlDir();
+        $busy = false;
+        $result = FileLock::run($dir . '/ctl.lock', 5.0, static function () use ($workspaceId, $binary, $user, $cwd, $runtimeEnv): array {
+            $again = self::blockedReason();
+            if ($again !== null) return ['ok' => false, 'started' => false, 'message' => $again];
+            if (!CodexRemoteService::enabled()) return ['ok' => false, 'started' => false, 'message' => 'ChatGPT Remote is off.'];
+            $socket = self::workspaceSocket($workspaceId);
+            if (strlen('unix://' . $socket) > 104) return ['ok' => false, 'started' => false, 'message' => 'The workspace socket path is too long.'];
+            $home = self::pluginHome($user === '' ? 'root' : $user);
+            $env = array_merge(self::serverEnv($user), $runtimeEnv);
+            $env['HOME'] = $home;
+            $env['CODEX_HOME'] = $home . '/.codex';
+            $env['PATH'] = (string)($runtimeEnv['PATH'] ?? self::serverEnv($user)['PATH']);
+            $env['LANG'] = (string)($runtimeEnv['LANG'] ?? 'en_US.utf8');
+            foreach ($env as $key => $value) {
+                if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', (string)$key) || !is_scalar($value)) unset($env[$key]);
+                else $env[$key] = (string)$value;
+            }
+            $record = self::readWorkspaceRecord($workspaceId);
+            $pidfile = self::workspacePidfile($workspaceId);
+            if (file_exists($pidfile) && $record === null) {
+                return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server record cannot be verified.'];
+            }
+            if ($record !== null && self::workspaceRecordMatches($record)) {
+                if ((string)($record['cwd'] ?? '') === $cwd && (string)($record['binary'] ?? '') === $binary && self::probeWorkspaceReady($binary, $env, $socket)) {
+                    return ['ok' => true, 'started' => false, 'message' => 'running', 'socket' => $socket];
+                }
+                if (!self::stopWorkspaceRecord($record, $pidfile, 3)) {
+                    return ['ok' => false, 'started' => false, 'message' => 'The previous workspace app-server did not stop.'];
+                }
+            } elseif ($record !== null) {
+                if (self::workspaceRecordIdentityAlive($record) || !self::canRemoveStaleWorkspaceSocket($socket)) {
+                    return ['ok' => false, 'started' => false, 'message' => 'The previous workspace app-server identity cannot be verified.'];
+                }
+                @unlink($pidfile);
+                if (file_exists($socket)) @unlink($socket);
+            } elseif (!self::canRemoveStaleWorkspaceSocket($socket)) {
+                return ['ok' => false, 'started' => false, 'message' => 'An unrecorded workspace app-server still owns the socket.'];
+            } elseif (file_exists($socket)) {
+                @unlink($socket);
+            }
+            if (!is_executable($binary) && self::$workspaceSpawnForTests === null) {
+                return ['ok' => false, 'started' => false, 'message' => 'The installed Codex binary is not available.'];
+            }
+            @mkdir($env['CODEX_HOME'], 0700, true);
+            @chmod(self::ensureControlDir(), 0700);
+            $log = self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.log';
+            $pid = self::$workspaceSpawnForTests !== null
+                ? (self::$workspaceSpawnForTests)($binary, $env, $log, $cwd, $socket)
+                : self::spawnWorkspace($binary, $env, $log, $cwd, $socket);
+            if ($pid === null || $pid <= 1) return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server did not start.'];
+            $identity = null;
+            for ($i = 0; $i < 20 && $identity === null; $i++) {
+                $identity = self::identity($pid);
+                if ($identity === null) usleep(self::READY_SLEEP_US / 2);
+            }
+            if ($identity === null) return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server exited at once.'];
+            $record = ['workspace_id' => $workspaceId, 'pid' => $pid, 'start' => $identity['start'], 'home' => $env['HOME'],
+                'codex_home' => $env['CODEX_HOME'], 'cwd' => $cwd, 'binary' => $binary, 'socket' => $socket, 'started' => time()];
+            self::writeWorkspaceRecord($workspaceId, $record);
+            for ($i = 0; $i < self::READY_TRIES; $i++) {
+                if (self::workspaceRecordMatches($record) && self::probeWorkspaceReady($binary, $env, $socket)) {
+                    @chmod($socket, 0600);
+                    return ['ok' => true, 'started' => true, 'message' => 'started', 'socket' => $socket];
+                }
+                if (!self::workspaceRecordMatches($record)) break;
+                usleep(self::READY_SLEEP_US);
+            }
+            self::stopWorkspaceRecord($record, self::workspacePidfile($workspaceId), self::STOP_BUDGET_SECONDS);
+            return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server did not become ready.'];
+        }, $busy);
+        if ($busy || !is_array($result)) return ['ok' => false, 'started' => false, 'message' => 'Another start or stop is busy. Try again.'];
+        return $result;
+    }
+
+    /** The root options pin approval, sandbox and self-update behavior to the plugin defaults. */
+    public static function workspaceServerCommand(string $binary, string $socket): array {
+        return [$binary, '-c', 'sandbox_mode=danger-full-access', '-c', 'approval_policy=on-request', '-c', 'check_for_update_on_startup=false',
+            'app-server', '--listen', 'unix://' . $socket];
+    }
+
+    private static function spawnWorkspace(string $binary, array $env, string $log, string $cwd, string $socket): ?int {
+        $setsid = is_executable('/usr/bin/setsid') ? '/usr/bin/setsid' : (is_executable('/bin/setsid') ? '/bin/setsid' : null);
+        $cmd = $setsid !== null ? [$setsid] : [];
+        array_push($cmd, ...self::workspaceServerCommand($binary, $socket));
+        $old = umask(077);
+        $pipes = [];
+        $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $cwd, $env);
+        umask($old);
+        if (!is_resource($proc)) return null;
+        return (int)(proc_get_status($proc)['pid'] ?? 0) ?: null;
+    }
+
+    private static function probeWorkspaceReady(string $binary, array $env, string $socket): bool {
+        if (self::$workspaceReadyProbeForTests !== null) return (bool)(self::$workspaceReadyProbeForTests)($binary, $env, $socket);
+        $pipes = [];
+        $proc = @proc_open([$binary, 'app-server', 'proxy', '--sock', $socket], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, (string)($env['HOME'] ?? '/'), $env);
+        if (!is_resource($proc)) return false;
+        $deadline = microtime(true) + 2.0;
+        while (microtime(true) < $deadline) {
+            $status = proc_get_status($proc);
+            if (!$status['running']) { $code = (int)$status['exitcode']; proc_close($proc); return $code === 0; }
+            usleep(50000);
+        }
+        proc_terminate($proc);
+        proc_close($proc);
+        return false;
+    }
+
+    private static function writeWorkspaceRecord(string $workspaceId, array $record): void {
+        AtomicWriteService::writeJson(self::workspacePidfile($workspaceId), $record);
+        @chmod(self::workspacePidfile($workspaceId), 0600);
+    }
+
+    public static function stopWorkspace(string $workspaceId, int $budgetSeconds = self::STOP_BUDGET_SECONDS): array {
+        $record = self::readWorkspaceRecord($workspaceId);
+        if ($record === null) {
+            if (file_exists(self::workspacePidfile($workspaceId))) {
+                return ['ok' => false, 'stopped' => [], 'left' => [], 'message' => 'The workspace app-server record cannot be verified.'];
+            }
+            $socket = self::workspaceSocket($workspaceId);
+            if (!self::canRemoveStaleWorkspaceSocket($socket)) {
+                return ['ok' => false, 'stopped' => [], 'left' => [], 'message' => 'An unrecorded workspace app-server still owns the socket.'];
+            }
+            if (file_exists($socket)) @unlink($socket);
+            @unlink(self::workspaceLaunchFile($workspaceId));
+            return ['ok' => true, 'stopped' => [], 'left' => [], 'message' => 'stopped'];
+        }
+        $result = self::stopWorkspaceRecord($record, self::workspacePidfile($workspaceId), $budgetSeconds);
+        if (!empty($result['ok'])) @unlink(self::workspaceLaunchFile($workspaceId));
+        return $result;
+    }
+
+    /** Stop recorded workspace servers whose terminal session is gone, after a brief launch grace period. */
+    public static function stopOrphanedWorkspaceServers(?callable $runningCheck = null, ?int $now = null): array {
+        $now ??= time();
+        $stopped = [];
+        $failed = [];
+        $busy = false;
+        $result = FileLock::run(self::ensureControlDir() . '/ctl.lock', 5.0, static function () use ($runningCheck, $now, &$stopped, &$failed): bool {
+            foreach ((array)glob(self::controlDir() . '/workspace-*.pid') as $file) {
+                $raw = @file_get_contents($file);
+                $record = is_string($raw) ? json_decode($raw, true) : null;
+                $workspaceId = is_array($record) ? (string)($record['workspace_id'] ?? '') : '';
+                if (!is_array($record) || !preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)
+                    || self::workspacePidfile($workspaceId) !== $file || (string)($record['socket'] ?? '') !== self::workspaceSocket($workspaceId)) {
+                    continue;
+                }
+                $started = (int)($record['started'] ?? 0);
+                if ($started <= 0 || $now - $started < self::ORPHAN_WORKSPACE_GRACE_SECONDS) continue;
+                try {
+                    $running = $runningCheck !== null ? (bool)$runningCheck($workspaceId) : ProcessManager::isRunning($workspaceId);
+                } catch (\Throwable $e) {
+                    continue;
+                }
+                if ($running) continue;
+                $stop = self::stopWorkspaceRecord($record, $file, 3);
+                if (!empty($stop['ok'])) {
+                    @unlink(self::workspaceLaunchFile($workspaceId));
+                    $stopped[] = $workspaceId;
+                } else $failed[$workspaceId] = (string)($stop['message'] ?? 'The workspace app-server did not stop.');
+            }
+            return true;
+        }, $busy);
+        if ($busy || $result !== true) return ['ok' => false, 'stopped' => [], 'failed' => ['lock' => 'Workspace app-server cleanup is busy.']];
+        foreach ($failed as $workspaceId => $message) {
+            LogService::log("Orphaned Codex app-server did not stop for workspace $workspaceId: $message", LogService::LOG_ERROR, 'CodexRemoteProcess');
+        }
+        return ['ok' => $failed === [], 'stopped' => $stopped, 'failed' => $failed];
+    }
+
+    private static function stopWorkspaceRecord(array $record, string $file, int $budgetSeconds): array {
+        $pid = (int)($record['pid'] ?? 0);
+        if (!self::workspaceRecordMatches($record)) {
+            if (self::workspaceRecordIdentityAlive($record) || !self::canRemoveStaleWorkspaceSocket((string)($record['socket'] ?? ''))) {
+                return ['ok' => false, 'stopped' => [], 'left' => [$pid], 'message' => 'The workspace app-server identity cannot be verified. Process id: ' . $pid . '.'];
+            }
+            @unlink($file);
+            $workspaceId = (string)($record['workspace_id'] ?? '');
+            if (preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId) && (string)($record['socket'] ?? '') === self::workspaceSocket($workspaceId)) {
+                if (file_exists(self::workspaceSocket($workspaceId))) @unlink(self::workspaceSocket($workspaceId));
+            }
+            return ['ok' => true, 'stopped' => [], 'left' => [], 'message' => 'stopped'];
+        }
+        self::signal($pid, 15);
+        $deadline = microtime(true) + max(1, $budgetSeconds);
+        while (self::workspaceRecordMatches($record) && microtime(true) < $deadline) usleep(100000);
+        if (self::workspaceRecordMatches($record)) self::signal($pid, 9);
+        $deadline = microtime(true) + 3.0;
+        while (self::workspaceRecordMatches($record) && microtime(true) < $deadline) usleep(100000);
+        if (self::workspaceRecordMatches($record)) return ['ok' => false, 'stopped' => [], 'left' => [$pid], 'message' => 'The workspace app-server did not exit. Process id: ' . $pid . '.'];
+        @unlink($file);
+        @unlink((string)$record['socket']);
+        return ['ok' => true, 'stopped' => [$pid], 'left' => [], 'message' => 'stopped'];
     }
 
     /** @return array{ok:bool,started:bool,message:string,pid?:int} */
@@ -397,47 +673,82 @@ final class CodexRemoteProcess {
     /** @return array{ok:bool,stopped:list<int>,left:list<int>,message:string} */
     private static function stopRecorded(int $budgetSeconds): array {
         $targets = [];
+        $unverifiedWorkspaceRecords = [];
         $router = self::readRouterRecord();
         if ($router !== null) $targets[] = ['rec' => $router, 'needle' => 'codex-remote-router.php', 'file' => self::routerPidfile()];
         foreach (self::proxyRecords() as $file => $rec) {
             $targets[] = ['rec' => $rec, 'needle' => null, 'file' => $file];
+        }
+        foreach ((array)glob(self::controlDir() . '/workspace-*.pid') as $file) {
+            $raw = @file_get_contents($file);
+            $record = is_string($raw) ? json_decode($raw, true) : null;
+            if (!is_array($record) || !preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', (string)($record['workspace_id'] ?? ''))
+                || self::workspacePidfile((string)$record['workspace_id']) !== $file
+                || (string)($record['socket'] ?? '') !== self::workspaceSocket((string)$record['workspace_id'])) {
+                // Keep an unparseable record and socket for operator review. Do not guess which process they describe.
+                $unverifiedWorkspaceRecords[] = basename($file);
+                continue;
+            }
+            $targets[] = ['rec' => $record, 'needle' => null, 'file' => $file, 'workspace' => true, 'socket' => (string)$record['socket']];
         }
         $server = self::readRecord();
         if ($server !== null) $targets[] = ['rec' => $server, 'needle' => 'app-server', 'file' => self::pidfile()];
         $stopped = [];
         $live = [];
         foreach ($targets as $t) {
-            if (self::recordMatches($t['rec'], $t['needle'])) $live[] = $t; else @unlink($t['file']);
+            if (self::targetMatches($t)) {
+                $live[] = $t;
+            } elseif (!empty($t['workspace']) && (self::workspaceRecordIdentityAlive((array)$t['rec'])
+                || !self::canRemoveStaleWorkspaceSocket((string)$t['socket']))) {
+                // A live but mismatched PID or a listening socket needs operator review. Do not unlink either.
+                $unverifiedWorkspaceRecords[] = basename((string)$t['file']);
+            } else {
+                @unlink($t['file']);
+                if (!empty($t['workspace']) && file_exists((string)$t['socket'])) @unlink((string)$t['socket']);
+            }
         }
         foreach ($live as $t) self::signal((int)$t['rec']['pid'], 15);
         $deadline = microtime(true) + max(1, $budgetSeconds);
         $left = $live;
         while ($left !== [] && microtime(true) < $deadline) {
-            $left = array_values(array_filter($left, static fn(array $t): bool => self::recordMatches($t['rec'], $t['needle'])));
+            $left = array_values(array_filter($left, static fn(array $t): bool => self::targetMatches($t)));
             if ($left !== []) usleep(100000);
         }
         // Still alive after the budget: one hard signal, only for a process whose identity still matches.
         foreach ($left as $t) {
-            if (self::recordMatches($t['rec'], $t['needle'])) self::signal((int)$t['rec']['pid'], 9);
+            if (self::targetMatches($t)) self::signal((int)$t['rec']['pid'], 9);
         }
         $deadline = microtime(true) + 3;
         while ($left !== [] && microtime(true) < $deadline) {
-            $left = array_values(array_filter($left, static fn(array $t): bool => self::recordMatches($t['rec'], $t['needle'])));
+            $left = array_values(array_filter($left, static fn(array $t): bool => self::targetMatches($t)));
             if ($left !== []) usleep(100000);
         }
         $leftPids = [];
         foreach ($live as $t) {
             $pid = (int)$t['rec']['pid'];
-            if (self::recordMatches($t['rec'], $t['needle'])) $leftPids[] = $pid; else { $stopped[] = $pid; @unlink($t['file']); }
+            if (self::targetMatches($t)) $leftPids[] = $pid; else {
+                $stopped[] = $pid;
+                @unlink($t['file']);
+                if (!empty($t['workspace'])) @unlink((string)$t['socket']);
+            }
         }
-        $ok = $leftPids === [];
+        $ok = $leftPids === [] && $unverifiedWorkspaceRecords === [];
         if ($ok) {
             @unlink(self::controlDir() . '/router-control.sock');
             foreach ((array)glob(self::controlDir() . '/phone-*.sock') as $socket) @unlink($socket);
             @unlink(self::historySocket());
+            foreach ((array)glob(self::controlDir() . '/workspace-*.launch.json') as $launchFile) @unlink($launchFile);
         }
         return ['ok' => $ok, 'stopped' => $stopped, 'left' => $leftPids,
-            'message' => $ok ? 'stopped' : 'The history server, phone router or a proxy did not exit. Process ids: ' . implode(',', $leftPids) . '.'];
+            'message' => $ok ? 'stopped' : ($unverifiedWorkspaceRecords !== []
+                ? 'Unverified workspace app-server records remain: ' . implode(',', $unverifiedWorkspaceRecords) . '.'
+                : 'The history server, workspace app-server, phone router or a proxy did not exit. Process ids: ' . implode(',', $leftPids) . '.')];
+    }
+
+    /** @param array<string,mixed> $target */
+    private static function targetMatches(array $target): bool {
+        if (!empty($target['workspace'])) return self::workspaceRecordMatches((array)$target['rec']);
+        return self::recordMatches((array)$target['rec'], $target['needle'] ?? null);
     }
 
     /** @return array<string,array{pid:int,start:string}> proxy-N.pid file => record */

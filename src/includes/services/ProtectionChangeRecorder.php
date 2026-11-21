@@ -57,6 +57,7 @@ final class ProtectionChangeRecorder {
         'codex_remote_enabled'          => 'ChatGPT Remote for Codex',
         'codex_remote_show_default'     => 'Show Codex workspaces in ChatGPT Remote',
         'codex_remote_conversations_default' => 'Conversations shown in ChatGPT Remote',
+        'codex_remote_share_default'    => 'Share Codex workspaces with ChatGPT Remote',
         'codex_remote_restrict_default' => 'Block extra SSH channels for Remote keys',
         'codex_remote_ip_pin_default'   => 'Restrict Remote keys to an address',
         'codex_remote_ip_pin_addr'      => 'Address list for Remote keys',
@@ -250,7 +251,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|codex_remote_(show|restrict|ip_pin))$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */

@@ -5,6 +5,9 @@ return [
     'codex-remote-conversations' => <<<'HTML'
 <p>Choose which saved Codex conversations ChatGPT Remote can show. The default shows conversations from workspaces that are running. You can show conversations from selected workspaces or all saved conversations in this plugin's Codex home.</p>
 HTML,
+    'codex-remote-share' => <<<'HTML'
+<p>When sharing is on, your terminal and ChatGPT Remote use the same running Codex session. Both can follow live updates and send input. Off blocks phone access at once; the terminal can finish its current work. On takes effect the next time the workspace starts.</p>
+HTML,
     'codex-remote-message-size' => <<<'HTML'
 <p>Reject a message that is larger than this limit. This includes messages from your phone and from Codex. No limit removes this lower limit. The router still limits one message and unfinished input to 64 MiB.</p>
 HTML,

@@ -1498,6 +1498,14 @@ class ProcessManager {
             // its s-<id> socket folder stayed behind: 97 of them had piled up
             // on .4 by 2026-09-24. Remove it once no server answers there.
             self::removeDeadSessionTmuxDir((string)$id);
+            // The shared Codex app-server outlives an individual TUI process. Stop it only after this workspace's
+            // terminal and tmux session have ended, and verify its recorded PID/start identity before signalling.
+            if (class_exists(CodexRemoteProcess::class)) {
+                $remote = CodexRemoteProcess::stopWorkspace((string)$id);
+                if (empty($remote['ok'])) {
+                    LogService::log("Workspace Codex app-server did not stop cleanly for $id: " . (string)$remote['message'], LogService::LOG_ERROR, 'ProcessManager');
+                }
+            }
         }
         
         // #218: the close is over — drop the intent mark on every path that

@@ -1923,6 +1923,9 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                                 <label>Conversations shown in ChatGPT Remote <?=aicli_help_btn('codex-remote-conversations', 'Conversations shown in ChatGPT Remote')?>
                                     <select id="aicli-cr-conversations" data-testid="codex-remote-conversations" style="width:100%;"><option value="running">Running workspaces only</option><option value="shown">Workspaces set to Show</option><option value="all">All saved conversations</option></select></label>
                                 <?=aicli_help_panel('codex-remote-conversations')?>
+                                <label>Share Codex workspaces with ChatGPT Remote <?=aicli_help_btn('codex-remote-share', 'Share Codex workspaces with ChatGPT Remote')?>
+                                    <select id="aicli-cr-share" data-testid="codex-remote-share-default" style="width:100%;"><option value="1">On</option><option value="0">Off</option></select></label>
+                                <?=aicli_help_panel('codex-remote-share')?>
                                 <label style="display:flex;align-items:center;gap:4px;">Block extra SSH channels for Remote keys (no PTY, agent, X11 or port forwarding)
                                     <?=aicli_help_btn('codex-remote-restrict', 'Block extra SSH channels')?>
                                     <select id="aicli-cr-restrict" data-testid="codex-remote-restrict-default" style="width:100%;"><option value="1">On (recommended)</option><option value="0">Off</option></select></label>
@@ -2096,6 +2099,22 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                             });
                         }));
                         box.appendChild(row);
+                        var shareRow = el('div', 'display:flex;gap:8px;align-items:center;padding:3px 0;');
+                        shareRow.appendChild(el('span', 'flex:1;font-size:10px;opacity:.8;', 'Share live Codex session:'));
+                        shareRow.appendChild(threeWay(w.share_override || 'default', function (v) {
+                            crAjax('codex_remote_set_workspace_share', { workspace: w.id, value: v }).then(function (r) {
+                                if (r.status !== 'ok') swal('Error', r.message || 'Could not save the sharing choice.', 'error');
+                                window.aicliLoadCodexRemote();
+                            });
+                        }));
+                        if (w.workspace_running && w.share_unavailable) {
+                            shareRow.appendChild(el('span', 'font-size:10px;color:#fbbf24;', 'Live sharing is unavailable; the terminal uses local Codex.'));
+                        } else if (w.workspace_running && w.share_needs_restart) {
+                            shareRow.appendChild(el('span', 'font-size:10px;color:#fbbf24;', w.share_enabled ? 'Restart to start sharing.' : 'Phone access is off. Restart to use local Codex.'));
+                        } else if (w.share_server_running && !w.share_enabled) {
+                            shareRow.appendChild(el('span', 'font-size:10px;opacity:.8;', 'Phone access is off; the terminal can finish its current work.'));
+                        }
+                        box.appendChild(shareRow);
                     });
                     if (window.aicliHelp) window.aicliHelp.attach(box);
                 }
@@ -2110,6 +2129,7 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                         if (!data.enabled) return;
                         $('aicli-cr-show').value = data.defaults.show ? '1' : '0';
                         $('aicli-cr-conversations').value = data.defaults.conversations || 'running';
+                        $('aicli-cr-share').value = data.defaults.share ? '1' : '0';
                         $('aicli-cr-restrict').value = data.defaults.restrict ? '1' : '0';
                         $('aicli-cr-ippin').value = data.defaults.ip_pin ? '1' : '0';
                         $('aicli-cr-ipaddr').value = data.defaults.ip_addr || '';
@@ -2132,7 +2152,7 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                 });
                 window.aicliCrSaveDefaults = function () {
                     crAjax('codex_remote_set_defaults', {
-                        show: $('aicli-cr-show').value, conversations: $('aicli-cr-conversations').value,
+                        show: $('aicli-cr-show').value, conversations: $('aicli-cr-conversations').value, share: $('aicli-cr-share').value,
                         restrict: $('aicli-cr-restrict').value, ip_pin: $('aicli-cr-ippin').value, ip_addr: $('aicli-cr-ipaddr').value,
                         max_message_bytes: $('aicli-cr-max-message').value, max_buffer_bytes: $('aicli-cr-max-buffer').value,
                         max_connections: $('aicli-cr-max-connections').value, max_connections_per_device: $('aicli-cr-max-connections-device').value,

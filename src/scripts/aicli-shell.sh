@@ -688,6 +688,7 @@ frozen_resume_cmd="$RESUME_CMD"
 frozen_resume_latest="$RESUME_LATEST"
 frozen_agent_name="${AGENT_NAME:-$AGENT_ID}"
 frozen_chat_id="$AICLI_CHAT_SESSION_ID"
+frozen_codex_remote_socket="${AICLI_CODEX_REMOTE_SOCKET:-}"
 frozen_env_prefix="$ENV_PREFIX"
 # Plugin-level default flags for this agent (e.g. codex sandbox overrides).
 # These are NOT user-editable workspace args — they are always prepended to the
@@ -1138,6 +1139,7 @@ PRIOEOF
     printf 'export frozen_resume_latest=%q\n' "$frozen_resume_latest" >> "$RUN_SCRIPT"
     printf 'export frozen_plugin_args=%q\n' "$frozen_plugin_args" >> "$RUN_SCRIPT"
     printf 'export frozen_chat_id=%q\n' "$frozen_chat_id" >> "$RUN_SCRIPT"
+    printf 'export AICLI_CODEX_REMOTE_SOCKET=%q\n' "$frozen_codex_remote_socket" >> "$RUN_SCRIPT"
     printf 'export AICLI_ENV_HASH=%q\n'  "$ENV_HASH"       >> "$RUN_SCRIPT"
     printf 'export frozen_effective_args=%q\n' "$frozen_effective_args" >> "$RUN_SCRIPT"
     # WP #273: export the args file paths too so the run-loop can re-read
@@ -2160,6 +2162,16 @@ while true; do
     status="fail"
     last_launch_duration=0
     last_launch_rc=1
+    launch_effective_args="$frozen_effective_args"
+    if [ "$AGENT_ID" = "codex-cli" ] && [ -n "$frozen_codex_remote_socket" ]; then
+        if [[ "$frozen_codex_remote_socket" =~ ^/[A-Za-z0-9._/-]+/workspace-[a-f0-9]{24}\.sock$ ]] && [ -S "$frozen_codex_remote_socket" ]; then
+            _remote_endpoint="unix://$frozen_codex_remote_socket"
+            launch_effective_args="$launch_effective_args --remote $(printf '%q' "$_remote_endpoint")"
+            log_aicli "INFO" 2 "Codex terminal is using its shared workspace app-server"
+        else
+            log_aicli "WARN" 1 "Codex workspace sharing is unavailable; starting the local terminal client"
+        fi
+    fi
     if [ "$AGENT_ID" == "terminal" ]; then
         /bin/bash
         status="ok"
@@ -2175,7 +2187,7 @@ while true; do
         # produces a broken command line. printf %q yields a safely-quoted
         # token that bash re-parses back to the literal. Bare-UUID ids round-
         # trip unchanged, so existing agents are unaffected.
-        FINAL_CMD=$(_aicli_build_resume_cmd "$frozen_resume_cmd" "$frozen_chat_id" "$frozen_binary" "$frozen_effective_args")
+        FINAL_CMD=$(_aicli_build_resume_cmd "$frozen_resume_cmd" "$frozen_chat_id" "$frozen_binary" "$launch_effective_args")
         log_aicli "INFO" 2 "Attempting Resume: $FINAL_CMD"
 
         # 1. Command-based Execution (Uses PATH or absolute path)
@@ -2197,7 +2209,7 @@ while true; do
             status="resume_failed"
         fi
     elif [ "$can_resume" == "1" ]; then
-        LATEST_CMD=$(_aicli_build_resume_cmd "$frozen_resume_latest" "" "$frozen_binary" "$frozen_effective_args")
+        LATEST_CMD=$(_aicli_build_resume_cmd "$frozen_resume_latest" "" "$frozen_binary" "$launch_effective_args")
         log_aicli "INFO" 2 "Attempting Latest Resume: $LATEST_CMD"
         _attempt_started=$(date +%s)
         safe_exec "$LATEST_CMD"
@@ -2240,7 +2252,7 @@ while true; do
         # Append plugin_args (e.g. codex sandbox overrides) AFTER user workspace
         # args so codex's last-`-c`-wins makes the plugin value override any
         # user workspace arg. These are plugin-injected and not user-editable.
-        FRESH_CMD=$(_build_fresh_cmd "$frozen_binary" "$frozen_effective_args" "$frozen_plugin_args")
+        FRESH_CMD=$(_build_fresh_cmd "$frozen_binary" "$launch_effective_args" "$frozen_plugin_args")
         # Helper workspace: the first prompt goes in once, on the first fresh launch only.
         FRESH_CMD="$FRESH_CMD$(_aicli_task_prompt_suffix)"
         log_aicli "INFO" 2 "Attempting Fresh Launch: $FRESH_CMD"

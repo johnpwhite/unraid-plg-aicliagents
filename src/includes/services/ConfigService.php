@@ -222,6 +222,7 @@ class ConfigService {
             'codex_remote_enabled'                 => '0',
             'codex_remote_show_default'            => '1',
             'codex_remote_conversations_default'   => 'running',
+            'codex_remote_share_default'           => '1',
             'codex_remote_restrict_default'        => '1',
             'codex_remote_ip_pin_default'          => '0',
             'codex_remote_ip_pin_addr'             => '',
@@ -734,7 +735,7 @@ class ConfigService {
         }
 
         // CODEX_REMOTE_APP.md (#974): flags are 0 or 1; byte and timeout limits use 0 for No limit.
-        foreach (['codex_remote_enabled', 'codex_remote_show_default', 'codex_remote_restrict_default', 'codex_remote_ip_pin_default'] as $crFlag) {
+        foreach (['codex_remote_enabled', 'codex_remote_show_default', 'codex_remote_share_default', 'codex_remote_restrict_default', 'codex_remote_ip_pin_default'] as $crFlag) {
             if (array_key_exists($crFlag, $newConfig)) {
                 $newConfig[$crFlag] = ((string)$newConfig[$crFlag] === '1') ? '1' : '0';
             }

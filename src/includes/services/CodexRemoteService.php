@@ -2,7 +2,7 @@
 /**
  * <module_context>
  *     <name>CodexRemoteService</name>
- *     <description>ChatGPT Remote for Codex (docs/specs/CODEX_REMOTE_APP.md, #974, #1071). It makes the SSH key pair of a phone (ECDSA P-384, PKCS#8 PEM, shown once, never kept), writes a device-bound forced command, stores the conversation filter and router limits, holds the per-workspace "Show in ChatGPT Remote" choice, and checks device key lines at startup.</description>
+ *     <description>ChatGPT Remote for Codex (docs/specs/CODEX_REMOTE_APP.md, #974, #1071, #1072). It makes the SSH key pair of a phone (ECDSA P-384, PKCS#8 PEM, shown once, never kept), writes a device-bound forced command, stores the conversation filter and router limits, holds separate workspace visibility and live-sharing choices, and checks device key lines at startup.</description>
  *     <dependencies>SshKeyService (authorized_keys path), FileLock, AtomicWriteService, ConfigService, SecretPaths, CodexRemoteProcess, ProtectionChangeRecorder, EventLedger, ActivityService, EventActor.</dependencies>
  *     <constraints>The private key is returned once and is never written to a file, a log or the sidecar. Keys are tagged `# aicli-codex-remote`, a tag that SshKeyService never touches. Only a person loosens a setting: every mutating method refuses an agent actor. The server defaults are config keys that ProtectionChangeRecorder::KEYS records; no key here is on the agent settings allow-list.</constraints>
  * </module_context>
@@ -23,7 +23,7 @@ final class CodexRemoteService {
     public const MAX_PHONE_CONNECTIONS_PER_DEVICE = 16;
 
     /** Server default keys (plugin config). All are recorded in the Activity tray by ProtectionChangeRecorder. */
-    public const DEFAULT_KEYS = ['codex_remote_enabled', 'codex_remote_show_default', 'codex_remote_conversations_default', 'codex_remote_restrict_default', 'codex_remote_ip_pin_default', 'codex_remote_ip_pin_addr',
+    public const DEFAULT_KEYS = ['codex_remote_enabled', 'codex_remote_show_default', 'codex_remote_conversations_default', 'codex_remote_share_default', 'codex_remote_restrict_default', 'codex_remote_ip_pin_default', 'codex_remote_ip_pin_addr',
         'codex_remote_max_message_bytes', 'codex_remote_max_buffer_bytes', 'codex_remote_stalled_timeout', 'codex_remote_setup_timeout',
         'codex_remote_max_connections', 'codex_remote_max_connections_per_device'];
 
@@ -67,6 +67,7 @@ final class CodexRemoteService {
             'show' => (string)($c['codex_remote_show_default'] ?? '1') !== '0',
             'conversations' => in_array((string)($c['codex_remote_conversations_default'] ?? 'running'), ['running', 'shown', 'all'], true)
                 ? (string)($c['codex_remote_conversations_default'] ?? 'running') : 'running',
+            'share' => (string)($c['codex_remote_share_default'] ?? '1') !== '0',
             'restrict' => (string)($c['codex_remote_restrict_default'] ?? '1') !== '0',
             'ip_pin' => (string)($c['codex_remote_ip_pin_default'] ?? '0') === '1',
             'ip_addr' => (string)($c['codex_remote_ip_pin_addr'] ?? ''),
@@ -83,7 +84,7 @@ final class CodexRemoteService {
     public static function setDefaults(array $in): array {
         if (($r = self::refuseAgent()) !== null) return $r;
         $save = [];
-        foreach (['enabled' => 'codex_remote_enabled', 'show' => 'codex_remote_show_default', 'restrict' => 'codex_remote_restrict_default', 'ip_pin' => 'codex_remote_ip_pin_default'] as $field => $key) {
+        foreach (['enabled' => 'codex_remote_enabled', 'show' => 'codex_remote_show_default', 'share' => 'codex_remote_share_default', 'restrict' => 'codex_remote_restrict_default', 'ip_pin' => 'codex_remote_ip_pin_default'] as $field => $key) {
             if (array_key_exists($field, $in)) $save[$key] = ((string)$in[$field] === '1') ? '1' : '0';
         }
         if (array_key_exists('conversations', $in)) {
@@ -274,6 +275,55 @@ final class CodexRemoteService {
             return true;
         });
         return $ok === true ? ['status' => 'ok'] : ['status' => 'error', 'message' => 'Could not save the choice. Try again.'];
+    }
+
+    /** @return array<string,string> workspace id => 'on'|'off' for live terminal sharing. */
+    public static function workspaceShareOverrides(): array {
+        $d = self::readSidecar()['workspace_shares'] ?? [];
+        return is_array($d) ? array_filter($d, static fn($v) => $v === 'on' || $v === 'off') : [];
+    }
+
+    /** Save the independent live-sharing override. It never changes conversation visibility. */
+    public static function setWorkspaceShareOverride(string $id, string $value): array {
+        if (($r = self::refuseAgent()) !== null) return $r;
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $id)) return ['status' => 'error', 'message' => 'Workspace id is required'];
+        if (!in_array($value, ['default', 'on', 'off'], true)) return ['status' => 'error', 'message' => 'The value must be default, on or off.'];
+        $ok = self::withLock(static function () use ($id, $value): bool {
+            $side = self::readSidecar();
+            $was = (string)($side['workspace_shares'][$id] ?? 'default');
+            if ($was === $value) return true;
+            if ($value === 'default') unset($side['workspace_shares'][$id]); else $side['workspace_shares'][$id] = $value;
+            if (empty($side['workspace_shares'])) unset($side['workspace_shares']);
+            self::writeSidecar($side);
+            self::record('Share Codex workspace changed', 'Workspace ' . $id . ': live sharing ' . $was . ' is now ' . $value . '. The server default is ' . (self::defaults()['share'] ? 'On' : 'Off') . '.');
+            return true;
+        });
+        return $ok === true ? ['status' => 'ok'] : ['status' => 'error', 'message' => 'Could not save the sharing choice. Try again.'];
+    }
+
+    /** Return the effective person-set live-sharing choice for one unrestricted Codex workspace. */
+    public static function workspaceShareEnabled(array $ws, ?array $overrides = null, ?bool $shareDefault = null): bool {
+        if (!self::workspaceIsUnrestrictedCodex($ws)) return false;
+        $overrides ??= self::workspaceShareOverrides();
+        $shareDefault ??= self::defaults()['share'];
+        $value = $overrides[(string)($ws['id'] ?? '')] ?? 'default';
+        return $value === 'on' ? true : ($value === 'off' ? false : $shareDefault);
+    }
+
+    /** Running and sharing workspaces are the only destinations for new live phone threads. */
+    public static function sharedRunningWorkspaces(?callable $runningCheck = null): array {
+        $out = [];
+        $overrides = self::workspaceShareOverrides();
+        $default = self::defaults()['share'];
+        foreach (self::codexWorkspaces() as $workspace) {
+            $id = (string)($workspace['id'] ?? '');
+            if ($id === '' || !self::workspaceShareEnabled($workspace, $overrides, $default)) continue;
+            try {
+                $running = $runningCheck !== null ? (bool)$runningCheck($id) : ProcessManager::isRunning($id);
+            } catch (\Throwable $e) { $running = false; }
+            if ($running) $out[] = $workspace;
+        }
+        return $out;
     }
 
     /** The effective value for one Codex workspace record: server default unless an override says on or off. R13: a restricted run is never shown. */
@@ -752,8 +802,20 @@ final class CodexRemoteService {
         $workspaces = [];
         foreach (self::codexWorkspaces() as $w) {
             $id = (string)$w['id'];
+            $remoteServer = CodexRemoteProcess::workspaceStatus($id);
+            $workspaceRunning = ProcessManager::isRunning($id);
+            $launchStatus = CodexRemoteProcess::workspaceLaunchStatus($id);
+            $shareValue = $shareOver[$id] ?? 'default';
+            $shareEnabled = self::workspaceShareEnabled($w, $shareOver, $defaults['share']);
+            $shareUnavailable = $workspaceRunning && (is_array($launchStatus)
+                ? (!empty($launchStatus['unavailable']) || (!empty($launchStatus['shared']) && empty($remoteServer['available'])))
+                : ($shareEnabled && empty($remoteServer['available'])));
+            $shareNeedsRestart = $workspaceRunning && !$shareUnavailable && (is_array($launchStatus)
+                ? ($shareEnabled !== !empty($launchStatus['shared'])) : $shareEnabled);
             $workspaces[] = ['id' => $id, 'name' => (string)($w['name'] ?? basename((string)($w['path'] ?? $id))), 'override' => $over[$id] ?? 'default',
-                'visible' => self::workspaceVisible($w, $over, $defaults['show'])];
+                'visible' => self::workspaceVisible($w, $over, $defaults['show']), 'workspace_running' => $workspaceRunning, 'share_override' => $shareValue,
+                'share_enabled' => $shareEnabled, 'share_server_running' => !empty($remoteServer['running']),
+                'share_available' => !empty($remoteServer['available']), 'share_unavailable' => $shareUnavailable, 'share_needs_restart' => $shareNeedsRestart];
         }
         $user = (string)(ConfigService::getConfig()['user'] ?? 'root');
         return [

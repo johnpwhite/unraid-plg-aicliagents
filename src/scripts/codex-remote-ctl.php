@@ -76,10 +76,12 @@ switch ($cmd) {
 
     case 'selfcheck':
         $r = CodexRemoteService::selfCheck();
+        $workspaceServers = CodexRemoteProcess::stopOrphanedWorkspaceServers();
         // #1010: a server that runs while the switch is off is stopped (the config was changed outside the page).
         if (!CodexRemoteService::enabled() && CodexRemoteProcess::isRunning()) CodexRemoteProcess::stop('disabled');
-        echo 'checked ' . $r['checked'] . ', removed ' . count($r['removed']) . ', rewritten ' . count($r['reinstalled']) . "\n";
-        exit(0);
+        echo 'checked ' . $r['checked'] . ', removed ' . count($r['removed']) . ', rewritten ' . count($r['reinstalled'])
+            . ', stopped orphaned workspace servers ' . count($workspaceServers['stopped']) . "\n";
+        exit(!empty($workspaceServers['ok']) ? 0 : 1);
 
     case 'unblock':
         CodexRemoteProcess::unblock();
