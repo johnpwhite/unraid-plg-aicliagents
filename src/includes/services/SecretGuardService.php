@@ -303,10 +303,22 @@ final class SecretGuardService
         $skipped = [];
         $total = [];
         $failure = null;
-        foreach (self::candidateFiles($realRoot) as $file) {
+        // #1067: skip a file found clean before with the same size, mtime and
+        // fingerprint (secret values and pattern code). The cache is saved even
+        // when the deadline stops this run, so the next run continues from there.
+        $cacheFp = $user !== '' ? self::cleanCacheFingerprint($known) : null;
+        $cache = $cacheFp !== null ? self::loadCleanCache($user, $cacheFp) : [];
+        $clean = [];
+        $candidates = self::candidateFiles($realRoot);
+        try {
+        foreach ($candidates as $file) {
             $rel = substr($file, strlen($realRoot) + 1);
             $stat = @lstat($file);
             if ($stat === false || (($stat['mode'] & 0170000) !== 0100000)) continue;
+            if (isset($cache[$rel]) && $cache[$rel] === $stat['size'] . ':' . $stat['mtime']) {
+                $clean[$rel] = $cache[$rel];
+                continue;
+            }
             if (self::deadlineExceeded()) {
                 $failure = 'scrub_deadline_exceeded';
                 $skipped[] = $rel;
@@ -341,6 +353,24 @@ final class SecretGuardService
             }
             if (!empty($result['changed'])) $changed[] = $rel;
             foreach (($result['counts'] ?? []) as $type => $count) $total[$type] = ($total[$type] ?? 0) + (int)$count;
+            // A detached copy that was redacted is not recorded: the live file still
+            // holds the value and may have the same size and mtime as this copy.
+            // A database is never recorded: in WAL mode new rows go to its -wal file
+            // and the main file keeps its size and mtime.
+            if ($cacheFp !== null && !$sqliteCandidate && (!$detached || empty($result['changed']))) {
+                $signature = self::cleanSignature($file);
+                if ($signature !== null) $clean[$rel] = $signature;
+            }
+        }
+        } finally {
+            if ($cacheFp !== null) {
+                // Keep earlier entries for candidates this run did not reach.
+                foreach ($candidates as $file) {
+                    $rel = substr($file, strlen($realRoot) + 1);
+                    if (!isset($clean[$rel]) && isset($cache[$rel])) $clean[$rel] = $cache[$rel];
+                }
+                self::saveCleanCache($user, $cacheFp, $clean);
+            }
         }
         $summary = ['ok' => $failure === null, 'changed' => $changed, 'counts' => $total, 'skipped' => $skipped];
         if ($failure !== null) $summary['error'] = $failure;
@@ -912,6 +942,76 @@ final class SecretGuardService
     private static function deadlineExceeded(): bool
     {
         return self::$scrubStartedAt !== null && self::now() - self::$scrubStartedAt >= self::MAX_SCRUB_SECONDS;
+    }
+
+    /**
+     * #1067: the fingerprint of everything a clean scan depends on: this file and
+     * RedactionService (the patterns), and the known secret values. It is a keyed
+     * hash (HMAC-SHA256 with a random per-server key, mode 600), so the cache file
+     * never holds a value or a plain hash of one. Null when no key can be made:
+     * then nothing is cached and every file is scanned.
+     */
+    private static function cleanCacheFingerprint(array $known): ?string
+    {
+        $dir = rtrim(SecretPaths::stateRoot(), '/');
+        $keyFile = $dir . '/secret-guard-cache.key';
+        $key = is_file($keyFile) ? @file_get_contents($keyFile) : false;
+        if (!is_string($key) || strlen($key) !== 64) {
+            $fresh = bin2hex(random_bytes(32));
+            $fp = @fopen($keyFile, 'x');
+            if ($fp !== false) {
+                @chmod($keyFile, 0600);
+                fwrite($fp, $fresh);
+                fclose($fp);
+            }
+            $key = @file_get_contents($keyFile);
+            if (!is_string($key) || strlen($key) !== 64) return null;
+        }
+        $values = array_map('strval', array_values($known));
+        sort($values, SORT_STRING);
+        $code = (string)@hash_file('sha256', __FILE__);
+        $patterns = (string)@hash_file('sha256', (string)(new \ReflectionClass(RedactionService::class))->getFileName());
+        return hash_hmac('sha256', 'v1' . "\0" . $code . "\0" . $patterns . "\0" . implode("\0", $values), $key);
+    }
+
+    private static function cleanCachePath(string $user): string
+    {
+        $safe = preg_replace('/[^A-Za-z0-9_-]/', '_', $user) ?: 'root';
+        return rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-clean-' . $safe . '.json';
+    }
+
+    /** @return array<string,string> relative path => "size:mtime" of a file found clean */
+    private static function loadCleanCache(string $user, string $fingerprint): array
+    {
+        $raw = @file_get_contents(self::cleanCachePath($user));
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($data) || ($data['fp'] ?? '') !== $fingerprint || !is_array($data['files'] ?? null)) return [];
+        $out = [];
+        foreach ($data['files'] as $rel => $sig) {
+            if (is_string($rel) && is_string($sig) && preg_match('/^\d+:\d+$/D', $sig) === 1) $out[$rel] = $sig;
+        }
+        return $out;
+    }
+
+    /** @param array<string,string> $files */
+    private static function saveCleanCache(string $user, string $fingerprint, array $files): void
+    {
+        $path = self::cleanCachePath($user);
+        $tmp = $path . '.tmp-' . getmypid();
+        $json = json_encode(['v' => 1, 'fp' => $fingerprint, 'files' => $files], JSON_UNESCAPED_SLASHES);
+        if (!is_string($json) || @file_put_contents($tmp, $json, LOCK_EX) === false) { @unlink($tmp); return; }
+        @chmod($tmp, 0600);
+        if (!@rename($tmp, $path)) @unlink($tmp);
+    }
+
+    /** "size:mtime" of a file that may be recorded as clean, or null when it changed in the last 2 s. */
+    private static function cleanSignature(string $file): ?string
+    {
+        clearstatcache(true, $file);
+        $stat = @lstat($file);
+        if ($stat === false || (($stat['mode'] & 0170000) !== 0100000)) return null;
+        if (self::now() - (int)$stat['mtime'] < 2) return null;
+        return $stat['size'] . ':' . $stat['mtime'];
     }
 
     private static function beginScrub(): void
