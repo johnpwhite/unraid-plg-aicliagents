@@ -16,6 +16,7 @@ final class CodexRemoteProcess {
     public const STOP_BUDGET_SECONDS = 15;
     public const ORPHAN_WORKSPACE_GRACE_SECONDS = 120;
     public const MAX_UNIX_SOCKET_ENDPOINT_BYTES = 104;
+    public const MAX_UNIX_SOCKET_PATH_BYTES = 107;
     /** Readiness poll of the start: 50 tries at 0.1 seconds. */
     public const READY_TRIES = 50;
     public const READY_SLEEP_US = 100000;
@@ -139,7 +140,14 @@ final class CodexRemoteProcess {
     public static function historySocket(): string { return self::controlDir() . '/history.sock'; }
     public static function workspaceHash(string $workspaceId): string { return substr(hash('sha256', $workspaceId), 0, 24); }
     public static function workspaceSocketDir(): string { return self::$workspaceSocketDirForTests ?? '/run/aicli-codex-remote'; }
-    public static function workspaceSocket(string $workspaceId): string { return rtrim(self::workspaceSocketDir(), '/') . '/workspace-' . self::workspaceHash($workspaceId) . '.sock'; }
+    /** @throws \LengthException when the path cannot fit in sockaddr_un.sun_path. */
+    public static function workspaceSocket(string $workspaceId): string {
+        $socket = rtrim(self::workspaceSocketDir(), '/') . '/workspace-' . self::workspaceHash($workspaceId) . '.sock';
+        if (strlen($socket) > self::MAX_UNIX_SOCKET_PATH_BYTES || str_contains($socket, "\0")) {
+            throw new \LengthException('Workspace Unix socket path must be shorter than 108 bytes.');
+        }
+        return $socket;
+    }
     public static function workspacePidfile(string $workspaceId): string { return self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.pid'; }
     public static function workspaceLaunchFile(string $workspaceId): string { return self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.launch.json'; }
     public static function routerScript(): string { return dirname(__DIR__, 2) . '/scripts/codex-remote-router.php'; }
@@ -232,7 +240,7 @@ final class CodexRemoteProcess {
 
     /** Remove a socket only when it is a stale Unix socket with no listener. */
     public static function canRemoveStaleWorkspaceSocket(string $socket, ?callable $connectProbe = null): bool {
-        if ($socket === '' || str_contains($socket, "\0")) return false;
+        if ($socket === '' || strlen($socket) > self::MAX_UNIX_SOCKET_PATH_BYTES || str_contains($socket, "\0")) return false;
         clearstatcache(true, $socket);
         $stat = @lstat($socket);
         if (!is_array($stat)) {
@@ -482,7 +490,8 @@ final class CodexRemoteProcess {
             if ($again !== null) return ['ok' => false, 'started' => false, 'message' => $again];
             if (!CodexRemoteService::enabled()) return ['ok' => false, 'started' => false, 'message' => 'ChatGPT Remote is off.'];
             if (!self::ensureWorkspaceSocketDir()) return ['ok' => false, 'started' => false, 'message' => 'The private workspace socket directory is unavailable.'];
-            $socket = self::workspaceSocket($workspaceId);
+            try { $socket = self::workspaceSocket($workspaceId); }
+            catch (\LengthException) { return ['ok' => false, 'started' => false, 'message' => 'The workspace socket path is too long.']; }
             if (strlen('unix://' . $socket) > self::MAX_UNIX_SOCKET_ENDPOINT_BYTES) return ['ok' => false, 'started' => false, 'message' => 'The workspace socket path is too long.'];
             $home = self::pluginHome($user === '' ? 'root' : $user);
             // Match the terminal's effective environment without putting secrets in argv or logs.
