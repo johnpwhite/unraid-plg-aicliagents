@@ -636,7 +636,9 @@ _backup_sqlite_fixup() {
 _backup_secret_guard_scrub() {
     local user="${1:-}" tree="${2:-}" cli="${AICLI_SECRET_GUARD_CLI:-${STORAGE_DIR}/secret-guard.php}"
     [ -f "$cli" ] && [ -d "$tree" ] || return 1
-    php "$cli" scrub-snapshot "$tree" "$user" "${@:3}" >/dev/null 2>&1
+    # #1070: BK_LIVE_ROOT names the live home the tree was copied from, so the
+    # clean-scan cache also checks that the live file is unchanged since its scan.
+    AICLI_SECRET_GUARD_LIVE_ROOT="${BK_LIVE_ROOT:-}" php "$cli" scrub-snapshot "$tree" "$user" "${@:3}" >/dev/null 2>&1
 }
 
 # _backup_sqlite_copy <live_db> <snapshot_db> — 0 when the snapshot's file
@@ -978,7 +980,7 @@ _backup_home_execute() {
             exit 1
         fi
     fi
-    if ! _backup_secret_guard_scrub "$user" "$snap_dir/tree" "${BK_SQLITE_LIVE[@]:-}"; then
+    if ! BK_LIVE_ROOT="$home_mnt" _backup_secret_guard_scrub "$user" "$snap_dir/tree" "${BK_SQLITE_LIVE[@]:-}"; then
         rm -rf "$snap_dir" 2>/dev/null || true
         rm -f "$excludes_file" 2>/dev/null || true
         lifecycle_log "error" "supervisor" "backup_secret_guard_failed" "{\"entity\":\"$entity\"}" 2>/dev/null || true
@@ -1127,7 +1129,7 @@ _restore_safety_snapshot() {
         _backup_log_verify "home/$user" "failed"
         return 1
     fi
-    if ! _backup_secret_guard_scrub "$user" "$snap_dir/tree"; then
+    if ! BK_LIVE_ROOT="$home_mnt" _backup_secret_guard_scrub "$user" "$snap_dir/tree"; then
         rm -rf "$snap_dir" 2>/dev/null || true
         rm -f "$excludes_file" 2>/dev/null || true
         return 1

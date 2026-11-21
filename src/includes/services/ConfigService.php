@@ -187,6 +187,8 @@ class ConfigService {
             'secret_snapshot_redaction'            => '1',
             'secret_live_sweep'                    => '1',
             'secret_sweep_interval_minutes'        => '15',
+            'secret_sweep_limit_seconds'           => '300',
+            'secret_snapshot_limit_seconds'         => '1800',
             // UX_SAFETY_AND_RECOVERY.md R1: ask before Close stops an agent that is working. A person changes it on
             // Settings only (not on the Tier 2 allow-list). 1 = ask (default), 0 = close at once.
             'confirm_close_busy'                    => '1',
@@ -692,6 +694,12 @@ class ConfigService {
         }
         if (array_key_exists('secret_sweep_interval_minutes', $newConfig)) {
             $newConfig['secret_sweep_interval_minutes'] = (string)SecretGuardService::normaliseInterval($newConfig['secret_sweep_interval_minutes']);
+        }
+        if (array_key_exists('secret_sweep_limit_seconds', $newConfig)) {
+            $newConfig['secret_sweep_limit_seconds'] = (string)SecretGuardService::normaliseSweepLimitSeconds($newConfig['secret_sweep_limit_seconds']);
+        }
+        if (array_key_exists('secret_snapshot_limit_seconds', $newConfig)) {
+            $newConfig['secret_snapshot_limit_seconds'] = (string)SecretGuardService::normaliseSnapshotLimitSeconds($newConfig['secret_snapshot_limit_seconds']);
         }
 
         // AGENT_SPAWN_WORKSPACE.md: the helper-workspace settings. The two switches are 0 or 1. Each cap is a

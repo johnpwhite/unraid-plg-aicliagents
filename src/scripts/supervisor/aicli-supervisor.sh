@@ -1804,6 +1804,25 @@ _bake_measure_input() {
     return 0
 }
 
+# Read a bounded secret-guard limit from its PHP settings service. This keeps
+# the supervisor's outer job ceiling above the scrubber's own deadline.
+_secret_guard_limit_seconds() {
+    local scope="${1:-}" sweeper="${2:-${AICLI_SECRET_GUARD_SWEEPER:-${STORAGE_DIR:-/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/storage}/secret-guard.php}}"
+    local default min max configured
+    case "$scope" in
+        sweep) default=300; min=60; max=3600 ;;
+        snapshot) default=1800; min=60; max=7200 ;;
+        *) printf '300\n'; return 0 ;;
+    esac
+    configured="$default"
+    if [ -f "$sweeper" ] && command -v php >/dev/null 2>&1; then
+        configured="$(php -d display_errors=0 "$sweeper" limit "$scope" 2>/dev/null)" || configured="$default"
+    fi
+    case "$configured" in ''|*[!0-9]*) configured="$default" ;; esac
+    if [ "$configured" -lt "$min" ] || [ "$configured" -gt "$max" ]; then configured="$default"; fi
+    printf '%s\n' "$configured"
+}
+
 # ---------------------------------------------------------------------------
 # Op handler: bake
 # Spawns a child process running commit_stack.sh. Writes work.json.
@@ -1826,6 +1845,12 @@ _op_bake() {
 
     local max_dur
     max_dur=$(_bake_max_duration "$upper_dir")
+    if [ "$type" = "home" ]; then
+        local snapshot_limit snapshot_ceiling
+        snapshot_limit="$(_secret_guard_limit_seconds snapshot)"
+        snapshot_ceiling=$((snapshot_limit + 30))
+        [ "$max_dur" -ge "$snapshot_ceiling" ] || max_dur="$snapshot_ceiling"
+    fi
 
     local entity="${type}/${id}"
     local started_at
@@ -2736,6 +2761,10 @@ _op_backup_home() {
     local started_at
     started_at=$(date +%s)
     local max_dur="${BACKUP_MAX_DURATION_S:-3600}"
+    local snapshot_limit snapshot_ceiling
+    snapshot_limit="$(_secret_guard_limit_seconds snapshot)"
+    snapshot_ceiling=$((snapshot_limit + 30))
+    [ "$max_dur" -ge "$snapshot_ceiling" ] || max_dur="$snapshot_ceiling"
 
     log_info "Starting home backup: $entity (reason=$reason, job=$job_id)"
     lifecycle_log "info" "supervisor" "backup_start" \
@@ -4618,8 +4647,8 @@ _activity_sweep_tick() {
 # inline, it held the work loop for up to 25 s per tick, so a queued job was not
 # picked up within 20 s (release-gate smoke 49). A home that needed more than
 # 25 s was killed every time, never advanced its interval, and was swept again
-# 30 s later. The time limit is now above the service's own scrub deadline
-# (MAX_SCRUB_SECONDS, 300 s). A sweep still running when the next one is due is
+# 30 s later. The outer time limit follows the configured sweep deadline, with
+# 30 s of margin. A sweep still running when the next one is due is
 # skipped; runDueSweep also refuses a second run with its own lock.
 _SECRET_GUARD_SWEEP_LAST=0
 _SECRET_GUARD_SWEEP_PID=""
@@ -4633,6 +4662,9 @@ _secret_guard_sweep_tick() {
     _SECRET_GUARD_SWEEP_LAST="$now"
     local sweeper="${AICLI_SECRET_GUARD_SWEEPER:-/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/storage/secret-guard.php}"
     [ -f "$sweeper" ] || return 0
+    local sweep_limit sweep_timeout
+    sweep_limit="$(_secret_guard_limit_seconds sweep "$sweeper")"
+    sweep_timeout=$((sweep_limit + 30))
     # The subshell closes the lock fd, then REPLACES itself with the sweep (exec).
     # Without exec it stayed a copy of the supervisor (same command line) for the
     # whole sweep, so a process count of the supervisor saw a third instance
@@ -4641,7 +4673,7 @@ _secret_guard_sweep_tick() {
         if [ -n "${SUP_LOCK_FD:-}" ]; then
             exec {SUP_LOCK_FD}>&-
         fi
-        exec timeout 330 php -d display_errors=0 "$sweeper" sweep >/dev/null 2>&1
+        exec timeout "$sweep_timeout" php -d display_errors=0 "$sweeper" sweep >/dev/null 2>&1
     ) >/dev/null 2>&1 &
     _SECRET_GUARD_SWEEP_PID=$!
     return 0

@@ -1067,6 +1067,9 @@ final class FileStorage
         // validated-id forms so a deleted entity cannot remain visibly halted.
         self::clearEntityHalts('home', $id);
 
+        // #1069: the secret guard's clean-scan cache, sweep time and alert marker.
+        SecretGuardService::forgetHome($id);
+
         // Invalidate boot integrity cache so next fetch reflects the deletion.
         @unlink($stateRoot . '/.boot_integrity_cache.json');
 

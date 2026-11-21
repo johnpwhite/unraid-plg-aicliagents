@@ -18,6 +18,19 @@ $json = static function (array $value): void {
 };
 
 switch ($command) {
+    case 'limit':
+        $scope = (string)($argv[2] ?? '');
+        if ($scope === 'sweep') {
+            echo SecretGuardService::sweepLimitSeconds() . "\n";
+            exit(0);
+        }
+        if ($scope === 'snapshot') {
+            echo SecretGuardService::snapshotLimitSeconds() . "\n";
+            exit(0);
+        }
+        fwrite(STDERR, "Unknown secret guard limit.\n");
+        exit(64);
+
     case 'policy':
         $protection = (string)($argv[2] ?? '');
         if ($protection === 'secretSnapshot') {
@@ -70,6 +83,6 @@ switch ($command) {
         exit(($result['status'] ?? '') === 'failed' ? 1 : 0);
 
     default:
-        fwrite(STDERR, "Usage: secret-guard.php policy|scrub-snapshot|stage-text|scrub-sqlite|save-complete|sweep ...\n");
+        fwrite(STDERR, "Usage: secret-guard.php limit|policy|scrub-snapshot|stage-text|scrub-sqlite|save-complete|sweep ...\n");
         exit(64);
 }

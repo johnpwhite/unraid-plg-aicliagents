@@ -36,8 +36,11 @@ final class SecretGuardService
     /** @var callable():int|null */
     public static $clockProbeForTests = null;
 
-    private const MAX_SCRUB_SECONDS = 300;
+    private const SWEEP_LIMIT_KEY = 'secret_sweep_limit_seconds';
+    private const SNAPSHOT_LIMIT_KEY = 'secret_snapshot_limit_seconds';
     private static ?int $scrubStartedAt = null;
+    private static ?int $scrubLimitSeconds = null;
+    private static ?int $sweepRunStartedAt = null;
     private const INTERVAL_KEY = 'secret_sweep_interval_minutes';
     private const CONFIG_MCP_PATHS = [
         '.claude.json', '.gemini/settings.json', '.qwen/settings.json',
@@ -210,7 +213,7 @@ final class SecretGuardService
         if ($realRoot === false || !is_dir($realRoot) || is_link($root) || !is_dir($stage)) {
             return self::textStageFailure($user, 'home', 'home_unavailable');
         }
-        self::beginScrub();
+        self::beginScrub('snapshot');
         $known = self::knownSecrets();
         $files = [];
         $counts = [];
@@ -272,7 +275,7 @@ final class SecretGuardService
             self::recordSummary('snapshot', ['ok' => false, 'changed' => [], 'skipped' => [$name], 'counts' => [], 'error' => 'sqlite_file_unavailable'], $user);
             return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'sqlite_file_unavailable'];
         }
-        self::beginScrub();
+        self::beginScrub('snapshot');
         if (!self::isSqlite($file)) {
             $result = ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'sqlite_invalid'];
             self::recordSummary('snapshot', ['ok' => false, 'changed' => [], 'skipped' => [$relative !== '' ? $relative : basename($file)], 'counts' => [], 'error' => $result['error']], $user);
@@ -296,7 +299,7 @@ final class SecretGuardService
             return $failure;
         }
         $known = self::knownSecrets();
-        self::beginScrub();
+        self::beginScrub($detached ? 'snapshot' : 'sweep');
         // One /proc snapshot per live sweep. Detached save copies do not need it.
         $openInodes = $detached ? [] : self::openFileInodes();
         $changed = [];
@@ -310,12 +313,15 @@ final class SecretGuardService
         $cache = $cacheFp !== null ? self::loadCleanCache($user, $cacheFp) : [];
         $clean = [];
         $candidates = self::candidateFiles($realRoot);
+        // #1070: a detached copy (backup) can name the live home it was copied from,
+        // so a hit also proves the live file was not changed since the live scan.
+        $liveRoot = $detached ? self::liveRootForDetached() : null;
         try {
         foreach ($candidates as $file) {
             $rel = substr($file, strlen($realRoot) + 1);
             $stat = @lstat($file);
             if ($stat === false || (($stat['mode'] & 0170000) !== 0100000)) continue;
-            if (isset($cache[$rel]) && $cache[$rel] === self::cleanSignature($file, self::isPotentialSqlitePath($rel), false)) {
+            if (isset($cache[$rel]) && self::cleanCacheHit($cache[$rel], $file, $rel, $detached, $liveRoot)) {
                 $clean[$rel] = $cache[$rel];
                 continue;
             }
@@ -358,8 +364,8 @@ final class SecretGuardService
             // A database signature also holds its -wal and -journal size and mtime: in WAL
             // mode new rows go to the -wal file while the main file keeps its size and mtime.
             if ($cacheFp !== null && (!$detached || empty($result['changed']))) {
-                $signature = self::cleanSignature($file, self::isPotentialSqlitePath($rel), true);
-                if ($signature !== null) $clean[$rel] = $signature;
+                $entry = self::cleanCacheEntry($file, $rel, $detached, $liveRoot);
+                if ($entry !== null) $clean[$rel] = $entry;
             }
         }
         } finally {
@@ -378,7 +384,7 @@ final class SecretGuardService
         return $summary;
     }
 
-    /** Run the due sweep for the configured live home. Called from the supervisor work tick. */
+    /** Run the due live-home sweeps. Called from the supervisor work tick. */
     public static function runDueSweep(?int $now = null): array
     {
         $now = $now ?? time();
@@ -391,7 +397,10 @@ final class SecretGuardService
             if ($fp) fclose($fp);
             return ['status' => 'busy'];
         }
+        // One supervisor child is one live sweep, even when it checks several
+        // due homes. Keep the service deadline aligned with its outer timeout.
         try {
+            self::$sweepRunStartedAt = self::now();
             $results = [];
             $storageLockBusy = false;
             foreach (StorageMetricsService::homeUserIds() as $user) {
@@ -425,6 +434,9 @@ final class SecretGuardService
             @file_put_contents($state, json_encode(['at' => $now, 'files' => $changedFiles]), LOCK_EX);
             return ['status' => 'swept', 'homes' => $results];
         } finally {
+            self::$sweepRunStartedAt = null;
+            self::$scrubStartedAt = null;
+            self::$scrubLimitSeconds = null;
             flock($fp, LOCK_UN);
             fclose($fp);
         }
@@ -446,6 +458,37 @@ final class SecretGuardService
         if (!is_scalar($value) || preg_match('/^\\d{1,4}$/D', (string)$value) !== 1) return 15;
         $minutes = (int)$value;
         return ($minutes >= 1 && $minutes <= 1440) ? $minutes : 15;
+    }
+
+    /** Configured maximum time for one live-home sweep. Bad values keep the safe default. */
+    public static function sweepLimitSeconds(): int
+    {
+        $config = ConfigService::getConfig();
+        return self::normaliseSweepLimitSeconds($config[self::SWEEP_LIMIT_KEY] ?? null);
+    }
+
+    /** Configured maximum time for one detached save, backup, or bake scrub. */
+    public static function snapshotLimitSeconds(): int
+    {
+        $config = ConfigService::getConfig();
+        return self::normaliseSnapshotLimitSeconds($config[self::SNAPSHOT_LIMIT_KEY] ?? null);
+    }
+
+    public static function normaliseSweepLimitSeconds($value): int
+    {
+        return self::normaliseLimitSeconds($value, 300, 60, 3600);
+    }
+
+    public static function normaliseSnapshotLimitSeconds($value): int
+    {
+        return self::normaliseLimitSeconds($value, 1800, 60, 7200);
+    }
+
+    private static function normaliseLimitSeconds($value, int $default, int $minimum, int $maximum): int
+    {
+        if (!is_scalar($value) || preg_match('/^\\d{1,4}$/D', (string)$value) !== 1) return $default;
+        $seconds = (int)$value;
+        return ($seconds >= $minimum && $seconds <= $maximum) ? $seconds : $default;
     }
 
     /** Last completed timed sweep, with no file contents or secret values. */
@@ -941,7 +984,8 @@ final class SecretGuardService
      */
     private static function deadlineExceeded(): bool
     {
-        return self::$scrubStartedAt !== null && self::now() - self::$scrubStartedAt >= self::MAX_SCRUB_SECONDS;
+        $limit = self::$scrubLimitSeconds ?? self::snapshotLimitSeconds();
+        return self::$scrubStartedAt !== null && self::now() - self::$scrubStartedAt >= $limit;
     }
 
     /**
@@ -974,6 +1018,20 @@ final class SecretGuardService
         return hash_hmac('sha256', 'v1' . "\0" . $code . "\0" . $patterns . "\0" . implode("\0", $values), $key);
     }
 
+    /**
+     * #1069: remove the per-home files of a deleted home from the state folder: its
+     * clean-scan cache, its sweep time and its save-failure marker. A later home with
+     * the same name then starts with a full scan and no stale alert.
+     */
+    public static function forgetHome(string $user): void
+    {
+        if ($user === '') return;
+        $safe = preg_replace('/[^A-Za-z0-9_-]/', '_', $user) ?: 'root';
+        @unlink(self::cleanCachePath($user));
+        @unlink(rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep-' . $safe . '.ts');
+        @unlink(self::saveFailureMarker($user));
+    }
+
     private static function cleanCachePath(string $user): string
     {
         $safe = preg_replace('/[^A-Za-z0-9_-]/', '_', $user) ?: 'root';
@@ -988,7 +1046,7 @@ final class SecretGuardService
         if (!is_array($data) || ($data['fp'] ?? '') !== $fingerprint || !is_array($data['files'] ?? null)) return [];
         $out = [];
         foreach ($data['files'] as $rel => $sig) {
-            if (is_string($rel) && is_string($sig) && preg_match('/^\d+:\d+(?:;(?:\d+:\d+|-)){0,2}$/D', $sig) === 1) $out[$rel] = $sig;
+            if (is_string($rel) && is_string($sig) && preg_match('/^\d+:\d+(?:;(?:\d+:\d+|-)){0,2}\|(?:\d+:\d+(?:;(?:\d+:\d+|-)){0,2})?$/D', $sig) === 1) $out[$rel] = $sig;
         }
         return $out;
     }
@@ -1010,6 +1068,82 @@ final class SecretGuardService
      * -wal file while the main file keeps its size and mtime. With $forRecord, null when
      * any part changed in the last 2 s (it may still be written; scan it next time).
      */
+    /**
+     * #1070: "ino:ctime" of a live file (plus ";ino:ctime" or ";-" for -wal and -journal
+     * of a database). ctime cannot be set back by touch, so a rewrite that restores the
+     * old size and mtime still changes this part. A copy (rsync) gets a new inode and
+     * ctime, so this part is only ever compared on the live file itself.
+     */
+    private static function liveSignature(string $file, bool $database): ?string
+    {
+        $parts = [];
+        foreach ($database ? ['', '-wal', '-journal'] : [''] as $suffix) {
+            $path = $file . $suffix;
+            clearstatcache(true, $path);
+            $stat = @lstat($path);
+            if ($stat === false || (($stat['mode'] & 0170000) !== 0100000)) {
+                if ($suffix === '') return null;
+                $parts[] = '-';
+                continue;
+            }
+            $parts[] = $stat['ino'] . ':' . $stat['ctime'];
+        }
+        return implode(';', $parts);
+    }
+
+    /** #1070: the live home that a detached copy came from (AICLI_SECRET_GUARD_LIVE_ROOT), or null. */
+    private static function liveRootForDetached(): ?string
+    {
+        $root = getenv('AICLI_SECRET_GUARD_LIVE_ROOT');
+        if (!is_string($root) || $root === '' || is_link($root)) return null;
+        $real = realpath($root);
+        return ($real !== false && is_dir($real)) ? $real : null;
+    }
+
+    /**
+     * #1070: whether a cache entry ("portable|live") still describes a clean file.
+     * - Live sweep: the file's size:mtime AND its ino:ctime must match; an entry
+     *   without a live part is scanned again (and then gets one).
+     * - Detached copy with its live home: the copy's size:mtime must match, and the
+     *   live file must still have the same size:mtime and ino:ctime as the live scan
+     *   recorded. An entry without a live part is not trusted.
+     * - Detached copy without a live home (a bake of a layer): size:mtime only.
+     */
+    private static function cleanCacheHit(string $entry, string $file, string $rel, bool $detached, ?string $liveRoot): bool
+    {
+        [$portable, $live] = array_pad(explode('|', $entry, 2), 2, '');
+        $database = self::isPotentialSqlitePath($rel);
+        if (self::cleanSignature($file, $database, false) !== $portable) return false;
+        if (!$detached) return $live !== '' && self::liveSignature($file, $database) === $live;
+        if ($liveRoot === null) return true;
+        if ($live === '') return false;
+        $liveFile = $liveRoot . '/' . $rel;
+        return self::cleanSignature($liveFile, $database, false) === $portable
+            && self::liveSignature($liveFile, $database) === $live;
+    }
+
+    /**
+     * #1070: the cache entry to record after a clean scan, or null. The live part is
+     * always taken from the live file: the file itself in a live sweep, or the live
+     * home's copy source in a backup, when it still has the copy's size:mtime. A bake
+     * without a live home records the portable part only.
+     */
+    private static function cleanCacheEntry(string $file, string $rel, bool $detached, ?string $liveRoot): ?string
+    {
+        $database = self::isPotentialSqlitePath($rel);
+        $portable = self::cleanSignature($file, $database, true);
+        if ($portable === null) return null;
+        if (!$detached) {
+            $live = self::liveSignature($file, $database);
+            return $live === null ? null : $portable . '|' . $live;
+        }
+        if ($liveRoot === null) return $portable . '|';
+        $liveFile = $liveRoot . '/' . $rel;
+        if (self::cleanSignature($liveFile, $database, false) !== $portable) return null;
+        $live = self::liveSignature($liveFile, $database);
+        return $live === null ? null : $portable . '|' . $live;
+    }
+
     private static function cleanSignature(string $file, bool $database, bool $forRecord): ?string
     {
         $parts = [];
@@ -1028,10 +1162,13 @@ final class SecretGuardService
         return implode(';', $parts);
     }
 
-    private static function beginScrub(): void
+    private static function beginScrub(string $scope): void
     {
         $started = getenv('AICLI_SECRET_GUARD_STARTED_AT');
-        self::$scrubStartedAt = (is_string($started) && ctype_digit($started)) ? (int)$started : self::now();
+        self::$scrubStartedAt = $scope === 'sweep' && self::$sweepRunStartedAt !== null
+            ? self::$sweepRunStartedAt
+            : ((is_string($started) && ctype_digit($started)) ? (int)$started : self::now());
+        self::$scrubLimitSeconds = $scope === 'sweep' ? self::sweepLimitSeconds() : self::snapshotLimitSeconds();
     }
 
     private static function textStageFailure(string $user, string $relative, string $reason): array
@@ -1096,7 +1233,7 @@ final class SecretGuardService
             'sqlite_extension_unavailable' => 'SQLite support is unavailable',
             'sqlite_temp_store_failed' => 'temporary SQLite storage could not be prepared',
             'sqlite_quick_check_failed' => 'the SQLite integrity check failed',
-            'scrub_deadline_exceeded' => 'the five minute scrub limit was reached',
+            'scrub_deadline_exceeded' => 'the configured secret check time limit was reached',
         ][$reason] ?? 'the secret check could not finish';
     }
 

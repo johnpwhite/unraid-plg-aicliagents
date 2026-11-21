@@ -383,6 +383,19 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                             <?=aicli_help_panel('secret-live-sweep')?>
                             <div data-testid="secret-sweep-status" style="margin-top:6px; font-size:11px; opacity:0.75;"><?=htmlspecialchars($secretSweepStatusText, ENT_QUOTES, 'UTF-8')?></div>
                         </dd>
+
+                        <dt>Secret sweep time limit <?=aicli_help_btn('secret-sweep-limit', 'Secret sweep time limit')?></dt>
+                        <dd>
+                            <div class="input-row"><label for="secret_sweep_limit_seconds">Seconds</label><input type="number" name="secret_sweep_limit_seconds" id="secret_sweep_limit_seconds" aria-label="Secret sweep time limit" data-testid="secret-sweep-limit" value="<?=htmlspecialchars((string)\AICliAgents\Services\SecretGuardService::sweepLimitSeconds(), ENT_QUOTES, 'UTF-8')?>" min="60" max="3600" step="1" style="width:7em;" <?=$autoSave?>></div>
+                            <?=aicli_help_panel('secret-sweep-limit')?>
+                        </dd>
+
+                        <dt>Secret check time limit for saves and backups <?=aicli_help_btn('secret-snapshot-limit', 'Secret check time limit for saves and backups')?></dt>
+                        <dd>
+                            <div class="input-row"><label for="secret_snapshot_limit_seconds">Seconds</label><input type="number" name="secret_snapshot_limit_seconds" id="secret_snapshot_limit_seconds" aria-label="Secret check time limit for saves and backups" data-testid="secret-snapshot-limit" value="<?=htmlspecialchars((string)\AICliAgents\Services\SecretGuardService::snapshotLimitSeconds(), ENT_QUOTES, 'UTF-8')?>" min="60" max="7200" step="1" style="width:7em;" <?=$autoSave?>></div>
+                            <?=aicli_help_panel('secret-snapshot-limit')?>
+                        </dd>
+
                         <?php /* UX_SAFETY_AND_RECOVERY.md R1: ask before Close stops an agent that is working. Default On. Only a person changes it. It saves at once, with no question: it is a confirmation, not a protection of the server. */ ?>
                         <dt>Ask before closing a busy workspace <?=aicli_help_btn('confirm-close-busy', 'Ask before closing a busy workspace')?></dt>
                         <dd>

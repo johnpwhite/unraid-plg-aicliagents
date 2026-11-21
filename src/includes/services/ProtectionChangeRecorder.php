@@ -36,6 +36,8 @@ final class ProtectionChangeRecorder {
         'secret_snapshot_redaction'     => 'Remove secrets from saved agent files',
         'secret_live_sweep'             => 'Sweep live homes for secrets',
         'secret_sweep_interval_minutes' => 'Secret sweep interval (minutes)',
+        'secret_sweep_limit_seconds'    => 'Secret sweep time limit (seconds)',
+        'secret_snapshot_limit_seconds' => 'Secret check time limit (saves and backups)',
         // Confirmations (UX_SAFETY_AND_RECOVERY.md).
         'confirm_close_busy'           => 'Ask before closing a busy workspace',
         // Agent tools and agent write rights.
@@ -229,7 +231,10 @@ final class ProtectionChangeRecorder {
     /** The words that the tray and the ledger show for a value. Never a secret value. */
     public static function show(string $key, string $value): string {
         // A 0/1 switch ABOUT secrets (notebook_allow_prod_secrets) holds no secret: show On or Off.
-        $secretGuardSetting = in_array($key, ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'secret_sweep_interval_minutes'], true);
+        $secretGuardSetting = in_array($key, [
+            'secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'secret_sweep_interval_minutes',
+            'secret_sweep_limit_seconds', 'secret_snapshot_limit_seconds',
+        ], true);
         if (!$secretGuardSetting && $key !== 'notebook_allow_prod_secrets' && preg_match(self::SECRET_NAME, $key) === 1) return '(hidden)';
         if (isset(self::WORDS[$key][$value])) return self::WORDS[$key][$value];
         if ($value === '') return 'empty';

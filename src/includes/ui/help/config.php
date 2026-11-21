@@ -381,4 +381,10 @@ HTML,
     'secret-live-sweep' => <<<'HTML'
 <p>The plugin checks live homes at this interval. It skips open files and files whose owner agent runs. It does not wait for home storage locks. A later sweep checks skipped files.</p>
 HTML,
+    'secret-sweep-limit' => <<<'HTML'
+<p>This setting limits how long a timed sweep can check live homes. Default: 300 seconds. Raise this limit when a sweep stops before it checks all changed files.</p>
+HTML,
+    'secret-snapshot-limit' => <<<'HTML'
+<p>This setting limits how long a home save, backup or bake can check saved files. Default: 1,800 seconds. Raise this limit when a save, backup or bake stops before its secret check finishes.</p>
+HTML,
 ];
