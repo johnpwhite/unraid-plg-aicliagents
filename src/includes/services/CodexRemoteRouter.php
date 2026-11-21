@@ -105,6 +105,16 @@ final class CodexRemoteRouter {
         return is_string($cwd) && $cwdAllowed($cwd, $mode);
     }
 
+    /** Only the terminal TUI may answer an approval; the phone can observe it but cannot resolve it. */
+    public static function approvalResponseMayForward(array $approval, string $actor): bool {
+        return $actor === 'terminal' && (string)($approval['decision_owner'] ?? '') === 'terminal';
+    }
+
+    /** Unix sockets are not regular files. Check their lstat mode directly. */
+    public static function isWorkspaceUnixSocket(string $path): bool {
+        return CodexRemoteProcess::isUnixSocketPath($path);
+    }
+
     /** Restrict a list request to server-selected exact working directories. */
     public static function constrainDiscovery(array $message, string $mode, ?array $allowedCwds): array {
         if (!in_array((string)($message['method'] ?? ''), ['thread/list', 'thread/search'], true) || $mode === 'all') return $message;
@@ -277,6 +287,12 @@ final class CodexRemoteRouter {
         return false;
     }
 
+    /** Reject local files on every method that carries the Codex UserInput array. */
+    public static function hasUnsafeLocalMediaRequest(array $message): bool {
+        $params = is_array($message['params'] ?? null) ? $message['params'] : [];
+        return array_key_exists('input', $params) && self::hasLocalMediaInput($message);
+    }
+
     /** Admission counts both one-use listeners and established phone peers. */
     public static function canRegisterConnection(string $fingerprint, array $listeners, array $peers, int $maxTotal, int $maxPerDevice, int $pendingTotal = 0): bool {
         if ($maxTotal < 1 || $maxPerDevice < 1) return false;
@@ -300,7 +316,8 @@ final class CodexRemoteRouter {
     public static function threadCwdMatches(array $message, ?string $threadCwd): bool {
         $params = is_array($message['params'] ?? null) ? $message['params'] : [];
         if (!array_key_exists('cwd', $params) || $params['cwd'] === null) return true;
-        return is_string($params['cwd']) && $threadCwd !== null && $params['cwd'] === $threadCwd;
+        return is_string($params['cwd']) && $threadCwd !== null
+            && CodexRemoteService::canonicalWorkspaceCwd($params['cwd']) === CodexRemoteService::canonicalWorkspaceCwd($threadCwd);
     }
 
     /** Build a JSON-RPC error with a fixed message. */
@@ -649,9 +666,9 @@ final class CodexRemoteRouter {
             if ($id === '' || $cwd === '') continue;
             $status = CodexRemoteProcess::workspaceStatus($id);
             $socket = CodexRemoteProcess::workspaceSocket($id);
-            if (empty($status['available']) || is_link($socket) || @filetype($socket) !== 'socket') continue;
-            if (strlen('unix://' . $socket) > 104) continue;
-            $out[$id] = ['id' => $id, 'cwd' => $cwd, 'socket_path' => $socket];
+            if (empty($status['available']) || is_link($socket) || !self::isWorkspaceUnixSocket($socket)) continue;
+            if (strlen('unix://' . $socket) > CodexRemoteProcess::MAX_UNIX_SOCKET_ENDPOINT_BYTES) continue;
+            $out[$id] = ['id' => $id, 'cwd' => CodexRemoteService::canonicalWorkspaceCwd($cwd), 'socket_path' => $socket];
         }
         return $out;
     }
@@ -855,10 +872,11 @@ final class CodexRemoteRouter {
                 self::log($id, 'approval', self::safeId($message['id']), 'stale_approval');
                 return;
             }
-            if (($approval['backend_key'] !== 'history' && (empty($p['workspace_backends'][$approval['backend_key']]['ready'])
+            if (!self::approvalResponseMayForward($approval, 'phone')
+                || ($approval['backend_key'] !== 'history' && (empty($p['workspace_backends'][$approval['backend_key']]['ready'])
                     || !self::workspaceRouteAvailable((string)$approval['backend_key'])))
                 || !self::approvalResponseAllowed($approval['thread_id'], $p['thread_cwds'], CodexRemoteService::conversationMode(), [CodexRemoteService::class, 'conversationCwdAllowed'])) {
-                self::log($id, 'approval', self::safeId($message['id']), 'deny_approval', (string)$approval['thread_id']);
+                self::log($id, 'approval', self::safeId($message['id']), 'phone_approval_denied', (string)$approval['thread_id']);
                 return;
             }
             $message['id'] = $approval['backend_id'];
@@ -891,7 +909,7 @@ final class CodexRemoteRouter {
             self::log($id, $method, self::safeId($clientRequestId), 'deny_policy');
             return;
         }
-        if ($method === 'turn/start' && self::hasLocalMediaInput($message)) {
+        if (self::hasUnsafeLocalMediaRequest($message)) {
             self::queue($p, 'to_client', self::errorMessage($message['id'], -32602, 'Local image and audio files are not available from the phone.'));
             self::log($id, $method, self::safeId($message['id']), 'deny_local_media');
             return;
@@ -904,12 +922,13 @@ final class CodexRemoteRouter {
                 self::log($id, $method, self::safeId($message['id']), 'deny_cwd');
                 return;
             }
+            $message['params']['cwd'] = (string)$p['workspace_backends'][$workspaceId]['cwd'];
             self::forwardClientRequest($p, $message, $method, null, $workspaceId);
             return;
         }
         if (in_array($method, ['thread/list', 'thread/search'], true)) {
             $mode = CodexRemoteService::conversationMode();
-            $cwds = CodexRemoteService::conversationCwds($mode);
+            $cwds = CodexRemoteService::conversationDiscoveryCwds($mode);
             if ($mode !== 'all' && $cwds === []) {
                 self::queue($p, 'to_client', json_encode(['jsonrpc' => '2.0', 'id' => $message['id'], 'result' => ['data' => [], 'nextCursor' => null, 'backwardsCursor' => null]], JSON_UNESCAPED_SLASHES) . "\n");
                 return;
@@ -958,7 +977,7 @@ final class CodexRemoteRouter {
     }
 
     private static function sharedWorkspaceForCwd(string $cwd): ?string {
-        return self::selectSharedWorkspace($cwd, array_values(self::eligibleWorkspaceDestinations()),
+        return self::selectSharedWorkspace(CodexRemoteService::canonicalWorkspaceCwd($cwd), array_values(self::eligibleWorkspaceDestinations()),
             static fn(string $path): bool => CodexRemoteService::conversationCwdAllowed($path, CodexRemoteService::conversationMode()));
     }
 
@@ -1261,7 +1280,8 @@ final class CodexRemoteRouter {
         $backendId = $message['id'];
         $clientId = self::newBackendId($p);
         $message['id'] = $clientId;
-        $p['server_requests'][self::idKey($clientId)] = ['backend_id' => $backendId, 'backend_key' => $backendKey, 'thread_id' => $threadId];
+        $p['server_requests'][self::idKey($clientId)] = ['backend_id' => $backendId, 'backend_key' => $backendKey,
+            'thread_id' => $threadId, 'decision_owner' => 'terminal'];
         self::queue($p, 'to_client', json_encode($message, JSON_UNESCAPED_SLASHES) . "\n");
         self::log($id, $method, self::safeId($backendId), 'approval_forward', $threadId ?? '');
     }

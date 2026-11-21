@@ -344,8 +344,10 @@ final class CodexRemoteService {
     /** True only for a known Codex workspace that does not run with restricted-user rights. */
     public static function isManagedWorkspaceCwd(string $cwd): bool {
         if ($cwd === '') return false;
+        $canonical = self::canonicalWorkspaceCwd($cwd);
         foreach (self::codexWorkspaces() as $workspace) {
-            if ((string)($workspace['path'] ?? '') === $cwd && self::workspaceIsUnrestrictedCodex($workspace)) return true;
+            $path = (string)($workspace['path'] ?? '');
+            if ($path !== '' && self::canonicalWorkspaceCwd($path) === $canonical && self::workspaceIsUnrestrictedCodex($workspace)) return true;
         }
         return false;
     }
@@ -399,24 +401,47 @@ final class CodexRemoteService {
                     continue;
                 }
             }
-            $paths[$path] = true;
+            $paths[self::canonicalWorkspaceCwd($path)] = true;
         }
         return array_keys($paths);
     }
 
+    /** Use the same launch path for workspace identity and Codex thread CWD comparisons. */
+    public static function canonicalWorkspaceCwd(string $cwd): string {
+        if ($cwd === '' || str_contains($cwd, "\0")) return '';
+        $path = rtrim($cwd, '/');
+        if ($path === '') $path = '/';
+        $canonical = PoolPathService::launchDirectory($path, ConfigService::getConfig());
+        return rtrim($canonical, '/') ?: '/';
+    }
+
+    /** Include configured and launch paths in exact Codex queries, then authorize rows by the canonical path. */
+    public static function conversationDiscoveryCwds(?string $mode = null, ?callable $runningCheck = null): ?array {
+        $allowed = self::conversationCwds($mode, $runningCheck);
+        if ($allowed === null) return null;
+        $set = array_fill_keys($allowed, true);
+        foreach (self::codexWorkspaces() as $workspace) {
+            $configured = (string)($workspace['path'] ?? '');
+            $canonical = self::canonicalWorkspaceCwd($configured);
+            if ($configured !== '' && isset($set[$canonical])) $set[$configured] = true;
+        }
+        return array_keys($set);
+    }
+
     /** A thread's recorded cwd must match an eligible workspace, except All saved conversations in this user's Codex home. */
-    public static function conversationCwdAllowed(string $cwd, ?string $mode = null): bool {
+    public static function conversationCwdAllowed(string $cwd, ?string $mode = null, ?callable $runningCheck = null): bool {
         if ($cwd === '' || str_contains($cwd, "\0")) return false;
+        $canonicalCwd = self::canonicalWorkspaceCwd($cwd);
         $mode ??= self::conversationMode();
         foreach (self::codexWorkspaces() as $workspace) {
             $path = (string)($workspace['path'] ?? '');
-            if ($path !== $cwd) continue;
+            if ($path === '' || self::canonicalWorkspaceCwd($path) !== $canonicalCwd) continue;
             $runAs = (string)($workspace['runAs'] ?? ($workspace['spawn']['run']['runAs'] ?? 'root'));
             if ($runAs !== '' && $runAs !== 'root') return false;
             if ($mode === 'all') return true;
         }
         if ($mode === 'all') return true;
-        return in_array($cwd, self::conversationCwds($mode) ?? [], true);
+        return in_array($canonicalCwd, self::conversationCwds($mode, $runningCheck) ?? [], true);
     }
 
     // ---- key pair ---------------------------------------------------------------------

@@ -15,6 +15,7 @@ final class CodexRemoteProcess {
     /** Seconds that a stop waits for a graceful exit before it signals again, and then before it gives up. */
     public const STOP_BUDGET_SECONDS = 15;
     public const ORPHAN_WORKSPACE_GRACE_SECONDS = 120;
+    public const MAX_UNIX_SOCKET_ENDPOINT_BYTES = 104;
     /** Readiness poll of the start: 50 tries at 0.1 seconds. */
     public const READY_TRIES = 50;
     public const READY_SLEEP_US = 100000;
@@ -37,6 +38,7 @@ final class CodexRemoteProcess {
     /** @var (callable(string,array<string,string>,string):bool)|null */
     public static $workspaceReadyProbeForTests = null;
     public static ?string $controlDirForTests = null;
+    public static ?string $workspaceSocketDirForTests = null;
 
     // ---- places ----------------------------------------------------------------------
 
@@ -135,10 +137,29 @@ final class CodexRemoteProcess {
     public static function routerPidfile(): string { return self::controlDir() . '/router.pid'; }
     public static function historySocket(): string { return self::controlDir() . '/history.sock'; }
     public static function workspaceHash(string $workspaceId): string { return substr(hash('sha256', $workspaceId), 0, 24); }
-    public static function workspaceSocket(string $workspaceId): string { return self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.sock'; }
+    public static function workspaceSocketDir(): string { return self::$workspaceSocketDirForTests ?? '/run/aicli-codex-remote'; }
+    public static function workspaceSocket(string $workspaceId): string { return rtrim(self::workspaceSocketDir(), '/') . '/workspace-' . self::workspaceHash($workspaceId) . '.sock'; }
     public static function workspacePidfile(string $workspaceId): string { return self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.pid'; }
     public static function workspaceLaunchFile(string $workspaceId): string { return self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.launch.json'; }
     public static function routerScript(): string { return dirname(__DIR__, 2) . '/scripts/codex-remote-router.php'; }
+
+    /** Make the short socket directory private to this plugin process. */
+    public static function ensureWorkspaceSocketDir(): bool {
+        $dir = self::workspaceSocketDir();
+        if (is_link($dir)) return false;
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) return false;
+        $stat = @lstat($dir);
+        if (!is_array($stat) || (($stat['mode'] & 0170000) !== 0040000) || is_link($dir)) return false;
+        @chmod($dir, 0700);
+        $stat = @lstat($dir);
+        return is_array($stat) && (($stat['mode'] & 0170000) === 0040000) && (($stat['mode'] & 0777) === 0700);
+    }
+
+    /** lstat checks the socket itself and does not mistake a regular file or symlink for a listener. */
+    public static function isUnixSocketPath(string $path): bool {
+        $stat = @lstat($path);
+        return is_array($stat) && (($stat['mode'] & 0170000) === 0140000);
+    }
 
     /** @return array<string,mixed>|null */
     public static function readRecord(): ?array {
@@ -150,7 +171,9 @@ final class CodexRemoteProcess {
     /** @return array<string,mixed>|null */
     public static function readWorkspaceRecord(string $workspaceId): ?array {
         if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)) return null;
-        $raw = @file_get_contents(self::workspacePidfile($workspaceId));
+        $path = self::workspacePidfile($workspaceId);
+        if (is_link($path)) return null;
+        $raw = @file_get_contents($path);
         $record = is_string($raw) ? json_decode($raw, true) : null;
         return is_array($record) && (string)($record['workspace_id'] ?? '') === $workspaceId
             && (int)($record['pid'] ?? 0) > 1 ? $record : null;
@@ -160,11 +183,27 @@ final class CodexRemoteProcess {
     public static function workspaceRecordMatches(array $record): bool {
         $workspaceId = (string)($record['workspace_id'] ?? '');
         $socket = (string)($record['socket'] ?? '');
+        $binary = (string)($record['binary'] ?? '');
         if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId) || $socket !== self::workspaceSocket($workspaceId)) return false;
+        if ($binary === '' || str_contains($binary, "\0")) return false;
         $pid = (int)($record['pid'] ?? 0);
         $id = self::identity($pid);
         return $id !== null && $id['start'] === (string)($record['start'] ?? '')
-            && str_contains($id['cmdline'], 'app-server') && str_contains($id['cmdline'], 'unix://' . $socket);
+            && self::workspaceCommandMatches(self::processArguments($pid), $binary, $socket);
+    }
+
+    /** @return list<string> */
+    private static function processArguments(int $pid): array {
+        $raw = @file_get_contents(self::$procRoot . '/' . $pid . '/cmdline');
+        if (!is_string($raw)) return [];
+        return array_values(array_filter(explode("\0", $raw), static fn(string $arg): bool => $arg !== ''));
+    }
+
+    /** The server executable and endpoint are exact argv entries, not command-line substrings. */
+    private static function workspaceCommandMatches(array $args, string $binary, string $socket): bool {
+        $listen = array_search('--listen', $args, true);
+        return ($args[0] ?? '') === $binary && in_array('app-server', $args, true)
+            && $listen !== false && (string)($args[$listen + 1] ?? '') === 'unix://' . $socket;
     }
 
     /** True when the recorded PID still has the recorded start identity, even if its command line changed. */
@@ -179,12 +218,84 @@ final class CodexRemoteProcess {
     /** Remove a socket only when it is a stale Unix socket with no listener. */
     public static function canRemoveStaleWorkspaceSocket(string $socket, ?callable $connectProbe = null): bool {
         if (!file_exists($socket) && !is_link($socket)) return true;
-        if (is_link($socket) || @filetype($socket) !== 'socket') return false;
+        if (is_link($socket) || !self::isUnixSocketPath($socket)) return false;
         if ($connectProbe !== null) return !(bool)$connectProbe($socket);
         $connection = @stream_socket_client('unix://' . $socket, $errno, $error, 0.2, STREAM_CLIENT_CONNECT);
         if (!is_resource($connection)) return true;
         @fclose($connection);
         return false;
+    }
+
+    /** Archive damaged state and recover a server only when its exact binary, socket and process identity match. */
+    public static function recoverWorkspaceState(string $workspaceId, string $binary, string $home): array {
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId) || $binary === '' || str_contains($binary, "\0")) {
+            return ['ok' => false, 'record' => null];
+        }
+        $pidfile = self::workspacePidfile($workspaceId);
+        $socket = self::workspaceSocket($workspaceId);
+        $record = self::readWorkspaceRecord($workspaceId);
+        if ($record !== null && self::workspaceRecordMatches($record)) return ['ok' => true, 'record' => $record];
+
+        $matches = self::findWorkspaceProcesses($workspaceId, $binary);
+        if (count($matches) > 1) return ['ok' => false, 'record' => null];
+        if (count($matches) === 1) {
+            $process = $matches[0];
+            if ((file_exists($pidfile) || is_link($pidfile)) && !self::archiveWorkspaceArtifact($pidfile, 'corrupt')) {
+                return ['ok' => false, 'record' => null];
+            }
+            $record = ['workspace_id' => $workspaceId, 'pid' => $process['pid'], 'start' => $process['start'], 'home' => $home,
+                'codex_home' => rtrim($home, '/') . '/.codex', 'cwd' => $process['cwd'], 'binary' => $binary,
+                'socket' => $socket, 'started' => time()];
+            self::writeWorkspaceRecord($workspaceId, $record);
+            return ['ok' => true, 'record' => $record];
+        }
+
+        if (!self::archiveStaleWorkspaceSocket($socket)) return ['ok' => false, 'record' => null];
+        if ((file_exists($pidfile) || is_link($pidfile)) && !self::archiveWorkspaceArtifact($pidfile, 'corrupt')) {
+            return ['ok' => false, 'record' => null];
+        }
+        return ['ok' => true, 'record' => null];
+    }
+
+    /** @return list<array{pid:int,start:string,cwd:string}> */
+    private static function findWorkspaceProcesses(string $workspaceId, string $binary): array {
+        $socket = self::workspaceSocket($workspaceId);
+        $found = [];
+        foreach ((array)glob(rtrim(self::$procRoot, '/') . '/[0-9]*') as $procDir) {
+            $pid = (int)basename($procDir);
+            if ($pid <= 1 || !is_dir($procDir)) continue;
+            $identity = self::identity($pid);
+            if ($identity === null) continue;
+            $args = self::processArguments($pid);
+            if (!self::workspaceCommandMatches($args, $binary, $socket)) continue;
+            $cwd = @readlink($procDir . '/cwd');
+            $found[] = ['pid' => $pid, 'start' => $identity['start'], 'cwd' => is_string($cwd) ? $cwd : ''];
+        }
+        return $found;
+    }
+
+    private static function archiveStaleWorkspaceSocket(string $socket): bool {
+        if (!file_exists($socket) && !is_link($socket)) return true;
+        if (is_link($socket)) return false;
+        $stat = @lstat($socket);
+        if (!is_array($stat)) return true;
+        $type = $stat['mode'] & 0170000;
+        if ($type === 0140000) {
+            if (!self::canRemoveStaleWorkspaceSocket($socket)) return false;
+        } elseif ($type !== 0100000) return false;
+        return self::archiveWorkspaceArtifact($socket, 'stale');
+    }
+
+    /** Keep an unreadable record or stale socket for review instead of deleting it. */
+    private static function archiveWorkspaceArtifact(string $path, string $label): bool {
+        if (!file_exists($path) && !is_link($path)) return true;
+        if (is_link($path)) return false;
+        try { $suffix = bin2hex(random_bytes(4)); }
+        catch (\Throwable $e) { $suffix = (string)getmypid(); }
+        $archive = $path . '.' . $label . '-' . time() . '-' . $suffix;
+        if (file_exists($archive) || is_link($archive) || !@rename($path, $archive)) return false;
+        @chmod($archive, 0600);
+        return true;
     }
 
     /** The Settings card can report whether a workspace server is available without exposing its pid. */
@@ -304,8 +415,9 @@ final class CodexRemoteProcess {
             $again = self::blockedReason();
             if ($again !== null) return ['ok' => false, 'started' => false, 'message' => $again];
             if (!CodexRemoteService::enabled()) return ['ok' => false, 'started' => false, 'message' => 'ChatGPT Remote is off.'];
+            if (!self::ensureWorkspaceSocketDir()) return ['ok' => false, 'started' => false, 'message' => 'The private workspace socket directory is unavailable.'];
             $socket = self::workspaceSocket($workspaceId);
-            if (strlen('unix://' . $socket) > 104) return ['ok' => false, 'started' => false, 'message' => 'The workspace socket path is too long.'];
+            if (strlen('unix://' . $socket) > self::MAX_UNIX_SOCKET_ENDPOINT_BYTES) return ['ok' => false, 'started' => false, 'message' => 'The workspace socket path is too long.'];
             $home = self::pluginHome($user === '' ? 'root' : $user);
             // Match the terminal's effective environment without putting secrets in argv or logs.
             // proc_open receives this map as the child environment; the shell RUN_SCRIPT remains the TUI injector.
@@ -320,11 +432,10 @@ final class CodexRemoteProcess {
                 if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', (string)$key) || !is_scalar($value)) unset($env[$key]);
                 else $env[$key] = (string)$value;
             }
-            $record = self::readWorkspaceRecord($workspaceId);
             $pidfile = self::workspacePidfile($workspaceId);
-            if (file_exists($pidfile) && $record === null) {
-                return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server record cannot be verified.'];
-            }
+            $recovery = self::recoverWorkspaceState($workspaceId, $binary, $home);
+            if (empty($recovery['ok'])) return ['ok' => false, 'started' => false, 'message' => 'The previous workspace app-server state cannot be verified.'];
+            $record = $recovery['record'];
             if ($record !== null && self::workspaceRecordMatches($record)) {
                 if ((string)($record['cwd'] ?? '') === $cwd && (string)($record['binary'] ?? '') === $binary && self::probeWorkspaceReady($binary, $env, $socket)) {
                     return ['ok' => true, 'started' => false, 'message' => 'running', 'socket' => $socket];
@@ -333,15 +444,10 @@ final class CodexRemoteProcess {
                     return ['ok' => false, 'started' => false, 'message' => 'The previous workspace app-server did not stop.'];
                 }
             } elseif ($record !== null) {
-                if (self::workspaceRecordIdentityAlive($record) || !self::canRemoveStaleWorkspaceSocket($socket)) {
+                if (self::workspaceRecordIdentityAlive($record) || !self::archiveStaleWorkspaceSocket($socket)) {
                     return ['ok' => false, 'started' => false, 'message' => 'The previous workspace app-server identity cannot be verified.'];
                 }
-                @unlink($pidfile);
-                if (file_exists($socket)) @unlink($socket);
-            } elseif (!self::canRemoveStaleWorkspaceSocket($socket)) {
-                return ['ok' => false, 'started' => false, 'message' => 'An unrecorded workspace app-server still owns the socket.'];
-            } elseif (file_exists($socket)) {
-                @unlink($socket);
+                if (!self::archiveWorkspaceArtifact($pidfile, 'stale')) return ['ok' => false, 'started' => false, 'message' => 'The previous workspace app-server record cannot be archived.'];
             }
             if (!is_executable($binary) && self::$workspaceSpawnForTests === null) {
                 return ['ok' => false, 'started' => false, 'message' => 'The installed Codex binary is not available.'];

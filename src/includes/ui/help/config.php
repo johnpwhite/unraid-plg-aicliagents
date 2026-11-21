@@ -370,7 +370,7 @@ HTML,
 <p>Shows the welcome guide to a person who opens the plugin for the first time. Off never shows it.</p>
 HTML,
     'codex-remote-switch' => <<<'HTML'
-<p>Off stops the Codex app-server for the phone and refuses every phone command. On lets the ChatGPT mobile app (tested on iPhone; Android not tested yet) direct Codex on this server, with the permissions of the plugin user. Codex may have full file access and asks for approval on request.</p>
+<p>Off stops the Codex app-server for the phone and refuses every phone command. On lets the ChatGPT mobile app (tested on iPhone; Android not tested yet) direct Codex on this server, with the permissions of the plugin user. Codex may have full file access and asks for approval on request. For a shared live session, the phone can view an approval request, but only the terminal can approve or reject it.</p>
 HTML,
     'codex-remote-label' => <<<'HTML'
 <p>The device name for the phone or tablet. It shows in the Activity tray, so you can see which device did what. For example: phone or laptop.</p>
