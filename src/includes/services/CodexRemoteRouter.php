@@ -35,7 +35,6 @@ final class CodexRemoteRouter {
     public const INPUT_SAFETY_CEILING_BYTES = CodexRemoteService::SAFETY_CEILING_BYTES;
     public const SELECT_FAILURE_BACKOFF_MICROSECONDS = 100000;
 
-    private static int $sequence = 0;
     /** @var (callable(int):void)|null test seam for the select-failure backoff */
     public static $selectFailureBackoffForTests = null;
 
@@ -253,6 +252,7 @@ final class CodexRemoteRouter {
         $controlClients = [];
         $peers = [];
         $meta = [];
+        // @phpstan-ignore-next-line The router is a daemon: the loop ends only when the process gets a stop signal.
         while (true) {
             $read = [$control];
             $write = [];

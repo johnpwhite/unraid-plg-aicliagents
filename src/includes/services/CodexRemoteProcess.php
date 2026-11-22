@@ -113,6 +113,7 @@ final class CodexRemoteProcess {
      * True when the recorded process is the one that is alive now: same process id, same start time, and a command line
      * that still names the app-server. $needle is the word that the command line must hold (app-server by default).
      * @param array{pid?:int,start?:string} $record
+     * @phpstan-impure it reads /proc, so two calls can differ
      */
     public static function recordMatches(array $record, ?string $needle = 'app-server'): bool {
         $pid = (int)($record['pid'] ?? 0);
@@ -297,7 +298,8 @@ final class CodexRemoteProcess {
         if ($record !== null && !self::recordMatches($record, 'codex-remote-router.php')) @unlink(self::routerPidfile());
         @unlink(self::controlDir() . '/router-control.sock');
         $env = self::serverEnv($user);
-        $php = PHP_BINARY !== '' ? PHP_BINARY : '/usr/bin/php';
+        // #1075: the command-line PHP; the web server's own binary is php-fpm, which cannot run the router (#880).
+        $php = UtilityService::cliPhpBinary();
         $log = self::controlDir() . '/router.log';
         $pid = self::$routerSpawnForTests !== null
             ? (self::$routerSpawnForTests)($php, $env, $log)
@@ -356,7 +358,7 @@ final class CodexRemoteProcess {
         $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, self::pluginHomeFromEnv($env), $env);
         umask($old);
         if (!is_resource($proc)) return null;
-        return (int)(proc_get_status($proc)['pid'] ?? 0) ?: null;
+        return (int)proc_get_status($proc)['pid'] ?: null;
     }
 
     private static function writeRouterRecord(array $record): void {
