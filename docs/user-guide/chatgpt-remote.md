@@ -6,7 +6,7 @@
 
 ## In plain words
 
-You can direct Codex on your Unraid server from the ChatGPT app on your iPhone. The plugin runs the Codex service that the app talks to. It gives each phone its own key, so you can remove one phone without the others. A phone key can run only the Codex commands that the app needs. It cannot open a shell on your server. The feature is off until you turn it on.
+You can direct Codex on your Unraid server from the ChatGPT mobile app (tested on iPhone; Android not tested yet). The plugin runs the Codex service that the app talks to. It gives each phone its own key, so you can remove one phone without the others. A phone key can run only the Codex commands that the app needs. It cannot open a shell on your server. The feature is off until you turn it on.
 
 ## Where to find it
 
@@ -26,7 +26,7 @@ The phone can direct Codex with the permissions of the plugin user. Codex on thi
 ## Connect an iPhone
 
 1. Open **Settings**, **Configuration** tab, card **ChatGPT Remote**. Set **ChatGPT Remote for Codex** to **On**.
-2. Type a name in the device field, for example `My iPhone`. Select **Add device**.
+2. Type a name in the device field, for example `My phone`. Select **Add device**.
 3. A dialog shows the private key. Select **Copy private key**. Close the dialog only after you paste the key on the phone. You cannot see this key again.
 4. On the iPhone, open ChatGPT. Add a host. Enter the address of your server and the user name that the card shows. Choose **Private key**, not **Password** and not **No credentials**. Paste the key.
 5. Open the host in the app. The app lists your Codex workspaces.
@@ -35,16 +35,27 @@ If you lose the key, remove the device and add it again.
 
 ## Choose what the phone sees
 
-- **Show Codex workspaces in ChatGPT Remote** (server default): **On** or **Off**. New Codex workspaces follow this default.
-- Each Codex workspace has **Show in ChatGPT Remote**: **Use server default**, **On** or **Off**. The plugin runs the Codex service for the phone only while at least one Codex workspace is shown. A workspace that runs as a restricted user is never shown.
-- The Codex service shares one history for all Codex workspaces. The app may still list a hidden workspace's threads. Check this on your phone before you rely on it.
+**Conversations shown in ChatGPT Remote** chooses which saved conversations the phone can list:
+
+- **Running workspaces only** shows conversations from Codex workspaces that are running. This is the default. It does not use the separate **Show in ChatGPT Remote** choice.
+- **Workspaces set to Show** uses the existing server default and the **Show in ChatGPT Remote** choice for each workspace.
+- **All saved conversations** shows every saved conversation in this plugin user's Codex home, including conversations from closed or hidden workspaces. It does not show conversations from restricted runs.
+
+The router checks the selected choice when it lists a conversation, opens it by ID and sends live updates. A conversation that becomes hidden cannot be opened on the phone, even if the phone has its ID from an earlier list. A new conversation can start only in a plugin-managed Codex workspace.
+
+**Show Codex workspaces in ChatGPT Remote** is the server default for **Show in ChatGPT Remote**. Each Codex workspace can use the server default, **On** or **Off**. A workspace that runs as a restricted user is never shown.
 
 ## Limits on a device key
 
-Each device has two choices. Each choice is **Use server default**, **On** or **Off**.
+Each device has its own key restrictions and router limits. For the key restrictions, choose **Use server default**, **On** or **Off**.
 
 - **Extra SSH channels blocked**: when **On**, the key cannot open a terminal, forward ports or use your agent. **On** is the default. Turn it **Off** only if the app does not connect. The key can still run only the Codex commands.
 - **Address**: when **On**, the key works only from the address or range that you type, for example `192.0.2.0/24`. The default is **Off**. Use it only when your phone has a fixed address.
+- **Maximum Remote message size** and **Maximum Remote output buffer**: use the server default, set a device value or choose **No limit**. The router checks messages in both directions. It pauses reads while a queue drains. If a whole message cannot fit in its output queue, the router closes that phone connection without adding part of the message. No limit removes the lower value. A fixed 64 MiB safety ceiling still applies to each message, unfinished input buffer and output queue.
+- **Maximum concurrent ChatGPT Remote connections** and **Maximum concurrent connections for one device**: set a server limit for all phones and a limit for each phone. The defaults are 16 total connections and 4 for one device. When a limit is reached, the router refuses new connections. Existing connections stay open.
+- **Remote stalled-client timeout** and **Remote connection setup timeout**: use the server default, set a device value or choose **No timeout**. The stalled-client timeout closes only a phone connection that cannot receive data. The setup timeout closes a phone connection that cannot connect to Codex and finish setup. Neither timeout stops Codex.
+
+Saved limit changes apply to new phone connections. The conversation choice applies on the next phone request and to later updates on an open connection.
 
 ## If the plugin removes a key
 
@@ -61,6 +72,7 @@ The plugin stops the Codex service for the phone before it closes your sessions.
 <details>
 <summary>Change history</summary>
 
+- **2026-11-22** — The phone router filters saved threads, rejects unsafe phone input and limits messages, queues and connections. Spec `docs/specs/CODEX_REMOTE_APP.md`, issues #974 and #1071.
 - **2026-11-16** — New card **ChatGPT Remote** with a switch, device keys, server defaults and a choice for each Codex workspace. The plugin owns the Codex service for the phone and removes a key that lost its restrictions. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #974.
 
 </details>
