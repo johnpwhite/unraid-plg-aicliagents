@@ -155,13 +155,12 @@ final class CodexRemoteProcess {
     /** Make the short socket directory private to this plugin process. */
     public static function ensureWorkspaceSocketDir(): bool {
         $dir = self::workspaceSocketDir();
-        if (is_link($dir)) return false;
         if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) return false;
         $stat = @lstat($dir);
-        if (!is_array($stat) || (($stat['mode'] & 0170000) !== 0040000) || is_link($dir)) return false;
+        if (!is_array($stat) || !isset($stat['mode']) || (($stat['mode'] & 0170000) !== 0040000)) return false;
         @chmod($dir, 0700);
         $stat = @lstat($dir);
-        return is_array($stat) && (($stat['mode'] & 0170000) === 0040000) && (($stat['mode'] & 0777) === 0700);
+        return is_array($stat) && isset($stat['mode']) && (($stat['mode'] & 0170000) === 0040000) && (($stat['mode'] & 0777) === 0700);
     }
 
     /** lstat checks the socket itself and does not mistake a regular file or symlink for a listener. */
@@ -188,7 +187,10 @@ final class CodexRemoteProcess {
             && (int)($record['pid'] ?? 0) > 1 ? $record : null;
     }
 
-    /** A workspace record can signal only the matching app-server at its fixed socket. */
+    /**
+     * A workspace record can signal only the matching app-server at its fixed socket.
+     * @phpstan-impure it reads /proc, so two calls can differ
+     */
     public static function workspaceRecordMatches(array $record): bool {
         $workspaceId = (string)($record['workspace_id'] ?? '');
         $socket = (string)($record['socket'] ?? '');
@@ -573,7 +575,7 @@ final class CodexRemoteProcess {
         $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $cwd, $env);
         umask($old);
         if (!is_resource($proc)) return null;
-        return (int)(proc_get_status($proc)['pid'] ?? 0) ?: null;
+        return (int)proc_get_status($proc)['pid'] ?: null;
     }
 
     private static function probeWorkspaceReady(string $binary, array $env, string $socket): bool {
