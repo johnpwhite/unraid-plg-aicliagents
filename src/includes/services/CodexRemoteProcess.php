@@ -516,7 +516,8 @@ final class CodexRemoteProcess {
             $identity = self::identity($pid);
             if ($identity === null) continue;
             $args = self::processArguments($pid);
-            if (!self::workspaceCommandMatches($args, $binary, $socket)) continue;
+            // A process can exit, or hide its command line, between the scan and the read: skip it.
+            if (!is_array($args) || !self::workspaceCommandMatches($args, $binary, $socket)) continue;
             $cwd = @readlink($procDir . '/cwd');
             $found[] = ['pid' => $pid, 'start' => $identity['start'], 'cwd' => is_string($cwd) ? $cwd : ''];
         }
