@@ -733,7 +733,7 @@ final class CodexRemoteRouter {
             foreach ((array)($p['thread_owners'] ?? []) as $threadId => $owner) {
                 if ($owner !== 'history' && !self::workspaceRouteAvailable((string)$owner)) {
                     self::log((string)$p['marker'], '', '', 'share_revoked', (string)$threadId);
-                    self::closePeer((string)$id, $peers, $listeners);
+                    self::closePeer((string)$id, $peers, 'share_revoked');
                     continue 2;
                 }
             }
