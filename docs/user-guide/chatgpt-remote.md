@@ -21,7 +21,7 @@ Words used on this page:
 
 ## What the phone can do
 
-The phone can direct Codex with the permissions of the plugin user. Codex on this server may have full file access, and it asks for your approval on request. Turn the feature on only for a phone that you trust.
+The phone can direct Codex with the permissions of the plugin user. Codex on this server may have full file access, and it asks for your approval on request. For a shared live session, the phone can show an approval request, but only the terminal can answer it. Turn the feature on only for a phone that you trust.
 
 ## Connect an iPhone
 
@@ -44,6 +44,14 @@ If you lose the key, remove the device and add it again.
 The router checks the selected choice when it lists a conversation, opens it by ID and sends live updates. A conversation that becomes hidden cannot be opened on the phone, even if the phone has its ID from an earlier list. A new conversation can start only in a plugin-managed Codex workspace.
 
 **Show Codex workspaces in ChatGPT Remote** is the server default for **Show in ChatGPT Remote**. Each Codex workspace can use the server default, **On** or **Off**. A workspace that runs as a restricted user is never shown.
+
+**Share Codex workspaces with ChatGPT Remote** controls live terminal sharing. When it is On, the terminal and phone use the same running Codex session. Both can follow updates and send input. This choice does not change which saved conversations the phone can list. The conversation filter still controls that.
+
+When you open or resume a conversation that is still running in a shared workspace, the phone joins that live session. You and the terminal see the same conversation and updates. A saved conversation with no live shared workspace opens from saved history.
+
+The phone can show a request to approve a command or file change. Only the terminal can approve or reject it. A phone response does not resolve the request.
+
+Each workspace can use the share default, **On** or **Off**. **Off** blocks the phone from joining that workspace at once. The terminal can finish its current work. **On** applies the next time the workspace starts. If live sharing cannot start, the plugin starts Codex in the normal terminal mode and reports that sharing is unavailable.
 
 ## Limits on a device key
 
@@ -72,6 +80,9 @@ The plugin stops the Codex service for the phone before it closes your sessions.
 <details>
 <summary>Change history</summary>
 
+- **2026-11-24** — Opening or resuming a conversation from a shared running workspace joins its live Codex session. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1072.
+- **2026-11-22** — The server and each workspace can set whether a live Codex session is shared with ChatGPT Remote. Turning sharing off blocks phone access at once; turning it on applies at the next workspace start. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1072.
+- **2026-11-22** — The phone can view an approval request, but only the terminal can approve or reject it. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1072.
 - **2026-11-22** — The phone router filters saved threads, rejects unsafe phone input and limits messages, queues and connections. Spec `docs/specs/CODEX_REMOTE_APP.md`, issues #974 and #1071.
 - **2026-11-16** — New card **ChatGPT Remote** with a switch, device keys, server defaults and a choice for each Codex workspace. The plugin owns the Codex service for the phone and removes a key that lost its restrictions. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #974.
 
