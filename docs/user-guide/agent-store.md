@@ -451,7 +451,7 @@ The repair buttons are **Restore** (copies a safe backup layer back, with no dow
 
 Some agents try to update themselves while they run. An update that the agent does itself would bypass the Agent Store. The plugin would not know the new version, and the update would write new files into the agent layer.
 
-The plugin turns the self-update off for these agents: Claude Code, Gemini CLI, Codex CLI, OpenCode, OpenCode 2, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI, Qwen Code, Antigravity CLI, Grok Build and Kimi Code. For Gemini CLI and Qwen Code, the plugin writes the off-setting into the settings file of the agent one time. It never overwrites a choice that you made there. NanoCoder has no self-update. Goose updates only when you run its own update command yourself. Muse Code updates itself from its channel and offers no switch to turn that off, so upgrade it only through the Agent Store. Then the plugin tracks the new version.
+The plugin turns the self-update off for these agents: Claude Code, Gemini CLI, Codex CLI, OpenCode, OpenCode 2, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI, Qwen Code, Antigravity CLI, Grok Build, Kimi Code and Muse Code. For Gemini CLI and Qwen Code, the plugin writes the off-setting into the settings file of the agent one time. It never overwrites a choice that you made there. NanoCoder has no self-update. Goose updates only when you run its own update command yourself.
 
 The change applies the next time the agent starts. A workspace that is already running keeps its old behaviour. You should upgrade only through the Agent Store.
 

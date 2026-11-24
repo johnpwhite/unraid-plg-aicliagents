@@ -526,9 +526,9 @@ class CurlInstallSource implements AgentSource {
     public function discoverVersion(string $agentId, array $agent): ?string {
         $agentDir = AgentRegistry::agentInstallPath($agentId);
         $bin = AgentRegistry::installBinaryPath($agentId, (string)($agent['binary'] ?? ''));
-        $probe = $agent['source']['version_probe'] ?? '{binary} --version';
         if ($bin !== '' && file_exists($bin)) {
-            $cmd = str_replace('{binary}', escapeshellarg($bin), $probe) . ' 2>&1';
+            // #1084/#1085: the probe runs with the agent's default_envs.
+            $cmd = AgentRegistry::versionProbeCommand($agent, $bin);
             $out = @shell_exec($cmd) ?: '';
             // Some probes print a tool dependency before the agent version
             // (for example: "curl 8.5.0; agent 1.2.3"). Prefer the labelled

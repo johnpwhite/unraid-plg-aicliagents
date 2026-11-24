@@ -103,6 +103,9 @@ class AgentRegistry {
         // Suppressed through `default_settings` (a settings.json key) rather than
         // an env var or CLI flag — see AgentSettingsSeedService.
         'gemini-cli', 'qwen-code',
+        // #1085 (2026-11-25): MUSE_NO_AUTO_UPDATE=1, verified in the launcher
+        // script itself (https://api.meta.ai/muse-launcher.sh, launcher_version 4).
+        'muse-code',
     ];
 
     /**
@@ -121,13 +124,6 @@ class AgentRegistry {
             . '`goose update` (https://goose-docs.ai/docs/guides/updating-goose/). '
             . 'GOOSE_DISABLE_AUTO_DOWNLOAD only gates the separate Electron desktop '
             . "app's auto-updater, which this plugin does not install.",
-        // 2026-11-25 (docs/specs/MUSE_CODE_AGENT.md): the launcher re-checks the
-        // channel manifest on every run; MUSE_UPDATE_INTERVAL_SECONDS (default
-        // 3600 s) only throttles the checks. No documented flag, env var or
-        // settings key turns the self-update off.
-        'muse-code' => 'No documented self-update suppression exists — the launcher '
-            . 'auto-updates from the channel manifest and MUSE_UPDATE_INTERVAL_SECONDS '
-            . 'only throttles checks (https://dev.meta.ai/docs/muse-code/configuration).',
     ];
 
     /**
@@ -209,6 +205,24 @@ class AgentRegistry {
             throw new \InvalidArgumentException("AgentRegistry::agentInstallPath: invalid agent id '$agentId'");
         }
         return self::$installRootOverride ?? self::agentPath($agentId);
+    }
+
+    /**
+     * #1084/#1085: the shell command of an agent's version probe. It runs with
+     * the agent's own `default_envs`, so a self-update switch kept there (for
+     * example MUSE_NO_AUTO_UPDATE, KIMI_CODE_NO_AUTO_UPDATE) also applies to
+     * the probe. A probe that starts a background updater keeps the staging
+     * mount busy, and the install cannot be saved. A key that is not a plain
+     * environment name is skipped; each value is shell-quoted.
+     */
+    public static function versionProbeCommand(array $agent, string $bin): string {
+        $probe = (string)($agent['source']['version_probe'] ?? '{binary} --version');
+        $prefix = '';
+        foreach ((array)($agent['default_envs'] ?? []) as $k => $v) {
+            if (!is_string($k) || !preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $k) || !is_scalar($v)) continue;
+            $prefix .= $k . '=' . escapeshellarg((string)$v) . ' ';
+        }
+        return $prefix . str_replace('{binary}', escapeshellarg($bin), $probe) . ' 2>&1';
     }
 
     /**
@@ -1266,9 +1280,13 @@ class AgentRegistry {
                 'source' => [
                     'type' => 'curl_install',
                     'script_url' => 'https://dev.meta.ai/install.sh',
+                    // #1085: the probe gets MUSE_NO_AUTO_UPDATE=1 from default_envs
+                    // (AgentRegistry::versionProbeCommand). Without it the launcher
+                    // starts a detached update that held the staging mount and
+                    // lost the install on prod02 (#1084).
                     'version_probe' => '{binary} --version',
                     'manifest_url' => 'https://api.meta.ai/muse-code/channels/muse-stable',
-                    'env' => ['MUSE_NO_MODIFY_PATH' => '1'],
+                    'env' => ['MUSE_NO_MODIFY_PATH' => '1', 'MUSE_NO_AUTO_UPDATE' => '1'],
                     // The ~449 MB Linux binary; the old fixed 300 s budget
                     // would kill the download mid-way (same as kimi-code).
                     'timeout_s' => 900,
@@ -1295,8 +1313,11 @@ class AgentRegistry {
                     ['env' => 'META_API_KEY', 'label' => 'Meta API Key', 'type' => 'password',
                      'help' => 'Optional alternative to the browser sign-in (required for a managed-mapping account).'],
                 ],
-                // AGENT_SELF_UPDATE_SUPPRESSION.md (2026-11-25): no verified
-                // suppression exists, so this agent is SELF_UPDATE_EXEMPT.
+                // AGENT_SELF_UPDATE_SUPPRESSION.md, #1085 (2026-11-25): the
+                // launcher skips its update check when MUSE_NO_AUTO_UPDATE=1
+                // (https://api.meta.ai/muse-launcher.sh, main()), so the plugin
+                // Store stays the only version authority.
+                'default_envs' => ['MUSE_NO_AUTO_UPDATE' => '1'],
                 // AGENT_SPAWN_WORKSPACE.md R4: the interactive start takes
                 // --model and --reasoning-effort (the Meta provider rejects
                 // `none`); --yolo is the unattended flag (approvals and the

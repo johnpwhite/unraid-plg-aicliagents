@@ -151,6 +151,26 @@ class InstallerService {
     }
 
     /**
+     * #1084: run the staged bake, and run it again while it reports busy
+     * (exit 2). On the staged path exit 2 means the staging mount could not be
+     * released yet (a process the install or the version probe started still
+     * holds it); nothing was moved, so a retry is safe. The caller must treat
+     * a final 2 as a failed install: unstaging after it throws the new
+     * version away.
+     *
+     * @param callable():int $bake
+     * @param callable(int):void $sleep
+     */
+    public static function bakeStagedWithRetry(callable $bake, callable $sleep, int $tries = 4, int $waitSeconds = 5): int {
+        $res = (int)$bake();
+        for ($i = 1; $i < $tries && $res === 2; $i++) {
+            $sleep($waitSeconds);
+            $res = (int)$bake();
+        }
+        return $res;
+    }
+
+    /**
      * End a staged install: clear the install-root override and release the
      * staging overlay.
      *
@@ -444,8 +464,18 @@ class InstallerService {
             // new layer, then release the staging mount. The mount refresh that
             // op_bake runs afterwards is what binds the new version beside the
             // running one and moves the stable name onto it.
-            $res = StorageMountService::bakeStagedInstall($agentId);
+            $res = self::bakeStagedWithRetry(
+                static fn(): int => StorageMountService::bakeStagedInstall($agentId),
+                static function (int $s): void { sleep($s); }
+            );
             self::endStagedInstall($agentId, $stagedRoot);
+            if ($res === 2) {
+                // #1084: the staged files could not be saved, and the unstage
+                // above removed them. Report a failure and record no version.
+                LogService::log("Installer: the staged install of $agentId could not be saved: its staging folder stayed in use.", LogService::LOG_ERROR, "InstallerService");
+                setInstallStatus("Install Failed (files still in use)", 0, $agentId);
+                return ['status' => 'error', 'message' => 'The install could not be saved because a program still used its files. Try the install again.'];
+            }
         } else {
             // Forgejo #296 (2026-09-23): the install wrote into the LIVE
             // generation's writable layer. Tell the storage ops which file is
