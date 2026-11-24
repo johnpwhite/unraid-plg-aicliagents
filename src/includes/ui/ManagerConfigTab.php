@@ -26,7 +26,7 @@ $protectionKeys = [['guard_shell', '1'], ['guard_hooks', '1'], ['guard_view_help
 $protectionsGuardOn = (string)($config['shfs_guard'] ?? '1') === '1';
 $protectionsOn = 0;
 foreach ($protectionKeys as [$pk, $pd]) { if ($protectionsGuardOn && (string)($config[$pk] ?? $pd) === '1') $protectionsOn++; }
-$secretProtectionKeys = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep'];
+$secretProtectionKeys = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers'];
 $secretProtectionsOn = 0;
 foreach ($secretProtectionKeys as $sk) { if ((string)($config[$sk] ?? '1') === '1') $secretProtectionsOn++; }
 $secretSweepStatus = \AICliAgents\Services\SecretGuardService::sweepStatus();
@@ -45,7 +45,8 @@ $stTerminal = ucfirst((string)($config['theme'] ?? 'dark')) . ' · ' . (string)(
 $cardModelError = ['recommended' => 'Verified agents', 'all' => 'All agents', 'off' => 'Off'];
 $stContinue = 'After a restart: ' . (\AICliAgents\Services\ConfigService::autoContinueOnRestart() ? 'On' : 'Off')
     . ' · After a model error: ' . ($cardModelError[\AICliAgents\Services\TransientErrorService::settings($config)['mode']] ?? 'Verified agents');
-$stRelayNotices = ucfirst((string)($config['relay_notice_style'] ?? 'short')) . ' · resend after ' . (string)($config['relay_notice_resend_minutes'] ?? '10') . ' min';
+$stRelayNotices = ((string)($config['relay_dm_mode'] ?? 'act') === 'data' ? 'Information only' : 'Act if it fits')
+    . ' · ' . ucfirst((string)($config['relay_notice_style'] ?? 'short')) . ' · resend after ' . (string)($config['relay_notice_resend_minutes'] ?? '10') . ' min';
 $cardTtsUrl = trim((string)($config['tts_url'] ?? ''));
 $cardTtsHost = $cardTtsUrl === '' ? '' : (string)(parse_url($cardTtsUrl, PHP_URL_HOST) ?: $cardTtsUrl);
 $stVoice = $cardOnOff($config['voice_enabled'] ?? null, '0')
@@ -61,6 +62,7 @@ $stWorkspaceTools = 'Files ' . $cardOnOff($config['file_editor_enabled'] ?? null
 $stBackups = 'Backups ' . $cardOnOff($config['backup_enabled'] ?? null, '1') . ' · boot clean-up ' . $cardOnOff($config['boot_cleanup_enabled'] ?? null, '1');
 $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1') . ' · versions ' . $cardOnOff($config['version_checks_enabled'] ?? null, '1')
     . ' · guide ' . $cardOnOff($config['welcome_guide_enabled'] ?? null, '1');
+$stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_enabled'] ?? null, '1') . ' · total ' . ($config['background_jobs_max_total'] ?? '16') . ' · per workspace ' . ($config['background_jobs_max_per_workspace'] ?? '4');
 ?>
 <!-- TAB 1: CONFIGURATION -->
 <div id="tab-config" class="aicli-tab-content active aicli-layout">
@@ -78,7 +80,7 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
     </div>
     <div class="aicli-config-grid" data-aicli-cards="config">
 
-            <?php /* Phase 5: nine cards. Rows moved between cards; every control keeps its name, id, data-testid and aria-label. */ ?>
+            <?php /* Configuration cards share the standard header. Controls keep their names, ids, data-testid values and aria-labels. */ ?>
             <?=aicli_card_open('general', 'fa-globe', 'General', $stGeneral, 'card-general', '',
                 ['format' => 'Tab shown: {enable_tab} · user {user} · {root_path}'])?>
                     <dl>
@@ -264,6 +266,153 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
             <?=aicli_adv_close()?>
             <?=aicli_card_close()?>
 
+            <?=aicli_card_open('background-jobs', 'fa-clipboard', 'Background jobs', $stBackgroundJobs, 'card-background-jobs', '',
+                ['format' => 'Background jobs: {background_jobs_enabled} · total {background_jobs_max_total} · per workspace {background_jobs_max_per_workspace}'])?>
+                    <dl>
+                        <dt>Enable background jobs <?=aicli_help_btn('background-jobs', 'Enable background jobs')?></dt>
+                        <dd>
+                            <select name="background_jobs_enabled" aria-label="Enable background jobs" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['background_jobs_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['background_jobs_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('background-jobs')?>
+                        </dd>
+
+                        <dt>Maximum total jobs <?=aicli_help_btn('background-jobs-max-total', 'Maximum total jobs')?></dt>
+                        <dd>
+                            <input type="number" name="background_jobs_max_total" aria-label="Maximum total jobs" data-testid="background-jobs-max-total" value="<?=htmlspecialchars((string)($config['background_jobs_max_total'] ?? '16'), ENT_QUOTES, 'UTF-8')?>" min="1" max="64" step="1" style="width: 80px !important; flex-shrink: 0;" <?=$autoSave?>>
+                            <span style="font-size:11px; opacity:0.75;">jobs · 1 to 64</span>
+                            <?=aicli_help_panel('background-jobs-max-total')?>
+                        </dd>
+
+                        <dt>Maximum jobs per workspace <?=aicli_help_btn('background-jobs-max-per-workspace', 'Maximum jobs per workspace')?></dt>
+                        <dd>
+                            <input type="number" name="background_jobs_max_per_workspace" aria-label="Maximum jobs per workspace" data-testid="background-jobs-max-per-workspace" value="<?=htmlspecialchars((string)($config['background_jobs_max_per_workspace'] ?? '4'), ENT_QUOTES, 'UTF-8')?>" min="1" max="16" step="1" style="width: 80px !important; flex-shrink: 0;" <?=$autoSave?>>
+                            <span style="font-size:11px; opacity:0.75;">jobs per workspace · 1 to 16</span>
+                            <?=aicli_help_panel('background-jobs-max-per-workspace')?>
+                        </dd>
+
+                        <dt>Default job timeout (minutes) <?=aicli_help_btn('background-jobs-default-timeout', 'Default job timeout (minutes)')?></dt>
+                        <dd>
+                            <input type="number" name="background_jobs_default_timeout_minutes" aria-label="Default job timeout in minutes" data-testid="background-jobs-default-timeout" value="<?=htmlspecialchars((string)($config['background_jobs_default_timeout_minutes'] ?? '30'), ENT_QUOTES, 'UTF-8')?>" min="1" max="1440" step="1" style="width: 80px !important; flex-shrink: 0;" <?=$autoSave?>>
+                            <span style="font-size:11px; opacity:0.75;">minutes · 1 to 1440</span>
+                            <?=aicli_help_panel('background-jobs-default-timeout')?>
+                        </dd>
+
+                        <dt>Maximum job timeout (minutes) <?=aicli_help_btn('background-jobs-max-timeout', 'Maximum job timeout (minutes)')?></dt>
+                        <dd>
+                            <input type="number" name="background_jobs_max_timeout_minutes" aria-label="Maximum job timeout in minutes" data-testid="background-jobs-max-timeout" value="<?=htmlspecialchars((string)($config['background_jobs_max_timeout_minutes'] ?? '120'), ENT_QUOTES, 'UTF-8')?>" min="0" max="1440" step="1" style="width: 80px !important; flex-shrink: 0;" <?=$autoSave?>>
+                            <span style="font-size:11px; opacity:0.75;">minutes · 0 = no maximum</span>
+                            <?=aicli_help_panel('background-jobs-max-timeout')?>
+                        </dd>
+
+                        <dt>Maximum job log size (bytes) <?=aicli_help_btn('background-jobs-max-log-bytes', 'Maximum job log size (bytes)')?></dt>
+                        <dd>
+                            <input type="number" name="background_jobs_max_log_bytes" aria-label="Maximum job log size in bytes" data-testid="background-jobs-max-log-bytes" value="<?=htmlspecialchars((string)($config['background_jobs_max_log_bytes'] ?? '20971520'), ENT_QUOTES, 'UTF-8')?>" min="0" max="104857600" step="1" style="width: 110px !important; flex-shrink: 0;" <?=$autoSave?>>
+                            <span style="font-size:11px; opacity:0.75;">bytes · 0 = keep no output</span>
+                            <?=aicli_help_panel('background-jobs-max-log-bytes')?>
+                        </dd>
+
+                        <dt>Job retention (days) <?=aicli_help_btn('background-jobs-retention-days', 'Job retention (days)')?></dt>
+                        <dd>
+                            <input type="number" name="background_jobs_retention_days" aria-label="Job retention in days" data-testid="background-jobs-retention-days" value="<?=htmlspecialchars((string)($config['background_jobs_retention_days'] ?? '7'), ENT_QUOTES, 'UTF-8')?>" min="0" max="365" step="1" style="width: 80px !important; flex-shrink: 0;" <?=$autoSave?>>
+                            <span style="font-size:11px; opacity:0.75;">days · 0 = keep forever</span>
+                            <?=aicli_help_panel('background-jobs-retention-days')?>
+                        </dd>
+
+                        <dt>Minimum notice interval (seconds) <?=aicli_help_btn('background-jobs-notice-interval', 'Minimum notice interval (seconds)')?></dt>
+                        <dd>
+                            <input type="number" name="background_jobs_notice_interval_seconds" aria-label="Minimum notice interval in seconds" data-testid="background-jobs-notice-interval" value="<?=htmlspecialchars((string)($config['background_jobs_notice_interval_seconds'] ?? '30'), ENT_QUOTES, 'UTF-8')?>" min="0" max="3600" step="1" style="width: 80px !important; flex-shrink: 0;" <?=$autoSave?>>
+                            <span style="font-size:11px; opacity:0.75;">seconds · 0 = no rate limit</span>
+                            <?=aicli_help_panel('background-jobs-notice-interval')?>
+                        </dd>
+
+                        <dt>Maximum line pattern length (chars) <?=aicli_help_btn('background-jobs-max-regex-chars', 'Maximum line pattern length (chars)')?></dt>
+                        <dd>
+                            <input type="number" name="background_jobs_max_regex_chars" aria-label="Maximum line pattern length in characters" data-testid="background-jobs-max-regex-chars" value="<?=htmlspecialchars((string)($config['background_jobs_max_regex_chars'] ?? '256'), ENT_QUOTES, 'UTF-8')?>" min="1" max="256" step="1" style="width: 80px !important; flex-shrink: 0;" <?=$autoSave?>>
+                            <span style="font-size:11px; opacity:0.75;">chars · 1 to 256</span>
+                            <?=aicli_help_panel('background-jobs-max-regex-chars')?>
+                        </dd>
+
+                        <dt>Line pattern time budget (ms) <?=aicli_help_btn('background-jobs-regex-budget', 'Line pattern time budget (ms)')?></dt>
+                        <dd>
+                            <input type="number" name="background_jobs_regex_budget_ms" aria-label="Line pattern time budget in milliseconds" data-testid="background-jobs-regex-budget" value="<?=htmlspecialchars((string)($config['background_jobs_regex_budget_ms'] ?? '10'), ENT_QUOTES, 'UTF-8')?>" min="1" max="50" step="1" style="width: 80px !important; flex-shrink: 0;" <?=$autoSave?>>
+                            <span style="font-size:11px; opacity:0.75;">ms · 1 to 50</span>
+                            <?=aicli_help_panel('background-jobs-regex-budget')?>
+                        </dd>
+
+                        <dt>Stop job at log cap <?=aicli_help_btn('background-jobs-stop-at-log-cap', 'Stop job at log cap')?></dt>
+                        <dd>
+                            <select name="background_jobs_stop_at_log_cap" aria-label="Stop job at log cap" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['background_jobs_stop_at_log_cap'] ?? '0', "0", _('Off (default)'))?>
+                                <?=mk_option($config['background_jobs_stop_at_log_cap'] ?? '0', "1", _('On'))?>
+                            </select>
+                            <?=aicli_help_panel('background-jobs-stop-at-log-cap')?>
+                        </dd>
+
+                        <dt>Stop jobs when workspace closes <?=aicli_help_btn('background-jobs-stop-on-close', 'Stop jobs when workspace closes')?></dt>
+                        <dd>
+                            <select name="background_jobs_stop_on_close" aria-label="Stop jobs when workspace closes" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['background_jobs_stop_on_close'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['background_jobs_stop_on_close'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('background-jobs-stop-on-close')?>
+                        </dd>
+
+                        <dt>Block helper completion while jobs run <?=aicli_help_btn('background-jobs-block-finish', 'Block helper completion while jobs run')?></dt>
+                        <dd>
+                            <select name="background_jobs_block_finish" aria-label="Block helper completion while jobs run" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['background_jobs_block_finish'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['background_jobs_block_finish'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('background-jobs-block-finish')?>
+                        </dd>
+
+                        <dt>Allow background job notices to parent workspace <?=aicli_help_btn('background-jobs-parent-notices', 'Allow background job notices to parent workspace')?></dt>
+                        <dd>
+                            <select name="background_jobs_allow_parent_notices" aria-label="Allow background job notices to parent workspace" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['background_jobs_allow_parent_notices'] ?? '0', "1", _('On'))?>
+                                <?=mk_option($config['background_jobs_allow_parent_notices'] ?? '0', "0", _('Off (default)'))?>
+                            </select>
+                            <?=aicli_help_panel('background-jobs-parent-notices')?>
+                        </dd>
+
+                        <dt>Speak background job notices <?=aicli_help_btn('background-jobs-voice-notices', 'Speak background job notices')?></dt>
+                        <dd>
+                            <select name="background_jobs_voice_notices" aria-label="Speak background job notices" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['background_jobs_voice_notices'] ?? '0', "1", _('On'))?>
+                                <?=mk_option($config['background_jobs_voice_notices'] ?? '0', "0", _('Off (default)'))?>
+                            </select>
+                            <?=aicli_help_panel('background-jobs-voice-notices')?>
+                        </dd>
+
+                        <dt>Quote matched output in notices <?=aicli_help_btn('background-jobs-quote-line', 'Quote matched output in notices')?></dt>
+                        <dd>
+                            <select name="background_jobs_quote_line" aria-label="Quote matched output in notices" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['background_jobs_quote_line'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['background_jobs_quote_line'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('background-jobs-quote-line')?>
+                        </dd>
+
+                        <dt>Helpers can run CI through their parent workspace <?=aicli_help_btn('background-jobs-ci-enabled', 'Helpers can run CI through their parent')?></dt>
+                        <dd>
+                            <select name="background_jobs_ci_enabled" aria-label="Helpers can run CI through their parent" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['background_jobs_ci_enabled'] ?? '0', "1", _('On'))?>
+                                <?=mk_option($config['background_jobs_ci_enabled'] ?? '0', "0", _('Off (default)'))?>
+                            </select>
+                            <?=aicli_help_panel('background-jobs-ci-enabled')?>
+                        </dd>
+
+                        <dt>CI lock deadline (minutes) <?=aicli_help_btn('background-jobs-ci-lock-deadline', 'CI lock deadline (minutes)')?></dt>
+                        <dd>
+                            <input type="number" name="background_jobs_ci_lock_deadline_minutes" aria-label="CI lock deadline in minutes" data-testid="background-jobs-ci-lock-deadline" value="<?=htmlspecialchars((string)($config['background_jobs_ci_lock_deadline_minutes'] ?? '30'), ENT_QUOTES, 'UTF-8')?>" min="1" max="120" step="1" style="width: 80px !important; flex-shrink: 0;" <?=$autoSave?>>
+                            <span style="font-size:11px; opacity:0.75;">minutes · 1 to 120</span>
+                            <?=aicli_help_panel('background-jobs-ci-lock-deadline')?>
+                        </dd>
+                    </dl>
+            <?=aicli_card_close()?>
+
             <?php /* UX_SAFETY_AND_RECOVERY.md R5 (#1004): the Protections card. It groups the share guard, its seven protection defaults and the master switch for agent tools. The rows moved from General, Advanced; every control keeps its name, id, data-testid and aria-label. A change that makes a protection weaker asks first (assets/ui/protection-confirm.js). */ ?>
             <?=aicli_card_open('protections', 'fa-shield', 'Protections', $stProtections, 'card-protections', '',
                 ['class' => $protectionsWarn ? 'aicli-card--warn' : ''])?>
@@ -350,6 +499,15 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                                 <?=mk_option($config['guard_view_caps'] ?? '1', "0", _('Off'))?>
                             </select>
                             <?=aicli_help_panel('guard-view-caps')?>
+                        </dd>
+                        <?php /* SUBAGENT_CREDENTIAL_HIDING.md (#1032): independent of the share-view master switch. */ ?>
+                        <dt>Hide credentials from sub-agents <?=aicli_help_btn('guard-hide-credentials', 'Hide credentials from sub-agents')?></dt>
+                        <dd>
+                            <select name="guard_hide_credentials_helpers" data-aicli-weaker="0" data-aicli-protection="Hide credentials from sub-agents" data-aicli-confirm-text="Turning this Off lets sub-agents read credentials in the shared home directory." aria-label="Hide credentials from sub-agents" data-testid="guard-hide-credentials" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_hide_credentials_helpers'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['guard_hide_credentials_helpers'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('guard-hide-credentials')?>
                         </dd>
                         <?php /* SECRET_GUARD.md (#1017): these protections have their own workspace overrides and do not depend on the share guard master switch. */ ?>
                         <dt>Keep vault secrets out of agent shells <?=aicli_help_btn('secret-mcp-only', 'Keep vault secrets out of agent shells')?></dt>
@@ -853,9 +1011,21 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                     </dl>
             <?=aicli_card_close()?>
             <?=aicli_card_open('relay-notices', 'fa-envelope-o', 'Relay notices', $stRelayNotices, 'card-relay-notices', '',
-                ['format' => '{relay_notice_style} · resend after {relay_notice_resend_minutes} min'])?>
+                ['format' => '{relay_dm_mode} · {relay_notice_style} · resend after {relay_notice_resend_minutes} min'])?>
                     <!-- RELAY_NOTICE_WORDING.md (#461): the wording of the notices the plugin types into an agent. RELAY_TOKEN_SAVINGS.md R15: how long an unread notice blocks a second one. -->
                     <dl>
+                        <dt>Direct messages from colleagues <?=aicli_help_btn('relay-dm-mode', 'Direct messages from colleagues')?></dt>
+                        <dd>
+                            <select id="aicli-relay-dm-mode" aria-label="Direct messages from colleagues" data-testid="relay-dm-mode" style="width: 100%;" onchange="aicliRelayDmChanged()">
+                                <?=mk_option($config['relay_dm_mode'] ?? 'act', 'act', _('Act if it fits (default)'))?>
+                                <?=mk_option($config['relay_dm_mode'] ?? 'act', 'data', _('Information only'))?>
+                            </select>
+                            <?=aicli_help_panel('relay-dm-mode')?>
+                            <label for="aicli-relay-dm-act-custom" style="display:block; margin-top:8px;">Act mode notice text</label>
+                            <textarea id="aicli-relay-dm-act-custom" aria-label="Act mode notice text" data-testid="relay-dm-act-custom" rows="3" maxlength="300" style="width:100%; margin-top:4px;" onchange="aicliRelayDmChanged()"><?=htmlspecialchars((string)($config['relay_dm_act_custom'] ?? \AICliAgents\Services\RelayNoticeWording::DEFAULT_DM_ACT_CUSTOM), ENT_QUOTES)?></textarea>
+                            <div style="font-size:11px; opacity:.75; margin-top:3px;">Use {what} and {command}. Keep one line. End with at least 8 plain characters after the last placeholder. This text is used in Act if it fits mode.</div>
+                        </dd>
+
                         <dt>Notice typed into an agent <?=aicli_help_btn('relay-notice-style', 'Notice typed into an agent')?></dt>
                         <dd>
                             <select name="relay_notice_style" id="aicli-relay-notice-style" aria-label="Notice typed into an agent"data-testid="relay-notice-style" style="width: 100%;" onchange="aicliRelayNoticeChanged()">
@@ -902,13 +1072,39 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                         tx.style.display = st.value === 'custom' ? 'block' : 'none';
                         // Answers can arrive out of order. Only the answer of the newest request may write the preview.
                         var seq = window.aicliRelayNoticeSeq = (window.aicliRelayNoticeSeq || 0) + 1;
-                        $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=relay_get_notice_preview&style=' + encodeURIComponent(st.value) + '&custom=' + encodeURIComponent(tx.value) + '&csrf_token=' + csrf, function (r) {
+                        var dmMode = document.getElementById('aicli-relay-dm-mode');
+                        var dmCustom = document.getElementById('aicli-relay-dm-act-custom');
+                        $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=relay_get_notice_preview&style=' + encodeURIComponent(st.value) + '&custom=' + encodeURIComponent(tx.value) + '&dm_mode=' + encodeURIComponent(dmMode ? dmMode.value : 'act') + '&dm_custom=' + encodeURIComponent(dmCustom ? dmCustom.value : '') + '&csrf_token=' + csrf, function (r) {
                             if (seq !== window.aicliRelayNoticeSeq) return;
                             if (r.status !== 'ok') { pv.style.color = '#d03b3b'; pv.textContent = r.message || 'This text cannot be used.'; aicliRelayNoticeShow(true); return; }
                             pv.style.color = '';
-                            pv.textContent = 'Actor notice (' + r.words_actor + ' words): ' + r.actor + '\nDirect message notice (' + r.words_direct + ' words): ' + r.direct;
+                            pv.textContent = 'Actor notice (' + r.words_actor + ' words): ' + r.actor + '\nDirect message notice (Act if it fits, ' + r.words_direct_act + ' words): ' + r.direct_act + '\nDirect message notice (Information only, ' + r.words_direct_data + ' words): ' + r.direct_data;
                             autoSaveConfig();
                         }).fail(function () { pv.textContent = 'Could not check the text. Nothing was saved.'; aicliRelayNoticeShow(true); });
+                    }
+                    function aicliRelayDmChanged() {
+                        var mode = document.getElementById('aicli-relay-dm-mode');
+                        var dmCustom = document.getElementById('aicli-relay-dm-act-custom');
+                        var st = document.getElementById('aicli-relay-notice-style');
+                        var tx = document.getElementById('aicli-relay-notice-custom');
+                        var pv = document.getElementById('aicli-relay-notice-preview');
+                        if (!mode || !dmCustom || !st || !tx || !pv) return;
+                        dmCustom.style.display = mode.value === 'act' ? 'block' : 'none';
+                        var seq = window.aicliRelayNoticeSeq = (window.aicliRelayNoticeSeq || 0) + 1;
+                        var url = '/plugins/unraid-aicliagents/AICliAjax.php?action=relay_get_notice_preview&style=' + encodeURIComponent(st.value)
+                            + '&custom=' + encodeURIComponent(tx.value) + '&dm_mode=' + encodeURIComponent(mode.value)
+                            + '&dm_custom=' + encodeURIComponent(dmCustom.value) + '&csrf_token=' + csrf;
+                        $.getJSON(url, function (r) {
+                            if (seq !== window.aicliRelayNoticeSeq) return;
+                            if (r.status !== 'ok') { pv.style.color = '#d03b3b'; pv.textContent = r.message || 'This text cannot be used.'; aicliRelayNoticeShow(true); return; }
+                            $.post('/plugins/unraid-aicliagents/AICliAjax.php', { action: 'relay_save_dm_settings', mode: mode.value, dm_custom: dmCustom.value, csrf_token: csrf }, function (saved) {
+                                if (seq !== window.aicliRelayNoticeSeq) return;
+                                if (!saved || saved.status !== 'ok') { pv.style.color = '#d03b3b'; pv.textContent = (saved && saved.message) || 'Could not save the direct-message settings.'; aicliRelayNoticeShow(true); return; }
+                                pv.style.color = '';
+                                pv.textContent = 'Actor notice (' + r.words_actor + ' words): ' + r.actor + '\nDirect message notice (Act if it fits, ' + r.words_direct_act + ' words): ' + r.direct_act + '\nDirect message notice (Information only, ' + r.words_direct_data + ' words): ' + r.direct_data;
+                                aicliRelayNoticeShow(true);
+                            }, 'json').fail(function () { if (seq === window.aicliRelayNoticeSeq) { pv.style.color = '#d03b3b'; pv.textContent = 'Could not save the direct-message settings.'; aicliRelayNoticeShow(true); } });
+                        }).fail(function () { if (seq === window.aicliRelayNoticeSeq) { pv.style.color = '#d03b3b'; pv.textContent = 'Could not check the direct-message text. Nothing was saved.'; aicliRelayNoticeShow(true); } });
                     }
                     (function () { if (window.jQuery) jQuery(function () { if (document.getElementById('aicli-relay-notice-style')) aicliRelayNoticeChanged_init(); }); })();
                     function aicliRelayNoticeChanged_init() {
@@ -916,10 +1112,13 @@ $stChecks = 'Health ' . $cardOnOff($config['health_checks_enabled'] ?? null, '1'
                         var tx = document.getElementById('aicli-relay-notice-custom');
                         if (tx) tx.style.display = st.value === 'custom' ? 'block' : 'none';
                         var seq = window.aicliRelayNoticeSeq = (window.aicliRelayNoticeSeq || 0) + 1;
-                        $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=relay_get_notice_preview&style=' + encodeURIComponent(st.value) + '&custom=' + encodeURIComponent(tx ? tx.value : '') + '&csrf_token=' + csrf, function (r) {
+                        var dmMode = document.getElementById('aicli-relay-dm-mode');
+                        var dmCustom = document.getElementById('aicli-relay-dm-act-custom');
+                        if (dmCustom) dmCustom.style.display = (!dmMode || dmMode.value === 'act') ? 'block' : 'none';
+                        $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=relay_get_notice_preview&style=' + encodeURIComponent(st.value) + '&custom=' + encodeURIComponent(tx ? tx.value : '') + '&dm_mode=' + encodeURIComponent(dmMode ? dmMode.value : 'act') + '&dm_custom=' + encodeURIComponent(dmCustom ? dmCustom.value : '') + '&csrf_token=' + csrf, function (r) {
                             if (seq !== window.aicliRelayNoticeSeq) return;
                             var pv = document.getElementById('aicli-relay-notice-preview');
-                            if (pv && r.status === 'ok') pv.textContent = 'Actor notice (' + r.words_actor + ' words): ' + r.actor + '\nDirect message notice (' + r.words_direct + ' words): ' + r.direct;
+                            if (pv && r.status === 'ok') pv.textContent = 'Actor notice (' + r.words_actor + ' words): ' + r.actor + '\nDirect message notice (Act if it fits, ' + r.words_direct_act + ' words): ' + r.direct_act + '\nDirect message notice (Information only, ' + r.words_direct_data + ' words): ' + r.direct_data;
                         });
                     }
                     </script>

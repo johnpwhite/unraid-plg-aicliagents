@@ -1,0 +1,75 @@
+openapi: 3.1.0
+info:
+  title: AI CLI Agents plugin backend
+  version: 1.0.0
+  description: >-
+    Browser actions for the background-job drawer. These actions require POST
+    and the plugin's CSRF token. Agent tools use the MCP service instead.
+servers:
+  - url: /
+paths:
+  /plugins/aicliagents/AICliAjax.php:
+    post:
+      summary: Read or stop a background job
+      description: >-
+        The dispatcher rejects GET. Send the action in the query or form body
+        and send csrf_token in the POST body. These actions run in the Manager
+        context and can list, read, or stop jobs from any workspace. MCP tools
+        check the caller's workspace ownership and parent rights.
+      parameters:
+        - in: query
+          name: action
+          required: true
+          schema:
+            type: string
+            enum:
+              - background_jobs_list
+              - background_jobs_read_log
+              - background_jobs_stop
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              oneOf:
+                - type: object
+                  required: [csrf_token]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: background_jobs_list }
+                    status: { type: string, description: Optional state filter. }
+                    limit: { type: integer, minimum: 1, maximum: 100, default: 30 }
+                - type: object
+                  required: [csrf_token, jobId]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: background_jobs_read_log }
+                    jobId: { type: string }
+                    offset: { type: integer, minimum: 0, default: 0 }
+                    maxBytes: { type: integer, minimum: 1, maximum: 32768, default: 8192 }
+                - type: object
+                  required: [csrf_token, jobId]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: background_jobs_stop }
+                    jobId: { type: string }
+      responses:
+        '200':
+          description: Action result. A denied job access returns status error.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [ok, error] }
+                  jobs:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+                  job: { type: object, additionalProperties: true }
+                  jobId: { type: string }
+                  offset: { type: integer }
+                  nextOffset: { type: integer }
+                  text: { type: string, description: Bounded and redacted log output. }
+                  message: { type: string }
+        '403':
+          description: The request failed POST or CSRF validation.

@@ -26,7 +26,7 @@ verdict=refused; proxy_marker=""
 
 # The fixed environment of the app-server and the proxy comes from the plugin, never from the client.
 load_env() {
-    CR_HOME=""; CR_CODEX_HOME=""; CR_BIN=""; CR_CONTROL=""
+    CR_HOME=""; CR_CODEX_HOME=""; CR_BIN=""; CR_CONTROL=""; CR_PHONES=""
     local k v
     while IFS='=' read -r k v; do
         case "$k" in
@@ -34,9 +34,10 @@ load_env() {
             CODEX_HOME) CR_CODEX_HOME="$v" ;;
             BIN) CR_BIN="$v" ;;
             CONTROL) CR_CONTROL="$v" ;;
+            PHONES) CR_PHONES="$v" ;;
         esac
     done < <(php -d display_errors=0 "$CTL" env 2>/dev/null)
-    [ -n "$CR_HOME" ] && [ -n "$CR_CODEX_HOME" ] && [ -n "$CR_BIN" ] && [ -n "$CR_CONTROL" ]
+    [ -n "$CR_HOME" ] && [ -n "$CR_CODEX_HOME" ] && [ -n "$CR_BIN" ] && [ -n "$CR_CONTROL" ] && [ -n "$CR_PHONES" ]
 }
 
 run_codex() {
@@ -66,7 +67,7 @@ case "$verdict" in
         device_fingerprint="$2"
         [[ "$device_fingerprint" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || refuse
         proxy_socket="$(php -d display_errors=0 "$CTL" register "$proxy_uuid" "$device_fingerprint" 2>/dev/null)" || refuse
-        [[ "$proxy_socket" = "$CR_CONTROL"/phone-*.sock && -S "$proxy_socket" ]] || refuse
+        [[ "$proxy_socket" = "$CR_PHONES"/phone-*.sock && -S "$proxy_socket" ]] || refuse
         # The app prints its marker with no newline (printf %s), and reads it back the same way.
         printf '%s' "$proxy_marker"
         # Record this process (it becomes the proxy through exec) so the stop routine can end it: pid and start time.

@@ -9,8 +9,9 @@
 #   3. An empty tmpfs (mode 755) covers each guarded root (--cover=<root>). A root that is not a folder is skipped.
 #   4. The folder chain of each target is made in the tmpfs and the staged path is moved onto it. A "ro" bind is remounted
 #      read-only. Each tmpfs is then remounted read-only.
-#   5. Each --hide=<folder> gets an empty read-only tmpfs (ssh keys of root: no ssh to the host itself).
-#   6. Check with findmnt: each cover is a read-only tmpfs; each bound target is a mount point with the type of its source.
+#   5. Each --hide=<folder> gets an empty read-only tmpfs (ssh keys). Each --mask=<path> gets an empty read-only view;
+#      directories use an empty tmpfs and files use an empty file from a tmpfs.
+#   6. Check with findmnt: each cover and mask is read-only, and each bound target has the type of its source.
 #      A failed check stops the start (the command never runs; exit 70, the reason on stderr).
 #   7. The capabilities of --drop-caps leave the bounding set and no-new-privileges is set (setpriv), then the command runs.
 #      Without that, root in the view could umount the cover or enter the host with nsenter or /proc/1/root.
@@ -26,7 +27,7 @@
 # Not done here (spec R10, listed in the spec): a new PID space with its own /proc. The host tracks agent processes by their
 # host pid (ProcessManager, the stop and close paths), so a new PID space would break them.
 #
-# Usage: aicli-guard-view.sh [--cover=<root>]... [--bind=<ro|rw>|<source>|<target>]... [--hide=<folder>]...
+# Usage: aicli-guard-view.sh [--cover=<root>]... [--bind=<ro|rw>|<source>|<target>]... [--hide=<folder>]... [--mask=<path>]...
 #        [--setpriv=<path> --drop-caps=<-cap,-cap,...>] [--stage-base=<folder>] -- <command...>
 set -euo pipefail
 umask 022
@@ -34,9 +35,16 @@ umask 022
 covers=()
 binds=()
 hides=()
+masks=()
 setpriv_bin=''
 drop_caps=''
 stage_base='/dev/shm'
+mask_stage=''
+
+cleanup_mask_stage() {
+    if [[ -n "$mask_stage" ]]; then rm -rf --one-file-system -- "$mask_stage" 2>/dev/null || true; fi
+}
+trap cleanup_mask_stage EXIT
 
 log() { printf '[aicli-guard-view] %s\n' "$*" >&2; }
 fail() { log "failed: $*"; exit 70; }
@@ -47,6 +55,7 @@ while (($#)); do
         --cover=*) covers+=("${1#--cover=}") ;;
         --bind=*) binds+=("${1#--bind=}") ;;
         --hide=*) hides+=("${1#--hide=}") ;;
+        --mask=*) masks+=("${1#--mask=}") ;;
         --setpriv=*) setpriv_bin=${1#--setpriv=} ;;
         --drop-caps=*) drop_caps=${1#--drop-caps=} ;;
         --stage-base=*) stage_base=${1#--stage-base=} ;;
@@ -56,8 +65,10 @@ while (($#)); do
     shift
 done
 (($# > 0)) || fail 'the command to start is missing'
-((${#covers[@]} > 0)) || fail 'no guarded root to cover'
 for c in "${covers[@]}"; do safe_path "$c" || fail "a root to cover is not a safe path: $c"; done
+for h in "${hides[@]}"; do safe_path "$h" || fail "a folder to hide is not a safe path: $h"; done
+for m in "${masks[@]}"; do safe_path "$m" || fail "a credential path to mask is not a safe path: $m"; done
+if ((${#covers[@]} == 0)) && ((${#binds[@]} > 0)); then fail 'no guarded root to cover'; fi
 
 modes=(); sources=(); targets=(); types=()
 for entry in "${binds[@]}"; do
@@ -100,7 +111,7 @@ for c in "${covers[@]}"; do
     mount -t tmpfs -o mode=0755,size=4m,nosuid,nodev tmpfs "$c" || fail "could not cover the guarded root: $c"
     covered+=("$c")
 done
-((${#covered[@]} > 0)) || fail 'no guarded root exists to cover'
+if ((${#covers[@]} > 0)) && ((${#covered[@]} == 0)); then fail 'no guarded root exists to cover'; fi
 
 # ---- 4. Rebuild the folder chains and move the staged paths back ----
 for i in "${!sources[@]}"; do
@@ -134,7 +145,41 @@ for h in "${hides[@]}"; do
     hidden+=("$h")
 done
 
-# ---- 6. Check the result ----
+# ---- 6. Mask credential paths ----
+masked=()
+mask_types=()
+if ((${#masks[@]} > 0)); then
+    mask_stage=$(mktemp -d "$stage_base/aicli-gview-mask.XXXXXX") || fail 'could not make the credential-mask staging folder'
+    chmod 0700 "$mask_stage"
+    for i in "${!masks[@]}"; do
+        m=${masks[$i]}
+        if [[ ! -e "$m" ]]; then
+            under_cover=0
+            for c in "${covered[@]}"; do [[ "$m" == "$c"/* ]] && under_cover=1; done
+            if ((under_cover)) && [[ ! -L "$m" ]]; then continue; fi
+            fail "a credential path changed or disappeared before masking: $m"
+        fi
+        [[ ! -L "$m" ]] || fail "a credential path changed to a link before masking: $m"
+        mask_type=''
+        if [[ -d "$m" ]]; then
+            mount -t tmpfs -o ro,mode=000,size=64k,nosuid,nodev,noexec tmpfs "$m" || fail "could not mask the credential folder: $m"
+            mask_type='folder'
+        elif [[ -f "$m" ]]; then
+            : > "$mask_stage/$i" || fail "could not make an empty credential mask for: $m"
+            chmod 000 "$mask_stage/$i" || fail "could not make the credential mask unreadable: $m"
+            mount --bind "$mask_stage/$i" "$m" || fail "could not mask the credential file: $m"
+            mount -o remount,bind,ro -- "$m" || fail "could not make the credential mask read-only: $m"
+            mask_type='file'
+        else
+            fail "a credential path is not a regular file or folder: $m"
+        fi
+        masked+=("$m")
+        mask_types+=("$mask_type")
+    done
+fi
+if [[ -n "$mask_stage" ]]; then rm -rf --one-file-system -- "$mask_stage" 2>/dev/null || true; fi
+
+# ---- 7. Check the result ----
 # A path can hold several stacked mounts (Unraid mounts its own small tmpfs at /mnt/remotes; the cover goes on top).
 # findmnt -M lists them bottom first, so the LAST line is the mount the view sees (esp-teddy report, 14 Nov 2026).
 top_mount() { local out; out=$(findmnt -n -r -o "$1" -M "$2" 2>&1) || return 1; printf '%s\n' "${out##*$'\n'}"; }
@@ -145,6 +190,12 @@ for c in "${covered[@]}"; do
 done
 for i in "${!targets[@]}"; do
     dst=${targets[$i]}
+    mask_wins=0
+    for m in "${masked[@]}"; do
+        if [[ "$dst" == "$m" || "$dst" == "$m/"* ]]; then mask_wins=1; break; fi
+    done
+    # A later credential mask hides this bind target. The mask checks below verify the visible mount and its contents.
+    if ((mask_wins)); then continue; fi
     line=$(top_mount FSTYPE,OPTIONS "$dst") || fail "a bound path is not a mount point: $dst"
     ft=${line%% *}; opts=${line#* }
     [[ "$ft" == "${types[$i]}" ]] || fail "a bound path has the type $ft, not the type ${types[$i]} of its source: $dst"
@@ -154,9 +205,20 @@ for h in "${hidden[@]}"; do
     ft=$(top_mount FSTYPE "$h") || fail "a hidden folder is not a mount point: $h"
     [[ "$ft" == tmpfs ]] || fail "a hidden folder is not a tmpfs: $h"
 done
-log "ready: covered=${#covered[@]} bound=${#targets[@]} hidden=${#hidden[@]}"
+for i in "${!masked[@]}"; do
+    m=${masked[$i]}
+    line=$(top_mount FSTYPE,OPTIONS "$m") || fail "a credential path is not a mount point: $m"
+    ft=${line%% *}; opts=${line#* }
+    [[ "$ft" == tmpfs && ",$opts," == *,ro,* ]] || fail "a credential path is not an empty read-only tmpfs view: $m ($line)"
+    if [[ "${mask_types[$i]}" == folder ]]; then
+        [[ -z "$(find "$m" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]] || fail "a masked credential folder is not empty: $m"
+    else
+        [[ -f "$m" && ! -s "$m" ]] || fail "a masked credential file is not empty: $m"
+    fi
+done
+log "ready: covered=${#covered[@]} bound=${#targets[@]} hidden=${#hidden[@]} masked=${#masked[@]}"
 
-# ---- 7. Drop the capabilities, set no-new-privileges, start the command ----
+# ---- 8. Drop the capabilities, set no-new-privileges, start the command ----
 if [[ -n "$setpriv_bin" ]]; then
     [[ -x "$setpriv_bin" ]] || fail 'setpriv is missing'
     [[ -n "$drop_caps" && "$drop_caps" =~ ^(-[a-z_]+)(,-[a-z_]+)*$ ]] || fail 'the capability list is not valid'

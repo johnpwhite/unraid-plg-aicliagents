@@ -31,6 +31,10 @@ final class ProtectionChangeRecorder {
         'guard_view_ssh'                => 'Share guard: ssh',
         'guard_view_docker'             => 'Share guard: docker',
         'guard_view_caps'               => 'Share guard: capabilities',
+        'guard_hide_credentials_helpers' => 'Hide credentials from sub-agents',
+        // RELAY_NOTICE_WORDING.md (#1082): a direct message mode and custom typed notice.
+        'relay_dm_mode'                 => 'Relay direct-message handling',
+        'relay_dm_act_custom'           => 'Relay direct-message notice text',
         // SECRET_GUARD.md (#1017).
         'secret_mcp_only'               => 'Vault secrets stay out of agent shells',
         'secret_snapshot_redaction'     => 'Remove secrets from saved agent files',
@@ -53,6 +57,25 @@ final class ProtectionChangeRecorder {
         'spawn_max_per_agent'           => 'Sub-agent limit for each agent kind',
         'spawn_close_wait_minutes'      => 'Wait before a sub-agent workspace closes (minutes)',
         'spawn_allow_unattended'        => 'Unattended launch of sub-agents',
+        // AGENT_BACKGROUND_JOBS.md (#1076).
+        'background_jobs_enabled'                => 'Background jobs',
+        'background_jobs_max_total'               => 'Background job limit for the server',
+        'background_jobs_max_per_workspace'       => 'Background job limit for a workspace',
+        'background_jobs_default_timeout_minutes' => 'Default background job time limit (minutes)',
+        'background_jobs_max_timeout_minutes'     => 'Maximum background job time limit (minutes)',
+        'background_jobs_max_log_bytes'           => 'Background job log limit (bytes)',
+        'background_jobs_retention_days'          => 'Background job retention (days)',
+        'background_jobs_notice_interval_seconds' => 'Minimum background job notice interval (seconds)',
+        'background_jobs_max_regex_chars'         => 'Maximum background job line pattern length',
+        'background_jobs_regex_budget_ms'         => 'Background job line pattern time budget (ms)',
+        'background_jobs_stop_at_log_cap'         => 'Stop a background job at the log limit',
+        'background_jobs_stop_on_close'           => 'Stop jobs when a workspace closes',
+        'background_jobs_block_finish'            => 'Block helper completion while jobs run',
+        'background_jobs_allow_parent_notices'    => 'Allow background job notices to a parent',
+        'background_jobs_voice_notices'           => 'Speak background job notices',
+        'background_jobs_quote_line'              => 'Quote matched output in background job notices',
+        'background_jobs_ci_enabled'              => 'Helpers can run CI through their parent',
+        'background_jobs_ci_lock_deadline_minutes'=> 'Background job CI lock deadline (minutes)',
         // ChatGPT Remote for Codex (CODEX_REMOTE_APP.md, #974).
         'codex_remote_enabled'          => 'ChatGPT Remote for Codex',
         'codex_remote_show_default'     => 'Show Codex workspaces in ChatGPT Remote',
@@ -161,6 +184,7 @@ final class ProtectionChangeRecorder {
     private const WORDS = [
         'notebook_preview_mode' => ['lan' => 'Own network only', 'list' => 'Allow-list only', 'off' => 'Off'],
         'relay_notifications_mirrored' => ['0' => 'Off', '1' => 'On'],
+        'relay_dm_mode' => ['act' => 'Act if it fits', 'data' => 'Information only'],
         'notebook_change_notices' => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
         'transient_error_continue' => ['recommended' => 'Recommended agents', 'all' => 'All agents', 'off' => 'Off'],
         'backup_quiesce' => ['cold' => 'Cold (sessions close first)', 'warm' => 'Warm (live copy)'],
@@ -244,6 +268,8 @@ final class ProtectionChangeRecorder {
 
     /** The words that the tray and the ledger show for a value. Never a secret value. */
     public static function show(string $key, string $value): string {
+        // The person's custom typed notice is recorded as a change, never copied into the Activity tray.
+        if ($key === 'relay_dm_act_custom') return $value === '' ? 'empty' : 'custom wording';
         // A 0/1 switch ABOUT secrets (notebook_allow_prod_secrets) holds no secret: show On or Off.
         $secretGuardSetting = in_array($key, [
             'secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'secret_sweep_interval_minutes',

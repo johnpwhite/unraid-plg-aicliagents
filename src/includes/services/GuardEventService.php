@@ -117,33 +117,65 @@ class GuardEventService
         'secretMcp' => 'vault secrets stay out of agent shells',
         'secretSnapshot' => 'saved agent files redact secrets',
         'secretSweep' => 'live-home secret sweep',
+        'credentials' => 'hide credentials from sub-agents',
+        'relay_dm_mode' => 'direct-message handling',
     ];
 
     /**
-     * R18: one tray record and one ledger event for ONE changed protection of a workspace (value: default, on or off). A
-     * person made the change, in the "Protection settings" dialog. Best effort.
+     * R18 and #1032: one ledger event for one changed protection. The person-facing dialog can change any value. An agent
+     * can set only credentials to On. Best effort.
      */
-    public static function recordProtectionChange(string $workspaceId, string $protection, string $from, string $to): void
+    public static function recordProtectionChange(string $workspaceId, string $protection, string $from, string $to, string $actorName = 'You', bool $recordActivity = true): void
     {
         try {
             $name = self::workspaceName($workspaceId);
             $label = self::PROTECTION_LABELS[$protection] ?? $protection;
-            $word = ['default' => 'the server default', 'on' => 'On', 'off' => 'Off'];
+            $word = ['default' => 'the server default', 'on' => 'On', 'off' => 'Off', 'act' => 'Act if it fits', 'data' => 'Information only'];
             $title = ucfirst($label) . ' changed for a workspace';
-            $detail = ucfirst($label) . ' is now ' . ($word[$to] ?? $to) . ' for this workspace (was ' . ($word[$from] ?? $from) . '). It applies when the workspace starts again.';
+            $when = $protection === 'relay_dm_mode'
+                ? ' It applies to the next Relay notice or inbox read.'
+                : ' It applies when the workspace starts again.';
+            $detail = ucfirst($label) . ' is now ' . ($word[$to] ?? $to) . ' for this workspace (was ' . ($word[$from] ?? $from) . ').' . $when;
             if (class_exists(EventLedger::class)) {
-                EventLedger::append('guard.protection.changed', ['workspaceId' => $workspaceId], "$title: $name", ['workspaceId' => $workspaceId, 'protection' => $protection, 'from' => $from, 'to' => $to]);
+                EventLedger::append('guard.protection.changed', ['workspaceId' => $workspaceId], "$title: $name", ['workspaceId' => $workspaceId, 'protection' => $protection, 'from' => $from, 'to' => $to, 'by' => $actorName]);
             }
-            if (class_exists(ActivityService::class)) {
+            if ($recordActivity && class_exists(ActivityService::class)) {
                 $opId = 'guard_exempt_' . preg_replace('/[^A-Za-z0-9]/', '', $workspaceId) . '_' . bin2hex(random_bytes(3));
                 ActivityService::register($opId, 'admin', $title, ['meta' => [
                     'tool' => 'shfs_guard_protection', 'kind' => 'record', 'workspaceId' => $workspaceId,
-                    'by' => ['agentName' => 'You', 'workspaceName' => $name],
+                    'by' => ['agentName' => $actorName, 'workspaceName' => $name],
                 ]]);
                 ActivityService::finish($opId, $detail);
             }
         } catch (\Throwable $e) {
             LogService::log('guard protection record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'GuardEventService');
+        }
+    }
+
+    /** #1032: record each successful view that masks inherited-home credentials. The event has paths, never values. */
+    public static function recordCredentialsMasked(string $workspaceId, array $paths): void
+    {
+        try {
+            $paths = array_values(array_unique(array_filter(array_map('strval', $paths), static fn(string $p): bool => $p !== '')));
+            if ($workspaceId === '') return;
+            sort($paths);
+            $name = self::workspaceName($workspaceId);
+            $title = 'Credentials hidden in a workspace view';
+            $summary = $title . ($name !== '' ? ': ' . $name : '');
+            $data = ['workspaceId' => $workspaceId, 'paths' => $paths, 'count' => count($paths)];
+            if (class_exists(EventLedger::class)) {
+                EventLedger::append('guard.credentials.masked', ['workspaceId' => $workspaceId], $summary, $data, ['type' => 'system', 'user' => 'credential-view']);
+            }
+            if (class_exists(ActivityService::class)) {
+                $opId = 'guard_credentials_masked_' . preg_replace('/[^A-Za-z0-9]/', '', $workspaceId) . '_' . bin2hex(random_bytes(3));
+                ActivityService::register($opId, 'admin', $title, ['meta' => [
+                    'tool' => 'credential_view', 'kind' => 'record', 'workspaceId' => $workspaceId,
+                    'by' => ['agentName' => 'Plugin', 'workspaceName' => $name],
+                ]]);
+                ActivityService::finish($opId, $paths === [] ? 'No listed credential paths existed to mask.' : 'Masked ' . count($paths) . ' credential path(s) in the workspace view.');
+            }
+        } catch (\Throwable $e) {
+            LogService::log('credential view record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'GuardEventService');
         }
     }
 }

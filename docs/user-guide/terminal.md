@@ -8,6 +8,8 @@
 
 Each workspace shows its agent in a terminal inside the Unraid page. The terminal does more than show text. A file name that an agent prints is a link that opens the file. A web address is a link too. You can copy text out of the terminal and paste text into it, on a desktop and on a phone. You can drag files onto the terminal, or paste a picture, and the plugin saves them in the workspace folder so that the agent can read them. On a phone, a row of keys under the terminal gives you Esc, Tab and the arrow keys. This page explains each of these, and the two settings that change how the terminal looks.
 
+New notices from the Activity tray, Notebook, voice input and voice mail are announced without moving keyboard focus away from the terminal. An approval notice shows a cue in the Activity tray. Open the tray or another panel when you are ready to act.
+
 Words used on this page:
 
 - **Terminal**: the text window that shows the agent. It runs on the server, so it keeps running when you close the browser tab.
@@ -218,6 +220,7 @@ When the plugin types a fixed notice into an agent (for example, a Relay notice)
 <details>
 <summary>Change history</summary>
 
+- **2026-11-23** — New notices are announced without taking focus from the terminal. Open the Activity tray or another panel to move focus there. Issue #1077.
 - **2026-11-17** — A file that is not a text file and is outside `/mnt` and `/boot` opens read only in the editor window, not on Unraid's file browser page. Issue #1014.
 - **2026-10-31** — A missing terminal program appears as a failed start in the Activity tray. Open the Debug Console to see which program is unavailable. Spec `docs/specs/RUNTIME_PROVISIONING_FAIL_CLOSED.md`, issue #870.
 - **2026-10-22** — The terminal settings have new labels: **Colour scheme**, **Text size**, **Largest upload**, **Keep typing fast when the server is busy** and **Agent temporary files**. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.

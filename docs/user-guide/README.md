@@ -49,6 +49,7 @@ something looks wrong. You do not need to read code.
   and connecting another machine.
 - [Plugin management tools for agents](agent-tools.md): what an agent may ask the plugin, what it
   may change, and what it may only propose for your approval.
+- [Background jobs](background-jobs.md): durable jobs, their Activity notices, logs and current limits.
 
 ## When something looks wrong
 
@@ -60,3 +61,10 @@ something looks wrong. You do not need to read code.
 - [Feature switches](feature-switches.md): the On or Off switch of each feature that is not core, and what Off does.
 - [Settings reference](settings-reference.md): each setting on each tab, with its meaning, default and
   effect.
+
+<details>
+<summary>Change history</summary>
+
+- **2026-11-22** — Added the guide for durable background jobs and their current backend-only controls. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1076.
+
+</details>

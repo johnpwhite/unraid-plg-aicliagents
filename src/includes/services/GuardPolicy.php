@@ -2,9 +2,9 @@
 /**
  * <module_context>
  *     <name>GuardPolicy</name>
- *     <description>The resolver for share-filesystem and secret protections (docs/specs/SHFS_RECURSIVE_READ_GUARD.md R18 and docs/specs/SECRET_GUARD.md, Forgejo #972 and #1017). Each protection is a separate choice: a server default on the Settings page and an override in the workspace record (`protections`, values on or off; a missing name means "use the server default"). effectiveProtections() returns six share protections and three secret protections. The `shfs_guard` master switch controls only the share protections. The values are fixed when the workspace starts.</description>
+ *     <description>The resolver for share-filesystem and secret protections (docs/specs/SHFS_RECURSIVE_READ_GUARD.md R18, docs/specs/SECRET_GUARD.md, and docs/specs/SUBAGENT_CREDENTIAL_HIDING.md, Forgejo #972, #1017 and #1032). Each protection is a separate choice: a server default on the Settings page and an override in the workspace record (`protections`, values on or off; a missing name means "use the server default"). The `shfs_guard` master switch controls only the share protections. The values are fixed when the workspace starts.</description>
  *     <dependencies>ConfigService (getConfig), SpawnService (hasParent), ShfsView (the config test seam)</dependencies>
- *     <constraints>Pure but for the config read. An unknown protection name or value is ignored (never "on" by accident). The legacy record field `guardExempt: true` without `protections` reads as shell off and hooks off. Only a person writes `protections` (ConfigService::setWorkspaceProtections); no agent tool reaches it.</constraints>
+ *     <constraints>Pure but for the config read. An unknown protection name or value is ignored (never "on" by accident). The legacy record field `guardExempt: true` without `protections` reads as shell off and hooks off. A person can change every protection. The only agent writer can set credentials to on (ConfigService::setWorkspaceCredentialsOnByAgent).</constraints>
  * </module_context>
  */
 
@@ -14,8 +14,8 @@ class GuardPolicy
 {
     /** The protection names, in the order of the UI. */
     public const SHARE_NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps'];
-    public const SECRET_NAMES = ['secretMcp', 'secretSnapshot', 'secretSweep'];
-    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'secretMcp', 'secretSnapshot', 'secretSweep'];
+    public const SECRET_NAMES = ['secretMcp', 'secretSnapshot', 'secretSweep', 'credentials'];
+    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials'];
 
     /** Protection name => the server key. `view` has two keys: see serverKey(). */
     public const SERVER_KEYS = [
@@ -27,6 +27,7 @@ class GuardPolicy
         'secretMcp' => 'secret_mcp_only',
         'secretSnapshot' => 'secret_snapshot_redaction',
         'secretSweep' => 'secret_live_sweep',
+        'credentials' => 'guard_hide_credentials_helpers',
     ];
     public const KEY_VIEW_HELPERS = 'guard_view_helpers';
     public const KEY_VIEW_PARENTS = 'guard_view_parents';
@@ -43,6 +44,7 @@ class GuardPolicy
         'secret_mcp_only' => '1',
         'secret_snapshot_redaction' => '1',
         'secret_live_sweep' => '1',
+        'guard_hide_credentials_helpers' => '1',
     ];
 
     /** @return array<string,mixed> the plugin config (the ShfsView seam first, for tests) */
@@ -89,6 +91,11 @@ class GuardPolicy
         $out = [];
         foreach (self::NAMES as $name) {
             $key = self::serverKey($name, $hasParent);
+            // Credentials are a helper-workspace default. A person can still opt a top-level workspace in with its own override.
+            if ($name === 'credentials' && !$hasParent) {
+                $out[$name] = false;
+                continue;
+            }
             $out[$name] = self::flag($config[$key] ?? null, self::DEFAULTS[$key] === '1');
         }
         return $out;

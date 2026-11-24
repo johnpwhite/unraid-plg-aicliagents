@@ -133,6 +133,7 @@
         if (!el || !el.getAttribute) return '';
         // The pill and the close button of the panel both say "toggle": the pill is told apart by its class.
         if (el.classList && el.classList.contains('pill')) return 'pill||';
+        if (el.classList && el.classList.contains('panel')) return 'panel||';
         var act = el.getAttribute('data-act');
         if (!act) return '';
         return act + '|' + (el.getAttribute('data-opid') || '') + '|' + (el.getAttribute('data-mode') || '');
@@ -141,6 +142,7 @@
     function focusSelectorOf(key) {
         if (!key) return '';
         if (key === 'pill||') return '.pill';
+        if (key === 'panel||') return '.panel';
         var p = key.split('|');
         var q = function (v) { return String(v).replace(/["\\]/g, '\\$&'); };
         var sel = '[data-act="' + q(p[0]) + '"]';
@@ -527,6 +529,8 @@
     // Cancel button and the progress bar in _row(). It is NOT the poll-cadence
     // rule; see _needsFastPoll below (review D6).
     var ACTIVE = { running: 1, stalled: 1 };
+    // Background job active states (queued, starting, running) that can be stopped.
+    var BG_JOB_ACTIVE = { queued: 1, starting: 1, running: 1 };
 
     // EVENT_FIRST_RECONCILIATION.md R6 ("the tray ACTIVE set is replaced by 'any
     // entry not done'") and review D6: `pending_approval`, `failed`, `waiting` and
@@ -976,6 +980,7 @@
                             : (res.message || 'Nothing was injected.');
                     } else {
                         delete self._relayNote[opId];
+                        window.dispatchEvent(new Event('aicli-background-jobs-refresh'));
                     }
                     // Draw the new note (or the cleared one) now. The list read below
                     // draws again when it lands, but it may be slow or may fail.
@@ -984,6 +989,42 @@
                 })
                 .catch(function () {
                     showFailure(null, true);
+                });
+        }
+
+        /** Stop a background job by its job id and keep failures on its Activity row. */
+        _stopBackgroundJob(jobId, opId, button) {
+            var self = this;
+            if (!jobId) {
+                this._relayNote[opId] = 'The job id is missing. The job was left running.';
+                this._render();
+                return;
+            }
+            if (button) { button.disabled = true; button.textContent = 'Stopping…'; }
+            ajaxFetch('background_jobs_stop', { jobId: jobId })
+                .then(function (r) {
+                    return Promise.resolve().then(function () { return r.json(); }).then(
+                        function (res) { return { res: res }; },
+                        function () { return { res: undefined }; }
+                    );
+                })
+                .then(function (box) {
+                    var res = box.res;
+                    if (!res || typeof res !== 'object') {
+                        self._relayNote[opId] = 'Could not reach the server. The job was left running.';
+                    } else if (res.status === 'error') {
+                        var message = typeof res.message === 'string' ? res.message.trim() : '';
+                        self._relayNote[opId] = message || 'The server did not stop this job.';
+                    } else {
+                        delete self._relayNote[opId];
+                    }
+                    self._render();
+                    self._poll();
+                })
+                .catch(function () {
+                    self._relayNote[opId] = 'Could not reach the server. The job was left running.';
+                    self._render();
+                    self._poll();
                 });
         }
 
@@ -1120,7 +1161,12 @@
                 var akey = a.opId + ':' + a.status;
                 if (said && !self._announced[akey]) {
                     self._announced[akey] = 1;
-                    if (self._live) self._live.textContent = said;
+                    if (self._live) {
+                        var failedNotice = a.status === 'failed';
+                        self._live.setAttribute('role', failedNotice ? 'alert' : 'status');
+                        self._live.setAttribute('aria-live', failedNotice ? 'assertive' : 'polite');
+                        self._live.textContent = said;
+                    }
                 }
             });
             var earlier = historyEarlier(this._hist, currentIds);
@@ -1153,7 +1199,7 @@
 
             var html = '';
             if (this._open) {
-                html += '<div class="panel" role="region" aria-label="Activity"><div class="panel-head"><span>Activity</span>'
+                html += '<div class="panel" role="region" aria-label="Activity" tabindex="-1"><div class="panel-head"><span>Activity</span>'
                     + '<button type="button" class="close" data-act="toggle" title="Collapse (Escape)" aria-label="Collapse activity">&#x2715;</button></div>';
                 if (all.length === 0) {
                     html += '<div class="empty">No activity now</div>';
@@ -1186,7 +1232,9 @@
             try { focusKey = focusKeyOf(this.shadowRoot.activeElement); } catch (e) { focusKey = ''; }
             this._root.innerHTML = html;
             if (focusKey) {
-                var back = this._root.querySelector(focusSelectorOf(focusKey)) || this._root.querySelector('.pill');
+                // A missing action has no safe replacement. Do not move focus to a new notice.
+                var back = this._root.querySelector(focusSelectorOf(focusKey));
+                if (!back && focusKey !== 'pill||') back = this._root.querySelector('.panel');
                 if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
             }
             // R3: the age of a finished record ("just now", "4 min ago") is worked out on each
@@ -1327,6 +1375,11 @@
                         });
                         return;
                     }
+                    if (act === 'stop_background_job') {
+                        var jobId = el.getAttribute('data-jobid') || '';
+                        self._stopBackgroundJob(jobId, opId, el);
+                        return;
+                    }
                     self._action(act, opId, isLocal, el.getAttribute('data-mode') || '');
                 });
             });
@@ -1428,8 +1481,17 @@
                     + ' data-session="' + esc(noteWs) + '" data-note="' + esc(noteId) + '"'
                     + ' title="Opens this workspace and shows the note in its Notebook.">Open note</button>';
             }
-            if (!bootFillEntry && showsCancel(a)) {
-                btns += '<button class="btn" data-act="cancel_activity" data-opid="' + esc(a.opId) + '">Cancel</button>';
+            if (!bootFillEntry) {
+                var isBgJob = !!(a.meta && a.meta.tool === 'background_job');
+                var bgActive = isBgJob && !!(a.meta && BG_JOB_ACTIVE[String(a.step || a.status || '').toLowerCase()]);
+                if (isBgJob && bgActive) {
+                    // Background job active state: show Stop instead of Cancel.
+                    btns += '<button class="btn" data-act="stop_background_job" data-opid="' + esc(a.opId) + '"'
+                        + ' data-jobid="' + esc(String(a.meta && a.meta.jobId || '')) + '"'
+                        + ' title="Stops this background job.">Stop</button>';
+                } else if (showsCancel(a)) {
+                    btns += '<button class="btn" data-act="cancel_activity" data-opid="' + esc(a.opId) + '">Cancel</button>';
+                }
             }
             if (!bootFillEntry && !pending && !approved && !relayWaiting && !reclaimAsk && !reclaimTidy && (!active || a.status === 'stalled')) {
                 btns += '<button class="btn" data-act="dismiss_activity" data-opid="' + esc(a.opId) + '"'

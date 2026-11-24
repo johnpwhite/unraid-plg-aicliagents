@@ -19,7 +19,10 @@ class TerminalHandler {
             case 'start':            return self::start($id);
             case 'emergency_start':  return self::emergencyStart($id);
             case 'stop':             return self::stop($id);
-            case 'graceful_close':   return self::gracefulCloseSerialized($id);
+            case 'graceful_close':
+                $closed = self::gracefulCloseSerialized($id);
+                if (($closed['status'] ?? '') === 'ok') \AICliAgents\Services\BackgroundJobService::workspaceClosed((string)$id);
+                return $closed;
             case 'restart':          return self::restart($id);
             case 'restart_fresh':    return self::restartFresh($id);
             case 'reload_onto_current': return self::reloadOntoCurrent($id);

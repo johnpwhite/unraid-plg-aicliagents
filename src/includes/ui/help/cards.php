@@ -16,6 +16,9 @@ return [
     'card-general' => <<<'HTML'
 <p>Choose where the plugin shows and which user your agents run as, so it fits your server. These settings apply to the whole plugin. They decide if the tab shows in Unraid's top menu, which user the terminal runs as, and where a new workspace starts.</p>
 HTML,
+    'card-background-jobs' => <<<'HTML'
+<p>A background job keeps a command running after the agent returns an answer. A helper can request an approved CI check. These settings set server-wide limits and notices. Use the workspace menu to review or stop a job.</p>
+HTML,
     'card-protections' => <<<'HTML'
 <p>Keep your server safe from agents that read or change too much. Every protection of the plugin is in this card.</p>
 <p>The share guard stops commands that can freeze the server. The hidden view, the ssh key rule, the Docker check and the admin powers limit what a workspace sees and does. A change that makes a protection weaker asks you first.</p>
@@ -42,7 +45,7 @@ HTML,
 <p>Terminal input safety rules: before the plugin types into an agent, it reads the bottom of the screen. A block rule stops the typing when the screen shows a question, a menu or a pager. An idle rule says what the empty prompt of an agent looks like. Rules are regular expressions (text patterns), written as <code>/body/flags</code>. A rule that does not compile is ignored and the built-in rule stays.</p>
 HTML,
     'card-relay-notices' => <<<'HTML'
-<p>Help an agent notice a message that waits for it. When a message waits for an agent, the plugin types a short notice into its terminal. These settings decide the words of the notice and when it is sent again.</p>
+<p>Help an agent notice a message that waits for it. In Act if it fits mode, a direct message from a colleague workspace is a request: the agent reads it, checks it against its work and rules, then acts when it fits. Information only keeps direct messages as information. A workspace can choose its own mode in Protection settings. These settings also control the notice text and when the plugin sends it again.</p>
 HTML,
     'adv-relay-notices' => <<<'HTML'
 <p>Inside: the switch that keeps a screen sample each time the plugin delivers a message. The samples help to improve the Terminal input safety rules.</p>

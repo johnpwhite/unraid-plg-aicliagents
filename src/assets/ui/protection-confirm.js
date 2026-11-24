@@ -11,7 +11,7 @@
 
     var CARD = 'protections';
     var PROTECTION_NAMES = ['guard_shell', 'guard_hooks', 'guard_view_helpers', 'guard_view_ssh', 'guard_view_docker', 'guard_view_caps'];
-    var SECRET_PROTECTION_NAMES = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep'];
+    var SECRET_PROTECTION_NAMES = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers'];
 
     /** The value that the select had when the page loaded, or after the last accepted change. */
     function previousValue(el) {

@@ -666,6 +666,25 @@ class AdminService {
             'spawn_max_per_agent'    => ['group' => 'spawn', 'description' => 'The most sub-agent workspaces of one agent kind that run at the same time, 1 to 10 (default 8). Changes only on the Settings page.'],
             'spawn_close_wait_minutes' => ['group' => 'spawn', 'description' => 'Close a reported sub-agent after: the minutes to wait, 1 to 120 (default 10), for a sub-agent that reported but whose screen still looks busy; after that it closes anyway. Changes only on the Settings page.'],
             'spawn_allow_unattended' => ['group' => 'spawn', 'description' => 'Let sub-agents run without asking: 1 lets a spawn use the unattended flags of the agent (for example the Codex sandbox bypass), and only in a worktree that the spawn tool made. 0 is off (default). Changes only on the Settings page.'],
+            // ---- background jobs (AGENT_BACKGROUND_JOBS.md, #1076) ----
+            'background_jobs_enabled' => ['group' => 'background_jobs', 'description' => 'Let workspaces start and control durable background jobs. Default on. A workspace may turn this off. Only a person changes the server setting.'],
+            'background_jobs_max_total' => ['group' => 'background_jobs', 'description' => 'Maximum jobs running on this server at one time, 1 to 64 (default 16).'],
+            'background_jobs_max_per_workspace' => ['group' => 'background_jobs', 'description' => 'Maximum jobs running for one workspace at one time, 1 to 16 (default 4).'],
+            'background_jobs_default_timeout_minutes' => ['group' => 'background_jobs', 'description' => 'Default time limit for a job, 1 to 1440 minutes (default 30).'],
+            'background_jobs_max_timeout_minutes' => ['group' => 'background_jobs', 'description' => 'Maximum job time limit, 0 to 1440 minutes (default 120); 0 has no server maximum.'],
+            'background_jobs_max_log_bytes' => ['group' => 'background_jobs', 'description' => 'Maximum bytes kept in one job log, 0 to 104857600 (default 20971520); 0 keeps no output.'],
+            'background_jobs_retention_days' => ['group' => 'background_jobs', 'description' => 'Days to keep finished job records and logs, 0 to 365 (default 7); 0 keeps them.'],
+            'background_jobs_notice_interval_seconds' => ['group' => 'background_jobs', 'description' => 'Minimum seconds between job notices for one workspace, 0 to 3600 (default 30).'],
+            'background_jobs_max_regex_chars' => ['group' => 'background_jobs', 'description' => 'Maximum line trigger length, 1 to 256 characters (default 256).'],
+            'background_jobs_regex_budget_ms' => ['group' => 'background_jobs', 'description' => 'Time budget for matching one output line, 1 to 50 milliseconds (default 10).'],
+            'background_jobs_stop_at_log_cap' => ['group' => 'background_jobs', 'description' => 'Stop a job when its log reaches the cap. Off by default.'],
+            'background_jobs_stop_on_close' => ['group' => 'background_jobs', 'description' => 'Stop jobs when the workspace closes. On by default.'],
+            'background_jobs_block_finish' => ['group' => 'background_jobs', 'description' => 'Refuse helper task completion while that helper has a running job. On by default.'],
+            'background_jobs_allow_parent_notices' => ['group' => 'background_jobs', 'description' => 'Allow a child to request safe status notices for its parent. Off by default.'],
+            'background_jobs_voice_notices' => ['group' => 'background_jobs', 'description' => 'Speak a coalesced job completion notice. Off by default.'],
+            'background_jobs_quote_line' => ['group' => 'background_jobs', 'description' => 'Quote one redacted matched output line in a notice. On by default.'],
+            'background_jobs_ci_enabled' => ['group' => 'background_jobs', 'description' => 'Let helpers run allow-listed CI stages through their parent. Off by default.'],
+            'background_jobs_ci_lock_deadline_minutes' => ['group' => 'background_jobs', 'description' => 'Minutes a CI job waits for another CI run on this plugin, 1 to 120 (default 30).'],
             // ---- script runs (AGENT_RUN_ENTRY_POINT.md, #745) — a person changes these on Settings, Script runs; an agent cannot ----
             'run_enabled'            => ['group' => 'run', 'description' => 'Let scripts start agent runs: 1 lets a script on the Authorised scripts list start an agent with aicli-run. 0 is off (default). Changes only on the Settings page, Script runs.'],
             'run_max_concurrent'     => ['group' => 'run', 'description' => 'The most script runs that are open at the same time, 1 to 10 (default 2). Changes only on the Settings page.'],
@@ -1455,6 +1474,60 @@ class AdminService {
             }
         }
         return $out;
+    }
+
+    /** #1032: an agent can only set this protection to On, for itself or a child workspace. */
+    public static function setWorkspaceCredentialsProtection(string $id, string $value): array
+    {
+        if ($value !== 'on') {
+            return ['error' => 'An agent can only set Hide credentials from sub-agents to On. A person can choose Off or the server default in Protection settings.'];
+        }
+        try {
+            $record = null;
+            foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
+                if (is_array($w) && (string)($w['id'] ?? '') === $id) { $record = $w; break; }
+            }
+            if ($record === null) return ['error' => "No workspace with id '$id' was found."];
+            $caller = CallerIdentity::sessionId();
+            if (!AgentChangeGuard::callerOwns($caller, $record)) {
+                return ['error' => 'Refused: an agent can turn on Hide credentials from sub-agents only for its own workspace or a sub-agent it started.'];
+            }
+            $before = ConfigService::getWorkspaceProtections($id)['credentials'] ?? 'default';
+            if ($before !== 'on' && !ConfigService::setWorkspaceCredentialsOnByAgent($id)) {
+                return ['error' => 'Could not turn on Hide credentials from sub-agents for this workspace. Retry in a moment.'];
+            }
+            $record['protections'] = ConfigService::getWorkspaceProtections($id);
+            return ['workspace' => $record, 'protection' => 'credentials', 'value' => 'on', 'changed' => $before !== 'on'];
+        } catch (\Throwable $e) {
+            return self::failure('setWorkspaceCredentialsProtection', $e);
+        }
+    }
+
+    /** #1082: an agent can set direct-message handling to Information only, never to Act or the server default. */
+    public static function setWorkspaceRelayDmMode(string $id, string $value): array
+    {
+        if ($value !== 'data') {
+            return ['error' => 'An agent can only set direct-message handling to Information only. A person can choose Act if it fits or the server default in Protection settings.'];
+        }
+        try {
+            $record = null;
+            foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
+                if (is_array($w) && (string)($w['id'] ?? '') === $id) { $record = $w; break; }
+            }
+            if ($record === null) return ['error' => "No workspace with id '$id' was found."];
+            $caller = CallerIdentity::sessionId();
+            if (!AgentChangeGuard::callerOwns($caller, $record)) {
+                return ['error' => 'Refused: an agent can set direct-message handling to Information only for its own workspace or a sub-agent it started.'];
+            }
+            $before = ConfigService::getWorkspaceRelayDmMode($id);
+            if ($before !== 'data' && !ConfigService::setWorkspaceRelayDmModeDataByAgent($id)) {
+                return ['error' => 'Could not set direct-message handling to Information only for this workspace. Retry in a moment.'];
+            }
+            $record['relayDmMode'] = 'data';
+            return ['workspace' => $record, 'mode' => 'data', 'changed' => $before !== 'data'];
+        } catch (\Throwable $e) {
+            return self::failure('setWorkspaceRelayDmMode', $e);
+        }
     }
 
     /**

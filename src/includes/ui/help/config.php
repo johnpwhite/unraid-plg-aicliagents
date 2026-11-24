@@ -122,6 +122,9 @@ HTML,
     'relay-notice-style' => <<<'HTML'
 <p>The Relay (the plugin's mailbox between agents) types a short line into an agent so it reads its inbox. A shorter line costs fewer tokens. An agent without the Relay skill always gets the full text. "Custom" lets you write the line. It must contain <code>{what}</code> and <code>{command}</code>. Use "Show example" under the list to see the line.</p>
 HTML,
+    'relay-dm-mode' => <<<'HTML'
+<p><b>Act if it fits</b> makes a direct message from a colleague workspace a request. The agent reads it, checks it against its current work and rules, and acts when it fits. It must refuse a request to weaken protections, reveal or move secrets, or change another workspace's environment. <b>Information only</b> keeps direct messages as information. A workspace can choose its own mode in Protection settings. The custom notice text applies only to Act if it fits. It must be one printable line of up to 300 characters, include <code>{what}</code> and <code>{command}</code>, and end with at least 8 plain characters after the last placeholder.</p>
+HTML,
     'relay-notice-resend' => <<<'HTML'
 <p>After one notice, the plugin waits for the agent to read its inbox. If it has not read it after this time, the plugin types the notice again.</p>
 HTML,
@@ -198,6 +201,9 @@ HTML,
     'guard-view-caps' => <<<'HTML'
 <p>On: the hidden view drops the admin powers that could undo it or reach past it. These are: mounts, other processes, kernel modules, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It also keeps the boot disk (/boot), the cron folders and the web folder of the server (/usr/local/emhttp) read-only. In the plugin's own folder on the boot disk, the files that the server runs at start are read-only too. Off: the powers stay and these folders stay writable. This applies only to a workspace with the hidden view. On by default.</p>
 <p>The workspace is still root. It can still stop programs, and it can still add a new file to the plugin's folder on the boot disk. Only a restricted run is a real boundary.</p>
+HTML,
+    'guard-hide-credentials' => <<<'HTML'
+<p>On: a sub-agent's private view hides existing Git credentials, GitHub and Forgejo settings, SSH keys, Docker credentials, cloud credentials and the plugin's secrets folder in the shared home. A task cannot ask for these paths to be shown. This works when the hidden share view is Off. Missing paths stay missing. If the plugin cannot hide an existing path, the sub-agent does not start. On by default for helper workspaces.</p>
 HTML,
     'screen-read' => <<<'HTML'
 <p>Whether an agent in one workspace may read the screen of another workspace. Off stops it for every workspace. One workspace can have its own choice in its menu, Agent rights and limits.</p>
@@ -368,6 +374,60 @@ HTML,
 HTML,
     'welcome-guide-enabled' => <<<'HTML'
 <p>Shows the welcome guide to a person who opens the plugin for the first time. Off never shows it.</p>
+HTML,
+    'background-jobs' => <<<'HTML'
+<p>Turns the background-job tools on or off for every workspace. When off, no agent can start a new job and jobs that are already running finish on their own. On by default.</p>
+HTML,
+    'background-jobs-max-total' => <<<'HTML'
+<p>The most background jobs that can run at once on this server, across all workspaces. Default 16. Set lower to keep room for other work.</p>
+HTML,
+    'background-jobs-max-per-workspace' => <<<'HTML'
+<p>The most background jobs one workspace may run at once. Default 4. Keeps one workspace from using the whole server limit.</p>
+HTML,
+    'background-jobs-default-timeout' => <<<'HTML'
+<p>The time limit a job gets when the agent does not ask for one, in minutes. Default 30 minutes.</p>
+HTML,
+    'background-jobs-max-timeout' => <<<'HTML'
+<p>The longest time any job may run, in minutes. An agent can only choose a shorter time, never a longer one. Default 120 minutes. Set 0 for no maximum.</p>
+HTML,
+    'background-jobs-max-log-bytes' => <<<'HTML'
+<p>The most output one job may keep, in bytes. A noisy job stops growing at this size. Default 20 MiB. Set 0 to keep no output.</p>
+HTML,
+    'background-jobs-retention-days' => <<<'HTML'
+<p>Old job records and logs are removed after this many days. Default 7 days. Set 0 to keep them.</p>
+HTML,
+    'background-jobs-notice-interval' => <<<'HTML'
+<p>The shortest time between two notices about matching output lines, in seconds. Default 30 seconds. Set 0 for no rate limit.</p>
+HTML,
+    'background-jobs-max-regex-chars' => <<<'HTML'
+<p>The most characters one output pattern may have. Default 256 characters. The validator still rejects unsafe syntax.</p>
+HTML,
+    'background-jobs-regex-budget' => <<<'HTML'
+<p>The most milliseconds the plugin may spend checking one output line against the pattern. Default 10 ms.</p>
+HTML,
+    'background-jobs-stop-at-log-cap' => <<<'HTML'
+<p>On: stop a job when its log reaches the size limit. Off: the job keeps running and new output is not saved. Off by default.</p>
+HTML,
+    'background-jobs-stop-on-close' => <<<'HTML'
+<p>On: stop the jobs of a workspace when you close it, so a closed workspace leaves nothing running. Off: jobs keep going. On by default.</p>
+HTML,
+    'background-jobs-block-finish' => <<<'HTML'
+<p>On: an agent cannot say its task is done while one of its jobs is still running. It reads or stops the job first. Off: the agent can finish at once, even while jobs run. On by default.</p>
+HTML,
+    'background-jobs-parent-notices' => <<<'HTML'
+<p>On: a child workspace may ask for one short Relay notice to its parent when a job reaches a condition. The notice carries only safe status data. Off by default.</p>
+HTML,
+    'background-jobs-voice-notices' => <<<'HTML'
+<p>On: the plugin speaks one short completion notice for a job that finishes. It respects the quiet hours. Off by default.</p>
+HTML,
+    'background-jobs-quote-line' => <<<'HTML'
+<p>On: when a job notices a matching output line, the notice may quote one redacted line of up to 200 characters. Exit and quiet notices never quote output. On by default.</p>
+HTML,
+    'background-jobs-ci-enabled' => <<<'HTML'
+<p>On: a helper workspace without an SSH key may ask its parent to run one of the allowed CI stages in its own worktree. Off: the helper cannot ask. Off by default.</p>
+HTML,
+    'background-jobs-ci-lock-deadline' => <<<'HTML'
+<p>The most minutes a queued CI job waits for another CI run on this plugin to finish. Default 30 minutes.</p>
 HTML,
     'codex-remote-switch' => <<<'HTML'
 <p>Off stops the Codex app-server for the phone and refuses every phone command. On lets the ChatGPT mobile app (tested on iPhone; Android not tested yet) direct Codex on this server, with the permissions of the plugin user. Codex may have full file access and asks for approval on request. For a shared live session, the phone can view an approval request, but only the terminal can approve or reject it.</p>

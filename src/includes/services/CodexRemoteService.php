@@ -29,6 +29,8 @@ final class CodexRemoteService {
 
     /** Test seam: replaces the list of workspace records. */
     public static ?array $workspacesForTests = null;
+    /** Test seam: selects the conversation filter without changing the test flash config. */
+    public static ?string $conversationModeForTests = null;
 
     // ---- who may change a setting -----------------------------------------------------
 
@@ -369,7 +371,7 @@ final class CodexRemoteService {
 
     /** The conversation filter used by every phone request. */
     public static function conversationMode(): string {
-        return (string)self::defaults()['conversations'];
+        return self::$conversationModeForTests ?? (string)self::defaults()['conversations'];
     }
 
     /** Whether the selected conversation mode can use the managed history service. */

@@ -15,12 +15,43 @@ class AgentRelayHandler {
                 $custom = trim((string)preg_replace('/[\r\n]+/', ' ', (string)($_REQUEST['custom'] ?? '')));
                 $problem = $style === 'custom' ? RelayNoticeWording::validateCustom($custom) : null;
                 if ($problem !== null) return ['status'=>'error','message'=>$problem];
-                $w = ['style' => $style, 'custom' => $custom];
+                $config = \AICliAgents\Services\ConfigService::getConfig();
+                $dmMode = (string)($_REQUEST['dm_mode'] ?? $config['relay_dm_mode'] ?? RelayNoticeWording::DEFAULT_DM_MODE);
+                if (!in_array($dmMode, RelayNoticeWording::DM_MODES, true)) return ['status'=>'error','message'=>'Unknown direct-message mode.'];
+                $dmCustom = trim((string)preg_replace('/[\r\n]+/', ' ', (string)($_REQUEST['dm_custom'] ?? $config['relay_dm_act_custom'] ?? RelayNoticeWording::DEFAULT_DM_ACT_CUSTOM)));
+                $dmProblem = RelayNoticeWording::validateCustom($dmCustom);
+                if ($dmProblem !== null && $dmMode === 'act') return ['status'=>'error','message'=>$dmProblem];
+                if ($dmProblem !== null) $dmCustom = RelayNoticeWording::DEFAULT_DM_ACT_CUSTOM;
+                $w = ['style' => $style, 'custom' => $custom, 'dm_mode' => 'act', 'dm_custom' => $dmCustom];
                 $actor = \AICliAgents\Services\TmuxService::relayActorNotice('project.review', 'request', 'req_0123456789abcdef', $w);
                 $direct = (new \ReflectionMethod(\AICliAgents\Services\TmuxService::class, 'relayDirectNotice'));
                 $direct->setAccessible(true);
-                $d = (string)$direct->invoke(null, [['id' => 's1a2b3c', 'name' => 'Builder']], $w);
-                return ['status'=>'ok','actor'=>$actor,'direct'=>$d,'words_actor'=>str_word_count($actor),'words_direct'=>str_word_count($d)];
+                $directAct = (string)$direct->invoke(null, [['id' => 's1a2b3c', 'name' => 'Builder']], $w);
+                $w['dm_mode'] = 'data';
+                $directData = (string)$direct->invoke(null, [['id' => 's1a2b3c', 'name' => 'Builder']], $w);
+                $d = $dmMode === 'act' ? $directAct : $directData;
+                return [
+                    'status'=>'ok', 'actor'=>$actor, 'direct'=>$d, 'direct_mode'=>$dmMode,
+                    'direct_act'=>$directAct, 'direct_data'=>$directData,
+                    'words_actor'=>str_word_count($actor), 'words_direct'=>str_word_count($d),
+                    'words_direct_act'=>str_word_count($directAct), 'words_direct_data'=>str_word_count($directData),
+                ];
+            }
+            // The Configuration tab uses this CSRF-gated Manager action. Agent tools and the admin CLI have a separate
+            // writer that can set a workspace to Information only, but cannot choose Act if it fits.
+            case 'relay_save_dm_settings': {
+                if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') return ['status'=>'error','message'=>'Use POST to save these settings.'];
+                $mode = (string)($_POST['mode'] ?? '');
+                if (!in_array($mode, RelayNoticeWording::DM_MODES, true)) return ['status'=>'error','message'=>'Choose Act if it fits or Information only.'];
+                $custom = trim((string)preg_replace('/[\r\n]+/', ' ', (string)($_POST['dm_custom'] ?? '')));
+                $problem = RelayNoticeWording::validateCustom($custom);
+                if ($problem !== null && $mode === 'act') return ['status'=>'error','message'=>$problem];
+                $values = ['relay_dm_mode'=>$mode];
+                if ($problem === null) $values['relay_dm_act_custom'] = $custom;
+                if (!\AICliAgents\Services\ConfigService::saveConfig($values, false)) {
+                    return ['status'=>'error','message'=>'Could not save the direct-message settings. Retry in a moment.'];
+                }
+                return ['status'=>'ok','mode'=>$mode];
             }
             case 'relay_get_session': return ['status'=>'ok','relay'=>AgentRelayService::subscriptions($session),'topics'=>AgentRelayService::topicCatalog(true),'inbox'=>AgentRelayService::inbox($session, 5)];
             // Full per-workspace message history for the drawer's "Relay inbox" view:

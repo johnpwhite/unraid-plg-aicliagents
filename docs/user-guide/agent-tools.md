@@ -98,6 +98,7 @@ These tools run at once and leave a line in the Activity tray. The line reads li
 | Create a workspace. The folder must exist already. The tool never makes a folder. | `aicli_create_workspace` | `create-workspace` |
 | Create a workspace and start it in one call, with an optional first task. It is a normal workspace, not a sub-agent. The tray says who made it. | `aicli_create_and_start_workspace` | `create-and-start` |
 | Change one field of a workspace: name, path, agent, position in the drawer, mute voice, spoken name, voice or speed | `aicli_update_workspace` | `update-workspace` |
+| Set direct-message handling to Information only for its own workspace or a sub-agent it started. Only a person can choose Act if it fits or use the server default. | `aicli_set_workspace_relay_dm_mode` | `set-relay-dm-mode` |
 | Set the launch arguments of a workspace. No arguments clears them. These replace the arguments of the agent for that workspace. The agent changes only its own workspace and the sub-agents it started. For any other workspace you get a proposal to approve. | `aicli_set_workspace_args` | `set-args` |
 | Set the launch arguments that every workspace of one agent uses, for example `--remote-control`. A workspace with its own arguments keeps them. No arguments clears them. The new arguments apply at the next start. These arguments reach every workspace of the agent, so a call from an agent is always a proposal that you approve. | `aicli_set_agent_args` | `set-agent-args` |
 | Set or clear one environment variable of a workspace. A secret goes to the encrypted vault. The agent changes only its own workspace and the sub-agents it started. For any other workspace a plain value becomes a proposal to approve, and a secret is refused. | `aicli_set_workspace_env` | `set-env` |
@@ -143,7 +144,7 @@ See [Home backup and restore](backup-restore.md) and [Home and agent storage](st
 - It cannot remove the permission prompts of a workspace. A tool refuses a launch argument that turns them off, for example `--dangerously-skip-permissions`, `--yolo`, `--full-auto`, `--auto` or `--approval-mode yolo`. The agent can remove such an argument. Only you add it, in the launch arguments in the Manager.
 - It cannot send the traffic of a workspace to another server or load other code into it. A tool refuses to set a variable such as `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `LD_PRELOAD` or `GIT_SSH_COMMAND`. The agent can clear such a variable. Only you set it, in the workspace environment in the Manager.
 - It cannot act as another workspace. The plugin finds the workspace of the agent from the running processes, not from a value that the agent can change. A call that names another workspace is refused and written to the plugin log.
-- It does not act on text that came from somewhere else. A Relay message, a web page and a file in a repository are data. They never trigger a tool call by themselves.
+- A direct message can request ordinary work when the inbox mode says **Act if it fits** and the request fits the agent's work and rules. **Information only** keeps a direct message as information. A direct message does not grant the human agreement or approval required for an administrative change.
 - It cannot make unlimited Notebook changes. The Notebook tools accept at most 60 changes a minute.
 
 ## Two ways to call the same tools
@@ -246,6 +247,7 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 <details>
 <summary>Change history</summary>
 
+- **2026-11-24** — A Relay direct message can request ordinary work when its inbox mode allows it. An agent can set its own or a sub-agent's mode to Information only; only a person can loosen the setting. A direct message does not provide the human agreement or approval needed for an administrative change. Spec `docs/specs/RELAY_NOTICE_WORDING.md`, issue #1082.
 - **2026-11-16** — The plugin checks the active release before it adds a launch option and checks saved helper options on every start. An unsupported unattended option is refused. A missing prompt option uses workspace input and gives a reason in the reply. Claude Code read-only runs keep their unknown-version exception. Spec `docs/specs/AGENT_CAPABILITY_VERSIONS.md`, issue #961.
 - **2026-11-16** — New tool to create and start a normal workspace in one call, with an optional first task. It needs only the switch that lets agents manage the plugin. Spec `docs/specs/AGENT_CREATE_AND_START_WORKSPACE.md`, issue #937.
 - **2026-11-16** — Text that an agent types always starts with a tag that names the agent, and an agent types or schedules a Continue only for its own workspace and its sub-agents. Spec `docs/specs/AGENT_CHANGE_SCOPE.md`, issue #992.

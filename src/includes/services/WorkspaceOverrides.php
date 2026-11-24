@@ -44,6 +44,43 @@ final class WorkspaceOverrides {
         // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5. The server switch move_enabled stays the master: an override of On never moves a workspace on a server where moving is off.
         'move'            => ['label' => 'Allow moving this workspace', 'values' => ['on', 'off'], 'server' => 'move_enabled',
             'text' => 'Whether this workspace may move to another server. Off removes Move to another server from its menu and refuses an agent\'s proposal. The server switch (Settings, Move workspaces) must be on for On to work.'],
+        // AGENT_BACKGROUND_JOBS.md (#1076). These settings affect only jobs of this workspace.
+        'backgroundJobs' => ['label' => 'Background jobs', 'values' => ['on', 'off'], 'server' => 'background_jobs_enabled',
+            'text' => 'Whether this workspace may start and control background jobs. The server switch must be on for On to work.'],
+        'backgroundJobsCI' => ['label' => 'Helpers can run CI through their parent', 'values' => ['on', 'off'], 'server' => 'background_jobs_ci_enabled',
+            'text' => 'Whether a helper may request allow-listed CI stages through its parent. The server setting must be on for On to work.'],
+        'backgroundJobsQuoteLine' => ['label' => 'Quote matched output in notices', 'values' => ['on', 'off'], 'server' => 'background_jobs_quote_line',
+            'text' => 'Whether a line-match notice can include one masked output line as data.'],
+        'backgroundJobsStopAtLogCap' => ['label' => 'Stop jobs at the log cap', 'values' => ['on', 'off'], 'server' => 'background_jobs_stop_at_log_cap',
+            'text' => 'Whether a job stops when its bounded log reaches the configured cap.'],
+        'backgroundJobsStopOnClose' => ['label' => 'Stop jobs when a workspace closes', 'values' => ['on', 'off'], 'server' => 'background_jobs_stop_on_close',
+            'text' => 'Whether jobs stop when this workspace closes. A pane restart does not count as a close.'],
+        'backgroundJobsBlockFinish' => ['label' => 'Block helper completion while jobs run', 'values' => ['on', 'off'], 'server' => 'background_jobs_block_finish',
+            'text' => 'Whether a helper must stop or wait for its jobs before it reports its task complete.'],
+        'backgroundJobsParentNotices' => ['label' => 'Allow job notices to the parent', 'values' => ['on', 'off'], 'server' => 'background_jobs_allow_parent_notices',
+            'text' => 'Whether a helper may request a safe Relay status notice for its parent.'],
+        'backgroundJobsVoiceNotices' => ['label' => 'Speak job notices', 'values' => ['on', 'off'], 'server' => 'background_jobs_voice_notices',
+            'text' => 'Whether a coalesced completion notice may be spoken.'],
+        'backgroundJobsMaxTotal' => ['label' => 'Maximum jobs for this workspace', 'values' => ['int:1-64'], 'server' => 'background_jobs_max_total',
+            'text' => 'Caps active jobs owned by this workspace. It cannot raise the server-wide total limit.'],
+        'backgroundJobsMaxPerWorkspace' => ['label' => 'Running jobs for this workspace', 'values' => ['int:1-16'], 'server' => 'background_jobs_max_per_workspace',
+            'text' => 'Maximum jobs running for this workspace.'],
+        'backgroundJobsDefaultTimeout' => ['label' => 'Default job time limit (minutes)', 'values' => ['int:1-1440'], 'server' => 'background_jobs_default_timeout_minutes',
+            'text' => 'Default timeout used when a job does not request one.'],
+        'backgroundJobsMaxTimeout' => ['label' => 'Maximum job time limit (minutes)', 'values' => ['int:0-1440'], 'server' => 'background_jobs_max_timeout_minutes',
+            'text' => 'Maximum time limit. Zero means no maximum.'],
+        'backgroundJobsMaxLogMb' => ['label' => 'Maximum job log size (MB)', 'values' => ['int:0-100'], 'server' => 'background_jobs_max_log_bytes',
+            'text' => 'Maximum bytes kept in one job log. Zero keeps no output.'],
+        'backgroundJobsRetention' => ['label' => 'Job retention (days)', 'values' => ['int:0-365'], 'server' => 'background_jobs_retention_days',
+            'text' => 'Days to keep finished job records and logs. Zero keeps them.'],
+        'backgroundJobsNoticeInterval' => ['label' => 'Minimum notice interval (seconds)', 'values' => ['int:0-3600'], 'server' => 'background_jobs_notice_interval_seconds',
+            'text' => 'Minimum seconds between notices for this workspace. Zero removes the interval.'],
+        'backgroundJobsMaxRegex' => ['label' => 'Maximum line pattern length', 'values' => ['int:1-256'], 'server' => 'background_jobs_max_regex_chars',
+            'text' => 'Maximum length of a line trigger pattern.'],
+        'backgroundJobsRegexBudget' => ['label' => 'Line pattern time budget (ms)', 'values' => ['int:1-50'], 'server' => 'background_jobs_regex_budget_ms',
+            'text' => 'Maximum matching time for one output line.'],
+        'backgroundJobsCiLockDeadline' => ['label' => 'CI lock wait limit (minutes)', 'values' => ['int:1-120'], 'server' => 'background_jobs_ci_lock_deadline_minutes',
+            'text' => 'Maximum time a helper CI job waits for another CI run on this plugin.'],
     ];
 
     /** @return list<string> */
@@ -56,7 +93,7 @@ final class WorkspaceOverrides {
         foreach (self::SPEC[$name]['values'] as $allowed) {
             if (strpos($allowed, 'int:') === 0) {
                 [$lo, $hi] = array_map('intval', explode('-', substr($allowed, 4)));
-                if (preg_match('/^\d{1,2}$/D', $v) === 1 && (int)$v >= $lo && (int)$v <= $hi) return true;
+                if (preg_match('/^\d{1,5}$/D', $v) === 1 && (int)$v >= $lo && (int)$v <= $hi) return true;
             } elseif ($v === $allowed) {
                 return true;
             }
@@ -257,7 +294,7 @@ final class WorkspaceOverrides {
      * What the dialog "Protection settings" needs for the rows of #1005: for each override the label, the help text, the
      * choices, the stored choice and the words for "use the server default" with the value the server has now.
      * @param array<string,mixed> $record
-     * @return list<array{name:string,label:string,text:string,current:string,defaultLabel:string,options:list<array{value:string,label:string}>}>
+     * @return list<array<string,mixed>>
      */
     public static function rows(array $record, ?array $config = null): array {
         $config = self::config($config);
@@ -273,20 +310,42 @@ final class WorkspaceOverrides {
             'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
             'move' => $cfgNum('move_enabled', '1') === '0' ? 'Off' : 'On',
             'continueError' => ucfirst(str_replace('recommended', 'recommended agents', $cfgNum('transient_error_continue', 'recommended'))),
+            'backgroundJobs' => $cfgNum('background_jobs_enabled', '1') === '1' ? 'On' : 'Off',
+            'backgroundJobsCI' => $cfgNum('background_jobs_ci_enabled', '0') === '1' ? 'On' : 'Off',
+            'backgroundJobsQuoteLine' => $cfgNum('background_jobs_quote_line', '1') === '1' ? 'On' : 'Off',
+            'backgroundJobsStopAtLogCap' => $cfgNum('background_jobs_stop_at_log_cap', '0') === '1' ? 'On' : 'Off',
+            'backgroundJobsStopOnClose' => $cfgNum('background_jobs_stop_on_close', '1') === '1' ? 'On' : 'Off',
+            'backgroundJobsBlockFinish' => $cfgNum('background_jobs_block_finish', '1') === '1' ? 'On' : 'Off',
+            'backgroundJobsParentNotices' => $cfgNum('background_jobs_allow_parent_notices', '0') === '1' ? 'On' : 'Off',
+            'backgroundJobsVoiceNotices' => $cfgNum('background_jobs_voice_notices', '0') === '1' ? 'On' : 'Off',
+            'backgroundJobsMaxTotal' => $cfgNum('background_jobs_max_total', '16'),
+            'backgroundJobsMaxPerWorkspace' => $cfgNum('background_jobs_max_per_workspace', '4'),
+            'backgroundJobsDefaultTimeout' => $cfgNum('background_jobs_default_timeout_minutes', '30'),
+            'backgroundJobsMaxTimeout' => $cfgNum('background_jobs_max_timeout_minutes', '120'),
+            'backgroundJobsMaxLogMb' => (string)intdiv((int)$cfgNum('background_jobs_max_log_bytes', '20971520'), 1048576),
+            'backgroundJobsRetention' => $cfgNum('background_jobs_retention_days', '7'),
+            'backgroundJobsNoticeInterval' => $cfgNum('background_jobs_notice_interval_seconds', '30'),
+            'backgroundJobsMaxRegex' => $cfgNum('background_jobs_max_regex_chars', '256'),
+            'backgroundJobsRegexBudget' => $cfgNum('background_jobs_regex_budget_ms', '10'),
+            'backgroundJobsCiLockDeadline' => $cfgNum('background_jobs_ci_lock_deadline_minutes', '30'),
         ];
         $rows = [];
         foreach (self::SPEC as $name => $spec) {
-            $options = [];
+            $options = []; $range = null;
             foreach ($spec['values'] as $v) {
                 if (strpos($v, 'int:') === 0) {
                     [$lo, $hi] = array_map('intval', explode('-', substr($v, 4)));
-                    for ($i = $lo; $i <= $hi; $i++) $options[] = ['value' => (string)$i, 'label' => (string)$i];
+                    if ($hi - $lo <= 100) {
+                        for ($i = $lo; $i <= $hi; $i++) $options[] = ['value' => (string)$i, 'label' => (string)$i];
+                    } else $range = ['min' => $lo, 'max' => $hi, 'inputType' => 'number'];
                 } else {
                     $options[] = ['value' => $v, 'label' => self::VALUE_WORDS[$name][$v] ?? $v];
                 }
             }
-            $rows[] = ['name' => $name, 'label' => $spec['label'], 'text' => $spec['text'], 'current' => $stored[$name] ?? 'default',
+            $row = ['name' => $name, 'label' => $spec['label'], 'text' => $spec['text'], 'current' => $stored[$name] ?? 'default',
                 'defaultLabel' => 'Use the server default (' . $server[$name] . ')', 'options' => $options];
+            if ($range !== null) $row += $range;
+            $rows[] = $row;
         }
         return $rows;
     }

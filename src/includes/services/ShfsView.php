@@ -2,9 +2,9 @@
 /**
  * <module_context>
  *     <name>ShfsView</name>
- *     <description>Layer 1 of the share-filesystem guard (docs/specs/SHFS_RECURSIVE_READ_GUARD.md, Forgejo #972): the hidden view of a helper workspace. A workspace whose effective `view` protection is on (GuardPolicy; by default a workspace that has a parent) starts its tmux server inside a private, persistent mount space in which every guarded root (/mnt/user, /mnt/user0, /mnt/remotes and every mount of a guarded type) is an empty read-only tmpfs. Only the paths that the helper needs are bound back: its own folder (read-write), the paths of the spawn field hostPaths, and the absolute paths that its task text names (read-write, John 2026-11-13). This class holds the PURE parts (validation, task-text extraction, the bind plan) and builds the command that runs src/scripts/guard/aicli-guard-view.sh. The script does the mounts.</description>
- *     <dependencies>ShfsGuard (hostContext, normalizePath, rules), RunUserService (viewDir, runtimeToolPath), ConfigService, UtilityService</dependencies>
- *     <constraints>Never runs a mount, unshare or nsenter itself: only TerminalService runs the command that this class builds, and a unit test never runs it. A pool-only share is bound from its pool folder (no I/O through shfs); any other share is bound from the shfs path itself. A path with a pipe or a control character is refused, because the script gets each bind as one word source|target. The mount-space file ends in .gview so that RunUserService::sweepViews (which reads *.mnt) never touches it.</constraints>
+ *     <description>Layer 1 of the share-filesystem guard (docs/specs/SHFS_RECURSIVE_READ_GUARD.md, Forgejo #972) and inherited-home credential hiding (docs/specs/SUBAGENT_CREDENTIAL_HIDING.md, #1032). A workspace whose effective `view` or `credentials` protection is on starts its tmux server inside a private, persistent mount space. Share view covers guarded roots with empty read-only tmpfs mounts and binds back only the paths the workspace needs. Credential hiding masks existing credential paths with empty unreadable mounts. This class validates paths, plans covers, binds and masks, and builds the command that runs `src/scripts/guard/aicli-guard-view.sh`. The script does the mounts.</description>
+ *     <dependencies>GuardPolicy, ShfsGuard (hostContext, normalizePath, rules), RunUserService (viewDir, runtimeToolPath), ConfigService, UtilityService</dependencies>
+ *     <constraints>Never runs a mount, unshare or nsenter itself: only TerminalService runs the command that this class builds, and a unit test never runs it. A mask takes precedence over task and host paths. Credential homes, symlink segments and special files are checked before the view starts; an unsafe or incomplete mask plan fails closed. A pool-only share is bound from its pool folder (no I/O through shfs); any other share is bound from the shfs path itself. A path with a pipe or a control character is refused, because the script gets each bind as one word source|target. The mount-space file ends in .gview so that RunUserService::sweepViews (which reads *.mnt) never touches it.</constraints>
  * </module_context>
  */
 
@@ -14,13 +14,16 @@ class ShfsView
 {
     public const MAX_HOST_PATHS = 16;
     public const MAX_TASK_PATHS = 16;
+    /** Credential-bearing paths relative to each home inherited by a normal workspace. */
+    public const CREDENTIAL_PATHS = ['.git-credentials', '.claude/secrets', '.config/gh', '.ssh', '.netrc', '.docker/config.json', '.aws'];
+    public const CREDENTIAL_GLOB_PATHS = ['.config/forgejo*'];
     /**
-     * Bounding-set capabilities that the view drops (spec R10; #998 added the second line). The first five undo a mount view.
-     * The rest give raw disk reads (sys_rawio), new device nodes (mknod), reboot (sys_boot), the clock (sys_time), the network
-     * set-up (net_admin) and file capabilities (setfcap). No helper tool needs them: git, node, npm, the agents and the docker
+     * Bounding-set capabilities that the view drops (spec R10; #998 added the second line). The first six undo or bypass a
+     * mount view. The rest give raw disk reads (sys_rawio), new device nodes (mknod), reboot (sys_boot), the clock (sys_time),
+     * the network set-up (net_admin) and file capabilities (setfcap). No helper tool needs them: git, node, npm, the agents and the docker
      * command (it talks to the daemon over a socket) run without them.
      */
-    public const DROP_CAPS = ['sys_admin', 'sys_ptrace', 'sys_module', 'sys_chroot', 'dac_read_search',
+    public const DROP_CAPS = ['sys_admin', 'sys_ptrace', 'sys_module', 'sys_chroot', 'dac_override', 'dac_read_search',
         'sys_rawio', 'mknod', 'sys_boot', 'sys_time', 'net_admin', 'setfcap'];
 
     /**
@@ -47,10 +50,91 @@ class ShfsView
     public static ?array $ctxForTests = null;
     /** @var array<string,mixed>|null plugin config (test seam) */
     public static ?array $configForTests = null;
+    /** @var list<string>|null credential homes for PHPUnit only; an unset seam never reads a real home in tests */
+    public static ?array $credentialHomesForTests = null;
     /** @var callable|null fn(string $sourcePath): bool, a test seam for the existence check */
     public static $existsForTests = null;
 
     private const POOL_FREE_ROOTS = ['user', 'user0', 'remotes'];
+
+    /** The credential homes a workspace can select with HOME or read through the shared overlay. */
+    public static function credentialHomes(string $username): array
+    {
+        if (defined('AICLI_TEST_TMP')) return array_values(array_unique(self::$credentialHomesForTests ?? []));
+        $work = rtrim(UtilityService::getWorkDir($username), '/');
+        return array_values(array_unique(['/root', $work . '/home']));
+    }
+
+    /**
+     * Resolve existing credential paths. Missing paths and dangling links stay missing. Resolve links to their real
+     * targets before building the mount plan. A special target or an unavailable home is an error: the caller must
+     * not start a workspace whose credential view is incomplete.
+     * @param list<string> $homes
+     * @param ?callable $glob fn(string $pattern): list<string>
+     * @return array{paths:list<string>,errors:list<string>}
+     */
+    public static function credentialMaskPaths(array $homes, ?callable $glob = null): array
+    {
+        $glob = $glob ?? static fn(string $p): array => glob($p) ?: [];
+        $paths = [];
+        $errors = [];
+        foreach (array_values(array_unique($homes)) as $home) {
+            $home = rtrim((string)$home, '/') ?: '/';
+            if (self::badChars($home)) {
+                $errors[] = 'credential home has unsafe characters: ' . $home;
+                continue;
+            }
+            $resolvedHome = realpath($home);
+            if ($resolvedHome === false) {
+                if (self::hasLinkSegment($home)) continue;
+                $errors[] = 'credential home could not be resolved: ' . $home;
+                continue;
+            }
+            if (self::badChars($resolvedHome) || !is_dir($resolvedHome)) {
+                $errors[] = 'credential home is not a safe, existing folder: ' . $resolvedHome;
+                continue;
+            }
+            $home = $resolvedHome;
+            $candidates = [];
+            foreach (self::CREDENTIAL_PATHS as $relative) $candidates[] = $home . '/' . $relative;
+            foreach (self::CREDENTIAL_GLOB_PATHS as $pattern) {
+                foreach ($glob($home . '/' . $pattern) as $match) $candidates[] = (string)$match;
+            }
+            foreach ($candidates as $path) {
+                if (!file_exists($path) && !is_link($path)) continue;
+                $resolved = realpath($path);
+                if ($resolved === false) {
+                    if (self::hasLinkSegment($path)) continue;
+                    $errors[] = 'credential path could not be resolved: ' . $path;
+                    continue;
+                }
+                if (self::badChars($resolved)) {
+                    $errors[] = 'credential target has unsafe characters: ' . $resolved;
+                    continue;
+                }
+                if (!is_dir($resolved) && !is_file($resolved)) {
+                    $errors[] = 'credential target is not a regular file or folder: ' . $resolved;
+                    continue;
+                }
+                $paths[$resolved] = true;
+            }
+        }
+        $out = array_keys($paths);
+        sort($out);
+        return ['paths' => $out, 'errors' => $errors];
+    }
+
+    private static function hasLinkSegment(string $path): bool
+    {
+        if ($path === '' || $path[0] !== '/') return false;
+        $current = '';
+        foreach (explode('/', ltrim($path, '/')) as $segment) {
+            if ($segment === '') continue;
+            $current .= '/' . $segment;
+            if (is_link($current)) return true;
+        }
+        return false;
+    }
 
     /**
      * #1009: the cron files the plugin itself writes in its flash folder (ConfigService::writePluginCron and
@@ -239,12 +323,13 @@ class ShfsView
      * @param list<string> $taskPaths
      * @param array<string,mixed> $ctx
      * @param callable|null $exists fn(string $sourcePath): bool
-     * @return array{covers:list<string>,binds:list<array<string,mixed>>,skipped:list<array{path:string,reason:string}>,errors:list<string>}
+     * @return array{covers:list<string>,binds:list<array<string,mixed>>,masks:list<string>,skipped:list<array{path:string,reason:string}>,errors:list<string>}
      */
-    public static function plan(string $folder, array $extraRw, array $hostPaths, array $taskPaths, array $ctx, ?callable $exists = null): array
+    public static function plan(string $folder, array $extraRw, array $hostPaths, array $taskPaths, array $ctx, ?callable $exists = null,
+        array $maskPaths = [], bool $includeShareView = true, array $maskErrors = []): array
     {
         $exists = $exists ?? self::$existsForTests ?? static fn(string $p): bool => file_exists($p);
-        $errors = [];
+        $errors = array_values(array_map('strval', $maskErrors));
         $skipped = [];
         /** @var array<string,array{mode:string,origin:string}> $want */
         $want = [];
@@ -252,10 +337,12 @@ class ShfsView
             if (!isset($want[$p])) { $want[$p] = ['mode' => $mode, 'origin' => $origin]; return; }
             if ($mode === 'rw') $want[$p]['mode'] = 'rw';
         };
-        if ($folder !== '') $add(ShfsGuard::normalizePath($folder, '/'), 'rw', 'folder');
-        foreach ($extraRw as $p) if (!self::badChars((string)$p)) $add(ShfsGuard::normalizePath((string)$p, '/'), 'rw', 'git');
-        foreach ($hostPaths as $h) $add((string)$h['path'], (string)$h['mode'], 'hostPaths');
-        foreach ($taskPaths as $p) $add((string)$p, 'rw', 'task');
+        if ($includeShareView) {
+            if ($folder !== '') $add(ShfsGuard::normalizePath($folder, '/'), 'rw', 'folder');
+            foreach ($extraRw as $p) if (!self::badChars((string)$p)) $add(ShfsGuard::normalizePath((string)$p, '/'), 'rw', 'git');
+            foreach ($hostPaths as $h) $add((string)$h['path'], (string)$h['mode'], 'hostPaths');
+            foreach ($taskPaths as $p) $add((string)$p, 'rw', 'task');
+        }
 
         $items = [];
         foreach ($want as $p => $w) {
@@ -288,17 +375,28 @@ class ShfsView
             }
             $kept[] = $it;
         }
-        return ['covers' => self::coverRoots($ctx), 'binds' => $kept, 'skipped' => $skipped, 'errors' => $errors];
+        $masks = [];
+        foreach ($maskPaths as $p) {
+            $p = (string)$p;
+            if (self::badChars($p)) { $errors[] = 'A credential path is not safe to mask: ' . $p; continue; }
+            if (is_link($p)) { $errors[] = 'A credential path changed to a link before the view was planned: ' . $p; continue; }
+            if (!$exists($p)) { $skipped[] = ['path' => $p, 'reason' => 'missing']; continue; }
+            if (!is_dir($p) && !is_file($p)) { $errors[] = 'A credential target is not a regular file or folder: ' . $p; continue; }
+            $masks[] = $p;
+        }
+        return ['covers' => $includeShareView ? self::coverRoots($ctx) : [], 'binds' => $kept, 'masks' => array_values(array_unique($masks)), 'skipped' => $skipped, 'errors' => $errors];
     }
 
     /**
      * The plan of one workspace record at start time. The spawn tool keeps hostPaths and the task paths in spawn.view.
      * @param array<string,mixed> $record
-     * @return array{covers:list<string>,binds:list<array<string,mixed>>,skipped:list<array{path:string,reason:string}>,errors:list<string>}
+     * @return array{covers:list<string>,binds:list<array<string,mixed>>,masks:list<string>,skipped:list<array{path:string,reason:string}>,errors:list<string>}
      */
-    public static function planForRecord(array $record, string $folder, ?array $ctx = null): array
+    public static function planForRecord(array $record, string $folder, ?array $ctx = null, ?array $credentialHomes = null): array
     {
         $ctx = $ctx ?? self::context();
+        $protections = GuardPolicy::effectiveProtections($record);
+        $shareView = !empty($protections['view']);
         $spawn = is_array($record['spawn'] ?? null) ? $record['spawn'] : [];
         $view = is_array($spawn['view'] ?? null) ? $spawn['view'] : [];
         $extra = [];
@@ -307,7 +405,10 @@ class ShfsView
         [$hostPaths] = self::validateHostPaths($view['hostPaths'] ?? [], $ctx);
         $task = [];
         foreach ((array)($view['taskPaths'] ?? []) as $p) if (is_string($p) && !self::badChars($p)) $task[] = $p;
-        return self::plan($folder, $extra, $hostPaths, $task, $ctx);
+        $maskInfo = !empty($protections['credentials'])
+            ? self::credentialMaskPaths($credentialHomes ?? self::credentialHomes((string)(ConfigService::getConfig()['user'] ?? 'root')))
+            : ['paths' => [], 'errors' => []];
+        return self::plan($folder, $extra, $hostPaths, $task, $ctx, null, $maskInfo['paths'], $shareView, $maskInfo['errors']);
     }
 
     /**
@@ -403,8 +504,15 @@ class ShfsView
         foreach ($hideSsh ? $hide : [] as $h) {
             if (!self::badChars($h)) $args .= ' --hide=' . escapeshellarg($h);
         }
-        $drop = implode(',', array_map(static fn(string $c): string => '-' . $c, self::DROP_CAPS));
-        $caps = $dropCaps ? ' --setpriv=' . escapeshellarg($setpriv) . ' --drop-caps=' . escapeshellarg($drop) : '';
+        foreach ((array)($plan['masks'] ?? []) as $mask) {
+            if (!self::badChars((string)$mask)) $args .= ' --mask=' . escapeshellarg((string)$mask);
+        }
+        // The agent must not remove a credential mask or bypass its mode-000 target, even when the person has
+        // turned off the broader "Drop admin powers" protection for the share view.
+        $drop = $dropCaps ? self::DROP_CAPS : (!empty($plan['masks']) ? ['sys_admin', 'sys_ptrace', 'dac_override', 'dac_read_search'] : []);
+        if ($drop !== [] && $setpriv === '') return ['', 'tool_missing:setpriv'];
+        $dropArg = implode(',', array_map(static fn(string $c): string => '-' . $c, $drop));
+        $caps = $drop !== [] ? ' --setpriv=' . escapeshellarg($setpriv) . ' --drop-caps=' . escapeshellarg($dropArg) : '';
         $cmd = escapeshellarg($unshare) . ' --mount=' . escapeshellarg($ns) . ' /bin/bash ' . escapeshellarg($script) . $args . $caps
             . ' -- /bin/bash -c ' . escapeshellarg($ensureCmd);
         return [$cmd, ''];

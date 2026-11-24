@@ -428,15 +428,20 @@ class UtilityHandler {
             'defaults' => \AICliAgents\Services\GuardPolicy::serverDefaults(\AICliAgents\Services\SpawnService::hasParent($record)),
             'masterOn' => \AICliAgents\Services\GuardPolicy::masterOn(),
             'secretMcpFallback' => \AICliAgents\Services\SecretGuardService::shellFallbackNotice((string)($record['agentId'] ?? '')),
+            'relayDmMode' => \AICliAgents\Services\ConfigService::getWorkspaceRelayDmMode($id),
+            'relayDmDefault' => (string)(\AICliAgents\Services\ConfigService::getConfig()['relay_dm_mode'] ?? 'act'),
         ];
     }
 
     /**
-     * SHFS_RECURSIVE_READ_GUARD.md R18 (#972): a person sets the per-workspace overrides of the guard protections, in the
+     * SHFS_RECURSIVE_READ_GUARD.md R18 (#972) and RELAY_NOTICE_WORDING.md (#1082): a person sets the per-workspace
+     * overrides of the guard protections and Relay direct-message mode, in the
      * "Protection settings" dialog of the UI. The post holds `id` and `protections`: a JSON object (or a form array) of
      * protection name => default, on or off. It is the whole set: a name that is left out goes back to the server default.
-     * This browser action is the only caller of ConfigService::setWorkspaceProtections(): no MCP tool and no admin-agent.php
-     * verb reaches it. The change applies when the workspace starts again. One tray record for each real change.
+     * This browser action is the only caller of ConfigService::setWorkspaceProtections(), the general settings writer.
+     * No MCP tool or admin-agent.php verb reaches that method. Separate agent writers can only set credentials On or
+     * direct-message handling to Information only. Protection changes apply on workspace start; Relay mode applies to
+     * the next notice or inbox read. One tray record for each real change.
      */
     private static function setWorkspaceProtections() {
         $id = trim((string)($_POST['id'] ?? ''));
@@ -449,22 +454,34 @@ class UtilityHandler {
         if ($err !== null) return ['status' => 'error', 'message' => $err];
         if (self::workspaceRecordById($id) === null) return ['status' => 'error', 'message' => 'Workspace not found'];
         $before = \AICliAgents\Services\ConfigService::getWorkspaceProtections($id);
+        $relayDmMode = null;
+        $relayDmChanged = false;
+        $relayDmBefore = \AICliAgents\Services\ConfigService::getWorkspaceRelayDmMode($id);
+        if (array_key_exists('relayDmMode', $_POST)) {
+            $relayDmMode = strtolower(trim((string)$_POST['relayDmMode']));
+            if (!in_array($relayDmMode, ['default', 'act', 'data'], true)) return ['status' => 'error', 'message' => 'Direct-message handling must be default, act or data.'];
+            $relayDmChanged = $relayDmBefore !== $relayDmMode;
+        }
         $changed = [];
         foreach (\AICliAgents\Services\GuardPolicy::NAMES as $name) {
             if (($before[$name] ?? 'default') !== ($new[$name] ?? 'default')) $changed[] = $name;
         }
         // A record that still holds the old `guardExempt` is written in the new form even when no value changes.
         $legacy = (self::workspaceRecordById($id)['guardExempt'] ?? null) !== null;
-        if ($changed === [] && !$legacy) {
-            return ['status' => 'ok', 'protections' => (object)$new, 'changed' => []];
+        if ($changed === [] && !$legacy && !$relayDmChanged) {
+            return ['status' => 'ok', 'protections' => (object)$new, 'relayDmMode' => $relayDmBefore, 'changed' => []];
         }
-        if (!\AICliAgents\Services\ConfigService::setWorkspaceProtections($id, $new)) {
+        if (!\AICliAgents\Services\ConfigService::setWorkspaceProtections($id, $new, $relayDmMode)) {
             return ['status' => 'error', 'message' => 'Could not save the protection settings for this workspace. Retry in a moment.'];
         }
         foreach ($changed as $name) {
             \AICliAgents\Services\GuardEventService::recordProtectionChange($id, $name, $before[$name] ?? 'default', $new[$name] ?? 'default');
         }
-        return ['status' => 'ok', 'protections' => (object)$new, 'changed' => $changed];
+        if ($relayDmChanged) {
+            \AICliAgents\Services\GuardEventService::recordProtectionChange($id, 'relay_dm_mode', $relayDmBefore, $relayDmMode);
+            $changed[] = 'relayDmMode';
+        }
+        return ['status' => 'ok', 'protections' => (object)$new, 'relayDmMode' => $relayDmMode ?? $relayDmBefore, 'changed' => $changed];
     }
 
     /**

@@ -202,6 +202,11 @@ class ActivityHandler
     {
         $opId = (string)($_REQUEST['opId'] ?? '');
         if ($opId === '') return ['status' => 'error', 'message' => 'opId required'];
+        $entry = ActivityService::get($opId);
+        if (is_array($entry) && (string)($entry['meta']['tool'] ?? '') === 'background_job') {
+            $stopped = \AICliAgents\Services\BackgroundJobService::stopForCaller((string)($entry['meta']['jobId'] ?? ''), true);
+            return isset($stopped['error']) ? ['status' => 'error', 'message' => (string)$stopped['error']] : $stopped;
+        }
         return ActivityService::cancel($opId);
     }
 

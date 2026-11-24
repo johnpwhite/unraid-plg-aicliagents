@@ -19,7 +19,7 @@
  *     events, ack. The plugin never pushes — call `events` yourself, at your
  *     own checkpoints.
  *   Tier 2 (change — EXECUTES and is recorded in the Activity tray; GAP 2,
- *     2026-09-09): create-workspace, update-workspace, set-args, set-env,
+ *     2026-09-09): create-workspace, update-workspace, set-credentials, set-relay-dm-mode, set-args, set-env,
  *     auto-launch, set-channel, set-agent-args, check-updates, set-setting,
  *     measure-boot-space, speak
  *     (AGENT_VOICE.md, 2026-09-11), send-input (WORKSPACE_SEND_INPUT.md,
@@ -475,6 +475,8 @@ const ADMIN_AGENT_USAGE = [
     'ack' => 'ack <seq>',
     'create-workspace' => 'create-workspace [--favourite=<id>] [--child] [path] [agentId] [name] -- CHANGES state',
     'update-workspace' => 'update-workspace <id|self> <name|path|agentId|order|voice|spoken-name|voice-id|speed> <value> -- CHANGES state; spoken-name, voice-id or speed with no value clears it',
+    'set-credentials' => 'set-credentials <id|self> <on|off|default> -- CHANGES state; an agent may set on only for itself or its sub-agent',
+    'set-relay-dm-mode' => 'set-relay-dm-mode <id|self> <data> -- CHANGES state; an agent may set Information only for itself or its sub-agent',
     'set-args' => 'set-args <id|self> [args...] -- CHANGES state; no args after id clears them',
     'set-env' => 'set-env <id> <key> <value> [secret] -- CHANGES state; value is never printed back',
     'auto-launch' => 'auto-launch <agentId> <autoLaunch> [freshIfNoResume] -- CHANGES state',
@@ -497,6 +499,7 @@ const ADMIN_AGENT_USAGE = [
     'start-workspace' => 'start-workspace <id> -- CHANGES state; starts a closed workspace that you created (or any, for a person)',
     'stop-workspace' => 'stop-workspace <id> -- CHANGES state; closes a workspace that you created; a sub-agent with autoClose also leaves the list and its merged, clean worktree is removed',
     'finish-task' => 'finish-task <done|failed|blocked> <summary...> -- CHANGES state; a sub-agent workspace reports that its task is over; the parent gets a Relay message',
+    'background-job' => 'background-job start [--kind=command|ci] [--cwd=<path>] [--timeout-seconds=N] [--max-log-bytes=N] [--line-regex=<pattern>] [--quiet-seconds=N] [--no-on-exit] [--notify-parent] --command <shell text> | background-job start --kind=ci --ci-stages=docs,unit [--php-filter=<regex>] | background-job list [--status=<state>] [--limit=N] | background-job read-log <jobId> [--offset=N] [--max-bytes=N] | background-job stop <jobId> -- CHANGES state',
     'propose-pattern' => 'propose-pattern <agentId|all> <error|quota|busy|chrome> <name> <regex> [sample...] -- CHANGES state; adds an auto-continue pattern and prints its GitHub report URL',
     'delete-workspace' => 'delete-workspace <id> -- PROPOSES; a human must approve in the Manager UI, except for a workspace you created: that one is closed for good at once and a person gets a notice',
     'upgrade-agent' => 'upgrade-agent <agentId> [version] -- PROPOSES ONLY; a human must approve in the Manager UI',
@@ -651,7 +654,7 @@ $action = $argv[1] ?? 'help';
 
 // AGENT_SELF_SERVICE.md R2: `self` as the id means "the workspace I am running in".
 // The tool layer treats an empty id that way, so map the word to an empty id.
-if (in_array($action, ['update-workspace', 'set-args', 'set-env', 'schedule-continue', 'clear-scheduled-continue', 'favourite-add'], true)
+if (in_array($action, ['update-workspace', 'set-credentials', 'set-relay-dm-mode', 'set-args', 'set-env', 'schedule-continue', 'clear-scheduled-continue', 'favourite-add'], true)
     && (string)($argv[2] ?? '') === 'self') {
     $argv[2] = '';
 }
@@ -816,6 +819,22 @@ try {
             }
             $updateArgs = ['id' => $wsId, $field => $fieldValue];
             $result = AdminMcpTools::call('aicli_update_workspace', $updateArgs);
+            break;
+        case 'set-credentials':
+            $credentialsId = (string)($argv[2] ?? '');
+            $credentialsValue = strtolower(trim((string)($argv[3] ?? '')));
+            $result = AdminMcpTools::call('aicli_set_workspace_credentials_protection', [
+                'id' => $credentialsId,
+                'value' => $credentialsValue,
+            ]);
+            break;
+        case 'set-relay-dm-mode':
+            $relayDmId = (string)($argv[2] ?? '');
+            $relayDmValue = strtolower(trim((string)($argv[3] ?? '')));
+            $result = AdminMcpTools::call('aicli_set_workspace_relay_dm_mode', [
+                'id' => $relayDmId,
+                'value' => $relayDmValue,
+            ]);
             break;
         case 'set-args':
             $argsId = (string)($argv[2] ?? '');
@@ -1024,6 +1043,75 @@ try {
         case 'stop-workspace':
             // AGENT_SPAWN_WORKSPACE.md R2, R14. A sub-agent with autoClose leaves the list; any other workspace is kept.
             $result = AdminMcpTools::call('aicli_stop_workspace', ['id' => (string)($argv[2] ?? '')]);
+            break;
+        case 'background-job':
+            $operation = (string)($argv[2] ?? '');
+            $bgArgs = [];
+            $bgNotify = ['onExit' => true];
+            $bgPositionals = [];
+            $bgCommand = null;
+            $bgInput = array_slice($argv, 3);
+            for ($bgIndex = 0; $bgIndex < count($bgInput); $bgIndex++) {
+                $bgArg = (string)$bgInput[$bgIndex];
+                if ($operation === 'start' && $bgArg === '--command') {
+                    $bgCommand = implode(' ', array_map('strval', array_slice($bgInput, $bgIndex + 1)));
+                    break;
+                }
+                if ($operation === 'start' && strpos($bgArg, '--command=') === 0) { $bgCommand = substr($bgArg, 10); continue; }
+                if ($bgArg === '--no-on-exit') { $bgNotify['onExit'] = false; continue; }
+                if ($bgArg === '--on-exit') { $bgNotify['onExit'] = true; continue; }
+                if ($bgArg === '--notify-parent') { $bgArgs['notifyParent'] = true; continue; }
+                if (preg_match('/^--(cwd|kind|timeout-seconds|max-log-bytes|line-regex|quiet-seconds|ci-stages|php-filter)=(.*)$/sD', $bgArg, $bgMatch)) {
+                    $key = $bgMatch[1]; $value = $bgMatch[2];
+                    if ($key === 'cwd') $bgArgs['cwd'] = $value;
+                    elseif ($key === 'kind') $bgArgs['kind'] = $value;
+                    elseif ($key === 'timeout-seconds') $bgArgs['timeoutSeconds'] = (int)$value;
+                    elseif ($key === 'max-log-bytes') $bgArgs['maxLogBytes'] = (int)$value;
+                    elseif ($key === 'line-regex') $bgNotify['lineRegex'] = $value;
+                    elseif ($key === 'quiet-seconds') $bgNotify['quietSeconds'] = (int)$value;
+                    elseif ($key === 'ci-stages') $bgArgs['ciStages'] = array_values(array_filter(explode(',', $value), static fn(string $v): bool => $v !== ''));
+                    elseif ($key === 'php-filter') $bgArgs['phpFilter'] = $value;
+                    continue;
+                }
+                if ($operation === 'list' && preg_match('/^--(status|limit)=(.*)$/D', $bgArg, $bgMatch)) {
+                    $bgArgs[$bgMatch[1]] = $bgMatch[1] === 'limit' ? (int)$bgMatch[2] : $bgMatch[2];
+                    continue;
+                }
+                if ($operation === 'read-log' && preg_match('/^--(offset|max-bytes)=(\d+)$/D', $bgArg, $bgMatch)) {
+                    $bgArgs[$bgMatch[1] === 'offset' ? 'offset' : 'maxBytes'] = (int)$bgMatch[2];
+                    continue;
+                }
+                if ($bgArg !== '' && $bgArg[0] === '-') {
+                    $result = ['status' => 'error', 'message' => 'Unknown background-job option: ' . substr($bgArg, 0, 80)];
+                    break;
+                }
+                $bgPositionals[] = $bgArg;
+            }
+            if (isset($result['status']) && $result['status'] === 'error') break;
+            if ($operation === 'start') {
+                if (($bgArgs['kind'] ?? 'command') === 'ci') {
+                    if ($bgCommand !== null || $bgPositionals !== []) {
+                        $result = ['status' => 'error', 'message' => 'CI jobs accept only --ci-stages and --php-filter, not free shell text.'];
+                        break;
+                    }
+                } else {
+                    if ($bgCommand === null && $bgPositionals !== []) $bgCommand = implode(' ', $bgPositionals);
+                    if ($bgCommand !== null) $bgArgs['command'] = $bgCommand;
+                }
+                $bgArgs['notify'] = $bgNotify;
+                $result = AdminMcpTools::call('aicli_start_background_job', $bgArgs);
+            } elseif ($operation === 'list') {
+                if ($bgPositionals !== []) { $result = ['status' => 'error', 'message' => 'background-job list does not take positional arguments.']; break; }
+                $result = AdminMcpTools::call('aicli_list_background_jobs', $bgArgs);
+            } elseif ($operation === 'read-log') {
+                if (count($bgPositionals) !== 1) { $result = ['status' => 'error', 'message' => 'Use background-job read-log <jobId>.']; break; }
+                $bgArgs['jobId'] = (string)($bgPositionals[0] ?? '');
+                $result = AdminMcpTools::call('aicli_read_background_job_log', $bgArgs);
+            } elseif ($operation === 'stop') {
+                if (count($bgPositionals) !== 1) { $result = ['status' => 'error', 'message' => 'Use background-job stop <jobId>.']; break; }
+                $bgArgs['jobId'] = (string)($bgPositionals[0] ?? '');
+                $result = AdminMcpTools::call('aicli_stop_background_job', $bgArgs);
+            } else $result = ['status' => 'error', 'message' => 'Use background-job start, list, read-log or stop.'];
             break;
         case 'finish-task':
             // AGENT_SPAWN_WORKSPACE.md R8. Run from a sub-agent workspace: finish-task <done|failed|blocked> <summary...>

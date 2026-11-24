@@ -102,6 +102,11 @@ class ConfigService {
             // RELAY_TOKEN_SAVINGS.md R15: minutes before a second notice may be typed when the inbox is still unread (1..240).
             'relay_notice_resend_minutes' => '10',
             'relay_notice_custom' => '',
+            // RELAY_NOTICE_WORDING.md (#1082): DMs from colleague workspaces are requests by default.
+            // `data` keeps the previous information-only behaviour. The custom act notice uses the
+            // same fixed-placeholder validation as relay_notice_custom.
+            'relay_dm_mode' => 'act',
+            'relay_dm_act_custom' => \AICliAgents\Services\RelayNoticeWording::DEFAULT_DM_ACT_CUSTOM,
             // #153: the former sync_interval_hours/mins keys were removed — no
             // scheduler ever read them. The automatic-save cadence is
             // bake_schedule_minutes (below), which the Configuration tab now exposes.
@@ -181,6 +186,8 @@ class ConfigService {
             'guard_view_ssh'                       => '1',
             'guard_view_docker'                    => '1',
             'guard_view_caps'                      => '1',
+            // SUBAGENT_CREDENTIAL_HIDING.md (#1032): hide inherited-home credentials in helper workspace views by default.
+            'guard_hide_credentials_helpers'       => '1',
             // SECRET_GUARD.md (#1017): route vault values to MCP server entries, scrub durable snapshots,
             // and sweep live homes. All protections default on; only the Settings UI can change them.
             'secret_mcp_only'                      => '1',
@@ -213,6 +220,26 @@ class ConfigService {
             'spawn_max_per_agent'                  => '8',
             'spawn_close_wait_minutes'             => '10',
             'spawn_allow_unattended'               => '0',
+            // AGENT_BACKGROUND_JOBS.md (#1076): durable jobs inherit the calling workspace's process controls.
+            // Only a person changes these values; agents may choose lower limits for an individual job.
+            'background_jobs_enabled'                  => '1',
+            'background_jobs_max_total'                 => '16',
+            'background_jobs_max_per_workspace'         => '4',
+            'background_jobs_default_timeout_minutes'   => '30',
+            'background_jobs_max_timeout_minutes'       => '120',
+            'background_jobs_max_log_bytes'             => '20971520',
+            'background_jobs_retention_days'            => '7',
+            'background_jobs_notice_interval_seconds'   => '30',
+            'background_jobs_max_regex_chars'           => '256',
+            'background_jobs_regex_budget_ms'           => '10',
+            'background_jobs_stop_at_log_cap'            => '0',
+            'background_jobs_stop_on_close'              => '1',
+            'background_jobs_block_finish'               => '1',
+            'background_jobs_allow_parent_notices'       => '0',
+            'background_jobs_voice_notices'               => '0',
+            'background_jobs_quote_line'                  => '1',
+            'background_jobs_ci_enabled'                  => '0',
+            'background_jobs_ci_lock_deadline_minutes'    => '30',
             // CODEX_REMOTE_APP.md (#974): ChatGPT Remote for Codex workspaces. A person changes these on Settings, SSH keys,
             // section Codex Remote, only: none is on the agent allow-list. show_default: Codex workspaces appear in the phone app
             // unless a workspace says Off. restrict_default: the key blocks PTY, agent, X11 and port forwarding. ip_pin_default and
@@ -695,7 +722,7 @@ class ConfigService {
         }
 
         // SECRET_GUARD.md (#1017): protections are binary, and a bad sweep interval keeps the safe default.
-        foreach (['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep'] as $secretGuardKey) {
+        foreach (['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers'] as $secretGuardKey) {
             if (array_key_exists($secretGuardKey, $newConfig)) {
                 $newConfig[$secretGuardKey] = ((string)$newConfig[$secretGuardKey] === '0') ? '0' : '1';
             }
@@ -879,6 +906,17 @@ class ConfigService {
             $newConfig['relay_notice_custom'] = trim((string)preg_replace('/[\r\n]+/', ' ', (string)$newConfig['relay_notice_custom']));
             if (strlen($newConfig['relay_notice_custom']) > \AICliAgents\Services\RelayNoticeWording::CUSTOM_MAX) {
                 $newConfig['relay_notice_custom'] = substr($newConfig['relay_notice_custom'], 0, \AICliAgents\Services\RelayNoticeWording::CUSTOM_MAX);
+            }
+        }
+        if (isset($newConfig['relay_dm_mode'])) {
+            $mode = (string)$newConfig['relay_dm_mode'];
+            $newConfig['relay_dm_mode'] = in_array($mode, \AICliAgents\Services\RelayNoticeWording::DM_MODES, true)
+                ? $mode : \AICliAgents\Services\RelayNoticeWording::DEFAULT_DM_MODE;
+        }
+        if (isset($newConfig['relay_dm_act_custom'])) {
+            $newConfig['relay_dm_act_custom'] = trim((string)preg_replace('/[\r\n]+/', ' ', (string)$newConfig['relay_dm_act_custom']));
+            if (strlen($newConfig['relay_dm_act_custom']) > \AICliAgents\Services\RelayNoticeWording::CUSTOM_MAX) {
+                $newConfig['relay_dm_act_custom'] = substr($newConfig['relay_dm_act_custom'], 0, \AICliAgents\Services\RelayNoticeWording::CUSTOM_MAX);
             }
         }
 
@@ -1971,8 +2009,10 @@ class ConfigService {
         return $ok === true && !$busy;
     }
 
-    /** True only while setWorkspaceProtections() saves. See the merge in saveWorkspacesLocked(). */
+    /** True only while an approved protection writer saves. See the merge in saveWorkspacesLocked(). */
     private static bool $guardExemptWriter = false;
+    /** True only while the person or the strict-mode agent writer changes a workspace Relay mode. */
+    private static bool $relayDmModeWriter = false;
 
     /**
      * SHFS_RECURSIVE_READ_GUARD.md R13 (#972), kept as a reader for one release: is this workspace exempt from the
@@ -2002,17 +2042,30 @@ class ConfigService {
         return [];
     }
 
+    /** Return a workspace's direct-message mode override, or `default` when it inherits the server value. */
+    public static function getWorkspaceRelayDmMode(string $id): string {
+        if ($id === '') return 'default';
+        foreach ((self::getWorkspaces()['sessions'] ?? []) as $w) {
+            if (!is_array($w) || (string)($w['id'] ?? '') !== $id) continue;
+            $mode = strtolower(trim((string)($w['relayDmMode'] ?? '')));
+            return in_array($mode, \AICliAgents\Services\RelayNoticeWording::DM_MODES, true) ? $mode : 'default';
+        }
+        return 'default';
+    }
+
     /**
-     * SHFS_RECURSIVE_READ_GUARD.md R18: the ONLY way to change `protections` (and the old `guardExempt`). Every other save of
-     * the record keeps the values on disk (see the merge in saveWorkspacesLocked()), so a tool call, a stale tab or a writer
+     * SHFS_RECURSIVE_READ_GUARD.md R18: the general person-facing way to change `protections` (and the old `guardExempt`). The
+     * credential-only agent writer can add only `credentials: on`. Every other save of the record keeps the values on disk
+     * (see the merge in saveWorkspacesLocked()), so a tool call, a stale tab or a writer
      * that read the record earlier cannot loosen a protection. The read, the change and the write are one step under the
      * workspaces lock. $overrides is name => 'on'|'off' (already checked by GuardPolicy::validateOverrides()); an empty list
      * removes the field. The new form is written, and the old `guardExempt` is removed. Returns true only when saved.
      * @param array<string,string> $overrides
      */
-    public static function setWorkspaceProtections(string $id, array $overrides): bool {
+    public static function setWorkspaceProtections(string $id, array $overrides, ?string $relayDmMode = null): bool {
+        if ($relayDmMode !== null && !in_array($relayDmMode, ['default', 'act', 'data'], true)) return false;
         $busy = false;
-        $ok = self::withWorkspacesLock(static function () use ($id, $overrides): bool {
+        $ok = self::withWorkspacesLock(static function () use ($id, $overrides, $relayDmMode): bool {
             $record = null;
             foreach ((self::getWorkspaces()['sessions'] ?? []) as $w) {
                 if (is_array($w) && (string)($w['id'] ?? '') === $id) { $record = $w; break; }
@@ -2024,6 +2077,73 @@ class ConfigService {
             }
             unset($record['guardExempt']);
             if ($clean === []) unset($record['protections']); else $record['protections'] = $clean;
+            if ($relayDmMode !== null) {
+                if ($relayDmMode === 'default') unset($record['relayDmMode']);
+                else $record['relayDmMode'] = $relayDmMode;
+            }
+            self::$guardExemptWriter = true;
+            self::$relayDmModeWriter = $relayDmMode !== null;
+            try {
+                return (bool)self::saveWorkspaces(['sessions' => [$record]], []);
+            } finally {
+                self::$guardExemptWriter = false;
+                self::$relayDmModeWriter = false;
+            }
+        }, $busy);
+        return $ok === true && !$busy;
+    }
+
+    /** An agent can only tighten its direct-message handling to Information only. */
+    public static function setWorkspaceRelayDmModeDataByAgent(string $id): bool {
+        if ($id === '') return false;
+        $busy = false;
+        $from = 'default';
+        $changed = false;
+        $ok = self::withWorkspacesLock(static function () use ($id, &$from, &$changed): bool {
+            $record = null;
+            foreach ((self::getWorkspaces()['sessions'] ?? []) as $w) {
+                if (is_array($w) && (string)($w['id'] ?? '') === $id) { $record = $w; break; }
+            }
+            if ($record === null) return false;
+            $from = self::getWorkspaceRelayDmMode($id);
+            if ($from === 'data') return true;
+            $record['relayDmMode'] = 'data';
+            $changed = true;
+            self::$relayDmModeWriter = true;
+            try {
+                return (bool)self::saveWorkspaces(['sessions' => [$record]], []);
+            } finally {
+                self::$relayDmModeWriter = false;
+            }
+        }, $busy);
+        if ($ok === true && !$busy && $changed) {
+            GuardEventService::recordProtectionChange($id, 'relay_dm_mode', $from, 'data', AgentChangeGuard::callerName(CallerIdentity::sessionId()), false);
+        }
+        return $ok === true && !$busy;
+    }
+
+    /**
+     * #1032: an agent can only make the credential protection stricter. This writer has no value argument, so it cannot
+     * turn the protection off or clear the workspace override. A person still uses setWorkspaceProtections().
+     */
+    public static function setWorkspaceCredentialsOnByAgent(string $id): bool {
+        if ($id === '') return false;
+        $busy = false;
+        $from = 'default';
+        $changed = false;
+        $ok = self::withWorkspacesLock(static function () use ($id, &$from, &$changed): bool {
+            $record = null;
+            foreach ((self::getWorkspaces()['sessions'] ?? []) as $w) {
+                if (is_array($w) && (string)($w['id'] ?? '') === $id) { $record = $w; break; }
+            }
+            if ($record === null) return false;
+            $overrides = GuardPolicy::overrides($record);
+            $from = $overrides['credentials'] ?? 'default';
+            if ($from === 'on') return true;
+            $overrides['credentials'] = 'on';
+            unset($record['guardExempt']);
+            $record['protections'] = $overrides;
+            $changed = true;
             self::$guardExemptWriter = true;
             try {
                 return (bool)self::saveWorkspaces(['sessions' => [$record]], []);
@@ -2031,6 +2151,9 @@ class ConfigService {
                 self::$guardExemptWriter = false;
             }
         }, $busy);
+        if ($ok === true && !$busy && $changed) {
+            GuardEventService::recordProtectionChange($id, 'credentials', $from, 'on', AgentChangeGuard::callerName(CallerIdentity::sessionId()), false);
+        }
         return $ok === true && !$busy;
     }
 
@@ -2443,6 +2566,11 @@ class ConfigService {
                         else unset($session[$guardField]);
                     }
                 }
+                // RELAY_NOTICE_WORDING.md #1082: a generic workspace save cannot change the direct-message policy.
+                if (!self::$relayDmModeWriter) {
+                    if (array_key_exists('relayDmMode', $prior)) $session['relayDmMode'] = $prior['relayDmMode'];
+                    else unset($session['relayDmMode']);
+                }
                 // WORKSPACE_REPARENT.md R13: the tie to the parent is server-owned. Only updateParentTie() may change it.
                 // Every other save keeps `createdBy`, `spawned`, the presence of `spawn`, `spawn.parent` and
                 // `spawn.parent_name` as they are on disk now (this merge runs under the save lock). Other fields INSIDE
@@ -2474,6 +2602,7 @@ class ConfigService {
                 // A genuinely new workspace — stamp it now if the caller did not. It has no rules.
                 if (!self::$commandAllowWriter) unset($session['commandAllow']);
                 if (!self::$guardExemptWriter) { unset($session['guardExempt']); unset($session['protections']); unset($session['overrides']); }
+                if (!self::$relayDmModeWriter) unset($session['relayDmMode']);
                 if (!array_key_exists('createdAt', $session)) $session['createdAt'] = $now;
                 if (!array_key_exists('createdBy', $session)) $session['createdBy'] = self::currentActorSessionId();
             }
@@ -2941,6 +3070,10 @@ class ConfigService {
             foreach ($before as $w) if (is_array($w)) $beforeById[(string)($w['id'] ?? '')] = $w;
             foreach ($removedIds as $id) {
                 if (!is_string($id) || $id === '' || isset($live[$id])) continue;
+                // A removed workspace cannot own a live background job. Stop
+                // its verified job process groups after the workspace save.
+                try { BackgroundJobService::workspaceDeleted($id); }
+                catch (\Throwable $e) { LogService::log('background job stop after workspace removal failed', LogService::LOG_WARN, 'ConfigService'); }
                 @unlink(self::getSessionResumeFilePath($id));
                 ArgsService::deleteIdArgs($id);
                 $rec = $beforeById[$id] ?? null;

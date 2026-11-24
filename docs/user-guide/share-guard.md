@@ -6,13 +6,13 @@
 
 ## In plain words
 
-Some commands read a whole folder tree. If such a command runs over your Unraid shares or over a network mount, it can make the whole server stop answering. The share guard stops these commands before they start. The agent gets a short reason and the path to use instead, and it normally tries again at once on the right path. The guard has six protections. Each protection is a separate setting. You set a default for the whole server, and you can set a different value for one workspace. You can lock a workspace down, or you can leave it fully open. You see each refusal in the Activity tray.
+Some commands read a whole folder tree. If such a command runs over your Unraid shares or over a network mount, it can make the whole server stop answering. The share guard stops these commands before they start. The agent gets a short reason and the path to use instead, and it normally tries again at once on the right path. The share guard has six protections. Each protection is a separate setting. A separate setting hides common home credentials from helpers, even when the hidden share view is off. You set server defaults and can choose a different value for one workspace. You see refusals and protection changes in the Activity tray.
 
 ## Where to find it
 
 - **Settings, Configuration** tab, card **Protections**: the master setting **Guard the share filesystem (recommended)**, and below it one setting for each protection.
 - **The row menu of a workspace** (the three-dot icon on a row in the drawer): the item **Protection settings…**.
-- **Activity tray**: shows each refused command and each change that you make to the protections of a workspace.
+- **Activity tray**: shows each refused command, each protection change and each successful credential mask.
 
 Words used on this page:
 
@@ -33,8 +33,9 @@ Words used on this page:
 | **Hide ssh keys** | The hidden view has no ssh keys, so the agent cannot ssh to this server or to another host. Applies only when the hidden view is On. | On |
 | **Docker mount check** | The `docker` command refuses a mount of a share, `/` or `/mnt`. Applies only when the hidden view is On. | On |
 | **Drop admin powers** | The hidden view drops the admin powers that could undo it or reach past it: mounts, other processes, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It keeps the boot disk (`/boot`), the cron folders and the web folder of the server (`/usr/local/emhttp`) read-only, and the files in the plugin's folder on the boot disk that the server runs at start. Applies only when the hidden view is On. | On |
+| **Hide credentials from sub-agents** | The helper view hides existing Git, GitHub, Git-server, SSH, Docker and cloud credential paths in the shared home. This still works when the hidden share view is Off. If the plugin cannot hide a path, the helper does not start. | On for helpers |
 
-The master setting **Guard the share filesystem (recommended)** comes first. When it is Off, every protection is off for every workspace, whatever the other settings say.
+The master setting **Guard the share filesystem (recommended)** comes first. When it is Off, the six share protections are off for every workspace. It does not turn off secret protections or **Hide credentials from sub-agents**.
 
 The value of a protection for one workspace is its own choice, or else the server default. The plugin fixes the value when the workspace starts.
 
@@ -75,19 +76,19 @@ An agent cannot change these settings.
 1. In the drawer, open the three-dot menu of the workspace.
 2. Choose **Protection settings…**. A dialog opens with one row for each protection.
 3. For each row, choose **Use the server default (On)** or **Use the server default (Off)**, **On** or **Off**. The first choice shows the value that the server default has now.
-4. Choose **Save**. When you turned a protection **Off**, the plugin asks first. It asks because a wrong command can freeze the server.
+4. Choose **Save**. When you turn a protection **Off**, the plugin asks first. It explains the effect. Turning credential hiding off lets a helper read credentials in the shared home.
 5. Expect: a short message says that the change applies from the next start of the workspace. The Activity tray shows one record for each protection that you changed. Close and start the workspace again to use it.
 
-The dialog says when the master setting is Off. Then every protection is off, whatever you choose in the dialog.
+The dialog says when the master setting is Off. Then the six share protections are off, whatever you choose in the dialog. Credential hiding follows its own setting.
 
-Only you can set this. An agent cannot set it with a tool, and a script cannot set it with the command `admin-agent`.
+Only you can turn a protection Off or return a workspace to the server default. An agent can turn **Hide credentials from sub-agents** On for its own workspace or a child workspace. An agent cannot turn it Off or remove that choice.
 
 ### Examples
 
-- **Fully open workspace.** You want one helper to do everything its parent can do. Open **Protection settings…** and set **Shell guard**, **Agent tool guard** and **Hidden share view** to **Off**. The three other protections apply only to the hidden view, so they do nothing then.
-- **Fully locked workspace.** You want a top-level workspace that cannot read the shares. Set **Shell guard**, **Agent tool guard**, **Hidden share view**, **Hide ssh keys**, **Docker mount check** and **Drop admin powers** to **On**.
+- **Fully open workspace.** You want one helper to do everything its parent can do. Open **Protection settings…** and set **Shell guard**, **Agent tool guard**, **Hidden share view** and **Hide credentials from sub-agents** to **Off**. Credential hiding is separate from the share view.
+- **Fully locked workspace.** You want a top-level workspace that cannot read the shares or credentials. Set **Shell guard**, **Agent tool guard**, **Hidden share view**, **Hide ssh keys**, **Docker mount check**, **Drop admin powers** and **Hide credentials from sub-agents** to **On**.
 - **A helper that may use docker freely.** Leave the hidden view On. Set **Docker mount check** to **Off**.
-- **All helpers see the whole disk.** On the Settings page, set **Hidden share view for helper workspaces** to **Off**.
+- **All helpers see all shares.** On the Settings page, set **Hidden share view for helper workspaces** to **Off**. Credential paths stay hidden until you also turn **Hide credentials from sub-agents** Off.
 
 ### See what the guard refused
 
@@ -97,9 +98,10 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 
 | Setting | Where | Default | Effect |
 | :-- | :-- | :-- | :-- |
-| **Guard the share filesystem (recommended)** | Settings, Configuration, Protections | On (recommended) | Off turns off every protection for every workspace. |
+| **Guard the share filesystem (recommended)** | Settings, Configuration, Protections | On (recommended) | Off turns off all six share protections for every workspace. It does not turn off secret protections or **Hide credentials from sub-agents**. |
 | **Shell guard** | The same part | On | Off turns off the shell wrapper for workspaces that have no own choice. |
 | **Agent tool guard** | The same part | On | Off turns off the agent hooks for workspaces that have no own choice. |
+| **Hide credentials from sub-agents** | The same part | On for helpers | Off lets helpers read existing credentials in the shared home. It works when the hidden share view is off. |
 | **Hidden share view for helper workspaces** | The same part | On | Off lets helpers see the shares. |
 | **Hidden share view for top-level workspaces** | The same part | Off | On hides the shares from top-level workspaces. |
 | **Hide ssh keys** | The same part | On | Off keeps the ssh keys visible in the hidden view. |
@@ -114,13 +116,15 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 | An agent says "aicli guard: refused" and names a pool path. | The agent ran a recursive command over a share. | Nothing. The agent should repeat the command on the pool path. If it does not, tell it to use that path. |
 | An agent says "refused" and asks for a smaller folder. | The share is on the array, or the folder is a network mount, so no pool path exists. | Tell the agent which folder to search. Or set **Shell guard** and **Agent tool guard** to Off for that workspace, if you accept the risk. |
 | You changed a protection, but a command is still refused or still allowed. | The workspace has not started again since you changed it. | Close the workspace and start it again. |
-| You turned the master setting off, but an agent still has a protection. | The workspace is old and keeps its shell. | Start the workspace again. |
+| You turned the master setting off, but an old share protection still applies. | The workspace has not started again. | Start it again. Credential hiding follows its own setting. |
 | A helper cannot change a server setting or a backup schedule, or cannot write in the boot disk or the web folder. | **Drop admin powers** is On, so these folders and the settings file are read-only in the hidden view. | Change the setting yourself on the Settings page. Or set **Drop admin powers** to Off for that workspace, if you accept the risk. |
 | A helper cannot find a folder that its parent can see. | The hidden share view is On, and the task did not name the folder. | Name the folder in the task, or set **Hidden share view** to Off for that workspace. |
+| A helper did not start and the reply says a credential path could not be masked. | The path changed, is a link or the mount check failed. | Keep the path safe and existing, then start the helper again. The plugin does not start it with an incomplete mask. |
 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-24** — Helpers hide existing credential paths from their shared home. The protection works when the share view is off, and an agent can only turn it on. Spec `docs/specs/SUBAGENT_CREDENTIAL_HIDING.md`, issue #1032.
 - **2026-11-16** — **Drop admin powers** also removes direct disk reads, new devices, restart, the clock and the network set-up, and keeps the boot disk, the cron folders, the web folder and the plugin's start files read-only in the hidden view. A new part says what the protections do not stop. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issue #998.
 - **2026-11-14** — Each protection of the guard is now a separate setting with a server default and a choice for each workspace. The row menu item is now **Protection settings…**. The old item **Allow recursive reads over shares and network mounts for this workspace** is replaced: a workspace that used it keeps the shell guard and the agent tool guard off. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md` (R18), issue #972.
 - **2026-11-14** — New setting **Guard the share filesystem (recommended)**, a workspace menu item to allow recursive reads, and Activity tray rows for refused commands. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issue #972.

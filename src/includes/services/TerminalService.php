@@ -1198,15 +1198,18 @@ class TerminalService {
                 return ['ok' => false, 'reason' => 'run_user_home_prepare_failed'];
             }
         }
-        // #972 layer 1 (docs/specs/SHFS_RECURSIVE_READ_GUARD.md): a workspace whose effective `view`
+        // #972 layer 1 and #1032 (docs/specs/SUBAGENT_CREDENTIAL_HIDING.md): a workspace whose effective `view`
         // protection is on (R18: a helper by default, a top-level workspace when a person turns it on) starts its tmux server in
-        // the hidden view (guarded roots covered, only the named paths bound back). Restricted runs keep their own view. The plan is made here, and the command below is wrapped with the mount script (fail closed).
+        // the hidden share view. Credential protection also uses a private mount view, even when share protection is off.
+        // Restricted runs keep their own view. The plan is made here, and the command below is wrapped with the mount script (fail closed).
         $shfsPlan = null;
-        if (!$runUserView && $origin !== self::ORIGIN_BRIDGE_WARM && !empty($path) && $guardOn['view']) {
-            $shfsPlan = ShfsView::planForRecord((array)$workspaceRecord, (string)$path);
-            $env['AICLI_GUARD_VIEW'] = '1';
-            $env['AICLI_GUARD_VIEW_DOCKER'] = $guardOn['viewDocker'] ? '1' : '0';
-            $env['AICLI_GUARD_VIEW_ROOTS'] = implode(':', $shfsPlan['covers']);
+        if (!$runUserView && $origin !== self::ORIGIN_BRIDGE_WARM && !empty($path) && ($guardOn['view'] || $guardOn['credentials'])) {
+            $shfsPlan = ShfsView::planForRecord((array)$workspaceRecord, (string)$path, null, ShfsView::credentialHomes($username));
+            if ($guardOn['view']) {
+                $env['AICLI_GUARD_VIEW'] = '1';
+                $env['AICLI_GUARD_VIEW_DOCKER'] = $guardOn['viewDocker'] ? '1' : '0';
+                $env['AICLI_GUARD_VIEW_ROOTS'] = implode(':', $shfsPlan['covers']);
+            }
         }
         $envStrParts = [];
         foreach ($env as $k => $v) {
@@ -1293,7 +1296,8 @@ class TerminalService {
             return ['ok' => false, 'reason' => 'run_user_view_invalid'];
         }
         if ($shfsPlan !== null && $ensureCmd !== '') {
-            [$wrapped, $viewWhy] = ShfsView::wrapCommand($activeSrc, (string)$id, $ensureCmd, $shfsPlan, ShfsView::sshHideFolders($username), ['ssh' => $guardOn['viewSsh'], 'caps' => $guardOn['viewCaps']]);
+            [$wrapped, $viewWhy] = ShfsView::wrapCommand($activeSrc, (string)$id, $ensureCmd, $shfsPlan,
+                ShfsView::sshHideFolders($username), ['ssh' => $guardOn['view'] && $guardOn['viewSsh'], 'caps' => $guardOn['view'] && $guardOn['viewCaps']]);
             if ($wrapped === '') {
                 LogService::log("Start of $id refused: the hidden share view could not be prepared ($viewWhy).", LogService::LOG_ERROR, 'TerminalService');
                 self::recordStartFailure($actId, $agentName, 'The private disk view of this helper workspace could not be prepared (' . $viewWhy . '), so it was not started.', self::START_RECOVERY, $startMeta);
@@ -1348,6 +1352,9 @@ class TerminalService {
             return ['ok' => false, 'reason' => 'ensure_failed'];
         } else {
             LogService::log("Detached agent session is live for $id ($agentId).", LogService::LOG_INFO, "TerminalService");
+            if ($shfsPlan !== null && !empty($guardOn['credentials'])) {
+                GuardEventService::recordCredentialsMasked((string)$id, (array)$shfsPlan['masks']);
+            }
         }
 
         self::launchStep('after ensure-session, before the ttyd start');

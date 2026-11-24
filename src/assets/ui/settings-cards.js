@@ -96,7 +96,8 @@
         'global': 'general',
         'session': 'terminal',
         'patterns': 'continue',
-        'plugin-management': 'general'
+        'plugin-management': 'general',
+        'backgroundjobs': 'background-jobs'
     };
 
     /** The saved entry of one tab with the old ids replaced. A choice already made for a new id wins. */

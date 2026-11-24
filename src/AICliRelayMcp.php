@@ -19,7 +19,7 @@ if (!preg_match('/^Bearer\\s+([A-Fa-f0-9]{64})$/',$auth,$m) || ($principal=Agent
 $session=(string)$principal['id'];
 $request=json_decode((string)file_get_contents('php://input'),true); $id=$request['id'] ?? null; $method=(string)($request['method'] ?? ''); $args=is_array($request['params']['arguments'] ?? null)?$request['params']['arguments']:[];
 function relayHttpReply($id,$result): void { echo json_encode(['jsonrpc'=>'2.0','id'=>$id,'result'=>$result],JSON_UNESCAPED_SLASHES); }
-if ($method==='initialize') { relayHttpReply($id,['protocolVersion'=>(string)($request['params']['protocolVersion'] ?? '2025-06-18'),'capabilities'=>['tools'=>['listChanged'=>false]],'serverInfo'=>['name'=>'aicli-relay-http','version'=>'1.0.0']]); exit; }
+if ($method==='initialize') { relayHttpReply($id,['protocolVersion'=>(string)($request['params']['protocolVersion'] ?? '2025-06-18'),'capabilities'=>['tools'=>['listChanged'=>false]],'serverInfo'=>['name'=>'aicli-relay-http','version'=>'1.0.0'],'instructions'=>RelayMcpTools::instructions($session)]); exit; }
 if ($method==='ping') { relayHttpReply($id,new stdClass()); exit; }
 // RELAY_LINKED_BOXES.md: the same per-remote grants as the plugin listener (RelayHttpService).
 if ($method==='tools/list') { relayHttpReply($id,['tools'=>RelayMcpTools::definitionsFor($principal)]); exit; }

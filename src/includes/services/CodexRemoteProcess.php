@@ -57,6 +57,32 @@ final class CodexRemoteProcess {
         return $dir;
     }
 
+    /**
+     * #1079: the one-use phone sockets live in a SHORT private folder. In the control folder under root's real home
+     * (/tmp/unraid-aicliagents/work/root/home/.codex/app-server-control/phone-<uuid>.sock) the path is 111 bytes, over
+     * PHONE_SOCKET_MAX (a unix socket path holds at most 108 bytes), so every phone connection was refused.
+     */
+    public const PHONE_SOCKET_DIR = '/tmp/unraid-aicliagents/codex-remote/phones';
+    public const PHONE_SOCKET_MAX = 100;
+
+    public static function phoneSocketDir(): string {
+        if (self::$controlDirForTests !== null) return rtrim(self::$controlDirForTests, '/');
+        return self::PHONE_SOCKET_DIR;
+    }
+
+    public static function ensurePhoneSocketDir(): string {
+        $dir = self::phoneSocketDir();
+        if (!is_dir($dir)) @mkdir($dir, 0700, true);
+        @chmod(dirname($dir), 0700);
+        @chmod($dir, 0700);
+        return $dir;
+    }
+
+    /** The phone socket of one connection; the marker is a validated upper-case UUID. */
+    public static function phoneSocketPath(string $marker): string {
+        return self::phoneSocketDir() . '/phone-' . $marker . '.sock';
+    }
+
     /** The plugin home of the session user, the HOME of the workspaces and of the app-server. */
     public static function pluginHome(string $user): string {
         $user = preg_match('/^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/D', $user) === 1 ? $user : 'root';
@@ -118,6 +144,160 @@ final class CodexRemoteProcess {
         return ['start' => $p['start'], 'cmdline' => $cmd];
     }
 
+    /** The NUL-separated argument vector of a process. */
+    private static function processArguments(int $pid): ?array {
+        $raw = @file_get_contents(self::$procRoot . '/' . $pid . '/cmdline');
+        if (!is_string($raw) || $raw === '') return null;
+        $args = explode("\0", $raw);
+        if (end($args) === '') array_pop($args);
+        return $args;
+    }
+
+    /** Read one value from the NUL-separated environment of a process. */
+    private static function processEnvironmentValue(int $pid, string $name): ?string {
+        $raw = @file_get_contents(self::$procRoot . '/' . $pid . '/environ');
+        if (!is_string($raw)) return null;
+        foreach (explode("\0", $raw) as $entry) {
+            $equals = strpos($entry, '=');
+            if ($equals !== false && substr($entry, 0, $equals) === $name) return substr($entry, $equals + 1);
+        }
+        return null;
+    }
+
+    /** Match the plugin's Codex binary, CODEX_HOME and exact history socket argument. */
+    private static function isPluginCodexBinary(string $binary): bool {
+        if (basename($binary) !== 'codex') return false;
+        $pluginRoot = rtrim(dirname(self::codexBinary(), 2), '/');
+        foreach ([$pluginRoot . '/bin/', $pluginRoot . '/agents/.versions/'] as $prefix) {
+            if (str_starts_with($binary, $prefix)) return true;
+        }
+        return false;
+    }
+
+    /** Match either the versioned executable or the plugin's Bash wrapper invocation. */
+    private static function isPluginCodexProcess(array $args): bool {
+        $binary = (string)($args[0] ?? '');
+        if (self::isPluginCodexBinary($binary)) return true;
+        $wrapper = (string)($args[1] ?? '');
+        return basename($binary) === 'bash'
+            && $wrapper === self::codexBinary()
+            && self::isPluginCodexBinary($wrapper)
+            && str_starts_with($wrapper, rtrim(dirname(self::codexBinary(), 2), '/') . '/bin/');
+    }
+
+    /** The control path and any real path named by its symlink. Keep the control path even when it is a symlink. */
+    private static function historySocketPathAliases(): array {
+        $socket = self::historySocket();
+        $euid = self::effectiveUserId();
+        $paths = [$socket, '/tmp/codex-daemon-' . $euid . '/' . hash('sha256', $socket)];
+        $target = @readlink($socket);
+        if (is_string($target) && $target !== '') {
+            $targetPath = str_starts_with($target, '/') ? $target : dirname($socket) . '/' . $target;
+            $paths[] = $targetPath;
+            $resolvedTarget = realpath($targetPath);
+            if (is_string($resolvedTarget)) $paths[] = $resolvedTarget;
+        }
+        $resolvedSocket = realpath($socket);
+        if (is_string($resolvedSocket)) $paths[] = $resolvedSocket;
+        return array_values(array_unique($paths));
+    }
+
+    private static function effectiveUserId(): int {
+        if (function_exists('posix_geteuid')) return (int)posix_geteuid();
+        $status = @file_get_contents('/proc/self/status');
+        if (is_string($status) && preg_match('/^Uid:\s+\d+\s+(\d+)/m', $status, $matches)) {
+            return (int)$matches[1];
+        }
+        return 0;
+    }
+
+    /** True only when one of this process's file descriptors holds the named Unix socket. */
+    private static function processHoldsUnixSocket(int $pid, array $socketPaths): bool {
+        $inodes = [];
+        foreach (glob(self::$procRoot . '/' . $pid . '/fd/*') ?: [] as $fd) {
+            $target = @readlink($fd);
+            if (is_string($target) && preg_match('/^socket:\[(\d+)\]$/D', $target, $matches)) {
+                $inodes[$matches[1]] = true;
+            }
+        }
+        if ($inodes === []) return false;
+
+        $rows = @file(self::$procRoot . '/' . $pid . '/net/unix', FILE_IGNORE_NEW_LINES);
+        if (!is_array($rows)) return false;
+        foreach ($rows as $row) {
+            $parts = preg_split('/\s+/', trim($row), 8);
+            if (is_array($parts) && count($parts) >= 8
+                && (string)$parts[4] === '0001' && (string)$parts[5] === '01'
+                && isset($inodes[(string)$parts[6]]) && in_array((string)$parts[7], $socketPaths, true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Process ids that hold the live history listener socket, regardless of command identity. */
+    private static function historySocketListenerPids(): array {
+        $paths = self::historySocketPathAliases();
+        $pids = [];
+        foreach (glob(self::$procRoot . '/*', GLOB_ONLYDIR) ?: [] as $path) {
+            $pidText = basename($path);
+            if (!preg_match('/^[0-9]+$/D', $pidText)) continue;
+            $pid = (int)$pidText;
+            if (self::processHoldsUnixSocket($pid, $paths)) $pids[] = $pid;
+        }
+        return $pids;
+    }
+
+    /** Match one live history server; orphan discovery also verifies that it holds the history socket. */
+    private static function historyServerIdentity(int $pid, string $codeHome, bool $requireSocket = false): ?array {
+        $identity = self::identity($pid);
+        if ($identity === null) return null;
+        $args = self::processArguments($pid);
+        if ($args === null || !self::isPluginCodexProcess($args)) return null;
+        if (self::processEnvironmentValue($pid, 'CODEX_HOME') !== $codeHome) return null;
+
+        $appServerAt = array_search('app-server', $args, true);
+        if ($appServerAt === false) return null;
+        $listenPaths = array_map(static fn(string $path): string => 'unix://' . $path, self::historySocketPathAliases());
+        $listensOnHistorySocket = false;
+        for ($i = $appServerAt + 1; $i < count($args); $i++) {
+            $listen = $args[$i] === '--listen' ? (string)($args[$i + 1] ?? '')
+                : (str_starts_with($args[$i], '--listen=') ? substr($args[$i], strlen('--listen=')) : '');
+            if (in_array($listen, $listenPaths, true)) {
+                $listensOnHistorySocket = true;
+                break;
+            }
+        }
+        if (!$listensOnHistorySocket) return null;
+        if ($requireSocket && !self::processHoldsUnixSocket($pid, self::historySocketPathAliases())) return null;
+        return ['pid' => $pid, 'start' => $identity['start'], 'cmdline' => $identity['cmdline']];
+    }
+
+    /** Find the plugin's history server without matching by a broad process-name search. */
+    private static function findHistoryServer(string $codeHome): ?array {
+        $wrapperMatch = null;
+        foreach (glob(self::$procRoot . '/*', GLOB_ONLYDIR) ?: [] as $path) {
+            $pidText = basename($path);
+            if (!preg_match('/^[0-9]+$/D', $pidText)) continue;
+            $pid = (int)$pidText;
+            $match = self::historyServerIdentity($pid, $codeHome, true);
+            if ($match === null) continue;
+            $args = self::processArguments($pid);
+            if ($args !== null && self::isPluginCodexBinary((string)($args[0] ?? ''))) return $match;
+            $wrapperMatch ??= $match;
+        }
+        return $wrapperMatch;
+    }
+
+    /** True while the same PID and process-start identity still exist, even if its command line changed. */
+    private static function sameProcessStart(array $record): bool {
+        $pid = (int)($record['pid'] ?? 0);
+        $start = (string)($record['start'] ?? '');
+        if ($pid <= 1 || $start === '') return false;
+        $identity = self::identity($pid);
+        return $identity !== null && $identity['start'] === $start;
+    }
+
     /**
      * True when the recorded process is the one that is alive now: same process id, same start time, and a command line
      * that still names the app-server. $needle is the word that the command line must hold (app-server by default).
@@ -130,6 +310,11 @@ final class CodexRemoteProcess {
         if ($pid <= 1 || $start === '') return false;
         $id = self::identity($pid);
         if ($id === null || $id['start'] !== $start) return false;
+        if ($needle === 'app-server' && isset($record['codex_home'], $record['listen'])) {
+            if ((string)$record['listen'] !== 'unix://' . self::historySocket()) return false;
+            $exact = self::historyServerIdentity($pid, (string)$record['codex_home']);
+            return $exact !== null && $exact['start'] === $start;
+        }
         return $needle === null || str_contains($id['cmdline'], $needle);
     }
 
@@ -200,14 +385,7 @@ final class CodexRemoteProcess {
         $pid = (int)($record['pid'] ?? 0);
         $id = self::identity($pid);
         return $id !== null && $id['start'] === (string)($record['start'] ?? '')
-            && self::workspaceCommandMatches(self::processArguments($pid), $binary, $socket);
-    }
-
-    /** @return list<string> */
-    private static function processArguments(int $pid): array {
-        $raw = @file_get_contents(self::$procRoot . '/' . $pid . '/cmdline');
-        if (!is_string($raw)) return [];
-        return array_values(array_filter(explode("\0", $raw), static fn(string $arg): bool => $arg !== ''));
+            && self::workspaceCommandMatches(self::processArguments($pid) ?? [], $binary, $socket);
     }
 
     /** The server executable and endpoint are exact argv entries, not command-line substrings. */
@@ -453,11 +631,11 @@ final class CodexRemoteProcess {
             $again = self::blockedReason();
             if ($again !== null) return ['ok' => false, 'started' => false, 'message' => $again];
             self::pruneProxyRecords();
+            $env = self::serverEnv($user);
             $record = self::readRecord();
             if ($record !== null && self::recordMatches($record)) {
-                $env = self::serverEnv($user);
                 if (!self::probeReady(self::codexBinary(), $env)) {
-                    $stopped = self::stopRecorded(self::STOP_BUDGET_SECONDS);
+                    $stopped = self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
                     if (!$stopped['ok']) return ['ok' => false, 'started' => false, 'message' => $stopped['message']];
                     $bin = self::codexBinary();
                     if (self::$spawnForTests === null && !is_executable($bin)) {
@@ -465,7 +643,23 @@ final class CodexRemoteProcess {
                     }
                     return self::startLocked($user, $bin);
                 }
-                return self::ensureRouterLocked($user, (int)$record['pid'], false);
+                $serverPid = self::recordListeningServer($env, (int)$record['pid']);
+                return self::ensureRouterLocked($user, $serverPid, false);
+            }
+            if ($record !== null && self::sameProcessStart($record)) {
+                return ['ok' => false, 'started' => false, 'message' => 'A recorded process is alive but its identity no longer matches.'];
+            }
+            if ($record !== null) @unlink(self::pidfile());
+            $orphan = self::findHistoryServer($env['CODEX_HOME']);
+            if ($orphan !== null) {
+                $orphanRecord = self::historyServerRecord($orphan, $env);
+                self::writeRecord($orphanRecord);
+                $bin = self::codexBinary();
+                if (self::probeReady($bin, $env)) {
+                    return self::ensureRouterLocked($user, (int)$orphan['pid'], false);
+                }
+                $stopped = self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
+                if (!$stopped['ok']) return ['ok' => false, 'started' => false, 'message' => $stopped['message']];
             }
             $bin = self::codexBinary();
             if (self::$spawnForTests === null && !is_executable($bin)) {
@@ -693,14 +887,20 @@ final class CodexRemoteProcess {
             if ($id === null) usleep(self::READY_SLEEP_US / 2);
         }
         if ($id === null) return ['ok' => false, 'started' => false, 'message' => 'The Codex app-server exited at once.'];
-        self::writeRecord(['pid' => $pid, 'start' => $id['start'], 'codex_home' => $env['CODEX_HOME'], 'home' => $env['HOME'], 'started' => time()]);
+        self::writeRecord(self::historyServerRecord(
+            ['pid' => $pid, 'start' => $id['start'], 'cmdline' => $id['cmdline']],
+            $env
+        ));
         for ($i = 0; $i < self::READY_TRIES; $i++) {
-            if (self::probeReady($bin, $env)) return self::ensureRouterLocked($user, $pid, true);
-            if (!self::recordMatches(['pid' => $pid, 'start' => $id['start']])) break;
+            if (self::probeReady($bin, $env)) {
+                $serverPid = self::recordListeningServer($env, $pid);
+                return self::ensureRouterLocked($user, $serverPid, true);
+            }
+            if (!self::recordMatches(['pid' => $pid, 'start' => $id['start'], 'codex_home' => $env['CODEX_HOME'], 'listen' => 'unix://' . self::historySocket()])) break;
             usleep(self::READY_SLEEP_US);
         }
         // Never leave a server that is not ready: stop what we just started.
-        self::stopRecorded(self::STOP_BUDGET_SECONDS);
+        self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
         return ['ok' => false, 'started' => false, 'message' => 'The Codex app-server did not become ready.'];
     }
 
@@ -746,6 +946,24 @@ final class CodexRemoteProcess {
         return is_dir($h) ? $h : '/';
     }
 
+    /** @param array{pid:int,start:string,cmdline:string} $identity */
+    private static function historyServerRecord(array $identity, array $env): array {
+        return [
+            'pid' => $identity['pid'], 'start' => $identity['start'],
+            'codex_home' => $env['CODEX_HOME'], 'home' => $env['HOME'],
+            'listen' => 'unix://' . self::historySocket(), 'started' => time(),
+        ];
+    }
+
+    /** Prefer the process that owns the ready listener over its Bash launcher. */
+    private static function recordListeningServer(array $env, int $fallbackPid): int {
+        $listener = self::findHistoryServer((string)$env['CODEX_HOME']);
+        if ($listener === null) return $fallbackPid;
+        $pid = (int)$listener['pid'];
+        if ($pid !== $fallbackPid) self::writeRecord(self::historyServerRecord($listener, $env));
+        return $pid;
+    }
+
     /** Start the phone router after the history server is ready. */
     private static function ensureRouterLocked(string $user, int $serverPid, bool $serverStarted): array {
         $record = self::readRouterRecord();
@@ -767,7 +985,7 @@ final class CodexRemoteProcess {
             ? (self::$routerSpawnForTests)($php, $env, $log)
             : self::spawnRouter($php, self::routerScript(), $user, $env, $log);
         if ($pid === null || $pid <= 1) {
-            self::stopRecorded(self::STOP_BUDGET_SECONDS);
+            self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
             return ['ok' => false, 'started' => false, 'message' => 'The phone router did not start.'];
         }
         $id = null;
@@ -776,7 +994,7 @@ final class CodexRemoteProcess {
             if ($id === null) usleep(self::READY_SLEEP_US / 2);
         }
         if ($id === null) {
-            self::stopRecorded(self::STOP_BUDGET_SECONDS);
+            self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
             return ['ok' => false, 'started' => false, 'message' => 'The phone router exited at once.'];
         }
         self::writeRouterRecord(['pid' => $pid, 'start' => $id['start'], 'started' => time()]);
@@ -787,7 +1005,7 @@ final class CodexRemoteProcess {
             if (!self::recordMatches(['pid' => $pid, 'start' => $id['start']], 'codex-remote-router.php')) break;
             usleep(self::READY_SLEEP_US);
         }
-        self::stopRecorded(self::STOP_BUDGET_SECONDS);
+        self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
         return ['ok' => false, 'started' => false, 'message' => 'The phone router did not become ready.'];
     }
 
@@ -851,13 +1069,13 @@ final class CodexRemoteProcess {
         $r = FileLock::run(self::ensureControlDir() . '/ctl.lock', 5.0, static fn(): array => self::stopRecorded($budgetSeconds), $busy);
         if ($busy || !is_array($r)) {
             // The lock is held by a start. The block marker is set, so that start ends at its next check. Stop without the lock.
-            $r = self::stopRecorded($budgetSeconds);
+            $r = self::stopRecorded($budgetSeconds, false);
         }
         return $r;
     }
 
     /** @return array{ok:bool,stopped:list<int>,left:list<int>,message:string} */
-    private static function stopRecorded(int $budgetSeconds): array {
+    private static function stopRecorded(int $budgetSeconds, bool $removeHistorySocket = true): array {
         $targets = [];
         $unverifiedWorkspaceRecords = [];
         $router = self::readRouterRecord();
@@ -878,9 +1096,23 @@ final class CodexRemoteProcess {
             $targets[] = ['rec' => $record, 'needle' => null, 'file' => $file, 'workspace' => true, 'socket' => (string)$record['socket']];
         }
         $server = self::readRecord();
+        if ($server !== null && !self::sameProcessStart($server)) {
+            @unlink(self::pidfile());
+            $server = null;
+        }
+        if ($server === null) {
+            $user = (string)(ConfigService::getConfig()['user'] ?? 'root');
+            $env = self::serverEnv($user === '' ? 'root' : $user);
+            $orphan = self::findHistoryServer($env['CODEX_HOME']);
+            if ($orphan !== null) {
+                $server = self::historyServerRecord($orphan, $env);
+                self::writeRecord($server);
+            }
+        }
         if ($server !== null) $targets[] = ['rec' => $server, 'needle' => 'app-server', 'file' => self::pidfile()];
         $stopped = [];
         $live = [];
+        $unverified = [];
         foreach ($targets as $t) {
             if (self::targetMatches($t)) {
                 $live[] = $t;
@@ -888,6 +1120,8 @@ final class CodexRemoteProcess {
                 || !self::archiveStaleWorkspaceSocket((string)$t['socket']))) {
                 // A live but mismatched PID or a listening socket needs operator review. Do not unlink either.
                 $unverifiedWorkspaceRecords[] = basename((string)$t['file']);
+            } elseif (self::sameProcessStart((array)$t['rec'])) {
+                $unverified[] = $t;
             } else {
                 @unlink($t['file']);
             }
@@ -909,6 +1143,11 @@ final class CodexRemoteProcess {
             if ($left !== []) usleep(100000);
         }
         $leftPids = [];
+        foreach ($unverified as $t) {
+            $pid = (int)$t['rec']['pid'];
+            if (self::sameProcessStart($t['rec'])) $leftPids[] = $pid;
+            else { $stopped[] = $pid; @unlink($t['file']); }
+        }
         foreach ($live as $t) {
             $pid = (int)$t['rec']['pid'];
             if (self::targetMatches($t)) $leftPids[] = $pid; else {
@@ -920,11 +1159,12 @@ final class CodexRemoteProcess {
                 @unlink($t['file']);
             }
         }
+        $leftPids = array_values(array_unique(array_merge($leftPids, self::historySocketListenerPids())));
         $ok = $leftPids === [] && $unverifiedWorkspaceRecords === [];
         if ($ok) {
             @unlink(self::controlDir() . '/router-control.sock');
-            foreach ((array)glob(self::controlDir() . '/phone-*.sock') as $socket) @unlink($socket);
-            @unlink(self::historySocket());
+            foreach ((array)glob(self::phoneSocketDir() . '/phone-*.sock') as $socket) @unlink($socket);
+            if ($removeHistorySocket) @unlink(self::historySocket());
             foreach ((array)glob(self::controlDir() . '/workspace-*.launch.json') as $launchFile) @unlink($launchFile);
         }
         return ['ok' => $ok, 'stopped' => $stopped, 'left' => $leftPids,

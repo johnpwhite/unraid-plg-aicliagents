@@ -48,7 +48,7 @@ switch ($cmd) {
         // Fixed values for the forced command script. No text from the client is in them.
         $user = (string)(\AICliAgents\Services\ConfigService::getConfig()['user'] ?? 'root');
         $e = CodexRemoteProcess::serverEnv($user === '' ? 'root' : $user);
-        echo 'HOME=', $e['HOME'], "\n", 'CODEX_HOME=', $e['CODEX_HOME'], "\n", 'BIN=', CodexRemoteProcess::codexBinary(), "\n", 'CONTROL=', CodexRemoteProcess::ensureControlDir(), "\n";
+        echo 'HOME=', $e['HOME'], "\n", 'CODEX_HOME=', $e['CODEX_HOME'], "\n", 'BIN=', CodexRemoteProcess::codexBinary(), "\n", 'CONTROL=', CodexRemoteProcess::ensureControlDir(), "\n", 'PHONES=', CodexRemoteProcess::ensurePhoneSocketDir(), "\n";
         exit(0);
 
     case 'ensure':

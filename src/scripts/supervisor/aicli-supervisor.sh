@@ -4735,6 +4735,26 @@ _spawn_sweep_tick() {
     ) || true
 }
 
+# AGENT_BACKGROUND_JOBS.md (#1076): dispatch queued CI jobs from the host context,
+# reconcile durable job records and deliver notices only after TmuxService's
+# readiness check. The child drops the supervisor lock and has a hard limit so
+# job recovery never stalls this tick.
+_BACKGROUND_JOBS_LAST=0
+_background_jobs_tick() {
+    [ "$(command -v php)" ] || return 0
+    local now; now=$(date +%s)
+    [ $(( now - _BACKGROUND_JOBS_LAST )) -ge 15 ] || return 0
+    _BACKGROUND_JOBS_LAST="$now"
+    local worker="/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/supervisor/background-jobs.php"
+    [ -f "$worker" ] || return 0
+    (
+        if [ -n "${SUP_LOCK_FD:-}" ]; then
+            exec {SUP_LOCK_FD}>&-
+        fi
+        timeout 20 php -d display_errors=0 "$worker" >/dev/null 2>&1
+    ) || true
+}
+
 # SCHEDULED_CONTINUE.md / Forgejo #288: inspect every running terminal for a
 # verified provider quota message, not only the browser's selected workspace.
 # The PHP service has its own last-poll guard as well, so a duplicate wake or a
@@ -5073,6 +5093,7 @@ _work_tick() {
     _scheduled_continue_tick
     _quota_detect_tick
     _spawn_sweep_tick
+    _background_jobs_tick
     _codex_remote_selfcheck_tick
 
     # Step 1d2: #392 — keep the system log on flash (acts every 300 s).

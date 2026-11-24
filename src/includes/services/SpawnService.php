@@ -991,11 +991,15 @@ class SpawnService
             if ($deliveryNote !== '') $result['deliveryNote'] = $deliveryNote;
             if ($viewInput !== null) {
                 // #972: what the helper sees of the share filesystem. bound: path, mode (ro|rw), source (pool|shfs|network).
-                $on = GuardPolicy::effectiveProtections((array)$created)['view'];
-                $viewPlan = $on ? ShfsView::planForRecord($created, $folder) : ['binds' => [], 'skipped' => []];
+                $protections = GuardPolicy::effectiveProtections((array)$created);
+                $on = !empty($protections['view']) || !empty($protections['credentials']);
+                $viewPlan = $on
+                    ? ShfsView::planForRecord($created, $folder, null, ShfsView::credentialHomes((string)(ConfigService::getConfig()['user'] ?? 'root')))
+                    : ['binds' => [], 'masks' => [], 'skipped' => []];
                 $result['view'] = [
                     'status' => ShfsView::statusText($on, $started),
                     'bound' => ShfsView::bound($viewPlan),
+                    'masked' => array_values((array)($viewPlan['masks'] ?? [])),
                 ];
                 if (!empty($viewPlan['skipped'])) $result['view']['skipped'] = $viewPlan['skipped'];
             }
@@ -1542,13 +1546,7 @@ class SpawnService
         return $br['rc'] === 0 ? 'The worktree and its branch were removed.' : 'The worktree was removed, but the branch ' . $worktree['branch'] . ' could not be removed. Remove it by hand.';
     }
 
-    /**
-     * #865 item 4: the branch rules that the plugin adds to TASK.md of a worktree helper. The text names no agent.
-     * The rule comes from the launch profile of the agent (`worktree.push`): the default lets the helper push its
-     * own branch; a profile with `push: none` tells it not to push at all.
-     *
-     * @param array<string,mixed> $worktree
-     */
+    /** #865 and #1032: task-file branch rules. The helper commits; its parent pushes the branch. @param array<string,mixed> $worktree */
     private static function branchRules(array $worktree, string $agentId): string
     {
         $branch = (string)$worktree['branch'];
@@ -1557,10 +1555,11 @@ class SpawnService
         // #896: a repo with no remote `origin` has nowhere to push, so that rule would stop the helper.
         $hasOrigin = self::git(['remote', 'get-url', 'origin'], (string)$worktree['repo'])['rc'] === 0;
         if (AgentLaunchProfile::pushRule($agentId) === AgentLaunchProfile::PUSH_NONE || !$hasOrigin) {
-            $out .= "- Do not push. Your parent takes the branch from the local repo and merges it.\n";
+            $out .= "- Do not push. Your parent takes the branch from the local repo, then pushes it when an origin is available.\n";
         } else {
-            $out .= "- Push your branch: git push -u origin $branch\n- Never push to '$base', to main or to master. Your parent merges your branch.\n";
+            $out .= "- Do not push. Your parent pushes your branch after your work.\n";
         }
+        $out .= "- Never push to '$base', to main or to master.\n";
         return $out . "- Leave the folder " . self::TASK_DIR . "/ alone. Git ignores it.\n";
     }
 
@@ -1690,6 +1689,7 @@ class SpawnService
                 return self::closeHelper($id, false);
             }
             if (!ProcessManager::isRunning($id)) {
+                BackgroundJobService::workspaceClosed($id);
                 return ['workspaceId' => $id, 'name' => $name, 'stopped' => false, 'alreadyStopped' => true, 'removed' => false];
             }
             AutoLaunchSuppression::suppress($id);
@@ -1766,6 +1766,9 @@ class SpawnService
                 }
                 $summary = trim($summary);
                 if ($summary === '') return ['error' => 'Give a short summary of what you did, or why you could not finish.'];
+                $jobs = self::finishTaskBackgroundJobs($callerId, $summary, AgentRunService::REPORT_MAX_CHARS);
+                if (isset($jobs['error'])) return ['error' => (string)$jobs['error']];
+                $summary = (string)$jobs['summary'];
                 // #915: a run report is kept whole (the Notebook card holds it), so its limit is the run limit.
                 if (self::length($summary) > AgentRunService::REPORT_MAX_CHARS) {
                     return ['error' => 'The report is too long. The limit is ' . AgentRunService::REPORT_MAX_CHARS . ' characters. Put the detail in a file and name the file.'];
@@ -1784,6 +1787,9 @@ class SpawnService
             }
             $summary = trim($summary);
             if ($summary === '') return ['error' => 'Give a short summary of what you did, or why you could not finish.'];
+            $jobs = self::finishTaskBackgroundJobs($callerId, $summary, self::MAX_SUMMARY_CHARS);
+            if (isset($jobs['error'])) return ['error' => (string)$jobs['error']];
+            $summary = (string)$jobs['summary'];
             if (self::length($summary) > self::MAX_SUMMARY_CHARS) {
                 return ['error' => 'The summary is too long. The limit is ' . self::MAX_SUMMARY_CHARS . ' characters. Put the detail in a file and name the file.'];
             }
@@ -1840,6 +1846,21 @@ class SpawnService
         } catch (\Throwable $e) {
             return ['error' => 'The report could not be saved: ' . self::safeText($e->getMessage(), 300)];
         }
+    }
+
+    /** Refuse a report while jobs run, or include their ids when the person allows completion. */
+    private static function finishTaskBackgroundJobs(string $workspaceId, string $summary, int $maxChars): array
+    {
+        $jobs = BackgroundJobService::runningForWorkspace($workspaceId);
+        if ($jobs === []) return ['summary' => $summary];
+        if (BackgroundJobService::settings($workspaceId)['background_jobs_block_finish'] === '1') {
+            return ['error' => 'This helper still has running background jobs: ' . implode(', ', $jobs) . '. Wait for them to finish or stop them before reporting the task complete.'];
+        }
+        $summary .= "\n\nActive background job ids: " . implode(', ', $jobs);
+        if (self::length($summary) > $maxChars) {
+            return ['error' => 'The summary is too long to include the live background job ids. Shorten it and report again.'];
+        }
+        return ['summary' => $summary];
     }
 
     /**
@@ -2090,6 +2111,7 @@ class SpawnService
     {
         if (!self::isHelper($record)) return;
         $id = (string)($record['id'] ?? '');
+        BackgroundJobService::workspaceDeleted($id);
         $name = (string)($record['name'] ?? $id);
         $spawn = is_array($record['spawn'] ?? null) ? $record['spawn'] : [];
         if ((string)($spawn['run']['runId'] ?? '') !== '') return;
@@ -2136,6 +2158,7 @@ class SpawnService
         try {
             if (!self::isHelper($record)) return ['helper' => false];
             $id = (string)($record['id'] ?? '');
+            BackgroundJobService::workspaceDeleted($id);
             $name = (string)($record['name'] ?? $id);
             $agentId = (string)($record['agentId'] ?? '');
             $spawn = is_array($record['spawn'] ?? null) ? $record['spawn'] : [];

@@ -309,6 +309,7 @@ if (isset($_GET['action'])) {
                    ?? \AICliAgents\Handlers\MoveHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\RunScriptsHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\ActivityHandler::handle($action, $id)
+                   ?? \AICliAgents\Handlers\BackgroundJobsHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\HubHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\GitHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\DiagnosticsHandler::handle($action, $id)
