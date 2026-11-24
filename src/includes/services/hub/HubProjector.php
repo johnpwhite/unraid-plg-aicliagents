@@ -75,6 +75,11 @@ class HubProjector {
     const INSTRUCTION_EXEMPT = [
         'nanocoder' => 'Nanocoder only reads project-local AGENTS.md and non-standard project skills; the hub must not write an invented global file.',
         'grok-build' => 'Grok Build reads project AGENTS.md, not a global instruction file; its global Relay skill is projected instead.',
+        // 2026-11-25 (docs/specs/MUSE_CODE_AGENT.md): Muse Code reads
+        // project-level AGENTS.md/CLAUDE.md/.agents/AGENTS.md/.claude/CLAUDE.md
+        // and machine-wide user rules (https://dev.meta.ai/docs/muse-code/configuration);
+        // no Muse-specific global instruction file is documented.
+        'muse-code' => 'Muse Code reads project-level AGENTS.md/CLAUDE.md and machine-wide user rules; no Muse-specific global instruction file is documented.',
     ];
 
     /** Agents with no verified global SKILL.md-compatible surface. */
@@ -103,6 +108,11 @@ class HubProjector {
         'antigravity-cli' => 'hook surface not verified against official docs',
         'grok-build'      => 'hook surface not verified against official docs',
         'kimi-code'       => 'hook surface not verified against official docs',
+        // 2026-11-25 (docs/specs/MUSE_CODE_AGENT.md): 16 hook events verified
+        // (.muse/hooks.json plus the settings hooks block,
+        // https://dev.meta.ai/docs/muse-code/extending) but no
+        // share-filesystem-guard projector is implemented yet.
+        'muse-code'       => 'hook surface verified (16 events in .muse/hooks.json + settings hooks block) but no share-filesystem-guard projector implemented; layer 2 (shell wrappers) protects meanwhile',
     ];
 
     /** @var VendorProjector[]|null */
@@ -137,7 +147,7 @@ class HubProjector {
                       new OpencodeProjector(), new Opencode2Projector(), new KilocodeProjector(), new AntigravityProjector(),
                       new FactoryProjector(), new NanocoderProjector(), new PiProjector(),
                       new CopilotProjector(), new CodexProjector(), new GooseProjector(),
-                      new GrokProjector(), new KimiCodeProjector()] as $p) {
+                      new GrokProjector(), new KimiCodeProjector(), new MuseCodeProjector()] as $p) {
                 self::$vendors[$p->agentId()] = $p;
             }
         }
@@ -501,14 +511,16 @@ class HubProjector {
      * read directly from the agent's OFFICIAL docs (see
      * docs/CONFIG_HUB_AGENT_SURFACE_AUDIT_2026-06.md for the citation list).
      *
-     * SKILLS = `<name>/SKILL.md` folder bundles. Ten agents read this open standard.
-     * Five of them (Codex, Gemini, OpenCode, Copilot, Goose) read the cross-agent
-     * **`~/.agents/skills/`** path, so a SINGLE shared projector serves all five
+     * SKILLS = `<name>/SKILL.md` folder bundles. Every registered agent except
+     * Nanocoder reads this open standard. Seven of them (Codex, Gemini, OpenCode,
+     * OpenCode 2, Copilot, Goose, Muse) read the cross-agent
+     * **`~/.agents/skills/`** path, so a SINGLE shared projector serves all seven
      * (multi-served, reconciled once — Goose makes `.agents/skills` its primary path,
-     * Codex's USER scope literally IS `.agents/skills`). The other five read only their
+     * Codex's USER scope literally IS `.agents/skills`). The other eight read only their
      * own dir, so they get native projectors: Claude (~/.claude/skills), Qwen
      * (~/.qwen/skills), Kilo (~/.kilo/skills), Factory (~/.factory/skills), pi-coder
-     * (~/.pi/agent/skills).
+     * (~/.pi/agent/skills), Grok (~/.grok/skills), Kimi (~/.kimi-code/skills),
+     * Antigravity (~/.gemini/antigravity-cli/skills).
      *
      * COMMANDS = flat `<name>.md` → slash command for Claude/OpenCode/Factory/Qwen/
      * pi-coder and Antigravity (whose "skills" ARE flat-md slash commands). Gemini is
@@ -530,11 +542,14 @@ class HubProjector {
                 // official Kilo docs; same SKILL.md format as Claude/Qwen.
                 new TreeProjector('kilocode', '.kilo/skills', 'Kilo Code skills', 'skills'),
                 // SHARED cross-agent skills standard (~/.agents/skills/<name>/SKILL.md): read by
-                // Codex (USER scope), Gemini (alias), OpenCode, Copilot, and Goose (primary) — one
-                // projection feeds all five. Primary agentId codex-cli is for drift labelling only;
-                // the dir is reconciled ONCE and survives until ALL five are un-targeted.
-                new TreeProjector('codex-cli', '.agents/skills', 'Agent Skills (Codex · Gemini · OpenCode · OpenCode 2 · Copilot · Goose)', 'skills',
-                    ['codex-cli', 'gemini-cli', 'opencode', 'opencode2', 'gh-copilot', 'goose']),
+                // Codex (USER scope), Gemini (alias), OpenCode, OpenCode 2, Copilot, Goose and
+                // Muse Code (https://dev.meta.ai/docs/muse-code/extending) — one
+                // projection feeds all seven (multi-served, reconciled once — Goose makes
+                // `.agents/skills` its primary path, Codex's USER scope literally IS
+                // `.agents/skills`). Primary agentId codex-cli is for drift labelling only;
+                // the dir is reconciled ONCE and survives until ALL seven are un-targeted.
+                new TreeProjector('codex-cli', '.agents/skills', 'Agent Skills (Codex · Gemini · OpenCode · OpenCode 2 · Copilot · Goose · Muse)', 'skills',
+                    ['codex-cli', 'gemini-cli', 'opencode', 'opencode2', 'gh-copilot', 'goose', 'muse-code']),
                 // Factory personal skills at ~/.factory/skills/<name>/SKILL.md (official docs).
                 new TreeProjector('factory-cli', '.factory/skills', 'Factory Droid skills', 'skills'),
                 // pi-coder global skills at ~/.pi/agent/skills/<name>/SKILL.md (official pi docs) —

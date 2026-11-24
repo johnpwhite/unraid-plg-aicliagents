@@ -33,6 +33,7 @@ final class HistoryCarryRegistry {
             new HistoryCarryUnverified('qwen-code', 'partial', 'Not carried: ' . self::UNVERIFIED . ' (Qwen Code).'),
             new HistoryCarryUnverified('grok-build', 'partial', 'Not carried: ' . self::UNVERIFIED . ' (Grok Build).'),
             new HistoryCarryUnverified('kimi-code', 'partial', 'Not carried: ' . self::UNVERIFIED . ' (Kimi Code).'),
+            new HistoryCarryUnverified('muse-code', 'partial', 'Not carried: ' . self::UNVERIFIED . ' (Muse Code).'),
             new HistoryCarryUnverified('gh-copilot', 'partial', 'Not carried: ' . self::UNVERIFIED . ' (GitHub Copilot CLI).'),
             new HistoryCarryUnverified('goose', 'partial', 'Not carried: ' . self::UNVERIFIED . ' (Goose).'),
             new HistoryCarryUnverified('factory-cli', 'none', 'Not carried: ' . self::NO_RESUME . ' (Factory Droid).'),

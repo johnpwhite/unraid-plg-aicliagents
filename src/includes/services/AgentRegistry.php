@@ -121,6 +121,13 @@ class AgentRegistry {
             . '`goose update` (https://goose-docs.ai/docs/guides/updating-goose/). '
             . 'GOOSE_DISABLE_AUTO_DOWNLOAD only gates the separate Electron desktop '
             . "app's auto-updater, which this plugin does not install.",
+        // 2026-11-25 (docs/specs/MUSE_CODE_AGENT.md): the launcher re-checks the
+        // channel manifest on every run; MUSE_UPDATE_INTERVAL_SECONDS (default
+        // 3600 s) only throttles the checks. No documented flag, env var or
+        // settings key turns the self-update off.
+        'muse-code' => 'No documented self-update suppression exists — the launcher '
+            . 'auto-updates from the channel manifest and MUSE_UPDATE_INTERVAL_SECONDS '
+            . 'only throttles checks (https://dev.meta.ai/docs/muse-code/configuration).',
     ];
 
     /**
@@ -1226,6 +1233,84 @@ class AgentRegistry {
                 // KIMI_CLI_NO_AUTO_UPDATE) out of the installed kimi binary on this
                 // box on 2026-09-10.
                 'default_envs' => ['KIMI_DISABLE_TELEMETRY' => '1', 'KIMI_CODE_NO_AUTO_UPDATE' => '1'],
+            ],
+            // Muse Code (Meta, docs/specs/MUSE_CODE_AGENT.md): a native `muse`
+            // binary installed by the vendor script into a captive home (same
+            // shape as antigravity-cli/grok-build/kimi-code). Facts checked
+            // against the installer source and the channel manifest on
+            // 25 Nov 2026:
+            // - script_url honours a captive $HOME (installs to
+            //   $HOME/.local/bin/muse, override MUSE_INSTALL_DIR) and
+            //   MUSE_NO_MODIFY_PATH=1 skips the shell-profile PATH edits
+            //   (https://dev.meta.ai/install.sh).
+            // - manifest_url serves only the current channel version
+            //   (https://api.meta.ai/muse-code/channels/muse-stable):
+            //   latest-only, no downgrade or pin (same as antigravity-cli).
+            // - `muse --version` prints the channel version
+            //   (1.4.25-R9361.1), which the version probe keeps whole.
+            // - Unraid: the bundled bubblewrap cannot start on the ramfs
+            //   root (same kernel limit as Codex CLI,
+            //   CODEX_SANDBOX_MODE_UNRAID.md), so --disable-sandbox is a
+            //   plugin default and approvals stay on. Auth: META_API_KEY in
+            //   Secrets, or `muse auth set` / /login inside the session
+            //   (MMA accounts need an API key).
+            //   https://dev.meta.ai/docs/muse-code,
+            //   https://dev.meta.ai/docs/muse-code/auth,
+            //   https://dev.meta.ai/docs/muse-code/configuration,
+            //   https://dev.meta.ai/docs/muse-code/extending
+            'muse-code' => [
+                'id' => 'muse-code',
+                'name' => 'Muse Code',
+                'description' => "Meta's terminal coding agent for the Muse Spark model, with approvals and an OS sandbox on from the first run.",
+                'icon_url' => '/plugins/unraid-aicliagents/src/assets/icons/muse.ico',
+                'source' => [
+                    'type' => 'curl_install',
+                    'script_url' => 'https://dev.meta.ai/install.sh',
+                    'version_probe' => '{binary} --version',
+                    'manifest_url' => 'https://api.meta.ai/muse-code/channels/muse-stable',
+                    'env' => ['MUSE_NO_MODIFY_PATH' => '1'],
+                    // The ~449 MB Linux binary; the old fixed 300 s budget
+                    // would kill the download mid-way (same as kimi-code).
+                    'timeout_s' => 900,
+                    // SIDE_BY_SIDE_AGENT_INSTALLS.md Phase 4 — 2026-09-23 (#270).
+                    // The installer writes no user state (the launcher binary;
+                    // shell rc lines are suppressed above), so the declaration
+                    // is empty and every generation keeps its own payload.
+                    // Auth, settings and sessions live in the managed user
+                    // home at runtime, not in the captive home.
+                    'captive_state' => [],
+                ],
+                'binary' => "$agentBase/muse-code/home/.local/bin/muse",
+                // `muse resume` opens the interactive UI (not headless); the
+                // resume-by-id form is unverified on a real install, so
+                // resume_latest starts fresh with the plugin defaults rather
+                // than risk a picker (same reason nanocoder avoids bare
+                // --resume).
+                'resume_cmd' => '{binary} {args} {plugin_args} resume {chatId}',
+                'resume_latest' => '{binary} {args} {plugin_args}',
+                'env_prefix' => 'MUSE',
+                'changelog_url' => 'https://dev.meta.ai/docs/muse-code/changelog',
+                'auth_hint' => 'Add your META_API_KEY in the Secrets panel (a managed-mapping account must use a key), or run `muse auth set` on first launch; /login inside a session reopens the sign-in options. Credentials persist in your managed home directory.',
+                'default_secrets' => [
+                    ['env' => 'META_API_KEY', 'label' => 'Meta API Key', 'type' => 'password',
+                     'help' => 'Optional alternative to the browser sign-in (required for a managed-mapping account).'],
+                ],
+                // AGENT_SELF_UPDATE_SUPPRESSION.md (2026-11-25): no verified
+                // suppression exists, so this agent is SELF_UPDATE_EXEMPT.
+                // AGENT_SPAWN_WORKSPACE.md R4: the interactive start takes
+                // --model and --reasoning-effort (the Meta provider rejects
+                // `none`); --yolo is the unattended flag (approvals and the
+                // sandbox off, and it trusts the workspace, which a helper
+                // needs for project rules to load). The first prompt is
+                // positional. No trust file is verified, so there is no
+                // trust mode (trustMode() knows only codex_toml/claude_json).
+                'plugin_args' => '--disable-sandbox',
+                'launch_profile' => [
+                    'model'      => ['flag' => '--model {model}'],
+                    'effort'     => ['flag' => '--reasoning-effort {effort}', 'values' => ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
+                    'unattended' => ['flags' => '--yolo', 'needs_setting' => 'spawn_allow_unattended'],
+                    'prompt'     => ['mode' => 'positional'],
+                ],
             ],
 
         ];

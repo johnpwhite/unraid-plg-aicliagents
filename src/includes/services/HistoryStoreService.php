@@ -244,6 +244,20 @@ class HistoryStoreService
                 'note'    => 'One folder for each session. The index session_index.jsonl stays.',
                 'verified' => true,
             ],
+            // Muse Code: one session.jsonl in a date tree, in a folder named
+            // after the session id. Layout seen only in the official docs, not
+            // on a real home yet.
+            // https://dev.meta.ai/docs/cookbook/audit-agent-sessions
+            'muse-code' => [
+                'label'   => 'Muse Code',
+                'kind'    => 'files',
+                'roots'   => ['.local/share/muse/sessions'],
+                'pattern' => '#^\.local/share/muse/sessions/\d{4}/\d{2}/\d{2}/([^/]+)/session\.jsonl$#D',
+                'index'   => [],
+                'source'  => 'https://dev.meta.ai/docs/cookbook/audit-agent-sessions',
+                'note'    => 'One session.jsonl file for each session, in a date tree. The layout is not seen on this server yet.',
+                'verified' => false,
+            ],
         ];
     }
 

@@ -92,6 +92,7 @@ class AgentRelayService {
         'goose'           => ['paste',  'No verified facility for surfacing background command output mid-turn.'],
         'grok-build'      => ['paste',  'No verified facility for surfacing background command output mid-turn.'],
         'kimi-code'       => ['paste',  'No verified facility for surfacing background command output mid-turn.'],
+        'muse-code'       => ['paste',  'No verified facility for surfacing background command output mid-turn (Muse session messaging is peer-to-peer between Muse sessions, not a Relay path).'],
         'pi-coder'        => ['paste',  'Pi 1.x gets the Relay MCP server through ~/.pi/agent/mcp.json (#958); Pi older than 1.0 has no MCP. Delivery is the readiness-gated paste for both, like every other agent.'],
     ];
 

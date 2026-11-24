@@ -48,6 +48,7 @@ final class SecretGuardService
         '.config/kilo/kilo.jsonc', '.gemini/config/mcp_config.json', '.factory/mcp.json',
         '.config/nanocoder/.mcp.json', '.pi/agent/mcp.json', '.copilot/mcp-config.json',
         '.codex/config.toml', '.config/goose/config.yaml', '.grok/config.toml', '.kimi-code/mcp.json',
+        '.config/muse/settings.json',
     ];
 
     /** Find the protection policy for one workspace path. Unknown workspaces use the server default. */
@@ -518,9 +519,9 @@ final class SecretGuardService
     {
         $roots = [
             '.codex', '.claude', '.gemini', '.qwen', '.factory', '.pi', '.copilot', '.kimi-code', '.grok',
-            '.config/opencode', '.config/kilo', '.config/nanocoder', '.config/goose',
+            '.config/opencode', '.config/kilo', '.config/nanocoder', '.config/goose', '.config/muse',
             '.local/share/opencode2-xdg/data/opencode', '.local/share/opencode', '.local/share/aicli-opencode',
-            '.local/share/kilo', '.local/share/goose', '.local/share/nanocoder',
+            '.local/share/kilo', '.local/share/goose', '.local/share/nanocoder', '.local/share/muse',
         ];
         $out = [];
         $seen = [];
