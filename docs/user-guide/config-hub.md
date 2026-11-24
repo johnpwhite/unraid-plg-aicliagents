@@ -47,6 +47,7 @@ The table shows what each agent can receive. "Yes" means the Config Hub can writ
 | Factory CLI | Yes | Yes | Yes | Yes |
 | Grok Build | Yes | No | Yes | Yes |
 | Kimi Code | Yes | Yes | Yes | No |
+| Muse Code | Yes | No | Yes | No |
 | Pi Coder | No | Yes | Yes | Yes |
 | NanoCoder | Yes | No | No | No |
 
@@ -55,9 +56,10 @@ Notes on the table:
 - **Pi Coder 1.x gets MCP servers.** The Config Hub writes them to the Pi MCP file in the Pi folder. A Pi older than 1.0 has no MCP, so the Config Hub skips it and says so. Pi older than 1.0 can use the Relay and admin commands.
 - **NanoCoder** reads only files inside a project folder, not global files. The Config Hub does not write into a project folder.
 - **Grok Build** reads the instruction file of a project, not a global one. It receives skills and commands.
+- **Muse Code** reads the instruction files of a project, not a global one. It receives MCP servers and skills, but no commands: its skills are the reusable unit and give the slash shortcuts.
 - **Codex CLI** has no commands in the Config Hub, because Codex uses skills in place of commands.
 - **Antigravity CLI** and **Gemini CLI** read the same instruction file. If you select either one, the Config Hub writes that file once.
-- **Six agents share one skills folder:** Codex CLI, Gemini CLI, OpenCode, OpenCode 2, GitHub Copilot and Goose read the same shared folder. The Config Hub writes it once. It keeps the files while any of the six is still selected.
+- **Seven agents share one skills folder:** Codex CLI, Gemini CLI, OpenCode, OpenCode 2, GitHub Copilot, Goose and Muse Code read the same shared folder. The Config Hub writes it once. It keeps the files while any of the seven is still selected.
 - **OpenCode 2 starts with the choices of OpenCode.** When you install OpenCode 2 for the first time, the Config Hub selects it for every item that has OpenCode selected. Because OpenCode reads your global instructions through its own settings, OpenCode 2 is also selected for **Global Instructions**. The Activity tray says what was selected. An upgrade never changes your choices, and you can clear any of them as usual.
 - **Never link the OpenCode 2 settings file to the OpenCode settings file.** The two versions keep their MCP servers in different formats. If the OpenCode 2 file is a link to a file outside its own folder, the Config Hub does not write it, and the Activity tray tells you to remove the link.
 - The MCP file formats differ. Most agents use JSON. Codex CLI and Grok Build use TOML. Goose uses YAML. The Config Hub writes each one in the format of the agent.
@@ -380,6 +382,7 @@ The Config Hub keeps its store in the agent home, in a folder that is part of th
 <details>
 <summary>Change history</summary>
 
+- **2026-11-25** — New row **Muse Code**. It has its own settings file, so its MCP servers are separate from the other agents. It reads the shared skills folder. It receives no global instructions and no commands. Spec `docs/specs/MUSE_CODE_AGENT.md`.
 - **2026-11-22** — The **Protections** card sets separate time limits for live sweeps and saved-home checks. Spec `docs/specs/SECRET_GUARD.md`, issue #1068.
 - **2026-11-18** — A vault value goes only to its selected MCP server when **Keep vault secrets out of agent shells** is On. Home saves, backups and timed live-home sweeps remove token patterns and exact vault values. Spec `docs/specs/SECRET_GUARD.md`, issue #1017.
 - **2026-11-16** — The Config Hub writes MCP servers for Pi Coder 1.0 and later. Pi older than 1.0 is skipped with a reason. Spec `docs/specs/AGENT_CAPABILITY_VERSIONS.md`, issue #958.

@@ -86,7 +86,7 @@ Each row has three parts, and each part has one job:
 | **failed** | The job stopped. The red line is one sentence; the grey line says what to do. Technical detail is in the Debug Console log. | **Dismiss**, and **Retry** for a failed start. A failed row that has only **Dismiss** disappears after 5 minutes; the event list in the Debug Console keeps it. A row that needs you stays until you dismiss it: a failed start with **Retry**, a storage move that needs attention, an upgrade stopped by a server restart. |
 | **waiting** | The job did its part and waits for something outside, with no time limit. For example a merge waits for room, or an agent upgrade waits for the last old session to close. The grey line gives the reason. | **Dismiss** |
 | **needs approval** | An agent proposed a destructive job. The title is the question; the full statement of what approval does sits under it. See [Plugin management tools for agents](agent-tools.md). | **Approve**, **Reject** |
-| **done** | The job finished. The grey line shows a result only when there is one to show ("14 agents in 6 s"). | none; the row disappears after 60 seconds. |
+| **done** | The job finished. The grey line shows a result only when there is one to show ("16 agents in 6 s"). | none; the row disappears after 60 seconds. |
 
 The panel closes with Escape when the focus is in it, and the focus goes back to the pill. A redraw keeps the focus on the button that you used. A screen reader hears a sentence when a row fails, needs approval or has a message that waits. When rows have finished, a grey pill **Activity** stays in the corner for this page session. Its panel shows a part **Earlier in this page session** with the last 20 finished rows and a link **Open the full log**. A page reload clears the list.
 
@@ -253,6 +253,7 @@ If the problem is not here, build a support bundle and ask on the forum thread f
 <details>
 <summary>Change history</summary>
 
+- **2026-11-25** — The finished-row example counts 16 agents: Muse Code joins the Agent Store. Spec `docs/specs/MUSE_CODE_AGENT.md`.
 - **2026-11-16** — The Activity tray closes with Escape, keeps the focus, announces failures and approvals, and keeps the finished rows of the page session. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
 - **2026-11-07** — Each scheduled job writes a run record. The command `$AICLI_ADMIN_COMMAND jobs-status` shows the state of every job. Spec `docs/specs/CRON_JOB_REPORTING.md`, issue #925.
 - **2026-11-01** — New check **agent_versions** warns when an agent runs an older version than the Agent Store shows. The plugin also sets aside writable layers on the boot drive that no agent version uses, and removes them after seven days. Spec `docs/specs/AGENT_VERSION_HEALTH.md`, issue #860.

@@ -20,7 +20,7 @@ At the top right of the page you see the button **Check for updates** and a stat
 
 ## The agents
 
-The plugin offers 15 agents. Each card has a header row with the agent icon, the agent name and one line of status, such as "v2.1.302 · update 2.1.307 available" or "Not installed". The (i) button in the header opens the short description, the **Release notes** link when the vendor publishes release notes, the install method and the package name.
+The plugin offers 16 agents. Each card has a header row with the agent icon, the agent name and one line of status, such as "v2.1.307 · update 2.1.307 available" or "Not installed". The (i) button in the header opens the short description, the **Release notes** link when the vendor publishes release notes, the install method and the package name.
 
 | Agent | Installed from | Sign-in and keys |
 | :-- | :-- | :-- |
@@ -39,11 +39,12 @@ The plugin offers 15 agents. Each card has a header row with the agent icon, the
 | Antigravity CLI | The vendor install script | On first launch the agent prints a Google address. Open it in a browser, approve the access, and paste the code into the terminal. |
 | Grok Build | The vendor install script | Follow the account-linking steps inside the agent. As an option, add **xAI API Key** in the **Variables** panel. |
 | Kimi Code | The vendor install script | The agent can already know your account. If it asks, use the login option inside the running agent. |
+| Muse Code | The vendor install script | Type `muse auth set` in the agent on first launch (a browser sign-in). Or add your `META_API_KEY` in the **Variables** panel. A managed-mapping account must use a key. The sign-in stays in your home. |
 
 Notes on this table:
 
 - The plugin does not ship a sign-in note for OpenCode, OpenCode 2, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI or NanoCoder. Use the API key field, or follow the agent's own documentation for other ways to sign in.
-- Codex CLI runs without an operating-system sandbox on Unraid. The sandbox does not work on the Unraid root file system. Codex still asks you to approve its commands.
+- Codex CLI runs without an operating-system sandbox on Unraid. The sandbox does not work on the Unraid root file system. Codex still asks you to approve its commands. Muse Code runs the same way: the plugin turns its sandbox off, and Muse still asks you to approve its commands.
 - The first-run setup guide lists the sign-in note of each installed agent. You can read the same notes again on this page.
 - The sign-in is a one-time step for each agent. The login is kept in the home of the Unraid user, not in the agent files, so an upgrade does not remove it.
 
@@ -105,7 +106,7 @@ The status line next to **Check for updates** always tells you where the version
 | :-- | :-- |
 | Checked 3 h ago | The cards show the result of an earlier check. The line turns orange when the result is more than one hour old. |
 | Checking online for new versions… | A check is starting. The button is grey until it ends. |
-| Checking Kimi Code (15 of 15), with an orange bar | A check is running. The line names the agent it checks now and how far the check has got. The Activity tray shows the same line. |
+| Checking Muse Code (16 of 16), with an orange bar | A check is running. The line names the agent it checks now and how far the check has got. The Activity tray shows the same line. |
 | Checked just now | The check you started has ended. |
 | Check failed for 2 agents: (reason) · last good check 1 h ago | The plugin could not reach the source of 2 agents. The cards keep the last good result. The line shows the first reason. |
 | Versions not checked yet | No check has run on this server. |
@@ -450,7 +451,7 @@ The repair buttons are **Restore** (copies a safe backup layer back, with no dow
 
 Some agents try to update themselves while they run. An update that the agent does itself would bypass the Agent Store. The plugin would not know the new version, and the update would write new files into the agent layer.
 
-The plugin turns the self-update off for these agents: Claude Code, Gemini CLI, Codex CLI, OpenCode, OpenCode 2, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI, Qwen Code, Antigravity CLI, Grok Build and Kimi Code. For Gemini CLI and Qwen Code, the plugin writes the off-setting into the settings file of the agent one time. It never overwrites a choice that you made there. NanoCoder has no self-update. Goose updates only when you run its own update command yourself.
+The plugin turns the self-update off for these agents: Claude Code, Gemini CLI, Codex CLI, OpenCode, OpenCode 2, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI, Qwen Code, Antigravity CLI, Grok Build and Kimi Code. For Gemini CLI and Qwen Code, the plugin writes the off-setting into the settings file of the agent one time. It never overwrites a choice that you made there. NanoCoder has no self-update. Goose updates only when you run its own update command yourself. Muse Code updates itself from its channel and offers no switch to turn that off, so upgrade it only through the Agent Store. Then the plugin tracks the new version.
 
 The change applies the next time the agent starts. A workspace that is already running keeps its old behaviour. You should upgrade only through the Agent Store.
 
@@ -492,6 +493,7 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-25** — New agent **Muse Code**, the terminal agent from Meta. It installs from the install script of the maker and keeps its own data. Spec `docs/specs/MUSE_CODE_AGENT.md`.
 - **2026-11-16** — The **Update** button is always shown when an update exists, the button **Update all (N)** updates every agent with a newer version, and **Switch idle workspaces now** moves idle workspaces after an update. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
 - **2026-11-16** — Each download is checked against the checksum its maker publishes, and a changed install script waits for your Approve when the plugin reinstalls an agent by itself. Spec `docs/specs/NON_NPM_INSTALLER.md`, issue #996.
 - **2026-11-11** — Pi Coder installs from its maintained package. The old package was frozen at version 0.73.1 and never offered an update. The next upgrade of Pi Coder moves your install over to the new package and removes the old files. The (i) button shows the new package name. A kept older version still starts. Spec `docs/specs/PI_CODER_PACKAGE_MOVE.md`, issue #957.

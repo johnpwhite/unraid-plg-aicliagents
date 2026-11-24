@@ -6,7 +6,7 @@
 
 ## In plain words
 
-AI CLI Agents lets you run AI coding assistants inside the Unraid web interface. An assistant is called an agent. The plugin supports Claude Code, Gemini CLI, GitHub Copilot, OpenCode, Kilo Code, Codex CLI, Goose, Qwen Code, Pi Coder, Factory CLI, NanoCoder, Antigravity CLI, Grok Build and Kimi Code. Each agent runs on your server, in a workspace of its own, and it keeps working after you close the browser tab. A workspace is one agent, one folder and one terminal, kept together under one name. This page takes you from the installation to your first working agent.
+AI CLI Agents lets you run AI coding assistants inside the Unraid web interface. An assistant is called an agent. The plugin supports Claude Code, Gemini CLI, GitHub Copilot, OpenCode, Kilo Code, Codex CLI, Goose, Qwen Code, Pi Coder, Factory CLI, NanoCoder, Antigravity CLI, Grok Build, Kimi Code and Muse Code. Each agent runs on your server, in a workspace of its own, and it keeps working after you close the browser tab. A workspace is one agent, one folder and one terminal, kept together under one name. This page takes you from the installation to your first working agent.
 
 ## Where to find it
 
@@ -105,6 +105,7 @@ Each agent needs a sign-in the first time you use it. You do it inside the termi
 | Antigravity CLI | On the first launch the agent prints a Google authorisation link. Open it in a browser, approve the access and paste the code into the terminal. |
 | Grok Build | Follow the account-linking steps that the agent shows on the first launch. As an option, add `XAI_API_KEY` in the **Variables** chip. |
 | Kimi Code | The agent may already know your account. If it asks you to sign in, use the login choice inside the agent. |
+| Muse Code | Type `muse auth set` in the terminal on the first launch (a browser sign-in). Or add your `META_API_KEY` in the **Variables** chip. The key needs no interactive sign-in, and a managed-mapping account must use a key. On Unraid, Muse runs without an operating-system sandbox, and an approval step gates its commands. |
 
 The other agents show no hint in the wizard. These are OpenCode, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI, NanoCoder, Goose and Qwen Code. Read the documentation of each agent for its sign-in. Most of them read an API key from an environment variable. Add such a key in the **Variables** chip of the agent card. The Secrets section of that chip hides the value and does not show it again after you save it.
 
@@ -172,6 +173,7 @@ Each workspace runs a tmux session on the server. The browser terminal attaches 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-25** — New agent **Muse Code**: sign-in note and sandbox note in the table above. Spec `docs/specs/MUSE_CODE_AGENT.md`.
 - **2026-11-17** — A workspace shows **Unraid Starting** only while the array starts during boot or before Unraid mounts an array set to start automatically. Spec `docs/specs/WORKSPACE_PATH_WAIT_RETRY.md`, issue #1016.
 - **2026-11-16** — The drawer has **Show the welcome guide**, and the guide uses the words **Variables**, **Start a new conversation** and **Resume last conversation**. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
 - **2026-10-23** — The guide uses the labels that the page shows now: the tab **Storage**, the chips **Version**, **Variables**, **Storage**, **Terminal** and **Start options**, the settings **Where homes are stored** and **Where agents are stored**, and the (i) of the Health dot. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.
