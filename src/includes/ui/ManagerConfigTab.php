@@ -2131,6 +2131,9 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                     <div id="aicli-cr-body" hidden>
                         <div id="aicli-cr-revoked" style="margin-bottom:10px;"></div>
                         <div id="aicli-cr-devices" style="margin-bottom:12px; min-height:30px;"></div>
+                        <?php /* #1073: the per-device rows (built in JS below) open these two panels. */ ?>
+                        <?=aicli_help_panel('codex-remote-device-restrict')?>
+                        <?=aicli_help_panel('codex-remote-device-address')?>
                         <div style="display:flex; gap:8px; flex-direction:column; margin-bottom:12px;">
                             <label style="display:flex;align-items:center;gap:4px;">Device name for the phone
                                 <?=aicli_help_btn('codex-remote-label', 'Device name for the phone')?>
@@ -2221,6 +2224,20 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                     return s;
                 }
 
+                // The (i) button of a JS-built row; the same markup as aicli_help_btn() in SettingsCard.php.
+                function helpBtn(id, label) {
+                    var b = document.createElement('button');
+                    b.type = 'button';
+                    b.className = 'aicli-help-btn';
+                    b.setAttribute('data-aicli-help', id);
+                    b.setAttribute('data-testid', 'help-btn-' + id);
+                    b.setAttribute('aria-label', 'About ' + label);
+                    b.setAttribute('aria-expanded', 'false');
+                    b.setAttribute('aria-controls', 'aicli-help-' + id);
+                    b.innerHTML = '<i class="fa fa-info-circle" aria-hidden="true"></i>';
+                    return b;
+                }
+
                 function renderDevices(data) {
                     var list = $('aicli-cr-devices'); clear(list);
                     if (!data.devices || !data.devices.length) { list.appendChild(el('span', 'opacity:0.75;font-size:11px;', 'No device keys.')); return; }
@@ -2231,9 +2248,11 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                         if (d.state !== 'ok') row.appendChild(el('div', 'font-size:11px;color:#f87171;', d.state === 'missing' ? 'The key line is not installed.' : 'The key line has lost its restrictions. The plugin removes it at the next check.'));
                         var line = el('div', 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px;');
                         line.appendChild(el('span', 'font-size:10px;', 'Extra SSH channels blocked:'));
+                        line.appendChild(helpBtn('codex-remote-device-restrict', 'Extra SSH channels blocked'));
                         var rs = threeWay(d.restrict_mode, function (v) { saveDevice(d, v, fromSel.value, addr.value); });
                         line.appendChild(rs);
                         line.appendChild(el('span', 'font-size:10px;', 'Address:'));
+                        line.appendChild(helpBtn('codex-remote-device-address', 'Address'));
                         var fromSel = threeWay(d.from_mode, function (v) { saveDevice(d, rs.value, v, addr.value); });
                         line.appendChild(fromSel);
                         var addr = el('input'); addr.type = 'text'; addr.value = d.from_addr || ''; addr.placeholder = 'Address or range'; addr.style.cssText = 'width:160px;padding:3px;';

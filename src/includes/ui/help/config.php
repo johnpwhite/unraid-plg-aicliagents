@@ -465,6 +465,12 @@ HTML,
     'codex-remote-workspace-show' => <<<'HTML'
 <p>Show in ChatGPT Remote for this workspace. Use server default follows the server setting. On always shows it; Off always hides it.</p>
 HTML,
+    'codex-remote-device-restrict' => <<<'HTML'
+<p>Extra SSH channels blocked, for this device key only. Use server default follows the server setting "Block extra SSH channels for Remote keys". On blocks a terminal, port forwarding and agent forwarding for this key; Off allows them. The key still runs only the Codex commands.</p>
+HTML,
+    'codex-remote-device-address' => <<<'HTML'
+<p>Address, for this device key only. Use server default follows the server setting "Restrict Remote keys to an IP address". On lets the key work only from the address or range in the box next to it (for example 192.168.1.0/24); Off allows any address.</p>
+HTML,
     'secret-mcp-only' => <<<'HTML'
 <p>For agents with a supported MCP environment, vault values go only to the selected server. Other agents keep the old shell access and show a warning. Turn this off only when you accept that agent shells can receive vault values.</p>
 HTML,
