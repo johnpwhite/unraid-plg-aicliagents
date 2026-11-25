@@ -70,7 +70,9 @@ Pick a place for **Where homes are stored** and **Where agents are stored** in t
 2. **An Unassigned Devices path**, for example `/mnt/disks/mydrive/aicliagents`. Use this when you have a spare drive that is not in the array or a pool. Use a folder inside the device. The plugin refuses the top folder of the device itself, so the storage picker lists each drive as its `aicliagents` folder.
 3. **A single array disk**, for example `/mnt/disk1`. This works, but the disk spins up on every save. The picker lists array disks as **advanced**.
 4. **`/mnt/user`**, a user share. Use it only when none of the other places is open to you. For example, you have no cache pool and no spare drive, and your share spans more than one disk.
-5. **The USB flash drive.** This is the fallback and the default on a fresh install. It works everywhere, but it wears. The picker lists it near the end.
+5. **The boot disk**, in the folder `/boot/aicliagents/persistence`. This is the default on a fresh install. On an internal boot pool (a ZFS boot disk) a fresh install keeps homes and agents there as plain folders; on a USB flash drive it keeps them as compressed layers, because a flash drive wears. The picker lists the boot disk near the end.
+
+The plugin refuses a new place under `/boot/config`. The Unraid API watches every folder there, and with many files it can take so long to start after a reboot that the array waits for it. The refusal names the folder to use instead.
 
 A home must not live on a network share (under `/mnt/remotes`). The picker shows such a share as **unavailable** for home storage. Do not use one for agent storage either.
 
@@ -108,6 +110,21 @@ Press **Cancel** in the confirmation to keep the old place. The path field goes 
 | **on /mnt/user — see advice below** | The shfs advice applies. |
 
 If a pool or the array holds your storage, the field shows a note under it. A note "On array — unavailable when stopped. Emergency mode will activate." appears for the array. A note "On pool 'name' — unavailable if pool is stopped." appears for a pool.
+
+### Storage in /boot/config
+
+Older installs kept home and agent storage in `/boot/config/plugins/unraid-aicliagents/persistence`. That storage keeps working, and the plugin never moves it by itself. While it is there:
+
+- The **Storage** card shows a yellow notice: "Plugin storage is in /boot/config. After a reboot the Unraid API can take very long to start, and the array waits for it. Move it to /boot/aicliagents/persistence."
+- The **Health** list shows the warning **storage_location** with the same advice.
+
+To move it:
+
+1. Press **Move** in the notice. Expect: the confirmation **Migrate Storage?** with the old and the new path and the list of files.
+2. Press **Yes, Migrate**. Expect: the same background move as in "Move storage to another place" above. Open workspaces close once, and the Activity tray shows the steps.
+3. After the move ends, reload the page. Expect: the notice is gone.
+
+Press **Cancel** to keep the storage where it is.
 
 ### Move a home off a USB flash drive
 
@@ -746,6 +763,7 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 <details>
 <summary>Change history</summary>
 
+- **2026-11-25** — A fresh install keeps its storage in `/boot/aicliagents/persistence`, outside `/boot/config` (plain folders on an internal boot pool, compressed layers on a USB flash drive). A new place under `/boot/config` is refused. Storage that is still there gets a notice with a **Move** button and a Health warning. Spec `docs/specs/STORAGE_OUTSIDE_BOOT_CONFIG.md`, issue #1090.
 - **2026-11-20** — The **Boot disk space** card and Activity tray show measured fill rates, adjustable warning levels, and the confirmed **Archive…** and **Move old sessions…** actions. Spec `docs/specs/STORAGE_AGENT_TOOLS.md`, issue #1050.
 - **2026-11-19** — While a measure runs, the tooltip of the grey **Measure now** button says a measurement is running, not a storage migration. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1029.
 - **2026-11-17** — A workspace shows **Unraid Starting** only during array startup or while an automatic array start waits for its first mount. A stopped array shows **Storage Unavailable**. Spec `docs/specs/WORKSPACE_PATH_WAIT_RETRY.md`, issue #1016.
