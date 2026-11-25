@@ -134,6 +134,10 @@ Change tools (CHANGE tools: read "Confirm before you change" first):
   **Information only** for your workspace or a sub-agent you started. You may
   only make this setting stricter. Only a person can choose **Act if it fits**
   or **Use server default** in the workspace Protection settings.
+- `aicli_set_workspace_credentials_protection` — turn **Hide credentials from
+  sub-agents** on for your workspace or a sub-agent you started. `value` must
+  be `on`: you may only make this protection stricter. Only a person can turn
+  it off in the workspace Protection settings.
 - `aicli_list_voices` — read the voices the speech engine offers, and the
   default. `aicli_preview_voice` — hear one voice before you choose it.
 - `aicli_add_favourite` and `aicli_remove_favourite` — bookmark, refresh, or

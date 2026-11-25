@@ -219,7 +219,7 @@ class AgentRegistry {
         $probe = (string)($agent['source']['version_probe'] ?? '{binary} --version');
         $prefix = '';
         foreach ((array)($agent['default_envs'] ?? []) as $k => $v) {
-            if (!is_string($k) || !preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $k) || !is_scalar($v)) continue;
+            if (!is_string($k) || !preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $k) || !is_scalar($v)) continue;
             $prefix .= $k . '=' . escapeshellarg((string)$v) . ' ';
         }
         return $prefix . str_replace('{binary}', escapeshellarg($bin), $probe) . ' 2>&1';
@@ -1299,11 +1299,10 @@ class AgentRegistry {
                     'captive_state' => [],
                 ],
                 'binary' => "$agentBase/muse-code/home/.local/bin/muse",
-                // `muse resume` opens the interactive UI (not headless); the
-                // resume-by-id form is unverified on a real install, so
-                // resume_latest starts fresh with the plugin defaults rather
-                // than risk a picker (same reason nanocoder avoids bare
-                // --resume).
+                // `muse resume <session-uuid>` reopens one session (checked with
+                // `muse resume --help` on 1.4.25, #1086). The plugin finds the id
+                // itself (TerminalService::museCodeResumeId). Bare `muse resume`
+                // opens a picker, so resume_latest stays a fresh launch.
                 'resume_cmd' => '{binary} {args} {plugin_args} resume {chatId}',
                 'resume_latest' => '{binary} {args} {plugin_args}',
                 'env_prefix' => 'MUSE',

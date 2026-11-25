@@ -1685,8 +1685,10 @@ class SpawnService
             if ($refusal !== null) return ['error' => $refusal];
             $name = (string)($record['name'] ?? $id);
 
-            if (self::isHelper($record) && !empty($record['spawn']['auto_close'])) {
-                return self::closeHelper($id, false);
+            // R26 (#1089, John 2026-11-25): a stopped sub-agent leaves the list, also without autoClose. A kept
+            // record only showed a "closed" row that could start it again and use quota.
+            if (self::isHelper($record)) {
+                return self::closeHelper($id, empty($record['spawn']['auto_close']));
             }
             if (!ProcessManager::isRunning($id)) {
                 BackgroundJobService::workspaceClosed($id);
@@ -1696,13 +1698,6 @@ class SpawnService
             $closed = self::closeProcess($id, (string)($record['agentId'] ?? ''), (string)($record['path'] ?? ''));
             if (($closed['status'] ?? '') !== 'ok') {
                 return ['error' => (string)($closed['message'] ?? "Workspace '$name' could not be closed.")];
-            }
-            if (self::isHelper($record)) {
-                try { ShfsView::release($id); } catch (\Throwable $e) { /* best effort: #980 */ }
-                self::updateRecord($id, static function (array $rec): array {
-                    $rec['spawn']['state'] = 'closed';
-                    return $rec;
-                });
             }
             return ['workspaceId' => $id, 'name' => $name, 'stopped' => true, 'alreadyStopped' => false, 'removed' => false];
         } catch (\Throwable $e) {
@@ -2462,7 +2457,7 @@ class SpawnService
      * run, is removed (with the clean-up of closeHelper: flags, view file, worktree rules) in two cases: its stored
      * state is `closed`, or its start failed (never reported, not running) and the close wait has passed since the
      * start. Never a workspace that a person made, a script run, a sub-agent that a person moved under a parent, or a
-     * sub-agent with auto-close off (a person or the parent starts it again, R23). Never throws.
+     * sub-agent with auto-close off whose start failed (R23). A stopped one with auto-close off goes too (R26). Never throws.
      *
      * @return list<string> the ids removed
      */
@@ -2473,13 +2468,15 @@ class SpawnService
             foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $w) {
                 if (!is_array($w) || !self::isHelper($w) || !is_array($w['spawn'] ?? null)) continue;
                 $s = $w['spawn'];
-                if ((string)($s['run']['runId'] ?? '') !== '' || !empty($s['moved_at']) || empty($s['auto_close'])) continue;
+                // R26 (#1089, John 2026-11-25): a stopped sub-agent leaves the list also with auto-close off; only its
+                // failed start is still left for a person or the parent (R23).
+                if ((string)($s['run']['runId'] ?? '') !== '' || !empty($s['moved_at'])) continue;
                 if (!empty($s['close_pending'])) continue;
                 $id = (string)($w['id'] ?? '');
                 if ($id === '' || ProcessManager::isRunning($id)) continue;
                 $state = (string)($s['state'] ?? '');
                 $startedAt = (int)($s['started_at'] ?? 0);
-                $failedStart = $state === 'starting' && !is_array($s['report'] ?? null) && $startedAt > 0
+                $failedStart = !empty($s['auto_close']) && $state === 'starting' && !is_array($s['report'] ?? null) && $startedAt > 0
                     && self::now() - $startedAt >= self::closeWaitSeconds();
                 if ($state !== 'closed' && !$failedStart) continue;
                 $r = self::closeHelper($id, true);

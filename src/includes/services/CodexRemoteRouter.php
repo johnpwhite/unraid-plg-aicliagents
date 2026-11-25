@@ -1684,6 +1684,13 @@ final class CodexRemoteRouter {
         if (!isset($peers[$id])) return;
         $p =& $peers[$id];
         $direction = self::direction($message, true);
+        // #1081/#1087: a JSON-RPC error with "id": null (a parse error) answers no request of the phone. Drop it and
+        // keep the connection, like any other unmatched answer; before, it closed the phone connection.
+        if ($direction === null && array_key_exists('id', $message) && $message['id'] === null
+            && array_key_exists('error', $message) && !array_key_exists('result', $message) && !isset($message['method'])) {
+            self::logPeer($p, '', '', 'drop_unexpected_backend_response_id_null_error');
+            return;
+        }
         if ($direction === null) { self::closePeer($id, $peers, 'invalid_backend_message'); return; }
         if ($direction === 'response') {
             $idKey = self::idKey($message['id']);

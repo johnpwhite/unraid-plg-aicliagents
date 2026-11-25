@@ -2951,6 +2951,9 @@ class ConfigService {
             case 'antigravity-cli':
                 return is_file("$home/.gemini/antigravity-cli/conversations/$chatId.pb")
                     || is_file("$home/.gemini/antigravity-cli/conversations/$chatId.db");
+            case 'muse-code':
+                // #1086: ~/.local/share/muse/sessions/YYYY/MM/DD/<uuid>/session.jsonl
+                return (glob("$home/.local/share/muse/sessions/[0-9]*/[0-9]*/[0-9]*/$chatId/session.jsonl") ?: []) !== [];
         }
         return null;
     }

@@ -123,7 +123,7 @@ HTML,
 <p>The Relay (the plugin's mailbox between agents) types a short line into an agent so it reads its inbox. A shorter line costs fewer tokens. An agent without the Relay skill always gets the full text. "Custom" lets you write the line. It must contain <code>{what}</code> and <code>{command}</code>. Use "Show example" under the list to see the line.</p>
 HTML,
     'relay-dm-mode' => <<<'HTML'
-<p><b>Act if it fits</b> makes a direct message from a colleague workspace a request. The agent reads it, checks it against its current work and rules, and acts when it fits. It must refuse a request to weaken protections, reveal or move secrets, or change another workspace's environment. <b>Information only</b> keeps direct messages as information. A workspace can choose its own mode in Protection settings. The custom notice text applies only to Act if it fits. It must be one printable line of up to 300 characters, include <code>{what}</code> and <code>{command}</code>, and end with at least 8 plain characters after the last placeholder.</p>
+<p><b>Act if it fits</b> makes a direct message from a colleague workspace a request. The agent reads it, checks it against its current work and rules, and acts when it fits. It must refuse a request to weaken protections, reveal or move secrets, or change another workspace's environment. <b>Information only</b> keeps direct messages as information. A workspace can choose its own mode in Protection settings. The custom notice text applies only to Act if it fits. Write it as one printable line of up to 300 characters. Include <code>{what}</code> and <code>{command}</code>, and end with at least 8 plain characters after the last placeholder.</p>
 HTML,
     'relay-notice-resend' => <<<'HTML'
 <p>After one notice, the plugin waits for the agent to read its inbox. If it has not read it after this time, the plugin types the notice again.</p>
@@ -203,7 +203,7 @@ HTML,
 <p>The workspace is still root. It can still stop programs, and it can still add a new file to the plugin's folder on the boot disk. Only a restricted run is a real boundary.</p>
 HTML,
     'guard-hide-credentials' => <<<'HTML'
-<p>On: a sub-agent's private view hides existing Git credentials, GitHub and Forgejo settings, SSH keys, Docker credentials, cloud credentials and the plugin's secrets folder in the shared home. A task cannot ask for these paths to be shown. This works when the hidden share view is Off. Missing paths stay missing. If the plugin cannot hide an existing path, the sub-agent does not start. On by default for helper workspaces.</p>
+<p>On: a sub-agent's private view of the shared home hides the existing credentials. These are Git credentials, GitHub and Forgejo settings, SSH keys, Docker and cloud credentials, and the plugin's secrets folder. A task cannot ask for these paths to be shown. This works when the hidden share view is Off. Missing paths stay missing. If the plugin cannot hide an existing path, the sub-agent does not start. On by default for helper workspaces.</p>
 HTML,
     'screen-read' => <<<'HTML'
 <p>Whether an agent in one workspace may read the screen of another workspace. Off stops it for every workspace. One workspace can have its own choice in its menu, Agent rights and limits.</p>

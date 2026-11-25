@@ -274,6 +274,8 @@ final class ProtectionChangeRecorder {
         $secretGuardSetting = in_array($key, [
             'secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'secret_sweep_interval_minutes',
             'secret_sweep_limit_seconds', 'secret_snapshot_limit_seconds',
+            // #1032: a switch about credentials, not a credential. It showed "(hidden)" in the Activity tray.
+            'guard_hide_credentials_helpers',
         ], true);
         if (!$secretGuardSetting && $key !== 'notebook_allow_prod_secrets' && preg_match(self::SECRET_NAME, $key) === 1) return '(hidden)';
         if (isset(self::WORDS[$key][$value])) return self::WORDS[$key][$value];

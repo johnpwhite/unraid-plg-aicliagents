@@ -1294,7 +1294,7 @@ class AdminMcpTools {
         'set_auto_launch', 'set_agent_channel', 'set_agent_args', 'check_updates', 'set_setting',
         'mark_voicemail_heard', 'add_favourite', 'remove_favourite', 'persist_home', 'measure_boot_space',
         'set_scheduled_continue', 'clear_scheduled_continue', 'propose_autocontinue_pattern',
-        'spawn_workspace', 'start_workspace', 'stop_workspace', 'finish_task',
+        'spawn_workspace', 'start_workspace', 'stop_workspace', 'start_background_job', 'stop_background_job', 'finish_task',
     ];
 
     /** Past participle for a Notebook change, used when a burst of the same change is counted ("3 Notebook pages updated"). */
@@ -1484,6 +1484,8 @@ class AdminMcpTools {
                     if ($s('worktreeNote') !== '') $extra[] = $s('worktreeNote');
                 }
                 break;
+            case 'start_background_job': $title = 'Background job started'; break;
+            case 'stop_background_job': $title = 'Background job stopped'; break;
             default: $title = 'Changed something in the plugin';
         }
 

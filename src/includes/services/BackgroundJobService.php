@@ -23,6 +23,10 @@ final class BackgroundJobService
         'background_jobs_voice_notices' => '0', 'background_jobs_quote_line' => '1',
         'background_jobs_ci_enabled' => '0', 'background_jobs_ci_lock_deadline_minutes' => '30',
     ];
+    /** #1087: the constants SIGTERM and SIGKILL exist only with the pcntl extension, so use the Linux numbers. */
+    private const SIG_TERM = 15;
+    private const SIG_KILL = 9;
+
     public const ACTIVE = ['queued', 'starting', 'running'];
     // Background helper CI cannot deploy or run the deployed-server functional
     // stage with a parent's SSH key. Keep the allow-list to build/check stages.
@@ -101,7 +105,7 @@ final class BackgroundJobService
             'background_jobs_regex_budget_ms' => [1, 50], 'background_jobs_ci_lock_deadline_minutes' => [1, 120],
         ];
         if (in_array($key, ['background_jobs_enabled','background_jobs_stop_at_log_cap','background_jobs_stop_on_close','background_jobs_block_finish','background_jobs_allow_parent_notices','background_jobs_voice_notices','background_jobs_quote_line','background_jobs_ci_enabled'], true)) {
-            return $value === '0' ? '0' : '1';
+            return $value === '0' || $value === 'off' ? '0' : '1';
         }
         if (!isset($bounds[$key]) || !ctype_digit($value)) return $default;
         [$min, $max] = $bounds[$key];
@@ -424,9 +428,9 @@ final class BackgroundJobService
     /** Stop only the verified job process group. Never kill the workspace cgroup. */
     private static function stopProcessGroup(array $job): void
     {
-        self::signalJob($job, SIGTERM);
+        self::signalJob($job, self::SIG_TERM);
         usleep(250000);
-        self::signalJob($job, SIGKILL);
+        self::signalJob($job, self::SIG_KILL);
     }
 
     private static function bootId(): string
@@ -698,24 +702,24 @@ final class BackgroundJobService
         $status = proc_get_status($proc);
         $pid = (int)$status['pid'];
         if ($pid <= 1) {
-            @proc_terminate($proc, SIGKILL); @proc_close($proc);
+            @proc_terminate($proc, self::SIG_KILL); @proc_close($proc);
             if (is_resource($ciLock)) BackgroundJobStore::unlock($ciLock);
             return self::finishFailed($job, 'command_pid_unavailable');
         }
         $freshJob = BackgroundJobStore::read($jobId);
         if ($freshJob === null || !in_array((string)($freshJob['state'] ?? ''), self::ACTIVE, true)) {
-            @posix_kill(-$pid, SIGTERM); @proc_close($proc);
+            @posix_kill(-$pid, self::SIG_TERM); @proc_close($proc);
             if (is_resource($ciLock)) BackgroundJobStore::unlock($ciLock);
             return 3;
         }
         $job = $freshJob;
         $processCgroup = self::procCgroup($pid);
         if ($processCgroup === '' || $processCgroup !== (string)($job['cgroup'] ?? '')) {
-            @proc_terminate($proc, SIGTERM);
-            @posix_kill(-$pid, SIGTERM);
+            @proc_terminate($proc, self::SIG_TERM);
+            @posix_kill(-$pid, self::SIG_TERM);
             usleep(250000);
-            @proc_terminate($proc, SIGKILL);
-            @posix_kill(-$pid, SIGKILL);
+            @proc_terminate($proc, self::SIG_KILL);
+            @posix_kill(-$pid, self::SIG_KILL);
             foreach ([1, 2] as $fd) if (isset($pipes[$fd]) && is_resource($pipes[$fd])) fclose($pipes[$fd]);
             @proc_close($proc);
             if (is_resource($ciLock)) BackgroundJobStore::unlock($ciLock);
@@ -725,7 +729,7 @@ final class BackgroundJobService
         $job['processStartTime'] = self::procStartTime($pid); $job['cgroup'] = $processCgroup;
         $job['startedAt'] = time(); $job['lastOutputAt'] = time();
         if (!BackgroundJobStore::write($job)) {
-            @posix_kill(-$pid, SIGTERM); usleep(250000); @posix_kill(-$pid, SIGKILL);
+            @posix_kill(-$pid, self::SIG_TERM); usleep(250000); @posix_kill(-$pid, self::SIG_KILL);
             foreach ([1, 2] as $fd) if (isset($pipes[$fd]) && is_resource($pipes[$fd])) fclose($pipes[$fd]);
             @proc_close($proc);
             if (is_resource($ciLock)) BackgroundJobStore::unlock($ciLock);
@@ -755,11 +759,11 @@ final class BackgroundJobService
 
             $now = time();
             if (!$timedOut && $now >= $deadline) {
-                $timedOut = true; self::signalJob($job, SIGTERM);
-                usleep(250000); self::signalJob($job, SIGKILL);
+                $timedOut = true; self::signalJob($job, self::SIG_TERM);
+                usleep(250000); self::signalJob($job, self::SIG_KILL);
             }
             if (!$logCapStopSent && !empty($job['settings']['stopAtLogCap']) && !empty($job['logTruncated'])) {
-                $logCapStopSent = true; self::signalJob($job, SIGTERM); usleep(250000); self::signalJob($job, SIGKILL);
+                $logCapStopSent = true; self::signalJob($job, self::SIG_TERM); usleep(250000); self::signalJob($job, self::SIG_KILL);
             }
             $quiet = (int)($job['notify']['quietSeconds'] ?? 0);
             if (self::quietDue($job, $now, $quiet)) {
@@ -775,7 +779,7 @@ final class BackgroundJobService
                 if (!$stillOpen) { $exitCode = (int)$status['exitcode']; break; }
             }
             $fresh = BackgroundJobStore::read($jobId);
-            if (is_array($fresh) && ($fresh['state'] ?? '') === 'stopped') { self::signalJob($job, SIGTERM); usleep(250000); self::signalJob($job, SIGKILL); }
+            if (is_array($fresh) && ($fresh['state'] ?? '') === 'stopped') { self::signalJob($job, self::SIG_TERM); usleep(250000); self::signalJob($job, self::SIG_KILL); }
         }
         foreach ([1, 2] as $fd) {
             if (($buffers[$fd] ?? '') !== '' && empty($skipLongLine[$fd])) self::consumeLine($job, $buffers[$fd], $logLimit);

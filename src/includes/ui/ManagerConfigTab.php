@@ -343,7 +343,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
 
                         <dt>Stop job at log cap <?=aicli_help_btn('background-jobs-stop-at-log-cap', 'Stop job at log cap')?></dt>
                         <dd>
-                            <select name="background_jobs_stop_at_log_cap" aria-label="Stop job at log cap" style="width: 100%;" <?=$autoSave?>>
+                            <select name="background_jobs_stop_at_log_cap" data-testid="background-jobs-stop-at-log-cap" aria-label="Stop job at log cap" style="width: 100%;" <?=$autoSave?>>
                                 <?=mk_option($config['background_jobs_stop_at_log_cap'] ?? '0', "0", _('Off (default)'))?>
                                 <?=mk_option($config['background_jobs_stop_at_log_cap'] ?? '0', "1", _('On'))?>
                             </select>
@@ -352,7 +352,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
 
                         <dt>Stop jobs when workspace closes <?=aicli_help_btn('background-jobs-stop-on-close', 'Stop jobs when workspace closes')?></dt>
                         <dd>
-                            <select name="background_jobs_stop_on_close" aria-label="Stop jobs when workspace closes" style="width: 100%;" <?=$autoSave?>>
+                            <select name="background_jobs_stop_on_close" data-testid="background-jobs-stop-on-close" aria-label="Stop jobs when workspace closes" style="width: 100%;" <?=$autoSave?>>
                                 <?=mk_option($config['background_jobs_stop_on_close'] ?? '1', "1", _('On (default)'))?>
                                 <?=mk_option($config['background_jobs_stop_on_close'] ?? '1', "0", _('Off'))?>
                             </select>
@@ -361,7 +361,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
 
                         <dt>Block helper completion while jobs run <?=aicli_help_btn('background-jobs-block-finish', 'Block helper completion while jobs run')?></dt>
                         <dd>
-                            <select name="background_jobs_block_finish" aria-label="Block helper completion while jobs run" style="width: 100%;" <?=$autoSave?>>
+                            <select name="background_jobs_block_finish" data-testid="background-jobs-block-finish" aria-label="Block helper completion while jobs run" style="width: 100%;" <?=$autoSave?>>
                                 <?=mk_option($config['background_jobs_block_finish'] ?? '1', "1", _('On (default)'))?>
                                 <?=mk_option($config['background_jobs_block_finish'] ?? '1', "0", _('Off'))?>
                             </select>
@@ -370,7 +370,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
 
                         <dt>Allow background job notices to parent workspace <?=aicli_help_btn('background-jobs-parent-notices', 'Allow background job notices to parent workspace')?></dt>
                         <dd>
-                            <select name="background_jobs_allow_parent_notices" aria-label="Allow background job notices to parent workspace" style="width: 100%;" <?=$autoSave?>>
+                            <select name="background_jobs_allow_parent_notices" data-testid="background-jobs-parent-notices" aria-label="Allow background job notices to parent workspace" style="width: 100%;" <?=$autoSave?>>
                                 <?=mk_option($config['background_jobs_allow_parent_notices'] ?? '0', "1", _('On'))?>
                                 <?=mk_option($config['background_jobs_allow_parent_notices'] ?? '0', "0", _('Off (default)'))?>
                             </select>
@@ -379,7 +379,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
 
                         <dt>Speak background job notices <?=aicli_help_btn('background-jobs-voice-notices', 'Speak background job notices')?></dt>
                         <dd>
-                            <select name="background_jobs_voice_notices" aria-label="Speak background job notices" style="width: 100%;" <?=$autoSave?>>
+                            <select name="background_jobs_voice_notices" data-testid="background-jobs-voice-notices" aria-label="Speak background job notices" style="width: 100%;" <?=$autoSave?>>
                                 <?=mk_option($config['background_jobs_voice_notices'] ?? '0', "1", _('On'))?>
                                 <?=mk_option($config['background_jobs_voice_notices'] ?? '0', "0", _('Off (default)'))?>
                             </select>
@@ -388,7 +388,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
 
                         <dt>Quote matched output in notices <?=aicli_help_btn('background-jobs-quote-line', 'Quote matched output in notices')?></dt>
                         <dd>
-                            <select name="background_jobs_quote_line" aria-label="Quote matched output in notices" style="width: 100%;" <?=$autoSave?>>
+                            <select name="background_jobs_quote_line" data-testid="background-jobs-quote-line" aria-label="Quote matched output in notices" style="width: 100%;" <?=$autoSave?>>
                                 <?=mk_option($config['background_jobs_quote_line'] ?? '1', "1", _('On (default)'))?>
                                 <?=mk_option($config['background_jobs_quote_line'] ?? '1', "0", _('Off'))?>
                             </select>
@@ -397,7 +397,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
 
                         <dt>Helpers can run CI through their parent workspace <?=aicli_help_btn('background-jobs-ci-enabled', 'Helpers can run CI through their parent')?></dt>
                         <dd>
-                            <select name="background_jobs_ci_enabled" aria-label="Helpers can run CI through their parent" style="width: 100%;" <?=$autoSave?>>
+                            <select name="background_jobs_ci_enabled" data-testid="background-jobs-ci-enabled" aria-label="Helpers can run CI through their parent" style="width: 100%;" <?=$autoSave?>>
                                 <?=mk_option($config['background_jobs_ci_enabled'] ?? '0', "1", _('On'))?>
                                 <?=mk_option($config['background_jobs_ci_enabled'] ?? '0', "0", _('Off (default)'))?>
                             </select>
@@ -1016,7 +1016,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                     <dl>
                         <dt>Direct messages from colleagues <?=aicli_help_btn('relay-dm-mode', 'Direct messages from colleagues')?></dt>
                         <dd>
-                            <select id="aicli-relay-dm-mode" aria-label="Direct messages from colleagues" data-testid="relay-dm-mode" style="width: 100%;" onchange="aicliRelayDmChanged()">
+                            <select id="aicli-relay-dm-mode" data-aicli-status-name="relay_dm_mode" aria-label="Direct messages from colleagues" data-testid="relay-dm-mode" style="width: 100%;" onchange="aicliRelayDmChanged()">
                                 <?=mk_option($config['relay_dm_mode'] ?? 'act', 'act', _('Act if it fits (default)'))?>
                                 <?=mk_option($config['relay_dm_mode'] ?? 'act', 'data', _('Information only'))?>
                             </select>
@@ -2108,10 +2108,12 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <input id="aicli-cr-label" type="text" placeholder="Device name (for example My phone)" style="width:100%; padding:6px; flex:1;"
                                        onkeydown="if(event.key==='Enter'){event.preventDefault();aicliCrAddDevice();}">
                             </label>
+                            <?=aicli_help_panel('codex-remote-label')?>
                             <button type="button" class="aicli-btn-slim" onclick="aicliCrAddDevice()" style="align-self:flex-start;" data-testid="codex-remote-add">
                                 <i class="fa fa-plus"></i> Add device
                             </button>
                             <span style="margin-left:6px;"><?=aicli_help_btn('codex-remote-add-device', 'Add device')?></span>
+                            <?=aicli_help_panel('codex-remote-add-device')?>
                         </div>
                         <dl>
                             <dt>Server defaults</dt>
@@ -2119,6 +2121,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <label style="display:flex;align-items:center;gap:4px;">Show Codex workspaces in ChatGPT Remote
                                     <?=aicli_help_btn('codex-remote-show', 'Show workspaces')?>
                                     <select id="aicli-cr-show" data-testid="codex-remote-show-default" style="width:100%;"><option value="1">On</option><option value="0">Off</option></select></label>
+                                <?=aicli_help_panel('codex-remote-show')?>
                                 <label>Conversations shown in ChatGPT Remote <?=aicli_help_btn('codex-remote-conversations', 'Conversations shown in ChatGPT Remote')?>
                                     <select id="aicli-cr-conversations" data-testid="codex-remote-conversations" style="width:100%;"><option value="running">Running workspaces only</option><option value="shown">Workspaces set to Show</option><option value="all">All saved conversations</option></select></label>
                                 <?=aicli_help_panel('codex-remote-conversations')?>
@@ -2128,14 +2131,17 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <label style="display:flex;align-items:center;gap:4px;">Block extra SSH channels for Remote keys (no PTY, agent, X11 or port forwarding)
                                     <?=aicli_help_btn('codex-remote-restrict', 'Block extra SSH channels')?>
                                     <select id="aicli-cr-restrict" data-testid="codex-remote-restrict-default" style="width:100%;"><option value="1">On (recommended)</option><option value="0">Off</option></select></label>
+                                <?=aicli_help_panel('codex-remote-restrict')?>
                                 <label style="display:flex;align-items:center;gap:4px;">Restrict Remote keys to an IP address
                                     <?=aicli_help_btn('codex-remote-ippin', 'Restrict to IP address')?>
                                     <select id="aicli-cr-ippin" data-testid="codex-remote-ippin-default" style="width:100%;"><option value="0">Off (default)</option><option value="1">On</option></select></label>
+                                <?=aicli_help_panel('codex-remote-ippin')?>
                                 <div style="display:flex;align-items:center;gap:4px;">
                                     <label for="aicli-cr-ipaddr" style="flex:0 0 120px;">Address list for Remote keys</label>
                                     <input id="aicli-cr-ipaddr" type="text" placeholder="Address or range, for example 192.168.1.0/24" style="width:100%; padding:6px;" aria-label="Address list for Remote keys">
                                     <span style="margin-left:6px;"><?=aicli_help_btn('codex-remote-ipaddr', 'IP address list')?></span>
                                 </div>
+                                <?=aicli_help_panel('codex-remote-ipaddr')?>
                                 <label>Maximum Remote message size <?=aicli_help_btn('codex-remote-message-size', 'Maximum Remote message size')?>
                                     <input id="aicli-cr-max-message" type="number" min="0" max="67108864" step="1" style="width:100%;" aria-label="Maximum Remote message size in bytes"></label>
                                 <?=aicli_help_panel('codex-remote-message-size')?>
@@ -2154,6 +2160,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=aicli_help_panel('codex-remote-setup-timeout')?>
                                 <div style="margin-left:6px;"><?=aicli_help_btn('codex-remote-save-defaults', 'Save defaults')?></div>
                                 <button type="button" class="aicli-btn-slim" onclick="aicliCrSaveDefaults()" data-testid="codex-remote-save-defaults">Save defaults</button>
+                                <?=aicli_help_panel('codex-remote-save-defaults')?>
                             </dd>
                             <dt>Codex workspaces</dt>
                             <dd id="aicli-cr-workspaces"></dd>
@@ -2275,6 +2282,13 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                 }
                 function renderWorkspaces(data) {
                     var box = $('aicli-cr-workspaces'); clear(box);
+                    // #1088: the phone still connects, but it shows no conversations until a workspace qualifies.
+                    if (data.enabled && data.eligible_workspace === false) {
+                        var none = el('div', 'padding:6px 8px;margin-bottom:6px;border:1px solid #f59e0b;border-radius:4px;font-size:11px;',
+                            'No Codex workspace matches the conversation setting. The ChatGPT app connects, but it shows no conversations. Start a Codex workspace with sharing on, or change "Conversations shown in ChatGPT Remote".');
+                        none.setAttribute('data-testid', 'codex-remote-no-eligible');
+                        box.appendChild(none);
+                    }
                     if (!data.workspaces || !data.workspaces.length) { box.appendChild(el('span', 'opacity:0.75;font-size:11px;', 'No Codex workspaces.')); return; }
                     data.workspaces.forEach(function (w) {
                         var row = el('div', 'display:flex;gap:8px;align-items:center;padding:3px 0;');

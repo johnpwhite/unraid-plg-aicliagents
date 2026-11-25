@@ -825,7 +825,9 @@
         if (!fmt) return false;
         var scope = form || card.closest('form') || document;
         var text = fmt.replace(/\{([a-z_]+)\}/g, function (m, name) {
-            var el = scope.querySelector('[name="' + name + '"]');
+            // #1087: a control that saves through its own request has no form name; it names its status field
+            // with data-aicli-status-name (the Relay direct-message mode).
+            var el = scope.querySelector('[name="' + name + '"], [data-aicli-status-name="' + name + '"]');
             // "Short (default): about 20 words" shows as "Short": only the first word group of a choice is status.
             return el ? optionText(el).replace(/\s*\(default\)/i, '').replace(/:.*$/, '').trim() : '';
         });

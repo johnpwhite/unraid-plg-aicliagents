@@ -1803,6 +1803,17 @@ class TerminalHandler {
             return \AICliAgents\Services\TerminalService::grokBuildResumeId($homeDir, $workspacePath);
         }
 
+        if ($agentId === 'muse-code') {
+            // #1086: Muse prints no resume hint on exit; find its newest session for this folder
+            // (every form: a cache-only share launches in its pool path).
+            $forms = [$workspacePath];
+            if ($workspacePath !== '') {
+                $forms[] = (string)\AICliAgents\Services\PoolPathService::launchDirectory($workspacePath, $config);
+                $forms[] = (string)\AICliAgents\Services\PoolPathService::resolvePoolPath($workspacePath);
+            }
+            return \AICliAgents\Services\TerminalService::museCodeResumeId($homeDir, $forms);
+        }
+
         if ($agentId === 'claude-code') {
             // Claude organises sessions by project — `.claude/projects/<dasherised-cwd>/<uuid>.jsonl`.
             // A globally-newest scan would pick a session from a DIFFERENT

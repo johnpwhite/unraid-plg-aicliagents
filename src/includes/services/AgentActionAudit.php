@@ -178,7 +178,7 @@ final class AgentActionAudit
             'ts' => gmdate('c', $now),
             'seq' => $seq,
             'surface' => $surface,
-            'tool' => self::clip(self::safeText($tool), 100),
+            'tool' => self::clip(self::safeTool($tool), 100),
             'tier' => self::clip(self::safeText($tier), 32),
             'actor' => $identity,
             'target' => $target,
@@ -507,7 +507,16 @@ final class AgentActionAudit
 
     private static function ledgerSummary(string $tool, string $outcome): string
     {
-        return self::clip(self::safeText("Agent action $outcome: $tool"), 180);
+        return self::clip(self::safeText("Agent action $outcome: ") . self::safeTool($tool), 180);
+    }
+
+    /**
+     * #1087: a tool name of the catalogue shape is kept as it is. A long one (aicli_set_workspace_credentials_protection,
+     * 42 characters) looked like a key to the redactor and was stored as "«redacted:b64»". Any other text is redacted.
+     */
+    private static function safeTool(string $tool): string
+    {
+        return preg_match('/^aicli_[a-z0-9_]{1,80}$/D', $tool) === 1 ? $tool : self::safeText($tool);
     }
 
     private static function safeText(string $text): string

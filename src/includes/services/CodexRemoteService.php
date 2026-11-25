@@ -855,6 +855,8 @@ final class CodexRemoteService {
             'revoked' => array_values((array)($side['revoked'] ?? [])),
             'workspaces' => $workspaces,
             'server_running' => CodexRemoteProcess::isRunning(),
+            // #1088: false = the phone connects but sees no conversations (the card says why).
+            'eligible_workspace' => self::hasEligibleConversationWorkspace(),
             'ssh_user' => $user === '' ? 'root' : $user,
             'host' => (string)(gethostname() ?: ''),
         ];
@@ -867,7 +869,12 @@ final class CodexRemoteService {
         $user = (string)(ConfigService::getConfig()['user'] ?? 'root');
         if ($user === '') $user = 'root';
         if (!self::enabled()) return ['ok' => false, 'message' => 'ChatGPT Remote is off.'];
-        if (!self::hasEligibleConversationWorkspace()) return ['ok' => false, 'message' => 'No Codex workspace is available in the selected conversation setting.'];
+        // #1088 (John, 25 Nov 2026): with no workspace in the conversation setting the phone still connects and
+        // gets an empty list. A refusal here made the app show only a bare disconnect. The router answers
+        // thread/list and thread/search with an empty list when no folder qualifies, so nothing more is shared.
+        if (!self::hasEligibleConversationWorkspace()) {
+            LifecycleLogService::log(LifecycleLogService::LEVEL_INFO, 'codex_remote', 'no_eligible_workspace', ['mode' => self::conversationMode()]);
+        }
         $r = CodexRemoteProcess::ensure($user);
         return ['ok' => (bool)$r['ok'], 'message' => (string)$r['message']];
     }

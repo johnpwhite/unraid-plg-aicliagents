@@ -59,15 +59,15 @@ final class CodexRemoteProcess {
 
     /**
      * #1079: the one-use phone sockets live in a SHORT private folder. In the control folder under root's real home
-     * (/tmp/unraid-aicliagents/work/root/home/.codex/app-server-control/phone-<uuid>.sock) the path is 111 bytes, over
+     * (<state root>/work/root/home/.codex/app-server-control/phone-<uuid>.sock) the path is 111 bytes, over
      * PHONE_SOCKET_MAX (a unix socket path holds at most 108 bytes), so every phone connection was refused.
      */
-    public const PHONE_SOCKET_DIR = '/tmp/unraid-aicliagents/codex-remote/phones';
     public const PHONE_SOCKET_MAX = 100;
 
     public static function phoneSocketDir(): string {
         if (self::$controlDirForTests !== null) return rtrim(self::$controlDirForTests, '/');
-        return self::PHONE_SOCKET_DIR;
+        // #1087: from SecretPaths, never a spelled-out live path. The live form is 43 bytes, as before.
+        return rtrim(SecretPaths::stateRoot(), '/') . '/codex-remote/phones';
     }
 
     public static function ensurePhoneSocketDir(): string {

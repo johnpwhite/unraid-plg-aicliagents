@@ -230,7 +230,8 @@ final class BackgroundJobStore
                 'lastJobId' => (string)($notice['jobId'] ?? ''), 'event' => $event,
                 'status' => (string)($notice['status'] ?? 'running'), 'exitCode' => $notice['exitCode'] ?? null,
                 'durationSeconds' => max(0, (int)($notice['durationSeconds'] ?? 0)),
-                'logPath' => (string)($notice['logPath'] ?? ''), 'outputLine' => (string)($notice['outputLine'] ?? ''),
+                // #1087: only a line notice may carry job output; the store enforces it for every caller.
+                'logPath' => (string)($notice['logPath'] ?? ''), 'outputLine' => $event === 'line' ? (string)($notice['outputLine'] ?? '') : '',
                 'updatedAt' => time(),
             ];
             $payload = ['revision' => (int)$old['revision'] + 1, 'notice' => $combined];

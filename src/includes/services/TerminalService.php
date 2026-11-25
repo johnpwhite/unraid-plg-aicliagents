@@ -1642,6 +1642,45 @@ class TerminalService {
         return $id;
     }
 
+    /**
+     * Muse Code's newest session for one workspace (#1086). Muse keeps each session at
+     * `~/.local/share/muse/sessions/YYYY/MM/DD/<uuid>/session.jsonl` and records the folder as
+     * `"workspace_root":"<path>"` (or `"cwd"`) in the first records of that log, which can be
+     * JSON-escaped inside a frame. $paths lists every form of the workspace folder (the path, its
+     * pool form, its launch form). Only the head of each log is read.
+     *
+     * @param string|list<string> $paths
+     */
+    public static function museCodeResumeId(string $home, $paths): ?string {
+        $wanted = [];
+        foreach ((array)$paths as $p) {
+            $p = rtrim(str_replace('\\', '/', (string)$p), '/');
+            if ($p !== '') $wanted[$p] = true;
+        }
+        if ($home === '' || $wanted === []) return null;
+        $newestId = null;
+        $newestAt = -1;
+        foreach (glob("$home/.local/share/muse/sessions/[0-9]*/[0-9]*/[0-9]*/*/session.jsonl") ?: [] as $log) {
+            $id = basename(dirname($log));
+            if (!preg_match('/^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/D', $id)) continue;
+            $head = (string)@file_get_contents($log, false, null, 0, 262144);
+            if ($head === '') continue;
+            $match = false;
+            if (preg_match_all('/"(?:workspace_root|cwd)\\\\*"\s*:\s*\\\\*"([^"\\\\]+)/', $head, $m)) {
+                foreach ($m[1] as $root) {
+                    if (isset($wanted[rtrim($root, '/')])) { $match = true; break; }
+                }
+            }
+            if (!$match) continue;
+            $mtime = @filemtime($log) ?: 0;
+            if ($mtime >= $newestAt) {
+                $newestAt = $mtime;
+                $newestId = $id;
+            }
+        }
+        return $newestId;
+    }
+
     /** Resolve Kimi Code's newest session for one exact workspace. */
     public static function kimiCodeResumeId(string $home, string $path): ?string {
         if ($home === '' || $path === '') return null;
