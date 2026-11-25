@@ -1074,18 +1074,8 @@ PRIOEOF
     printf 'export AGENT_ID=%q\n' "$AGENT_ID" >> "$RUN_SCRIPT"
     printf 'export HOME=%q\n' "$HOME_DIR" >> "$RUN_SCRIPT"
 
-    # Bug #1042: bring up the per-user Secret Service (org.freedesktop.secrets)
-    # so keyring-using agents — Antigravity CLI today — can persist their auth
-    # token instead of re-prompting every session. Idempotent and reused per
-    # user; best-effort — on failure the agent just falls back to interactive
-    # auth. See docs/specs/SECRET_SERVICE.md.
-    _SS_ADDR=$(bash "$PLUGIN_SRC/secret-service/secret-service-up.sh" "$USER_NAME" "$HOME_DIR" 2>>"$DEBUG_LOG")
-    if [ -n "$_SS_ADDR" ]; then
-        printf 'export DBUS_SESSION_BUS_ADDRESS=%q\n' "$_SS_ADDR" >> "$RUN_SCRIPT"
-        log_aicli "DEBUG" 3 "Secret Service ready for $USER_NAME: $_SS_ADDR"
-    else
-        log_aicli "WARN" 1 "Secret Service unavailable — keyring-using agents may re-prompt for auth"
-    fi
+    # No D-Bus session bus (#960): the plugin sets no DBUS_SESSION_BUS_ADDRESS for an agent.
+    # Antigravity CLI then keeps its sign-in in its own file storage.
     
     # D-170: Ensure agent binaries are in the PATH for the child shell.
     # D-404 (#55): The "terminal" (drop-in shell) workspace has no single frozen

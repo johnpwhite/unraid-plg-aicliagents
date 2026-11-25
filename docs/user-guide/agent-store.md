@@ -36,7 +36,7 @@ The plugin offers 16 agents. Each card has a header row with the agent icon, the
 | NanoCoder | npm | The **Variables** panel shows one API key field. |
 | Qwen Code | npm | The **Variables** panel shows a **DashScope API Key** field. This is the key for the Alibaba Qwen service. |
 | Goose | GitHub release | The **Variables** panel shows **Provider**, **Model** and **API Key**. You choose the provider from a list. The key is saved under the name that fits the provider. |
-| Antigravity CLI | The vendor install script | On first launch the agent prints a Google address. Open it in a browser, approve the access, and paste the code into the terminal. |
+| Antigravity CLI | The vendor install script | On first launch the agent prints a Google address. Open it in a browser, approve the access, and paste the code into the terminal. Antigravity keeps its sign-in in its own file in your home. The plugin gives it no keyring and no D-Bus session bus. |
 | Grok Build | The vendor install script | Follow the account-linking steps inside the agent. As an option, add **xAI API Key** in the **Variables** panel. |
 | Kimi Code | The vendor install script | The agent can already know your account. If it asks, use the login option inside the running agent. |
 | Muse Code | The vendor install script | Type `muse auth set` in the agent on first launch (a browser sign-in). Or add your `META_API_KEY` in the **Variables** panel. A managed-mapping account must use a key. The sign-in stays in your home. |

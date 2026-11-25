@@ -384,7 +384,7 @@ _aicli_proc_text() {
 }
 
 # _aicli_secret_service_pids [scan_dir]
-# #827: the pids of the plugin's Secret Service processes, one per line: the pids
+# LEGACY (#960: the plugin no longer starts these; the install cleanup removes them). #827: the pids of the plugin's Secret Service processes, one per line: the pids
 # in <state root>/secret-service/<user>/{bus,daemon}.pid whose command line is
 # still that process (a pid can be reused). Test seam: AICLI_SECRET_SERVICE_DIR.
 _aicli_secret_service_pids() {

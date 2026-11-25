@@ -389,7 +389,7 @@ class AgentRegistry {
     }
 
     /**
-     * #827: the pids of the plugin's Secret Service processes (the session bus and
+     * LEGACY (#960: the plugin no longer starts them; the install cleanup removes them). #827: the pids of the plugin's Secret Service processes (the session bus and
      * the keyring daemon), from <state root>/secret-service/<user>/{bus,daemon}.pid,
      * kept only while the pid still runs that process. They are started from an
      * agent session and can carry its environment, but never run agent code, so

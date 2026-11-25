@@ -453,7 +453,6 @@ class ProcessManager {
     public const BRIDGE_LAUNCH_ONLY_FILES = [
         'scripts/relay-agent.php',
         'scripts/admin-agent.php',
-        'secret-service/secret-service-up.sh',
         'scripts/user/effective-env-export.php',
         'includes/AICliAgentsManager.php',
         'scripts/user/agent-exit-recorder.sh',

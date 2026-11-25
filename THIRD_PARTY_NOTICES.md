@@ -308,23 +308,7 @@ Notes:
 | w3c-keyname | 2.2.8 | MIT |
 | zwitch | 2.0.4 | MIT |
 
-## 2. Secret-service daemon (`secret-service-src`, Go)
-
-The secret-service daemon is a Go program. It is compiled into
-`src/secret-service/secret-service-daemon`. It has one third-party module and uses
-the Go standard library.
-
-| Module | Version | License |
-| :-- | :-- | :-- |
-| github.com/godbus/dbus/v5 | v5.1.0 | BSD-2-Clause |
-| Go standard library (linked into the binary) | go 1.23 toolchain | BSD-3-Clause |
-
-godbus/dbus copyright line: "Copyright (c) 2013, Georg Reinke (<guelfey at gmail
-dot com>), Google. All rights reserved."
-Go standard library copyright line: "Copyright (c) 2009 The Go Authors. All rights
-reserved."
-
-## 3. Other bundled files
+## 2. Other bundled files
 
 - `src/assets/icons` holds the logos of the third-party agents that the plugin can
   install. Each logo belongs to its owner. The plugin shows them only to identify

@@ -137,7 +137,7 @@ stop_plugin_agents() {
     safe_pkill 'ttyd.*(aicliterm|temp-terminal)-'
 }
 stop_plugin_agents
-# 1d. Stop the per-user Secret Service daemons + their private session buses
+# 1d. LEGACY (#960): stop an old per-user Secret Service daemon + its private session bus
 #     (Bug #1042) so the keyring file is quiescent before the home bake, and
 #     so a plugin upgrade picks up a new daemon binary on the next launch.
 safe_pkill 'secret-service-daemon'

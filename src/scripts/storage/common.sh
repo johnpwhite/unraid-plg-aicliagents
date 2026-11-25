@@ -962,7 +962,7 @@ _renew_empty_agent_layer() {
 #
 # Best-effort: runs as root. Transient PIDs vanishing mid-scan are ignored.
 # Classify a mount holder. Args: <pid> [cmdline_override].
-# Returns 0 if the process is the plugin's OWN secret-service-daemon or its
+# LEGACY (#960: no new daemon starts; this covers one left by an older version). Returns 0 if the process is the plugin's OWN secret-service-daemon or its
 # session dbus-daemon (whose only hold is upper-dir files that survive a
 # lower-only consolidation remount). Returns 1 otherwise. The cmdline override
 # (NUL- or space-separated) lets unit tests drive it without real PIDs.

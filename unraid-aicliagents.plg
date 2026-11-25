@@ -928,7 +928,7 @@
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-finalize-2026.11.25.04.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/installer/finalize.sh</URL>
-<SHA256>0b3e8498866cdc0ca91628fcf5feaf2c56dfea4cfa880a5d4daf767feed37e4f</SHA256>
+<SHA256>7fccf775efa8d41e83b7d04e8610a45b8bb588ee4d4fff268b2daac81e794215</SHA256>
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-repair-2026.11.25.04.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/user/repair-plugin.sh</URL>
@@ -936,7 +936,7 @@
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-stop-2026.11.25.04.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/user/stop-plugin.sh</URL>
-<SHA256>39395d08c3abfb0441e90f5f162e799c972cd74c9a73982ab0488324330bd588</SHA256>
+<SHA256>7c76b0c2f1d23ed859a38aa56f963d804613c4cb205e50db1ec069c775a29ae6</SHA256>
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-stop-warning-2026.11.25.04.page">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/ArrayStopWarning.page</URL>

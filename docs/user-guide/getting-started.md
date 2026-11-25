@@ -102,7 +102,7 @@ Each agent needs a sign-in the first time you use it. You do it inside the termi
 | Claude Code | Type `/login` in the terminal on the first launch. |
 | Gemini CLI | Run `gemini auth login`. It signs in with your Google account. |
 | Codex CLI | Run `codex login` (a browser sign-in). Or add your `OPENAI_API_KEY` in the **Variables** chip of the Agent Store card. The key needs no interactive sign-in. On Unraid, Codex runs without an operating-system sandbox, and an approval step gates its commands. |
-| Antigravity CLI | On the first launch the agent prints a Google authorisation link. Open it in a browser, approve the access and paste the code into the terminal. |
+| Antigravity CLI | On the first launch the agent prints a Google authorisation link. Open it in a browser, approve the access and paste the code into the terminal. Antigravity keeps its sign-in in its own file in your home. The plugin gives it no keyring and no D-Bus session bus. |
 | Grok Build | Follow the account-linking steps that the agent shows on the first launch. As an option, add `XAI_API_KEY` in the **Variables** chip. |
 | Kimi Code | The agent may already know your account. If it asks you to sign in, use the login choice inside the agent. |
 | Muse Code | Type `muse auth set` in the terminal on the first launch (a browser sign-in). Or add your `META_API_KEY` in the **Variables** chip. The key needs no interactive sign-in, and a managed-mapping account must use a key. On Unraid, Muse runs without an operating-system sandbox, and an approval step gates its commands. |
