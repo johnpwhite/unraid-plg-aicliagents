@@ -148,6 +148,18 @@ class HealthService {
         } catch (\Throwable $e) {
             $checks['favourites'] = self::result(self::STATUS_WARN, 'check errored: ' . $e->getMessage());
         }
+        // STORAGE_OUTSIDE_BOOT_CONFIG.md R4 (#1090): `storage_location` is CONDITIONAL - absent while the home and
+        // agent storage are outside /boot/config.
+        try {
+            $cfg = ConfigService::getConfig();
+            $locationCheck = self::evalStorageLocation(
+                StoragePathResolver::homePersistPathFromConfig($cfg), StoragePathResolver::agentPersistPathFromConfig($cfg));
+            if ($locationCheck !== null) {
+                $checks['storage_location'] = $locationCheck;
+            }
+        } catch (\Throwable $e) {
+            $checks['storage_location'] = self::result(self::STATUS_WARN, 'check errored: ' . $e->getMessage());
+        }
         // BOOT_DISK_SPACE.md R5: `home_cache_ram` is CONDITIONAL, like `favourites` -
         // absent while no plain-folder home keeps its caches in RAM.
         try {
@@ -1059,6 +1071,21 @@ class HealthService {
      * favourites.json has never been renamed aside as corrupt. A cheap glob
      * (FavouritesService::corruptFileExists()) — no read of the file itself.
      */
+    /**
+     * STORAGE_OUTSIDE_BOOT_CONFIG.md R4 (#1090): warn while home or agent storage is under /boot/config. The Unraid
+     * API polls every folder there; after a reboot it can take so long to start that the array waits for it.
+     * Pure. Returns null (no check) when both paths are outside /boot/config.
+     */
+    public static function evalStorageLocation(string $homePath, string $agentPath): ?array {
+        $kinds = [];
+        if (SecretPaths::isUnderBootConfig($homePath)) $kinds[] = 'homes';
+        if (SecretPaths::isUnderBootConfig($agentPath)) $kinds[] = 'agents';
+        if ($kinds === []) return null;
+        return self::result(self::STATUS_WARN, 'Plugin storage (' . implode(' and ', $kinds) . ') is in '
+            . SecretPaths::bootConfigRoot() . '. After a reboot the Unraid API can take very long to start, and the array waits for it. '
+            . 'Move it to ' . SecretPaths::bootStorageRoot() . ' on the Storage tab.');
+    }
+
     private static function collectFavourites(): ?array {
         if (!FavouritesService::corruptFileExists()) {
             return null;

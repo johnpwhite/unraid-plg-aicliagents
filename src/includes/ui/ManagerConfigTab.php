@@ -596,6 +596,16 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
 
                         <dt>Where homes are stored <?=aicli_help_btn('home-storage-path', 'Where homes are stored')?></dt>
                         <dd>
+                            <?php /* STORAGE_OUTSIDE_BOOT_CONFIG.md R4 (#1090): storage under /boot/config can stop the array
+                               start after a reboot. Move uses the existing path move (preflight, confirm, copy). */
+                            $bootCfgHome = \AICliAgents\Services\SecretPaths::isUnderBootConfig(\AICliAgents\Services\StoragePathResolver::homePersistPathFromConfig($config));
+                            $bootCfgAgent = \AICliAgents\Services\SecretPaths::isUnderBootConfig(\AICliAgents\Services\StoragePathResolver::agentPersistPathFromConfig($config));
+                            if ($bootCfgHome || $bootCfgAgent): $bootTarget = \AICliAgents\Services\SecretPaths::bootStorageRoot(); ?>
+                            <div data-testid="storage-boot-config-notice" role="status" style="font-size:12px; color:#eab308; margin-bottom:6px; padding:6px 8px; background:rgba(234,179,8,0.08); border:1px solid rgba(234,179,8,0.4); border-radius:4px; width:100%;">
+                                <i class="fa fa-exclamation-triangle"></i> Plugin storage is in <code><?=htmlspecialchars(\AICliAgents\Services\SecretPaths::bootConfigRoot(), ENT_QUOTES, 'UTF-8')?></code>. After a reboot the Unraid API can take very long to start, and the array waits for it. Move it to <code><?=htmlspecialchars($bootTarget, ENT_QUOTES, 'UTF-8')?></code>.
+                                <button type="button" class="aicli-btn-slim" data-testid="storage-boot-config-move" style="margin-left:6px;" onclick="aicliMoveOutOfBootConfig(<?=htmlspecialchars(json_encode(['target' => $bootTarget, 'home' => $bootCfgHome, 'agent' => $bootCfgAgent]), ENT_QUOTES, 'UTF-8')?>)"><i class="fa fa-arrow-right"></i> Move</button>
+                            </div>
+                            <?php endif; ?>
                             <?php /* S-11 (#1355): storage target picker. The path input is read-only —
                                the value is set by the picker (ranked candidates from
                                enumerate_storage_targets, or a probed custom path) and routes through

@@ -924,7 +924,7 @@
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-storage-2026.11.25.02.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/installer/storage.sh</URL>
-<SHA256>d5384889b25ef728fcceaf9c435da99c7e6c8305d52bd7e74fffb3338be853a9</SHA256>
+<SHA256>4c767edba2da0cb0b57f6bbed8f9728fb89c7039847b893aa87befe83f4c5a18</SHA256>
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-finalize-2026.11.25.02.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/installer/finalize.sh</URL>

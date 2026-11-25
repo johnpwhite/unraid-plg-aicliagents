@@ -29,8 +29,11 @@ require_once __DIR__ . '/StorageMountService.php';
 
 class StorageTargetService {
 
-    /** The default flash storage folder (the flash root under test is the sandbox). */
-    public static function defaultFlashPath(): string { return SecretPaths::flashRoot() . '/persistence'; }
+    /**
+     * The default storage folder on the boot disk. #1090 (docs/specs/STORAGE_OUTSIDE_BOOT_CONFIG.md): outside
+     * /boot/config, because the Unraid API polls every folder under it (SecretPaths::bootStorageRoot).
+     */
+    public static function defaultFlashPath(): string { return SecretPaths::bootStorageRoot(); }
     const MAX_CANDIDATES = 12;
 
     /**
@@ -96,7 +99,8 @@ class StorageTargetService {
                 $kind, $config, $current);
         }
         // 7. Flash — always present, always offered last among usable targets.
-        $flashPath = (strpos($current, '/boot') === 0) ? $current : self::defaultFlashPath();
+        // #1090: a current path under /boot/config stays listed as "Current location", never as the boot target.
+        $flashPath = (strpos($current, '/boot') === 0 && !SecretPaths::isUnderBootConfig($current)) ? $current : self::defaultFlashPath();
         $flash = self::candidate($flashPath, '', 'flash', $kind, $config, $current);
         $flash['label'] = ($flash['mount_class'] === 'boot_internal')
             ? 'Internal boot (durable)'
@@ -418,6 +422,14 @@ class StorageTargetService {
      */
     public static function validateTarget(string $kind, string $path, array $config): array {
         $kind = ($kind === 'agent') ? 'agent' : 'home';
+        // #1090 R3 (docs/specs/STORAGE_OUTSIDE_BOOT_CONFIG.md): refuse a NEW choice under /boot/config. Callers run
+        // this only for a path that differs from the saved one, so a saved path there still loads (R4).
+        if (SecretPaths::isUnderBootConfig($path)) {
+            return ['ok' => false, 'warnings' => ['boot_config_watched'], 'resolved_path' => null,
+                'message' => "Persistence path '$path' is not allowed: the Unraid API watches every folder under "
+                    . SecretPaths::bootConfigRoot() . ', and after a reboot it can take so long to start that the array waits for it. Choose '
+                    . SecretPaths::bootStorageRoot() . ' or a pool.'];
+        }
         // #563: refuse a NEW save of a bare root (/mnt/<pool>, /mnt/user,
         // /mnt/diskN, a UD device top folder). Callers run this only for a path that
         // differs from the saved one, so an old saved value still loads. Network
@@ -595,6 +607,10 @@ class StorageTargetService {
                 $warnings[] = 'resolved_via_share_config';
             }
         }
+
+        // #1090: a path under /boot/config works, but the Unraid API polls it (R4). A new choice is refused in
+        // validateTarget(); the current one only carries the warning.
+        if (SecretPaths::isUnderBootConfig($path)) $warnings[] = 'boot_config_watched';
 
         // S-02 per-kind network policy (the probe has no kind axis — applied here).
         if (($probe['mount_class'] ?? '') === 'remote' || ($probe['durability'] ?? '') === 'network') {

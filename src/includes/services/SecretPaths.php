@@ -35,6 +35,50 @@ class SecretPaths {
         return ($e !== false && $e !== '') ? rtrim($e, '/') : self::LIVE_FLASH_ROOT;
     }
 
+    /**
+     * docs/specs/STORAGE_OUTSIDE_BOOT_CONFIG.md (#1090): the boot disk's config folder (`/boot/config`). The Unraid API
+     * polls every folder under it, so bulk storage must not live there. Derived from flashRoot(), so a test that
+     * moves the flash root moves this too.
+     */
+    public static function bootConfigRoot(): string {
+        $e = getenv('AICLI_BOOT_CONFIG_ROOT');
+        if ($e !== false && $e !== '') return rtrim($e, '/');
+        $base = self::bootBase();
+        // A test flash root (tests/bootstrap.php: <tmp>/flash) has no /config/plugins shape: use a sandbox
+        // folder that matches no real path, so a temp path is never taken for /boot/config.
+        return $base !== null ? $base . '/config' : self::flashRoot() . '/.boot-config';
+    }
+
+    /**
+     * #1090: the default bulk storage folder of a new install: on the boot disk, outside /boot/config
+     * (`/boot/aicliagents/persistence`). The env AICLI_BOOT_STORAGE_ROOT redirects it; the bash twin is
+     * aicli_boot_storage_root in scripts/installer/storage_location.sh.
+     */
+    public static function bootStorageRoot(): string {
+        $e = getenv('AICLI_BOOT_STORAGE_ROOT');
+        if ($e !== false && $e !== '') return rtrim($e, '/');
+        $base = self::bootBase();
+        return ($base !== null ? $base : dirname(self::flashRoot()) . '/boot') . '/aicliagents/persistence';
+    }
+
+    /** The boot disk root (`/boot`) when the flash root has the live `<boot>/config/plugins/unraid-aicliagents` shape. */
+    private static function bootBase(): ?string {
+        $root = self::flashRoot();
+        $suffix = '/config/plugins/unraid-aicliagents';
+        if (strlen($root) > strlen($suffix) && substr($root, -strlen($suffix)) === $suffix) {
+            return substr($root, 0, -strlen($suffix));
+        }
+        return null;
+    }
+
+    /** #1090: is this path /boot/config or a folder below it? A plain prefix test on the normalised path. */
+    public static function isUnderBootConfig(string $path): bool {
+        $p = rtrim(preg_replace('#/+#', '/', trim($path)) ?? '', '/');
+        if ($p === '') return false;
+        $root = rtrim(self::bootConfigRoot(), '/');
+        return $p === $root || strncmp($p, $root . '/', strlen($root) + 1) === 0;
+    }
+
     /** The RAM state root (the work folders of the session users). The env AICLI_STATE_ROOT redirects it (#646). */
     public static function stateRoot(): string {
         $e = getenv('AICLI_STATE_ROOT');

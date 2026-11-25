@@ -161,6 +161,17 @@ function aicliFormFields(form) {
     });
 }
 
+// STORAGE_OUTSIDE_BOOT_CONFIG.md R4 (#1090): the Move button of the /boot/config notice. It sets the storage path
+// of each kind that is under /boot/config to the boot-disk folder outside it, then runs the normal path move
+// (preflight, the confirm dialog with the file list, then execute_migrate). Nothing moves before the person confirms.
+function aicliMoveOutOfBootConfig(opts) {
+    var form = document.getElementById('aicli-settings-form');
+    if (!form || !opts || !opts.target) return;
+    if (opts.home) $(form).find('[name="home_storage_path"]').val(opts.target);
+    if (opts.agent) $(form).find('[name="agent_storage_path"]').val(opts.target);
+    saveAICliAgentsManager(form);
+}
+
 function saveAICliAgentsManager(form, silent = false) {
     clearChanged();
     // D-405: Check if storage paths changed — if so, run preflight migration instead of normal save

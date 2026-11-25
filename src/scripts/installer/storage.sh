@@ -10,7 +10,17 @@ CONFIG_FILE="${PLUGIN_BASE}/unraid-aicliagents.cfg"
 # --- 1. Directory Scaffolding ---
 log_step "Preparing SquashFS storage layer..."
 mkdir -p "$AGENT_BASE"
-mkdir -p "${PLUGIN_BASE}/persistence"
+# #1090 (docs/specs/STORAGE_OUTSIDE_BOOT_CONFIG.md): write the storage paths into the config. An install
+# with data keeps its folders; a new install stores outside /boot/config. No folder is made in persistence.
+_INSTALLER_LOCATION="$(dirname "${BASH_SOURCE[0]}")/storage_location.sh"
+[ -f "$_INSTALLER_LOCATION" ] || _INSTALLER_LOCATION="${EMHTTP_DEST:-/usr/local/emhttp/plugins/unraid-aicliagents}/src/scripts/installer/storage_location.sh"
+if [ -f "$_INSTALLER_LOCATION" ] && source "$_INSTALLER_LOCATION"; then
+    while IFS= read -r _pin_line; do
+        [ -n "$_pin_line" ] && log_status "    > Storage location: $_pin_line"
+    done < <(aicli_pin_storage_location)
+else
+    log_status "    [!] storage_location.sh missing; storage paths not pinned"
+fi
 mkdir -p "${MOUNT_ROOT}/mnt"
 mkdir -p "${MOUNT_ROOT}/work"
 

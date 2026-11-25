@@ -96,7 +96,7 @@ class InitService {
         $config = ConfigService::getConfig();
         $directories = [
             SecretPaths::flashRoot(),
-            SecretPaths::flashRoot() . '/persistence',
+            // #1090: no 'persistence' folder here; the installer pins the storage paths (storage_location.sh).
             SecretPaths::flashRoot() . '/envs',
             SecretPaths::flashRoot() . '/pkg-cache',
             SecretPaths::stateRoot(),
