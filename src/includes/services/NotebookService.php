@@ -97,6 +97,8 @@ class NotebookService {
     private const JOURNAL_MAX_CHARS = 500;
     private const LOCKED_MESSAGE = 'This page is locked by a person. Add a comment with your suggestion instead.';
     private const NO_PROJECT = 'This workspace has no project folder, so it has no notebook.';
+    /** #995: the one refusal when a link sits in a place the root web process reads or writes. */
+    private const LINK_MESSAGE = 'The notebook was not used because a link is in its folder. Remove the link and try again.';
     private const ASSET_EXT = [
         'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'gif' => 'image/gif', 'webp' => 'image/webp',
         'avif' => 'image/avif', 'svg' => 'image/svg+xml', 'pdf' => 'application/pdf',
@@ -423,12 +425,10 @@ class NotebookService {
                 $tags = strtolower(implode(' ', $rec['meta']['tags']));
                 $body = strtolower($rec['body']);
                 $cm = '';
-                $cf = self::commentsPath($ctx, $rec['id']);
-                if (is_file($cf)) {
-                    foreach ((array)(json_decode((string)@file_get_contents($cf), true)['comments'] ?? []) as $c) {
-                        $cm .= ' ' . strtolower((string)($c['text'] ?? ''));
-                        foreach ((array)($c['replies'] ?? []) as $r) $cm .= ' ' . strtolower((string)($r['text'] ?? ''));
-                    }
+                // readComments() refuses a link at the comment file (#995). A search must not match a root-only file.
+                foreach (self::readComments($ctx, $rec['id'])['comments'] as $c) {
+                    $cm .= ' ' . strtolower((string)($c['text'] ?? ''));
+                    foreach ((array)($c['replies'] ?? []) as $r) $cm .= ' ' . strtolower((string)($r['text'] ?? ''));
                 }
                 $score = 0;
                 if (strpos($title, $needle) !== false) $score += 20;
@@ -1101,6 +1101,7 @@ class NotebookService {
             $res = self::withLock($ctx, function () use ($ctx, $id, $kind, $ref, $text, $parent, $by) {
                 $rec = self::findRecord($ctx, $id);
                 if ($rec === null) return ['error' => "There is no artefact with id '$id' in this notebook."];
+                if ($fault = self::commentFileFault($ctx, $id)) return ['error' => $fault];
                 $doc = self::readComments($ctx, $id);
                 $now = NotebookFormat::now();
                 if ($parent !== null && $parent !== '') {
@@ -1132,6 +1133,7 @@ class NotebookService {
         try {
             $res = self::withLock($ctx, function () use ($ctx, $id, $commentId, $resolved) {
                 if (self::findRecord($ctx, $id) === null) return ['error' => "There is no artefact with id '$id' in this notebook."];
+                if ($fault = self::commentFileFault($ctx, $id)) return ['error' => $fault];
                 $doc = self::readComments($ctx, $id);
                 foreach ($doc['comments'] as $i => $c) {
                     if (($c['id'] ?? '') !== $commentId) continue;
@@ -1779,7 +1781,8 @@ class NotebookService {
                 foreach ($recs as $r) {
                     $zip->addFromString($r['rel'], $r['raw']);
                     $cf = self::commentsPath($ctx, $r['id']);
-                    if (is_file($cf)) $zip->addFile($cf, '.comments/' . $r['id'] . '.json');
+                    // #995: never put a root-only file into a download through a link at the comment file.
+                    if (self::commentFileFault($ctx, $r['id']) === null && is_file($cf)) $zip->addFile($cf, '.comments/' . $r['id'] . '.json');
                     if (preg_match_all('#assets/[A-Za-z0-9._\-]+#', $r['raw'], $m)) foreach ($m[0] as $a) $assets[$a] = true;
                 }
                 foreach (array_keys($assets) as $a) {
@@ -2870,8 +2873,25 @@ class NotebookService {
         return $ctx['root'] . '/.comments/' . $id . '.json';
     }
 
+    /**
+     * #995: one comment file is named after the artefact id, so it is the same file for every writer. The run user of a
+     * restricted run can replace it with a link, and the root web process would then read or write a file outside the
+     * notebook. Refuse a link here, and a file that resolves outside the notebook folder.
+     * @return ?string a plain error text, or null when the comment file is safe or absent
+     */
+    private static function commentFileFault(array $ctx, string $id): ?string {
+        $f = self::commentsPath($ctx, $id);
+        if (is_link($f)) return self::LINK_MESSAGE;
+        if (!file_exists($f)) return null;
+        $realRoot = realpath((string)$ctx['root']);
+        $real = realpath($f);
+        if ($realRoot === false || $real === false || strpos($real, $realRoot . '/') !== 0) return self::LINK_MESSAGE;
+        return null;
+    }
+
     /** @return array{schema:int,comments:array} */
     private static function readComments(array $ctx, string $id): array {
+        if (self::commentFileFault($ctx, $id) !== null) return ['schema' => 1, 'comments' => []];
         $f = self::commentsPath($ctx, $id);
         $d = is_file($f) ? json_decode((string)@file_get_contents($f), true) : null;
         $list = is_array($d) && is_array($d['comments'] ?? null) ? array_values($d['comments']) : [];
@@ -2897,6 +2917,7 @@ class NotebookService {
         foreach (@scandir($dir) ?: [] as $f) {
             if (!preg_match('/^(a_[0-9a-f]{12})\.json$/D', $f, $m)) continue;
             $abs = $dir . '/' . $f;
+            if (is_link($abs)) continue; // #995: a link here would count comments of a root-only file
             $sig = self::fileSig($abs);
             $e = is_array($old[$f] ?? null) ? $old[$f] : null;
             if (!self::sigTrusted($e, $sig)) {
@@ -3059,7 +3080,7 @@ class NotebookService {
         return self::withLock($ctx, static function () use ($ctx, $fn) {
             if ($e = self::ensureNotebook($ctx)) return ['error' => $e];
             $f = $ctx['root'] . '/.notebook.json';
-            if (is_link($f)) return ['error' => 'The notebook was not used because a link is in its folder. Remove the link and try again.'];
+            if (is_link($f)) return ['error' => self::LINK_MESSAGE];
             $m = self::readMarker((string)$ctx['root']);
             if ($m === []) return ['error' => 'The notebook marker could not be read.'];
             $s = is_array($m['settings'] ?? null) ? $m['settings'] : [];
@@ -3366,7 +3387,7 @@ class NotebookService {
      * @return ?string a plain error text, or null when the tree is safe
      */
     private static function linkFault(string $root, string $project): ?string {
-        $msg = 'The notebook was not used because a link is in its folder. Remove the link and try again.';
+        $msg = self::LINK_MESSAGE;
         if (is_link($root)) return $msg;
         if (!file_exists($root)) return null;
         $realRoot = realpath($root);
@@ -3375,7 +3396,7 @@ class NotebookService {
             $realProject = realpath($project);
             if ($realProject === false || strpos($realRoot . '/', rtrim($realProject, '/') . '/') !== 0) return $msg;
         }
-        foreach (array_merge(NotebookFormat::AREAS, ['assets', '.notebook.json']) as $name) {
+        foreach (array_merge(NotebookFormat::AREAS, ['assets', '.comments', '.notebook.json']) as $name) {
             $p = $root . '/' . $name;
             if (is_link($p)) return $msg;
             if (!file_exists($p)) continue;

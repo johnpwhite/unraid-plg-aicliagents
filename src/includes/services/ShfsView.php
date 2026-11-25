@@ -18,6 +18,12 @@ class ShfsView
     public const CREDENTIAL_PATHS = ['.git-credentials', '.claude/secrets', '.config/gh', '.ssh', '.netrc', '.docker/config.json', '.aws'];
     public const CREDENTIAL_GLOB_PATHS = ['.config/forgejo*'];
     /**
+     * #1083: the folder, relative to each inherited home, that holds the keys a helper may read (for example the
+     * OpenRouter key of the free OpenCode 2 router). The view binds it read-only and does not mask it. The keys in
+     * `.claude/secrets` stay masked. A person puts a key here by hand; no plugin code moves a secret.
+     */
+    public const HELPER_KEYS_REL = '.config/aicli/helper-keys';
+    /**
      * Bounding-set capabilities that the view drops (spec R10; #998 added the second line). The first six undo or bypass a
      * mount view. The rest give raw disk reads (sys_rawio), new device nodes (mknod), reboot (sys_boot), the clock (sys_time),
      * the network set-up (net_admin) and file capabilities (setfcap). No helper tool needs them: git, node, npm, the agents and the docker
@@ -122,6 +128,24 @@ class ShfsView
         $out = array_keys($paths);
         sort($out);
         return ['paths' => $out, 'errors' => $errors];
+    }
+
+    /**
+     * #1083: the helper-keys folders that exist in the given homes. A link is left out (a bind follows it).
+     * @param list<string> $homes
+     * @return list<string>
+     */
+    public static function helperKeyPaths(array $homes): array
+    {
+        $out = [];
+        foreach ($homes as $home) {
+            $home = rtrim((string)$home, '/');
+            if ($home === '' || self::badChars($home)) continue;
+            $p = $home . '/' . self::HELPER_KEYS_REL;
+            if (is_link($p) || !is_dir($p)) continue;
+            $out[$p] = true;
+        }
+        return array_keys($out);
     }
 
     private static function hasLinkSegment(string $path): bool
@@ -326,7 +350,7 @@ class ShfsView
      * @return array{covers:list<string>,binds:list<array<string,mixed>>,masks:list<string>,skipped:list<array{path:string,reason:string}>,errors:list<string>}
      */
     public static function plan(string $folder, array $extraRw, array $hostPaths, array $taskPaths, array $ctx, ?callable $exists = null,
-        array $maskPaths = [], bool $includeShareView = true, array $maskErrors = []): array
+        array $maskPaths = [], bool $includeShareView = true, array $maskErrors = [], string $parentRepo = '', array $helperKeyPaths = []): array
     {
         $exists = $exists ?? self::$existsForTests ?? static fn(string $p): bool => file_exists($p);
         $errors = array_values(array_map('strval', $maskErrors));
@@ -344,13 +368,30 @@ class ShfsView
             foreach ($taskPaths as $p) $add((string)$p, 'rw', 'task');
         }
 
+        // #1074: the parent repository is bound read-only. Its own worktree folder and its .git folder (and any other
+        // read-write path inside it) are bound back read-write on top, so git commit and push still work.
+        $parentRepo = $parentRepo !== '' ? rtrim(ShfsGuard::normalizePath($parentRepo, '/'), '/') : '';
+        $parentRo = $includeShareView && $parentRepo !== '' && !self::badChars($parentRepo) && self::locate($parentRepo, $ctx) === null
+            && count(explode('/', ltrim($parentRepo, '/'))) >= 3 && $exists($parentRepo);
         $items = [];
+        if ($parentRo) {
+            $items[] = ['path' => $parentRepo, 'mode' => 'ro', 'source' => 'pool', 'from' => $parentRepo, 'origin' => 'parentRepo', 'apply' => true];
+        }
+        if ($includeShareView) {
+            foreach ($helperKeyPaths as $hk) {
+                $hk = (string)$hk;
+                if (self::badChars($hk) || self::locate($hk, $ctx) !== null || !$exists($hk)) continue;
+                if (!isset($want[$hk])) $items[] = ['path' => $hk, 'mode' => 'ro', 'source' => 'pool', 'from' => $hk, 'origin' => 'helperKeys', 'apply' => true];
+            }
+        }
         foreach ($want as $p => $w) {
             if (self::badChars($p)) { $errors[] = "A path to bind is not safe: $p"; continue; }
             $loc = self::locate($p, $ctx);
             if ($loc === null) {
                 // Visible already (a pool or a plain folder). A read-only request is enforced with a bind onto itself.
-                $items[] = ['path' => $p, 'mode' => $w['mode'], 'source' => 'pool', 'from' => $p, 'origin' => $w['origin'], 'apply' => $w['mode'] === 'ro' && $w['origin'] === 'hostPaths'];
+                $inside = $parentRo && strncmp($p, $parentRepo . '/', strlen($parentRepo) + 1) === 0;
+                $items[] = ['path' => $p, 'mode' => $w['mode'], 'source' => 'pool', 'from' => $p, 'origin' => $w['origin'],
+                    'apply' => ($w['mode'] === 'ro' && $w['origin'] === 'hostPaths') || ($inside && $w['mode'] === 'rw')];
                 continue;
             }
             if ($loc['depth0']) { $skipped[] = ['path' => $p, 'reason' => 'a whole guarded root is never bound']; continue; }
@@ -402,13 +443,15 @@ class ShfsView
         $extra = [];
         $repo = (string)($spawn['worktree']['repo'] ?? '');
         if ($repo !== '' && $repo[0] === '/') $extra[] = rtrim($repo, '/') . '/.git';
+        $parentRepo = (!empty($protections['viewParentCheckout']) && $repo !== '' && $repo[0] === '/') ? $repo : '';
         [$hostPaths] = self::validateHostPaths($view['hostPaths'] ?? [], $ctx);
         $task = [];
         foreach ((array)($view['taskPaths'] ?? []) as $p) if (is_string($p) && !self::badChars($p)) $task[] = $p;
         $maskInfo = !empty($protections['credentials'])
             ? self::credentialMaskPaths($credentialHomes ?? self::credentialHomes((string)(ConfigService::getConfig()['user'] ?? 'root')))
             : ['paths' => [], 'errors' => []];
-        return self::plan($folder, $extra, $hostPaths, $task, $ctx, null, $maskInfo['paths'], $shareView, $maskInfo['errors']);
+        $homes = $credentialHomes ?? self::credentialHomes((string)(ConfigService::getConfig()['user'] ?? 'root'));
+        return self::plan($folder, $extra, $hostPaths, $task, $ctx, null, $maskInfo['paths'], $shareView, $maskInfo['errors'], $parentRepo, self::helperKeyPaths($homes));
     }
 
     /**

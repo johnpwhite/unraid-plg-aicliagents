@@ -1040,8 +1040,10 @@ class TerminalService {
         // falls back to FOLDER-scoped discovery — the newest conversation in this folder's
         // store. On a folder another open workspace shares, that is as likely the sibling's
         // live conversation as this one's, so start fresh rather than guess.
-        if (($resolvedChatId === null || $resolvedChatId === '') && $path
-            && ConfigService::isSharedFolder((string)$path, (string)$agentId, (string)$id)) {
+        // #988: the run loop also writes a disk-only id after an agent exit, so it needs the
+        // same answer; pass it to the shell as AICLI_FOLDER_SHARED (R4).
+        $folderShared = (string)$path !== '' && ConfigService::isSharedFolder((string)$path, (string)$agentId, (string)$id);
+        if (($resolvedChatId === null || $resolvedChatId === '') && $path && $folderShared) {
             $resolvedChatId = '_fresh_';
             LogService::log("Start fresh for $id: $agentId at $path is shared with another open workspace, so folder-wide conversation discovery cannot be trusted", LogService::LOG_INFO, "TerminalService");
         }
@@ -1098,6 +1100,10 @@ class TerminalService {
             // rule as the Relay: the command never accepts a session argument.
             'AICLI_ADMIN_COMMAND' => '/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/admin-agent.php',
             'AICLI_CHAT_SESSION_ID' => $resolvedChatId ?: '',
+            // RESUME_IDENTITY_PER_WORKSPACE.md R4 (#988): 1 = another open workspace shares this
+            // folder and agent. The run loop then does not save a conversation id that it found
+            // on disk, because it cannot tell whose conversation it is.
+            'AICLI_FOLDER_SHARED' => $folderShared ? '1' : '0',
             // Set only after the matching per-workspace app-server is ready. The shell keeps this fixed endpoint in its
             // detached tmux run script; no workspace argument or environment override can select a socket.
             'AICLI_CODEX_REMOTE_SOCKET' => '',

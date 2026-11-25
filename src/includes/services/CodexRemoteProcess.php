@@ -390,6 +390,11 @@ final class CodexRemoteProcess {
 
     /** The server executable and endpoint are exact argv entries, not command-line substrings. */
     private static function workspaceCommandMatches(array $args, string $binary, string $socket): bool {
+        // spawnWorkspace() starts the server through setsid, which keeps the PID and then execs the server. Until
+        // that exec, the argv still starts with setsid. The ready loop read it in that moment, took it for a foreign
+        // process and gave up, so the terminal started its own Codex and the phone found the thread in use (25 Nov
+        // 2026, prod02). Only the exact setsid paths that spawnWorkspace() uses are skipped; any other prefix fails.
+        if (in_array($args[0] ?? '', ['/usr/bin/setsid', '/bin/setsid'], true)) array_shift($args);
         $listen = array_search('--listen', $args, true);
         return ($args[0] ?? '') === $binary && in_array('app-server', $args, true)
             && $listen !== false && (string)($args[$listen + 1] ?? '') === 'unix://' . $socket;

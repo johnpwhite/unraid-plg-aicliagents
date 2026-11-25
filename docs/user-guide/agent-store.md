@@ -96,7 +96,7 @@ Expect: the card opens itself if it was closed, and a progress bar replaces the 
 
 When the agent has nothing to decide, for example no open workspace, the install starts at once. There is no confirm box.
 
-The plugin checks each download before it uses it. A program file must match the checksum that its maker publishes. When it does not match, or the maker publishes no checksum, the install stops and nothing changes. Some agents install with a script from their maker. The plugin keeps a fingerprint of that script. When the plugin reinstalls a lost agent by itself and the script is different from the last install, the script does not run. An item waits in the Activity tray, for example "The installer of Kimi Code changed since the last install. Approve to run it." Approve runs the script. Reject keeps the current state. When you press **Install** or **Upgrade** yourself, the script runs and its new fingerprint is kept.
+The plugin checks each download before it uses it. A program file must match the checksum that its maker publishes. When it does not match, or the maker publishes no checksum, the install stops and nothing changes. Some agents install with a script from their maker. The plugin keeps a fingerprint of that script. By default, the plugin does not run such a script when it reinstalls a lost agent by itself: the setting **Automatic updates for script-installed agents** (Settings, Protections) is Off. Press **Install** or **Upgrade** yourself, and the script runs and its new fingerprint is kept. When you turn that setting On, the plugin may reinstall a lost agent by itself. It then runs only the script whose fingerprint is the one kept at the last install. When the script is different, an item waits in the Activity tray, for example "The installer of Kimi Code changed since the last install. Approve to run it." Approve runs the script. Reject keeps the current state.
 
 ### Check for updates
 
@@ -475,7 +475,8 @@ The plugin keeps each agent version as an immutable layer. The Agent Store build
 | The card shows a red tag. | The agent layers have a problem. | Press the repair button on the card. See "Storage health on a card". |
 | An agent works but shows `v?`. | The agent is installed, but the plugin has not read its version yet. | Open a workspace of the agent, or press **Check for updates**. |
 | The install stops with "does not match the checksum" or "publishes no checksum". | The downloaded file is not the file the maker published, or the maker gives no checksum for this version. | Try again later. Pick a newer version. If it stays, tell the plugin author. Do not install the file by hand. |
-| The Activity tray asks, for example, "The installer of Kimi Code changed since the last install. Approve to run it." | The plugin wanted to reinstall the agent by itself, and the maker changed the install script since the last install. | Check that the maker announced a new release. Then press **Approve**. Press **Reject** when you do not expect a change. |
+| The Activity tray asks, for example, "The installer of Kimi Code changed since the last install. Approve to run it." | You turned on **Automatic updates for script-installed agents**, the plugin wanted to reinstall the agent by itself, and the maker changed the install script since the last install. | Check that the maker announced a new release. Then press **Approve**. Press **Reject** when you do not expect a change. |
+| An automatic repair of a script-installed agent says "Automatic updates for script-installed agents are off". | The setting **Automatic updates for script-installed agents** (Settings, Protections) is Off, which is the default. The plugin did not run the maker's install script. | Press **Install** or **Upgrade** on the card. Turn the setting On only when you accept that an automatic repair may run a vendor script as root. |
 
 If the problem stays, open the **Debug Console** tab (see [Health, Activity and troubleshooting](health-and-troubleshooting.md)).
 
@@ -493,6 +494,7 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-25** — New setting **Automatic updates for script-installed agents** (Settings, Protections), Off by default: the plugin does not reinstall a script-installed agent by itself. Press **Install** or **Upgrade** on the card. Spec `docs/specs/NON_NPM_INSTALLER.md`, issue #996.
 - **2026-11-25** — New agent **Muse Code**, the terminal agent from Meta. It installs from the install script of the maker and keeps its own data. Spec `docs/specs/MUSE_CODE_AGENT.md`.
 - **2026-11-16** — The **Update** button is always shown when an update exists, the button **Update all (N)** updates every agent with a newer version, and **Switch idle workspaces now** moves idle workspaces after an update. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
 - **2026-11-16** — Each download is checked against the checksum its maker publishes, and a changed install script waits for your Approve when the plugin reinstalls an agent by itself. Spec `docs/specs/NON_NPM_INSTALLER.md`, issue #996.

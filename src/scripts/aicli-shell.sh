@@ -1141,6 +1141,9 @@ PRIOEOF
     printf 'export frozen_chat_id=%q\n' "$frozen_chat_id" >> "$RUN_SCRIPT"
     printf 'export AICLI_CODEX_REMOTE_SOCKET=%q\n' "$frozen_codex_remote_socket" >> "$RUN_SCRIPT"
     printf 'export AICLI_ENV_HASH=%q\n'  "$ENV_HASH"       >> "$RUN_SCRIPT"
+    # #988: R4 guard for the run loop's disk-only resume sync. TerminalService sets 1 when
+    # another open workspace shares this folder and agent.
+    printf 'export AICLI_FOLDER_SHARED=%q\n' "${AICLI_FOLDER_SHARED:-0}" >> "$RUN_SCRIPT"
     printf 'export frozen_effective_args=%q\n' "$frozen_effective_args" >> "$RUN_SCRIPT"
     # WP #273: export the args file paths too so the run-loop can re-read
     # them on every Ctrl-C relaunch without re-computing the md5(path) hash.
@@ -1452,6 +1455,39 @@ _aicli_grok_has_session_here() {
     return 1
 }
 
+# #988 (docs/specs/RESUME_IDENTITY_PER_WORKSPACE.md): save a conversation id that the
+# agent's own store gave us after an exit. Two records go to disk:
+#   - resumes/resume_<md5(path . agent)>.json, the folder pointer, which names this
+#     workspace as its OWNER (R2). An ownerless pointer is not removed with a deleted
+#     workspace, so a later workspace at the same folder could resume the deleted
+#     workspace's conversation.
+#   - resumes/session_<id>.json, this workspace's own record (R1).
+# On a folder another open workspace shares, "the newest conversation on disk" cannot be
+# attributed to one workspace, so NOTHING is saved (R4). The caller still sets
+# frozen_chat_id in memory, so this session's own relaunch keeps the id.
+_aicli_save_resume_records() {
+    local _chat="$1" _sid _dir _now _path_json
+    [ -n "$_chat" ] || return 0
+    [ -n "$AICLI_ENV_HASH" ] || return 0
+    if [ "${AICLI_FOLDER_SHARED:-0}" = "1" ]; then
+        log_aicli "INFO" 2 "Resume not saved: another open workspace shares this folder, so the newest conversation on disk cannot be attributed to this workspace"
+        return 0
+    fi
+    _sid=$(printf '%s' "${AICLI_SESSION_ID:-}" | tr -cd 'A-Za-z0-9_-')
+    [ -n "$_sid" ] || return 0
+    _dir="$HOME_DIR/.aicli/resumes"
+    mkdir -p "$_dir" 2>/dev/null || return 0
+    _now=$(date +%s)
+    _path_json=$(printf '%s' "${AICLI_WORKSPACE_PATH:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    printf '{"chat_id":"%s","saved_at":%d,"owner":"%s"}\n' "$_chat" "$_now" "$_sid" \
+        > "${_dir}/resume_${AICLI_ENV_HASH}.json.tmp" \
+        && mv "${_dir}/resume_${AICLI_ENV_HASH}.json.tmp" "${_dir}/resume_${AICLI_ENV_HASH}.json" 2>/dev/null
+    printf '{"chat_id":"%s","path":"%s","agent":"%s","saved_at":%d}\n' "$_chat" "$_path_json" "${AGENT_ID:-}" "$_now" \
+        > "${_dir}/session_${_sid}.json.tmp" \
+        && mv "${_dir}/session_${_sid}.json.tmp" "${_dir}/session_${_sid}.json" 2>/dev/null
+    return 0
+}
+
 # Refresh the in-memory and durable resume ids after Claude has had a chance to
 # write its active conversation. This must run before an automatic relaunch so
 # /resume switches and a newly-created fresh chat both resume the correct
@@ -1460,16 +1496,12 @@ _aicli_sync_claude_chat() {
     [ "$AGENT_ID" = "claude-code" ] || return 0
     [ -n "$AICLI_ENV_HASH" ] || return 0
 
-    local _discovered_chat _resume_dir _resume_file
+    local _discovered_chat
     _discovered_chat=$(_aicli_discover_claude_chat)
     if [ -n "$_discovered_chat" ] && [ "$_discovered_chat" != "$frozen_chat_id" ]; then
         log_aicli "INFO" 2 "Workspace-scoped Claude GUID sync: $frozen_chat_id -> $_discovered_chat"
         frozen_chat_id="$_discovered_chat"
-        _resume_dir="$HOME_DIR/.aicli/resumes"
-        _resume_file="${_resume_dir}/resume_${AICLI_ENV_HASH}.json"
-        mkdir -p "$_resume_dir" 2>/dev/null
-        printf '{"chat_id":"%s","saved_at":%d}\n' "$_discovered_chat" "$(date +%s)" > "${_resume_file}.tmp" \
-            && mv "${_resume_file}.tmp" "$_resume_file" 2>/dev/null
+        _aicli_save_resume_records "$_discovered_chat"
     fi
 }
 
@@ -2362,11 +2394,7 @@ while true; do
         if [ -n "$_discovered_chat" ] && [ "$_discovered_chat" != "$frozen_chat_id" ]; then
             log_aicli "INFO" 2 "Post-exit GUID sync: $frozen_chat_id -> $_discovered_chat"
             frozen_chat_id="$_discovered_chat"
-            _resume_dir="$HOME_DIR/.aicli/resumes"
-            _resume_file="${_resume_dir}/resume_${AICLI_ENV_HASH}.json"
-            mkdir -p "$_resume_dir" 2>/dev/null
-            printf '{"chat_id":"%s","saved_at":%d}\n' "$_discovered_chat" "$(date +%s)" > "${_resume_file}.tmp" \
-                && mv "${_resume_file}.tmp" "$_resume_file" 2>/dev/null
+            _aicli_save_resume_records "$_discovered_chat"
         fi
     fi
 

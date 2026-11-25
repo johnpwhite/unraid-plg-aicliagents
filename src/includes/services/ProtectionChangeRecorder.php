@@ -31,6 +31,7 @@ final class ProtectionChangeRecorder {
         'guard_view_ssh'                => 'Share guard: ssh',
         'guard_view_docker'             => 'Share guard: docker',
         'guard_view_caps'               => 'Share guard: capabilities',
+        'guard_view_parent_checkout'             => 'Share guard: parent checkout read-only',
         'guard_hide_credentials_helpers' => 'Hide credentials from sub-agents',
         // RELAY_NOTICE_WORDING.md (#1082): a direct message mode and custom typed notice.
         'relay_dm_mode'                 => 'Relay direct-message handling',
@@ -44,6 +45,8 @@ final class ProtectionChangeRecorder {
         'secret_snapshot_limit_seconds' => 'Secret check time limit (saves and backups)',
         // Confirmations (UX_SAFETY_AND_RECOVERY.md).
         'confirm_close_busy'           => 'Ask before closing a busy workspace',
+        // Agent installers (NON_NPM_INSTALLER.md, #996).
+        'auto_update_script_agents'    => 'Automatic updates for script-installed agents',
         // Agent tools and agent write rights.
         'admin_tools_enabled'           => 'Plugin management tools for agents',
         // Sub-agent workspaces (AGENT_SPAWN_WORKSPACE.md).
@@ -285,7 +288,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|auto_update_script_agents|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */

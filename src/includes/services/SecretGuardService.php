@@ -736,6 +736,12 @@ final class SecretGuardService
             while (($table = $tables->fetchArray(SQLITE3_ASSOC)) !== false) $tableRows[] = $table;
             $tables->finalize();
             $shadow = self::sqliteShadowTables($db, $tableRows);
+            $allTables = [];
+            foreach ($tableRows as $table) {
+                $knownName = strtolower((string)($table['name'] ?? ''));
+                if ($knownName !== '') $allTables[$knownName] = true;
+            }
+            $rebuildIndexes = [];
             $tableNumber = 0;
             foreach ($tableRows as $table) {
                 if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
@@ -746,6 +752,17 @@ final class SecretGuardService
                 // rewritten. The virtual table itself is scrubbed; SQLite keeps its index in step.
                 if (isset($shadow[strtolower($tableName)])) continue;
                 $tableSql = (string)($table['sql'] ?? '');
+                // #1066: the columns of a full-text search table have no declared type, so the
+                // type filter below never saw them. An internal-content index holds its text in
+                // the virtual table itself, so the scrub changes it there. An external-content
+                // index ("content=<table>") copies the terms of its source table, so it is
+                // rebuilt from that scrubbed source after this pass.
+                $searchIndex = self::sqliteSearchIndexContent($tableName, $tableSql, $allTables);
+                if ($searchIndex === 'contentless') continue;
+                if ($searchIndex === 'external') {
+                    $rebuildIndexes[] = $tableName;
+                    continue;
+                }
                 $quotedTable = self::quoteSqliteIdentifier($tableName);
                 $info = $db->query('PRAGMA table_info(' . $quotedTable . ')');
                 if (!$info) throw new \RuntimeException('sqlite_table_info_failed');
@@ -760,7 +777,7 @@ final class SecretGuardService
                 if ($rowid === null && $primary === []) throw new \RuntimeException('sqlite_row_identity_unavailable');
                 $keyColumns = $rowid !== null ? [$rowid] : array_column($primary, 'name');
                 foreach ($columns as $column) {
-                    if (!preg_match('/(?:TEXT|CHAR|CLOB|BLOB)/', $column['type'])) continue;
+                    if ($searchIndex !== 'internal' && !preg_match('/(?:TEXT|CHAR|CLOB|BLOB)/', $column['type'])) continue;
                     if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
                     $quotedColumn = self::quoteSqliteIdentifier($column['name']);
                     [$filter, $bindings] = self::sqliteCandidateFilter($quotedColumn, $known);
@@ -820,6 +837,16 @@ final class SecretGuardService
                     if (!$db->exec('DROP TABLE ' . $quotedTemp)) throw new \RuntimeException('sqlite_candidate_cleanup_failed');
                 }
             }
+            // #1066: an external-content index keeps its own copy of the terms. Rebuild it from
+            // the source table that this pass scrubbed, after every table is done. Without the
+            // rebuild the old terms stay matched by MATCH.
+            foreach ($rebuildIndexes as $indexName) {
+                if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
+                $quotedIndex = self::quoteSqliteIdentifier($indexName);
+                if (!$db->exec('INSERT INTO ' . $quotedIndex . ' (' . $quotedIndex . ") VALUES ('rebuild')")) {
+                    throw new \RuntimeException('sqlite_index_rebuild_failed');
+                }
+            }
             if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
             if (!$db->exec('COMMIT')) throw new \RuntimeException('sqlite_commit_failed');
             $inTransaction = false;
@@ -872,6 +899,28 @@ final class SecretGuardService
             }
         }
         return $shadow;
+    }
+
+    /**
+     * #1066: how a full-text search table (FTS3/4/5) keeps its text, or null for any other
+     * table. The table's own columns have no declared type, so the scrub type filter never
+     * reached them.
+     * - internal: the table owns a "<name>_content" shadow table with the text. The scrub
+     *   changes its columns through the virtual table, and SQLite keeps the index in step.
+     * - external ("content=<table>"): the source table holds the text. The scrub changes the
+     *   source table, then rebuilds the index from it.
+     * - contentless ("content=''"): only the index terms exist, so they cannot be rewritten.
+     *
+     * @param array<string,true> $tables lower-case names of every table in the file
+     */
+    private static function sqliteSearchIndexContent(string $tableName, string $tableSql, array $tables): ?string
+    {
+        if (preg_match('/^\s*CREATE\s+VIRTUAL\s+TABLE\b.*?\bUSING\s+["\'`\[]?fts[345]\b/is', $tableSql) !== 1) return null;
+        // The _content shadow table exists only for an internal-content index. Use it first:
+        // FTS3 reads "content='docs'" as a second column, not as the content option.
+        if (isset($tables[strtolower($tableName) . '_content'])) return 'internal';
+        if (preg_match('/\bcontent\s*=\s*(?:[\'"]\s*[\'"])/i', $tableSql) === 1) return 'contentless';
+        return 'external';
     }
 
     /** @param list<array{name:string,type:string,pk:int}> $columns */
@@ -1234,6 +1283,7 @@ final class SecretGuardService
             'sqlite_extension_unavailable' => 'SQLite support is unavailable',
             'sqlite_temp_store_failed' => 'temporary SQLite storage could not be prepared',
             'sqlite_quick_check_failed' => 'the SQLite integrity check failed',
+            'sqlite_index_rebuild_failed' => 'a full-text search index could not be rebuilt',
             'scrub_deadline_exceeded' => 'the configured secret check time limit was reached',
         ][$reason] ?? 'the secret check could not finish';
     }

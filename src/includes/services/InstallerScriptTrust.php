@@ -4,7 +4,7 @@
  *     <name>InstallerScriptTrust</name>
  *     <description>Records the SHA-256 of each vendor install script that ran (#996), in installer-hashes.json on flash next to versions.json. An install that a person starts runs the script and records its hash. An automatic install (the silent self-heal of a lost agent) runs a script only when its hash is the recorded one; a changed or unrecorded script is not run, and the install puts a pending item in the Activity tray for a person to approve.</description>
  *     <dependencies>SecretPaths, AtomicWriteService, ActivityService, HumanIdentity, LogService, AgentRegistry</dependencies>
- *     <constraints>There is no setting that turns this check off. Only a person's Approve in the Activity tray (AdminService::approvePending) starts the changed script. No MCP tool or CLI action proposes or approves this item for an agent.</constraints>
+ *     <constraints>There is no setting that turns the hash check off. The setting `auto_update_script_agents` (off by default) stops every automatic install of a script-installed agent before the check runs. Only a person's Approve in the Activity tray (AdminService::approvePending) starts the changed script. No MCP tool or CLI action proposes or approves this item for an agent.</constraints>
  * </module_context>
  */
 
@@ -13,6 +13,9 @@ namespace AICliAgents\Services;
 final class InstallerScriptTrust {
     /** The pending-item tool name. It is not an agent tool: only an automatic install writes it. */
     public const TOOL = 'aicli_approve_agent_installer';
+
+    /** The config key of the setting that allows an automatic install to run a vendor install script (#996). */
+    public const SETTING = 'auto_update_script_agents';
 
     /**
      * True while an AUTOMATIC install runs in this process (the self-heal of a lost agent).
@@ -56,6 +59,20 @@ final class InstallerScriptTrust {
         if (!$automatic) return true;
         $known = self::recorded($agentId);
         return $known !== null && hash_equals($known, $sha256);
+    }
+
+    /**
+     * The setting "Automatic updates for script-installed agents" (config key SETTING). Off by
+     * default. When it is Off, an automatic install never runs a vendor install script: a person
+     * installs or upgrades a script-installed agent in the Store. The version check still shows
+     * that an update exists.
+     */
+    public static function automaticUpdatesEnabled(): bool {
+        try {
+            return (string)(ConfigService::getConfig()[self::SETTING] ?? '0') === '1';
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 
     /** The tray question for a changed installer. */

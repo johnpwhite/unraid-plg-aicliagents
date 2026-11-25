@@ -2,7 +2,7 @@
 /**
  * <module_context>
  *     <name>CurlInstallSource</name>
- *     <description>Install source that runs a vendor-provided install shell script (e.g. curl install.sh piped to bash) inside a sandboxed $HOME/$PREFIX pointing at AGENT_BASE/$id. Agents like Goose or Aider historically ship this way. Version probing uses {binary} --version or a VERSION file written at install time. #996: the SHA-256 of each script that runs is recorded (InstallerScriptTrust); an automatic install does not run a changed script, it asks a person in the Activity tray.</description>
+ *     <description>Install source that runs a vendor-provided install shell script (e.g. curl install.sh piped to bash) inside a sandboxed $HOME/$PREFIX pointing at AGENT_BASE/$id. Agents like Goose or Aider historically ship this way. Version probing uses {binary} --version or a VERSION file written at install time. #996: the SHA-256 of each script that runs is recorded (InstallerScriptTrust); an automatic install does not run a changed script, it asks a person in the Activity tray. The setting `auto_update_script_agents` (off by default) stops an automatic install before any script runs.</description>
  *     <dependencies>GithubReleaseSource (reused for checkUpdates when repo is set), LogService, AgentRegistry, AgentCaptiveStateService</dependencies>
  *     <constraints>Script must respect $HOME/$PREFIX; audit step verifies the expected binary exists in bin/ or aborts the install. User state the script writes at a declared source.captive_state path is kept in the version-independent store (AgentCaptiveStateService), not in the generation.</constraints>
  * </module_context>
@@ -107,6 +107,18 @@ class CurlInstallSource implements AgentSource {
         // WP #1083: HTTPS-only at validation time. UrlValidator logs the
         // rejection with the offending URL; we just bail.
         if (!UrlValidator::requireHttps($scriptUrl, "CurlInstallSource::fetch script_url ($agentId)")) {
+            return false;
+        }
+
+        // #996 follow-up: the setting "Automatic updates for script-installed agents" is Off by
+        // default. An AUTOMATIC install (today the silent self-heal of a lost agent) then runs no
+        // vendor script at all: a person installs or upgrades this agent in the Store. The version
+        // check still shows that an update exists.
+        if (InstallerScriptTrust::$automatic && !InstallerScriptTrust::automaticUpdatesEnabled()) {
+            $name = (string)($agent['name'] ?? $agentId);
+            self::$lastError = "Automatic updates for script-installed agents are off, so the plugin did not run the installer of $name. "
+                . 'Install or upgrade it in the Agent Store, or turn on that setting in Settings, Protections.';
+            LogService::log("CurlInstallSource: automatic install of $agentId skipped because $name is installed by a script and automatic updates for script-installed agents are off (#996).", LogService::LOG_WARN, "CurlInstallSource");
             return false;
         }
 

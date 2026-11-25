@@ -186,6 +186,7 @@ class ConfigService {
             'guard_view_ssh'                       => '1',
             'guard_view_docker'                    => '1',
             'guard_view_caps'                      => '1',
+            'guard_view_parent_checkout'                    => '1',
             // SUBAGENT_CREDENTIAL_HIDING.md (#1032): hide inherited-home credentials in helper workspace views by default.
             'guard_hide_credentials_helpers'       => '1',
             // SECRET_GUARD.md (#1017): route vault values to MCP server entries, scrub durable snapshots,
@@ -199,6 +200,11 @@ class ConfigService {
             // UX_SAFETY_AND_RECOVERY.md R1: ask before Close stops an agent that is working. A person changes it on
             // Settings only (not on the Tier 2 allow-list). 1 = ask (default), 0 = close at once.
             'confirm_close_busy'                    => '1',
+            // NON_NPM_INSTALLER.md, #996 follow-up: whether an AUTOMATIC install (today the silent self-heal of a lost
+            // agent) may run a vendor install script for a script-installed agent. Off on a fresh install: a person
+            // installs or upgrades that agent in the Store. A person changes it on Settings only (Protections card,
+            // not on the Tier 2 allow-list). 1 = allowed, 0 = off (default).
+            'auto_update_script_agents'             => '0',
             // AGENT_SPAWN_WORKSPACE.md: an agent starts a helper workspace (aicli_spawn_workspace and its
             // three companion tools). A person changes these on Settings only: none is on the Tier 2
             // allow-list, so an agent cannot raise its own limits. Off on a fresh install.
@@ -888,6 +894,11 @@ class ConfigService {
         // UX_SAFETY_AND_RECOVERY.md R1: confirm_close_busy is 0 or 1. A bad value keeps the safe default (ask).
         if (array_key_exists('confirm_close_busy', $newConfig)) {
             $newConfig['confirm_close_busy'] = ((string)$newConfig['confirm_close_busy'] === '0') ? '0' : '1';
+        }
+
+        // NON_NPM_INSTALLER.md (#996): auto_update_script_agents is 0 or 1. A bad value keeps the safe default (off).
+        if (array_key_exists('auto_update_script_agents', $newConfig)) {
+            $newConfig['auto_update_script_agents'] = ((string)$newConfig['auto_update_script_agents'] === '1') ? '1' : '0';
         }
 
         // BOOT_DISK_SPACE.md R4: keep_previous_version is 0 or 1.
@@ -3077,6 +3088,12 @@ class ConfigService {
                 // its verified job process groups after the workspace save.
                 try { BackgroundJobService::workspaceDeleted($id); }
                 catch (\Throwable $e) { LogService::log('background job stop after workspace removal failed', LogService::LOG_WARN, 'ConfigService'); }
+                // #988: the workspace's own record names its conversation. Read it BEFORE it is
+                // removed: an ownerless folder pointer that holds that same id was written by this
+                // workspace (the older run loop saved no owner), so it must go too. Without this,
+                // a deleted workspace's pointer survives and a later workspace can resume it.
+                $ownSession = self::readResumeJson(self::getSessionResumeFilePath($id));
+                $ownChat = is_array($ownSession) ? (string)($ownSession['chat_id'] ?? '') : '';
                 @unlink(self::getSessionResumeFilePath($id));
                 ArgsService::deleteIdArgs($id);
                 $rec = $beforeById[$id] ?? null;
@@ -3085,11 +3102,17 @@ class ConfigService {
                 if ($path === '' || $agent === '') continue;
                 $ptrFile = self::getResumeFilePath($path, $agent);
                 $ptr = self::readResumeJson($ptrFile);
-                if ($ptr !== null && (string)($ptr['owner'] ?? '') === $id) @unlink($ptrFile);
                 $shared = false;
                 foreach ($live as $w) {
                     if (rtrim((string)($w['path'] ?? ''), '/') === rtrim($path, '/') && (string)($w['agentId'] ?? '') === $agent) { $shared = true; break; }
                 }
+                $ptrOwner = is_array($ptr) ? (string)($ptr['owner'] ?? '') : '';
+                $ownsPointer = $ptrOwner === $id
+                    // A pointer with no owner is this workspace's when it holds this workspace's own
+                    // conversation and no sibling stays to use it.
+                    || (!$shared && is_array($ptr) && $ptrOwner === ''
+                        && $ownChat !== '' && (string)($ptr['chat_id'] ?? '') === $ownChat);
+                if ($ownsPointer) @unlink($ptrFile);
                 if (!$shared) {
                     // #988 launch arguments; #989 environment variables and workspace secrets.
                     // The log lines name the kind of file only, never a key or a value.

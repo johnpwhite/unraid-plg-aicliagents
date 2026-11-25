@@ -2413,7 +2413,9 @@ class AgentRelayService {
                 $senderName,
                 $id,
                 $threadId,
-                $online
+                $online,
+                // #1031: a message that starts with URGENT has a short limit behind menu text.
+                (bool)preg_match('/^\s*[\[(]?urgent\b/i', (string)($message['summary'] ?? ''))
             );
             break;
         }

@@ -941,12 +941,12 @@ class TmuxService {
     }
 
     /** Queue a direct-message notice without delivering it in the sender's call. */
-    public static function queueTrustedRelayDirect(string $agentId, string $sessionId, string $sender, string $senderName, string $messageId, string $threadId, bool $announce = true): bool {
+    public static function queueTrustedRelayDirect(string $agentId, string $sessionId, string $sender, string $senderName, string $messageId, string $threadId, bool $announce = true, bool $urgent = false): bool {
         if ($agentId === '' || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId)
             || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sender)
             || !preg_match('/^msg_[a-f0-9]{24}$/D', $messageId)
             || !preg_match('/^dm_[a-f0-9]{24}$/D', $threadId)) return false;
-        return self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, 'queued-for-delivery', $announce, $messageId, $threadId);
+        return self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, 'queued-for-delivery', $announce, $messageId, $threadId, $urgent);
     }
 
     /** Start the existing readiness-gated drain in a detached one-shot PHP process. */
@@ -979,9 +979,8 @@ class TmuxService {
         // box, so no part of that name reaches the terminal. Only the id is shown. The name of
         // a workspace on THIS box is the operator's own and is still shown.
         if (strncmp($id, 'peer_', 5) === 0) return $id;
-        $name = preg_replace('/[^\x20-\x7E]/', '', (string)$name);   // printable ASCII only
-        $name = trim(preg_replace('/\s+/', ' ', (string)$name));
-        if (strlen($name) > 48) $name = rtrim(substr($name, 0, 47)) . '...';
+        // #1001: an agent chooses its own name. RelayNameSanitizer keeps a safe character set and caps the length.
+        $name = RelayNameSanitizer::clean((string)$name);
         return $name !== '' ? "$name ($id)" : $id;
     }
 
@@ -2681,6 +2680,60 @@ class TmuxService {
     }
 
     /**
+     * The prompt footer of OpenCode 2 lists each background shell that is still open: "1 shell",
+     * "2 shells". It is not a working model turn. A shell that runs in the background keeps the
+     * pane from looking idle, and a reported sub-agent then waited for the maximum close wait
+     * (#984). This pattern reads that one footer item.
+     */
+    private const BACKGROUND_SHELL_FOOTER_RE = '/\b\d{1,2}\s+shells?\b/u';
+
+    /**
+     * Footer markers of a RUNNING model turn: the interrupt hint, a retry that OpenCode owns, and
+     * the spinner glyph followed by a working status word. A background shell has no such marker.
+     */
+    private const RUNNING_TURN_RE = '/(?:\besc(?:\s+again)?(?:\s+to\s+|\s+)(?:interrupt|stop|exit)\b|\bretrying\s+in\s+\d+|\breconnecting\b|\battempt\s+#\d+|\x{25AA}\s+(?:Running|Working|Thinking|Starting|Stopping|Reconnecting)\b)/iu';
+
+    /** A retry or reconnect that OpenCode owns: the pane is not idle, whatever else it lists. */
+    private const TURN_RETRY_RE = '/\bretrying\s+in\s+\d+|\breconnecting\b|\battempt\s+#\d+|\bpress\s+\S+\s+again\b/iu';
+
+    /**
+     * #984 follow-up: is this pane idle enough to auto-close a reported sub-agent? Paper.
+     *
+     * The normal readiness gate is the first answer, with one addition for OpenCode 2. That agent
+     * lists a background shell in its prompt footer ("1 shell"), and the gate has no rule for that
+     * footer, so it held a reported sub-agent open until the maximum wait. A footer that lists ONLY
+     * a background shell is idle: no running model turn is in it.
+     *
+     * Safety: the shell rule runs BEFORE the gate verdict, so a busy footer still counts as busy.
+     * A pane that shows the running-turn markers (the interrupt hint, a retry, the spinner with a
+     * working word) is not idle when it lists no shell. When OpenCode 2 shows both a shell and the
+     * interrupt hint, the shell wins: this is the reported screen, and the shell is the reason the
+     * hint is there. A retry or a reconnect still wins over the shell, because OpenCode will resume
+     * by itself. The caller uses this only for the auto-close sweep, never for the Relay gate.
+     *
+     * @return array{idle:bool,reason:string}
+     */
+    public static function paneIdleForAutoClose(string $capture, ?string $agentId = null): array {
+        $plain = self::plainPaneText(rtrim($capture, "\r\n"));
+        if (trim($plain) === '') return ['idle'=>false, 'reason'=>'pane-blank'];
+        if ($agentId === 'opencode2') {
+            // The prompt footer is under the input box: the last screen rows hold it.
+            $tail = implode("\n", array_slice(preg_split('/\R/', $plain) ?: [], -6));
+            $listsShell = preg_match(self::BACKGROUND_SHELL_FOOTER_RE, $tail) === 1;
+            if ($listsShell && preg_match(self::TURN_RETRY_RE, $tail) !== 1) {
+                return ['idle'=>true, 'reason'=>'background-shell-only'];
+            }
+            if (preg_match(self::RUNNING_TURN_RE, $tail) === 1) {
+                return ['idle'=>false, 'reason'=>'working'];
+            }
+        }
+        $gate = self::paneStateFromCapture($capture, $agentId);
+        return !empty($gate['ready'])
+            ? ['idle'=>true, 'reason'=>'gate-ready']
+            : ['idle'=>false, 'reason'=>(string)($gate['reason'] ?? 'not-idle')];
+    }
+
+    /**
      * #178: structural, theme-agnostic input-box detector. Covers any agent whose
      * TUI draws a box-drawing input field, WITHOUT a per-agent regex — closing the
      * #156 fall-through ("no idle profile -> deliver, block-list only") for agents
@@ -3080,13 +3133,13 @@ class TmuxService {
      * cadence. Both are best-effort: a missed publish/wake still converges on
      * the tray's own reconcile poll and the supervisor's own tick.
      */
-    private static function enqueuePendingRelay(string $agentId, string $sessionId, string $sender, string $senderName, string $reason, bool $announce = true, string $messageId = '', string $threadId = ''): bool {
+    private static function enqueuePendingRelay(string $agentId, string $sessionId, string $sender, string $senderName, string $reason, bool $announce = true, string $messageId = '', string $threadId = '', bool $urgent = false): bool {
         if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sender)) return false;
         $file = self::pendingFile($agentId, $sessionId);
         @mkdir(dirname($file), 0770, true);
         // #902: the read-modify-write holds the queue lock, so a read of the inbox that clears
         // the queue (clearPendingRelayForSession) cannot lose this message.
-        $result = self::withPendingLock($file, static function () use ($file, $sender, $senderName, $reason, $messageId, $threadId): array {
+        $result = self::withPendingLock($file, static function () use ($file, $sender, $senderName, $reason, $messageId, $threadId, $urgent): array {
             $cur = is_file($file) ? json_decode((string)@file_get_contents($file), true) : null;
             if (!is_array($cur) || !isset($cur['senders']) || !is_array($cur['senders'])) {
                 $cur = ['senders' => []];
@@ -3095,6 +3148,9 @@ class TmuxService {
             $meta['count'] = ((int)($meta['count'] ?? 0)) + 1;
             $meta['reason'] = $reason;
             $meta['at'] = gmdate('c');
+            // #1031: 'at' moves on every new message. 'first_at' stays, so the maximum wait counts from the first one.
+            if (empty($meta['first_at'])) $meta['first_at'] = $meta['at'];
+            if ($urgent) $meta['urgent'] = true;
             $meta['name'] = (string)$senderName;
             $meta['messages'] = is_array($meta['messages'] ?? null) ? $meta['messages'] : [];
             if ($messageId !== '' && $threadId !== '') $meta['messages'][$messageId] = $threadId;
@@ -3145,6 +3201,7 @@ class TmuxService {
                 'count'  => (int)(is_array($meta) ? ($meta['count'] ?? 1) : 1),
                 'reason' => (string)(is_array($meta) ? ($meta['reason'] ?? '') : ''),
                 'at'     => (string)(is_array($meta) ? ($meta['at'] ?? '') : ''),
+                'wait_notified' => is_array($meta) && !empty($meta['wait_notified']),
                 'messages' => is_array($meta) && is_array($meta['messages'] ?? null) ? $meta['messages'] : [],
             ];
         }
@@ -3175,12 +3232,16 @@ class TmuxService {
             if ($at >= $lastAt) { $lastAt = $at; $lastReason = (string)($s['reason'] ?? ''); }
         }
         $workspace = ConfigService::workspaceName($sessionId);
+        // #1031: a notice held past its maximum wait: say what the person must do (set once by notifyLongWait()).
+        $longWait = false;
+        foreach ($senders as $s) { if (!empty($s['wait_notified'])) $longWait = true; }
+        $longText = 'A Relay message for ' . ($workspace !== '' ? $workspace : 'a workspace') . ' waits behind an open menu. Open the workspace and close the menu.';
         return [
             'opId'        => "relay_waiting__{$agentId}__{$sessionId}",
             'type'        => 'relay_waiting',
-            'label'       => self::relayWaitingLabel($senders, $workspace),
+            'label'       => $longWait ? $longText : self::relayWaitingLabel($senders, $workspace),
             // Row 60: the grey line carries the sender and the reason in one line.
-            'step'        => self::relayWaitingDetail($senders, self::relayHeldReasonLabel($lastReason)),
+            'step'        => $longWait ? $longText : self::relayWaitingDetail($senders, self::relayHeldReasonLabel($lastReason)),
             'progress'    => 0,
             'status'      => 'relay_waiting',
             // Sort order only — no watchdog ever evaluates this entry.
@@ -3191,7 +3252,7 @@ class TmuxService {
             // Top-level (not just meta) because the framework-free tray
             // (activity-tray.js) renders straight off the entry and never
             // parses `meta` — only the React page (activityModel.ts) does.
-            'reason'      => self::relayHeldReasonLabel($lastReason),
+            'reason'      => $longWait ? $longText : self::relayHeldReasonLabel($lastReason),
             // #320: the machine code beside the sentence, so the tray can offer
             // "Press Enter" instead of "Force inject" when our notice is already typed.
             'reasonCode'  => $lastReason,
@@ -3249,6 +3310,22 @@ class TmuxService {
 
         $gate = $force ? self::paneIsAddressable($agentId, $sessionId)
                        : self::paneAcceptsInput($agentId, $sessionId);
+        // #1031: a notice held behind menu or overlay text may be stale screen text. After the maximum wait,
+        // judge only the BOTTOM of the pane. A block rule that still matches there is a live menu or
+        // prompt: nothing is typed, and the person is told once. Only a clean bottom lets the notice in.
+        if (!$force && $gate['ready'] !== true && in_array((string)($gate['reason'] ?? ''), self::RELAY_DEFER_STALE_REASONS, true)) {
+            $q = is_array($data) ? $data : null;
+            if (self::deferralExpired($q, true)) {
+                $bottom = self::bottomBlockReason($agentId, $sessionId);
+                $forced = $bottom === null ? self::paneIsAddressable($agentId, $sessionId) : ['ready' => false];
+                if ($bottom === null && $forced['ready'] === true) {
+                    LogService::log("Relay notice for aicli-agent-$agentId-$sessionId waited behind '{$gate['reason']}', but the bottom of the pane is clear: it is delivered", LogService::LOG_WARN, 'TmuxService');
+                    $force = true;
+                    $gate = $forced;
+                }
+            }
+            if ($gate['ready'] !== true && self::deferralExpired($q, false)) self::notifyLongWait($agentId, $sessionId);
+        }
         // #320: an earlier notice of ours typed but unsent is not a reason to wait —
         // submitFixedRelayNotice() finishes it with Enter only and never pastes a
         // second notice while one is still unsent, however many senders are queued.
@@ -3281,6 +3358,88 @@ class TmuxService {
             return ['status'=>'ok', 'senders'=>count($entries)];
         }
         return ['status'=>($res['status'] ?? 'error'), 'reason'=>($res['reason'] ?? ''), 'senders'=>count($entries)];
+    }
+
+    /** #1031: seconds a notice may wait behind menu or overlay text before the bottom of the pane is judged alone. */
+    const RELAY_DEFER_MAX_SECS = 300;
+    /** #1031: an urgent message tells the person after this many seconds. It never changes when the notice is typed. */
+    const RELAY_DEFER_URGENT_SECS = 60;
+    /** Block reasons that screen text can keep true after the menu is gone. A question or a pager never times out. */
+    const RELAY_DEFER_STALE_REASONS = ['menu-nav-hint', 'modal-overlay'];
+    /** Non-empty lines at the bottom of the pane that count as its active area. */
+    const RELAY_BOTTOM_LINES = 5;
+
+    /**
+     * #1031: has the oldest queued notice waited long enough? $forTyping true: the 300 s limit, urgent or not
+     * (typing never depends on urgency). false: the time to tell the person, 60 s when urgent.
+     * Pure. $now is a test seam.
+     */
+    public static function deferralExpired(?array $queue, bool $forTyping, ?int $now = null): bool {
+        $oldest = null; $urgent = false;
+        foreach ((array)($queue['senders'] ?? []) as $meta) {
+            if (!is_array($meta)) continue;
+            $t = strtotime((string)($meta['first_at'] ?? $meta['at'] ?? ''));
+            if ($t !== false && ($oldest === null || $t < $oldest)) $oldest = $t;
+            if (!empty($meta['urgent'])) $urgent = true;
+        }
+        if ($oldest === null) return false;
+        $limit = (!$forTyping && $urgent) ? self::RELAY_DEFER_URGENT_SECS : self::RELAY_DEFER_MAX_SECS;
+        return (($now ?? time()) - $oldest) >= $limit;
+    }
+
+    /**
+     * #1031: PURE. The id of a block rule that matches the bottom of the pane (its last few non-empty lines),
+     * or null when the bottom is clear. Menu text above that area is scrollback and is ignored.
+     */
+    public static function bottomBlockReasonFromCapture(string $capture, ?array $rules = null): ?string {
+        $plain = self::plainPaneText(rtrim($capture, "\r\n"));
+        $lines = array_values(array_filter(preg_split('/\R/', $plain) ?: [], static fn (string $l): bool => trim($l) !== ''));
+        $bottom = array_slice($lines, -self::RELAY_BOTTOM_LINES);
+        if ($bottom === []) return 'pane-blank';
+        $joined = implode("\n", $bottom);
+        $rules ??= \AICliAgents\Services\PaneInputRules::compiled();
+        foreach ($rules['block'] ?? [] as $reason => $re) {
+            foreach ($bottom as $line) {
+                if (\AICliAgents\Services\PaneInputRules::safeBlockMatch((string)$re, $line)) return (string)$reason;
+            }
+            if (\AICliAgents\Services\PaneInputRules::safeBlockMatch((string)$re, $joined)) return (string)$reason;
+        }
+        return null;
+    }
+
+    /** #1031: read the pane and return the block reason at its bottom, or null when it is clear. A read error counts as blocked. */
+    private static function bottomBlockReason(string $agentId, string $sessionId): ?string {
+        [$name, $sock] = self::resolveSession($agentId, $sessionId);
+        if ($name === '') return 'no-session';
+        $cap = self::runTmuxAt($sock, ['capture-pane', '-p', '-e', '-t', $name, '-S', '-24']);
+        if (($cap['rc'] ?? -1) !== 0) return 'capture-failed';
+        return self::bottomBlockReasonFromCapture((string)($cap['out'] ?? ''));
+    }
+
+    /** #1031: mark the queue as long-held and tell the person, once. Later ticks find the mark and do nothing. */
+    private static function notifyLongWait(string $agentId, string $sessionId): void {
+        $file = self::pendingFile($agentId, $sessionId);
+        $cur = self::withPendingLock($file, static function () use ($file): ?array {
+            $cur = is_file($file) ? json_decode((string)@file_get_contents($file), true) : null;
+            if (!is_array($cur) || !is_array($cur['senders'] ?? null) || $cur['senders'] === []) return null;
+            $fresh = false;
+            foreach ($cur['senders'] as $id => $meta) {
+                if (!is_array($meta)) $meta = ['count' => 1];
+                if (empty($meta['wait_notified'])) { $meta['wait_notified'] = true; $fresh = true; }
+                $cur['senders'][$id] = $meta;
+            }
+            if (!$fresh) return null;
+            \AICliAgents\Services\AtomicWriteService::writeJson($file, $cur);
+            return $cur;
+        });
+        if (!is_array($cur)) return;
+        try {
+            if (file_exists('/var/run/nginx.socket') && class_exists('\AICliAgents\Services\EventBus')) {
+                \AICliAgents\Services\EventBus::publish('activity', [], self::relayWaitingEntry($agentId, $sessionId, self::normalizeSenders($cur['senders'])));
+            }
+        } catch (\Throwable $e) {
+            // The tray's own poll still lists the entry.
+        }
     }
 
     /** Remove only queue entries covered by a successful drain. New messages stay queued. */

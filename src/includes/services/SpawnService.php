@@ -533,6 +533,28 @@ class SpawnService
         return TmuxService::paneAcceptsInput($agentId, $id);
     }
 
+    /**
+     * #984 follow-up: is the pane idle enough to close a reported sub-agent? The normal gate is not
+     * enough. OpenCode 2 lists a background shell in its prompt footer ("1 shell"), and that footer
+     * has no rule in the gate, so the pane looked busy for hours. TmuxService::paneIdleForAutoClose
+     * reads that footer and says idle when it lists only a background shell. Used by the auto-close
+     * sweep only; the Relay gate is unchanged. Never throws.
+     */
+    private static function idleForAutoClose(string $agentId, string $id): bool
+    {
+        // Only OpenCode 2 lists background shells in its prompt footer. Another agent keeps the gate verdict,
+        // and this also avoids a second pane capture for every other helper.
+        if ($agentId !== 'opencode2') return false;
+        try {
+            $raw = self::$paneCapture !== null
+                ? (string)(self::$paneCapture)($agentId, $id)
+                : TmuxService::capturePaneRaw($agentId, $id);
+            return TmuxService::paneIdleForAutoClose($raw, $agentId)['idle'] === true;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
     // ======================================================================
     // Slice (b): aicli_spawn_workspace
     // ======================================================================
@@ -2433,7 +2455,8 @@ class SpawnService
                 if ($id === '') continue;
                 $reportedAt = (int)($w['spawn']['report']['at'] ?? 0);
                 if (self::now() - $reportedAt < self::CLOSE_AFTER_REPORT_SECONDS) { $waiting++; continue; }
-                if (ProcessManager::isRunning($id) && !self::gate((string)($w['agentId'] ?? ''), $id)['ready']) {
+                if (ProcessManager::isRunning($id) && !self::gate((string)($w['agentId'] ?? ''), $id)['ready']
+                    && !self::idleForAutoClose((string)($w['agentId'] ?? ''), $id)) {
                     // #984: a pane that stays busy (a background shell, a spinner) must not keep a reported sub-agent open
                     // for ever. After the maximum wait the close goes on. It is the same graceful close.
                     if (self::now() - $reportedAt < self::closeWaitSeconds()) { $waiting++; continue; }

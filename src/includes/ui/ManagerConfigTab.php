@@ -22,7 +22,7 @@ $cardOnOff = static fn($v, string $default): string => (string)($v ?? $default) 
 $stGeneral = 'Tab shown: ' . ((string)($config['enable_tab'] ?? '1') === '0' ? 'No' : 'Yes')
     . ' · user ' . (string)($config['user'] ?? 'root') . ' · ' . (string)($config['root_path'] ?? '/mnt/user');
 // UX_SAFETY_AND_RECOVERY.md R5: the one-line status of the Protections card. The same text is built again in assets/ui/protection-confirm.js after a change.
-$protectionKeys = [['guard_shell', '1'], ['guard_hooks', '1'], ['guard_view_helpers', '1'], ['guard_view_ssh', '1'], ['guard_view_docker', '1'], ['guard_view_caps', '1']];
+$protectionKeys = [['guard_shell', '1'], ['guard_hooks', '1'], ['guard_view_helpers', '1'], ['guard_view_ssh', '1'], ['guard_view_docker', '1'], ['guard_view_caps', '1'], ['guard_view_parent_checkout', '1']];
 $protectionsGuardOn = (string)($config['shfs_guard'] ?? '1') === '1';
 $protectionsOn = 0;
 foreach ($protectionKeys as [$pk, $pd]) { if ($protectionsGuardOn && (string)($config[$pk] ?? $pd) === '1') $protectionsOn++; }
@@ -500,6 +500,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <?=aicli_help_panel('guard-view-caps')?>
                         </dd>
+
+                        <dt>Keep the parent checkout read-only <?=aicli_help_btn('guard-view-parent-checkout', 'Keep the parent checkout read-only')?></dt>
+                        <dd>
+                            <select name="guard_view_parent_checkout" data-aicli-weaker="0" data-aicli-protection="Keep the parent checkout read-only" aria-label="Keep the parent checkout read-only" data-testid="guard-view-parent-checkout" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_view_parent_checkout'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['guard_view_parent_checkout'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('guard-view-parent-checkout')?>
+                        </dd>
                         <?php /* SUBAGENT_CREDENTIAL_HIDING.md (#1032): independent of the share-view master switch. */ ?>
                         <dt>Hide credentials from sub-agents <?=aicli_help_btn('guard-hide-credentials', 'Hide credentials from sub-agents')?></dt>
                         <dd>
@@ -562,6 +571,16 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['confirm_close_busy'] ?? '1', "0", _('Off'))?>
                             </select>
                             <?=aicli_help_panel('confirm-close-busy')?>
+                        </dd>
+
+                        <?php /* NON_NPM_INSTALLER.md (#996): an automatic install (today the self-heal of a lost agent) must not run a vendor install script. Off by default. On is the weaker choice, so turning it On asks first. Only a person changes it. */ ?>
+                        <dt>Automatic updates for script-installed agents <?=aicli_help_btn('auto-update-script-agents', 'Automatic updates for script-installed agents')?></dt>
+                        <dd>
+                            <select name="auto_update_script_agents" data-aicli-weaker="1" data-aicli-protection="Automatic updates for script-installed agents" data-aicli-confirm-title="Turn on automatic updates for script-installed agents?" data-aicli-confirm-text="An automatic install may then run a vendor install script as root, with no click from you." data-aicli-confirm-button="Turn on" aria-label="Automatic updates for script-installed agents" data-testid="auto-update-script-agents" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['auto_update_script_agents'] ?? '0', "1", _('On'))?>
+                                <?=mk_option($config['auto_update_script_agents'] ?? '0', "0", _('Off (default)'))?>
+                            </select>
+                            <?=aicli_help_panel('auto-update-script-agents')?>
                         </dd>
                     </dl>
             <?=aicli_card_close()?>

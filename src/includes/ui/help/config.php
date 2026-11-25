@@ -180,6 +180,11 @@ HTML,
 <p>On: Close asks "Close it anyway?" when the agent of a workspace is working. Off: Close stops the agent at once. On by default.</p>
 <p>After any close, an Undo notice stays for a few seconds. Undo opens the workspace again with its conversation. A sub-agent workspace has no Undo.</p>
 HTML,
+    'auto-update-script-agents' => <<<'HTML'
+<p>Some agents install with a script that the vendor writes, for example Antigravity, Grok and Kimi Code. That script runs as root.</p>
+<p>Off: an automatic install does not run such a script. Today the only automatic install is the repair of a lost agent. A person installs or upgrades these agents in the Agent Store. On: an automatic install may run the script, and only when its fingerprint (SHA-256) is the one recorded at the last install. Off by default.</p>
+<p>The version check still shows that an update exists when this is Off.</p>
+HTML,
     'guard-shell' => <<<'HTML'
 <p>On: the shell of a workspace refuses commands such as find, grep -r and du over the share filesystem or a network mount. The agent gets the reason and the pool path to use. Off: the shell runs those commands. On by default.</p>
 HTML,
@@ -201,6 +206,10 @@ HTML,
     'guard-view-caps' => <<<'HTML'
 <p>On: the hidden view drops the admin powers that could undo it or reach past it. These are: mounts, other processes, kernel modules, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It also keeps the boot disk (/boot), the cron folders and the web folder of the server (/usr/local/emhttp) read-only. In the plugin's own folder on the boot disk, the files that the server runs at start are read-only too. Off: the powers stay and these folders stay writable. This applies only to a workspace with the hidden view. On by default.</p>
 <p>The workspace is still root. It can still stop programs, and it can still add a new file to the plugin's folder on the boot disk. Only a restricted run is a real boundary.</p>
+HTML,
+    'guard-view-parent-checkout' => <<<'HTML'
+<p>On: a helper workspace that works in a git worktree cannot write to the checkout of its parent project. The checkout is read-only in the hidden view. Two parts stay writable: the helper's own worktree folder and the .git folder of the repository, because git needs both to commit. Off: the helper can write to the whole parent checkout, also by mistake (for example through a path one level up). This applies only to a workspace with the hidden view. On by default.</p>
+<p>A workspace is still root, so this stops mistakes and not a determined agent.</p>
 HTML,
     'guard-hide-credentials' => <<<'HTML'
 <p>On: a sub-agent's private view of the shared home hides the existing credentials. These are Git credentials, GitHub and Forgejo settings, SSH keys, Docker and cloud credentials, and the plugin's secrets folder. A task cannot ask for these paths to be shown. This works when the hidden share view is Off. Missing paths stay missing. If the plugin cannot hide an existing path, the sub-agent does not start. On by default for helper workspaces.</p>
@@ -268,7 +277,7 @@ HTML,
 <p>The most sub-agents that run at the same time: for one workspace, for one agent kind, and on the whole server. A start above a limit is refused. The defaults are 8 per workspace, 8 per agent kind and 16 in total. The first two limits are 1 to 10, and the total is 1 to 20.</p>
 HTML,
     'spawn-close-wait' => <<<'HTML'
-<p>After a sub-agent reports its result, the plugin closes it when its screen is idle. Some sub-agents keep a busy screen, for example when a background shell runs. This is the longest wait, in minutes, before the plugin closes the sub-agent anyway. The close is the normal graceful close. The default is 10. The range is 1 to 120.</p>
+<p>After a sub-agent reports its result, the plugin closes it when its screen is idle. Some sub-agents keep a busy screen, for example when a background shell runs. This is the longest wait, in minutes, before the plugin closes the sub-agent anyway. The close is the normal graceful close. The default is 10. The range is 1 to 120. A background shell that OpenCode 2 lists in its footer does not count as busy, so the sub-agent closes at once.</p>
 HTML,
     'spawn-unattended' => <<<'HTML'
 <p>Lets a sub-agent run without asking you for permission, for example Codex without its sandbox. This works only in a worktree that the plugin made. Off by default, because it lowers the protection of the agent.</p>

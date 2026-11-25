@@ -2,7 +2,7 @@
  * UX_SAFETY_AND_RECOVERY.md R5 (#1004): the Protections card of the Settings page.
  *
  * A change that makes a protection weaker for the whole server asks first. A change that makes it stricter saves at
- * once. A select of the card names its weaker value in data-aicli-weaker ("0" for the share guard and its seven
+ * once. A select of the card names its weaker value in data-aicli-weaker ("0" for the share guard and its eight
  * protections, "1" for "Let agents manage the plugin"). The select then saves through autoSaveConfig() like every other
  * setting. This file also keeps the one-line status of the card (and its warning) in step with the selects.
  */
@@ -10,7 +10,7 @@
     'use strict';
 
     var CARD = 'protections';
-    var PROTECTION_NAMES = ['guard_shell', 'guard_hooks', 'guard_view_helpers', 'guard_view_ssh', 'guard_view_docker', 'guard_view_caps'];
+    var PROTECTION_NAMES = ['guard_shell', 'guard_hooks', 'guard_view_helpers', 'guard_view_ssh', 'guard_view_docker', 'guard_view_caps', 'guard_view_parent_checkout'];
     var SECRET_PROTECTION_NAMES = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers'];
 
     /** The value that the select had when the page loaded, or after the last accepted change. */

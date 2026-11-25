@@ -33,6 +33,7 @@ Words used on this page:
 | **Hide ssh keys** | The hidden view has no ssh keys, so the agent cannot ssh to this server or to another host. Applies only when the hidden view is On. | On |
 | **Docker mount check** | The `docker` command refuses a mount of a share, `/` or `/mnt`. Applies only when the hidden view is On. | On |
 | **Drop admin powers** | The hidden view drops the admin powers that could undo it or reach past it: mounts, other processes, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It keeps the boot disk (`/boot`), the cron folders and the web folder of the server (`/usr/local/emhttp`) read-only, and the files in the plugin's folder on the boot disk that the server runs at start. Applies only when the hidden view is On. | On |
+| **Keep the parent checkout read-only** | A helper that works in a git worktree cannot write to the checkout of its parent project. It can write to its own worktree folder and to the repository's `.git` folder, so it can still commit and push. Applies only when the hidden view is On. | On |
 | **Hide credentials from sub-agents** | The helper view hides existing Git, GitHub, Git-server, SSH, Docker and cloud credential paths in the shared home. This still works when the hidden share view is Off. If the plugin cannot hide a path, the helper does not start. | On for helpers |
 
 The master setting **Guard the share filesystem (recommended)** comes first. When it is Off, the six share protections are off for every workspace. It does not turn off secret protections or **Hide credentials from sub-agents**.
@@ -101,6 +102,7 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 | **Guard the share filesystem (recommended)** | Settings, Configuration, Protections | On (recommended) | Off turns off all six share protections for every workspace. It does not turn off secret protections or **Hide credentials from sub-agents**. |
 | **Shell guard** | The same part | On | Off turns off the shell wrapper for workspaces that have no own choice. |
 | **Agent tool guard** | The same part | On | Off turns off the agent hooks for workspaces that have no own choice. |
+| **Keep the parent checkout read-only** | The same part | On | Off lets a helper write to the whole checkout of its parent project. |
 | **Hide credentials from sub-agents** | The same part | On for helpers | Off lets helpers read existing credentials in the shared home. It works when the hidden share view is off. |
 | **Hidden share view for helper workspaces** | The same part | On | Off lets helpers see the shares. |
 | **Hidden share view for top-level workspaces** | The same part | Off | On hides the shares from top-level workspaces. |
@@ -108,6 +110,10 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 | **Docker mount check** | The same part | On | Off lets `docker` mount any path in the hidden view. |
 | **Drop admin powers** | The same part | On | Off keeps the admin powers in the hidden view. |
 | **Protection settings…** | The row menu of a workspace | Each row: use the server default | Each row can be On or Off for that workspace, from its next start. |
+
+### Give helpers a key to read
+
+A helper cannot read `~/.claude/secrets`. To give helpers one key (for example the free OpenCode 2 router key), make the folder `~/.config/aicli/helper-keys/` in your home, put a copy of that key in it, and point the `{file:...}` line of the OpenCode 2 settings to the new file. Every helper can read this folder and cannot change it. Use only a key that is meant for helpers. The plugin never moves a key for you.
 
 ## What to do when something looks wrong
 
@@ -124,6 +130,7 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-25** — New setting **Keep the parent checkout read-only**: a helper cannot write to the checkout of its parent project. A helper can read keys that you put in the folder `~/.config/aicli/helper-keys/`; the folder is read-only for the helper, and `~/.claude/secrets` stays hidden. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issues #1074 and #1083.
 - **2026-11-24** — Helpers hide existing credential paths from their shared home. The protection works when the share view is off, and an agent can only turn it on. Spec `docs/specs/SUBAGENT_CREDENTIAL_HIDING.md`, issue #1032.
 - **2026-11-16** — **Drop admin powers** also removes direct disk reads, new devices, restart, the clock and the network set-up, and keeps the boot disk, the cron folders, the web folder and the plugin's start files read-only in the hidden view. A new part says what the protections do not stop. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issue #998.
 - **2026-11-14** — Each protection of the guard is now a separate setting with a server default and a choice for each workspace. The row menu item is now **Protection settings…**. The old item **Allow recursive reads over shares and network mounts for this workspace** is replaced: a workspace that used it keeps the shell guard and the agent tool guard off. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md` (R18), issue #972.
