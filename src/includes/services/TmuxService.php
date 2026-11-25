@@ -2688,8 +2688,9 @@ class TmuxService {
     private const BACKGROUND_SHELL_FOOTER_RE = '/\b\d{1,2}\s+shells?\b/u';
 
     /**
-     * Footer markers of a RUNNING model turn: the interrupt hint, a retry that OpenCode owns, and
-     * the spinner glyph followed by a working status word. A background shell has no such marker.
+     * Markers that normally mean a RUNNING model turn: the interrupt hint, a retry that OpenCode
+     * owns, and the spinner glyph followed by a working status word. A background shell can also
+     * cause the interrupt hint, so paneIdleForAutoClose() handles that combination specially.
      */
     private const RUNNING_TURN_RE = '/(?:\besc(?:\s+again)?(?:\s+to\s+|\s+)(?:interrupt|stop|exit)\b|\bretrying\s+in\s+\d+|\breconnecting\b|\battempt\s+#\d+|\x{25AA}\s+(?:Running|Working|Thinking|Starting|Stopping|Reconnecting)\b)/iu';
 
@@ -2704,12 +2705,11 @@ class TmuxService {
      * footer, so it held a reported sub-agent open until the maximum wait. A footer that lists ONLY
      * a background shell is idle: no running model turn is in it.
      *
-     * Safety: the shell rule runs BEFORE the gate verdict, so a busy footer still counts as busy.
-     * A pane that shows the running-turn markers (the interrupt hint, a retry, the spinner with a
-     * working word) is not idle when it lists no shell. When OpenCode 2 shows both a shell and the
-     * interrupt hint, the shell wins: this is the reported screen, and the shell is the reason the
-     * hint is there. A retry or a reconnect still wins over the shell, because OpenCode will resume
-     * by itself. The caller uses this only for the auto-close sweep, never for the Relay gate.
+     * Safety: a shell-only footer is idle unless a retry/reconnect marker or explicit model status
+     * is present. A retry or reconnect wins because OpenCode will resume by itself. An explicit
+     * model status also wins. The interrupt hint alone does not prove a live turn when a shell is
+     * listed, because the shell can cause it. Without a shell, the full running-turn marker set is
+     * busy. The caller uses this only for the auto-close sweep, never for the Relay gate.
      *
      * @return array{idle:bool,reason:string}
      */
@@ -2720,7 +2720,10 @@ class TmuxService {
             // The prompt footer is under the input box: the last screen rows hold it.
             $tail = implode("\n", array_slice(preg_split('/\R/', $plain) ?: [], -6));
             $listsShell = preg_match(self::BACKGROUND_SHELL_FOOTER_RE, $tail) === 1;
-            if ($listsShell && preg_match(self::TURN_RETRY_RE, $tail) !== 1) {
+            // A background shell explains the interrupt hint, but it does not explain a live
+            // model status such as "Working" or "Thinking". Do not close a pane in that state.
+            $modelStatus = preg_match('/\x{25AA}\s+(?:Running|Working|Thinking|Starting|Stopping|Reconnecting)\b/iu', $tail) === 1;
+            if ($listsShell && preg_match(self::TURN_RETRY_RE, $tail) !== 1 && !$modelStatus) {
                 return ['idle'=>true, 'reason'=>'background-shell-only'];
             }
             if (preg_match(self::RUNNING_TURN_RE, $tail) === 1) {

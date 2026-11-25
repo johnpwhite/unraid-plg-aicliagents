@@ -142,7 +142,9 @@ class ShfsView
             $home = rtrim((string)$home, '/');
             if ($home === '' || self::badChars($home)) continue;
             $p = $home . '/' . self::HELPER_KEYS_REL;
-            if (is_link($p) || !is_dir($p)) continue;
+            // Check every path segment: a parent such as .config can be a link even when
+            // the final helper-keys folder is a directory. A bind then follows that link.
+            if (self::hasLinkSegment($p) || !is_dir($p)) continue;
             $out[$p] = true;
         }
         return array_keys($out);
