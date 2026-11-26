@@ -3,7 +3,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/storage/resolve_paths.sh" || { echo 'reso
 # relay-http-up.sh — idempotent bring-up of the plugin-owned Relay HTTP listener
 # (Forgejo #113 / docs/specs/RELAY_HTTP_TRANSPORT.md).
 #
-# Modelled on the old secret-service-up.sh (archive/secret-service). The listener is a separate process from the
+# Modelled on the old keyring launcher (archive/secret-service). The listener is a separate process from the
 # Unraid webGUI on purpose: Unraid gives plugins no nginx include hook (#114),
 # and patching its locations.conf could take the whole webGUI down.
 #

@@ -15,7 +15,8 @@ _SS_RESOLVER="$(dirname "${BASH_SOURCE[0]}")/../storage/resolve_paths.sh"
 source "$_SS_RESOLVER" 2>/dev/null || true
 
 aicli_legacy_secret_service_cleanup() {
-    local dir="${AICLI_SECRET_SERVICE_DIR:-${MOUNT_ROOT:-/tmp/unraid-aicliagents}/secret-service}"
+    [ -n "${AICLI_SECRET_SERVICE_DIR:-${MOUNT_ROOT:-}}" ] || return 0
+    local dir="${AICLI_SECRET_SERVICE_DIR:-${MOUNT_ROOT}/secret-service}"
     local proc=/proc self=$$ d pid cmd n alive
     # The runtime folder of the old feature is the only folder this removes.
     case "$dir" in
