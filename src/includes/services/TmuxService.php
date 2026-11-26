@@ -2545,7 +2545,7 @@ class TmuxService {
      */
     public static function paneStateFromCapture(string $capture, ?string $agentId = null, ?array $rules = null): array {
         $raw = rtrim($capture, "\r\n");
-        $capture = self::plainPaneText($raw);
+        $capture = self::plainPaneText($raw, $agentId);
         // #349 (2026-09-29): a blank pane is NOT an idle agent. The launch script
         // clears the screen just before it starts the agent (aicli-shell.sh
         // `clear`), so for the first second or two after a launch the pane is
@@ -3032,32 +3032,41 @@ class TmuxService {
      * suggestion outright and the inserted text is not dim, so delivering into that
      * pane discards a suggestion and never operator input.
      *
-     * ONLY the prompt line is treated this way. Dim is used throughout a TUI for hints
-     * and secondary text, and blanking it everywhere could erase a real menu row. A
-     * line that mixes typed text with a dim completion keeps its content and still
-     * defers, because the typed part is not dim.
+     * Only the prompt line is treated this way. Dim is used throughout a TUI for hints
+     * and secondary text, so blanking it everywhere could erase a real menu row. The
+     * RGB hint colour is accepted only for its named agent and only when all prompt
+     * text uses it. Other typed text and a typed prefix with a dim completion keep
+     * their content and still defer.
      */
-    public static function plainPaneText(string $capture): string {
+    public static function plainPaneText(string $capture, ?string $agentId = null): string {
         if (strpos($capture, "\x1b") === false) return $capture;   // already plain
         $out = [];
-        foreach (preg_split('/\R/', $capture) as $line) $out[] = self::plainPaneLine((string)$line);
+        foreach (preg_split('/\R/', $capture) as $line) $out[] = self::plainPaneLine((string)$line, $agentId);
         return implode("\n", $out);
     }
 
     /**
-     * One line: strip CSI/OSC sequences, tracking which surviving bytes were dim, then
-     * apply the ghost-suggestion rule above. Byte-wise on purpose — the dim flags only
-     * have to line up with the plain string's own offsets.
+     * One line: strip CSI/OSC sequences, tracking dim and foreground state for each
+     * surviving byte, then apply the ghost-suggestion rule above.
      */
-    private static function plainPaneLine(string $line): string {
-        $plain = ''; $dim = []; $isDim = false; $len = strlen($line);
+    private const GHOST_HINT_FOREGROUNDS = [
+        // Muse Code draws its empty-input hint in this RGB foreground colour.
+        'muse-code' => '38;2;103;108;116',
+    ];
+
+    private static function plainPaneLine(string $line, ?string $agentId = null): string {
+        $plain = ''; $dim = []; $foregrounds = []; $isDim = false; $foreground = null; $len = strlen($line);
         for ($i = 0; $i < $len; ) {
             if ($line[$i] === "\x1b") {
                 if (($line[$i + 1] ?? '') === '[') {                      // CSI
                     $j = $i + 2;
                     while ($j < $len && ord($line[$j]) >= 0x20 && ord($line[$j]) <= 0x3F) $j++;
                     if ($j < $len) {
-                        if ($line[$j] === 'm') $isDim = self::applySgr(substr($line, $i + 2, $j - $i - 2), $isDim);
+                        if ($line[$j] === 'm') {
+                            $sgr = substr($line, $i + 2, $j - $i - 2);
+                            $isDim = self::applySgr($sgr, $isDim);
+                            $foreground = self::applySgrForeground($sgr, $foreground);
+                        }
                         $i = $j + 1; continue;
                     }
                 } elseif (($line[$i + 1] ?? '') === ']') {                 // OSC … BEL | ESC \
@@ -3067,7 +3076,8 @@ class TmuxService {
                 }
                 $i++; continue;                                            // lone ESC
             }
-            $plain .= $line[$i]; $dim[] = $isDim; $i++;
+            $plain .= $line[$i];
+            $dim[] = $isDim; $foregrounds[] = $foreground; $i++;
         }
         // U+203A added 2026-09-10: codex-cli uses it as its prompt glyph, and its idle
         // placeholder ("Ask Codex to do anything") is dim exactly like Claude's ghost
@@ -3075,11 +3085,16 @@ class TmuxService {
         if (!preg_match('/^([^\S\r\n]*)([❯➤▶»›])([ \t\x{00A0}]*)(\S.*)$/u', $plain, $m)) return $plain;
         $offset = strlen($m[1]) + strlen($m[2]) + strlen($m[3]);
         $rest   = $m[4];
+        $hintForeground = self::GHOST_HINT_FOREGROUNDS[$agentId ?? ''] ?? null;
+        $allDim = true;
+        $allHintForeground = $hintForeground !== null;
         for ($k = 0, $n = strlen($rest); $k < $n; $k++) {
             if ($rest[$k] === ' ' || $rest[$k] === "\t") continue;
-            if (empty($dim[$offset + $k])) return $plain;                  // real content — keep it
+            if (empty($dim[$offset + $k])) $allDim = false;
+            if (($foregrounds[$offset + $k] ?? null) !== $hintForeground) $allHintForeground = false;
+            if (!$allDim && !$allHintForeground) return $plain;            // real content — keep it
         }
-        return $m[1] . $m[2] . $m[3];                                      // ghost only — bare prompt
+        return ($allDim || $allHintForeground) ? $m[1] . $m[2] . $m[3] : $plain;
     }
 
     /**
@@ -3101,6 +3116,36 @@ class TmuxService {
             elseif ($p === '0' || $p === '22') $isDim = false;
         }
         return $isDim;
+    }
+
+    /** Fold one SGR parameter string into the current foreground colour token. */
+    private static function applySgrForeground(string $body, ?string $foreground): ?string {
+        $parts = explode(';', $body === '' ? '0' : $body);
+        for ($k = 0, $n = count($parts); $k < $n; $k++) {
+            $p = $parts[$k] === '' ? '0' : $parts[$k];
+            if ($p === '38') {
+                $mode = $parts[$k + 1] ?? '';
+                if ($mode === '2' && isset($parts[$k + 4])) {
+                    $foreground = '38;2;' . implode(';', array_slice($parts, $k + 2, 3));
+                    $k += 4;
+                } elseif ($mode === '5' && isset($parts[$k + 2])) {
+                    $foreground = '38;5;' . $parts[$k + 2];
+                    $k += 2;
+                } else {
+                    $foreground = 'other';
+                    $k++;
+                }
+                continue;
+            }
+            if ($p === '48' || $p === '58') {
+                $mode = $parts[$k + 1] ?? '';
+                $k += ($mode === '5') ? 2 : (($mode === '2') ? 4 : 1);
+                continue;
+            }
+            if ($p === '0' || $p === '39') $foreground = null;
+            elseif (preg_match('/^(?:3[0-7]|9[0-7])$/D', $p)) $foreground = 'ansi:' . $p;
+        }
+        return $foreground;
     }
 
     /**
