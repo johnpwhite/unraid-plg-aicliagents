@@ -697,6 +697,8 @@ How to call it:
 - `maxMinutes` (1 to 1440, optional) is a time limit. If the sub-agent has not
   reported after that long, you get one message and the plugin records the event
   `workspace.task_overdue`. The sub-agent keeps running; stop it yourself if needed.
+- The reply may carry `warnings`. Read every warning and `view.bound` before you
+  rely on the helper. They show when its task points to files it cannot see.
 - For a Codex sub-agent in a worktree, the tool trusts the folder for Codex before
   the start and removes that trust when the sub-agent closes. `relayEnv` in the
   reply says whether the agent's commands keep the Relay command.

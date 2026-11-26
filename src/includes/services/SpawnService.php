@@ -727,6 +727,68 @@ class SpawnService
         return true;
     }
 
+    private const MAX_TASK_FILE_REFERENCES = 16;
+    private const TASK_FILE_EXTENSIONS = '(?:php|py|js|jsx|ts|tsx|mjs|cjs|vue|svelte|html|css|scss|json|jsonc|yaml|yml|toml|ini|xml|sql|sh|bash|zsh|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|rb|pl|ex|exs|erl|hrl|lua|r|m|mm|dart|proto|graphql|gql|tf|hcl|md|mdx|txt|rst|adoc)';
+
+    /** True when a named share path is covered by a path in the reply's view.bound list. */
+    private static function taskHasBoundPath(array $taskPaths, array $bound): bool
+    {
+        foreach ($taskPaths as $taskPath) {
+            if (!is_string($taskPath) || $taskPath === '') continue;
+            foreach ($bound as $entry) {
+                if (!is_array($entry)) continue;
+                $boundPath = rtrim((string)($entry['path'] ?? ''), '/');
+                if ($boundPath !== '' && ($taskPath === $boundPath || strpos($taskPath, $boundPath . '/') === 0)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Check only the top level. The task and helper files are data, so this does not recurse. */
+    private static function helperFolderHasOnlyPluginFiles(string $folder): bool
+    {
+        $entries = @scandir($folder);
+        if (!is_array($entries)) return false;
+        $pluginFiles = ['.aicli-task', '.aicli-temp', '.gitignore'];
+        foreach ($entries as $entry) {
+            if ($entry === '.' || $entry === '..' || in_array($entry, $pluginFiles, true)) continue;
+            // A .git worktree pointer is not an empty folder. Checked-out files also count as content.
+            return false;
+        }
+        return true;
+    }
+
+    /** Check a bounded set of relative task file names without walking the helper tree. */
+    private static function taskNamesMissingFile(string $task, string $folder): bool
+    {
+        $pattern = '~(?<![A-Za-z0-9])((?:\\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\\.' . self::TASK_FILE_EXTENSIONS . ')(?![A-Za-z0-9])~i';
+        if (preg_match_all($pattern, $task, $matches) < 1) return false;
+        foreach (array_slice($matches[1], 0, self::MAX_TASK_FILE_REFERENCES) as $relative) {
+            $relative = (string)$relative;
+            if (strpos($relative, './') === 0) $relative = substr($relative, 2);
+            if ($relative === '' || strlen($relative) > 512 || $relative[0] === '/' || preg_match('~(?:^|/)\\.\\.?($|/)~', $relative) === 1) continue;
+            if (!is_file(rtrim($folder, '/') . '/' . $relative)) return true;
+        }
+        return false;
+    }
+
+    private static function taskUsesSourceWordsWithoutAbsolutePath(string $task): bool
+    {
+        if (preg_match('~\\b(?:mounted|source\\s+folder|source\\s+tree)\\b~i', $task) !== 1) return false;
+        return preg_match('~(?<![A-Za-z0-9_./-])/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+~', $task) !== 1;
+    }
+
+    /** Return the one advisory warning for a task that points outside the helper's visible files. */
+    private static function missingTaskFilesWarning(string $task, string $folder, array $hostPaths, array $taskPaths, array $view): ?string
+    {
+        if ((string)($view['status'] ?? '') !== 'built' || $hostPaths !== []) return null;
+        if (self::taskHasBoundPath($taskPaths, (array)($view['bound'] ?? []))) return null;
+        if (!self::helperFolderHasOnlyPluginFiles($folder)
+            && !self::taskNamesMissingFile($task, $folder)
+            && !self::taskUsesSourceWordsWithoutAbsolutePath($task)) return null;
+        return "The helper sees only its own folder $folder. The task refers to files that are not in it, and no hostPaths were given. Pass hostPaths [{path, mode: 'ro'}] or name the absolute path in the task, then start the helper again.";
+    }
+
     /**
      * The shared part of spawn() and spawnForRun(): checks, then side effects.
      *
@@ -1024,6 +1086,13 @@ class SpawnService
                     'masked' => array_values((array)($viewPlan['masks'] ?? [])),
                 ];
                 if (!empty($viewPlan['skipped'])) $result['view']['skipped'] = $viewPlan['skipped'];
+                $warning = self::missingTaskFilesWarning(
+                    $task, $folder, (array)($viewInput['hostPaths'] ?? []), (array)($viewInput['taskPaths'] ?? []), $result['view']
+                );
+                if ($warning !== null) {
+                    $result['warnings'] = [$warning];
+                    LogService::log($warning, LogService::LOG_WARN, 'Spawn', false);
+                }
             }
             return $result;
         } catch (\Throwable $e) {
