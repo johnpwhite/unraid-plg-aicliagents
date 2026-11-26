@@ -29,6 +29,11 @@ final class QuotaDetectionService
     private const CLAUDE_NATIVE_WAIT = '~Claude\s+Code\s+will\s+continue\s+automatically\s+at\s+([A-Z][a-z]{2})\s+(\d{1,2}),\s*(\d{1,2})(?::(\d{2}))?\s*([ap])m(?:\s+\(([^)]+)\))?~iu';
     private const CLAUDE_NATIVE_CANCELLED = '~Automatic\s+continue\s+cancelled~iu';
 
+    private const MUSE_STOP = '~(?:This\s+turn\s+stopped\s+because\s+your\s+usage\s+limit\s+was\s+reached\.|Usage\s+exhausted(?:\s+\(last\s+reported\))?)~iu';
+    private const MUSE_CLOCK_RESET = '~(?:your\s+usage\s+)?resets\s+at\s+(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?(?:\s+\(([^)]+)\))?~iu';
+    private const MUSE_DATE_RESET = '~(?:your\s+usage\s+)?resets\s+(?:at\s+)?([A-Z][a-z]{2})[a-z]{0,6}\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?(?:\s+(20\d{2}))?,?\s*(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?(?:\s+\(([^)]+)\))?~iu';
+    private const MUSE_RESET_TIME_HINT = '~\bresets\b.{0,80}(?:\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?|\b[A-Z][a-z]{2,8}\s+\d{1,2})~iu';
+
     /**
      * OpenCode and its fork Kilo (SCHEDULED_CONTINUE.md, 2026-09-26). A usage
      * quota shows on the status line under the input box, and the TUI wraps it:
@@ -78,6 +83,9 @@ final class QuotaDetectionService
             ['agent' => 'claude-code', 'kind' => 'quota', 'id' => 'claude-weekly-reset', 're' => self::CLAUDE_RESET],
             ['agent' => 'claude-code', 'kind' => 'quota', 'id' => 'claude-clock-reset', 're' => self::CLAUDE_CLOCK_RESET],
             ['agent' => 'claude-code', 'kind' => 'quota', 'id' => 'claude-native-wait', 're' => self::CLAUDE_NATIVE_WAIT],
+            ['agent' => 'muse-code', 'kind' => 'quota', 'id' => 'muse-stop-line', 're' => self::MUSE_STOP],
+            ['agent' => 'muse-code', 'kind' => 'quota', 'id' => 'muse-clock-reset', 're' => self::MUSE_CLOCK_RESET],
+            ['agent' => 'muse-code', 'kind' => 'quota', 'id' => 'muse-date-reset', 're' => self::MUSE_DATE_RESET],
         ];
         foreach (self::OPENCODE_AGENTS as $a) {
             $rows[] = ['agent' => $a, 'kind' => 'quota', 'id' => 'opencode-usage-quota', 're' => self::OPENCODE_QUOTA];
@@ -91,6 +99,7 @@ final class QuotaDetectionService
     {
         if ($agentId === 'claude-code') return self::detectClaude($text, $now);
         if (in_array($agentId, self::OPENCODE_AGENTS, true)) return self::detectOpencode($text, $now);
+        if ($agentId === 'muse-code') return self::detectMuse($text, $now);
         if ($agentId !== 'codex-cli') return null;
         // Forgejo #613: look only at the bottom rows, the same rows sendDecision uses. An old limit
         // message that scrolled above them is not current, even while it is still in the capture.
@@ -133,6 +142,49 @@ final class QuotaDetectionService
             'at' => $now + self::CODEX_FALLBACK_SECONDS,
             'reason' => 'Codex reported a usage limit without an explicit retry time; using the five-hour fallback.',
             'fingerprint' => self::fingerprint($text, 'codex-fallback'),
+        ];
+    }
+
+    /** Muse: only a current stopped-turn line schedules a Continue. */
+    private static function detectMuse(string $text, int $now): ?array
+    {
+        $tail = self::codexTail($text);
+        $hit = self::museLastStopRow($tail);
+        if ($hit < 0 || self::museResumedAfterLimit($text)) return null;
+        $text = implode("\n", array_slice($tail, $hit, 5));
+
+        if (preg_match(self::MUSE_DATE_RESET, $text, $m)) {
+            $at = self::namedDateTime($now, (string)$m[1], (int)$m[2], (int)$m[4], (int)($m[5] ?: 0), (string)$m[6], (string)($m[7] ?? ''), (int)($m[3] ?: 0));
+            if ($at !== null) {
+                return [
+                    'source' => 'quota-detect',
+                    'at' => $at,
+                    'reason' => 'Muse Code reported an explicit usage reset time.',
+                    'fingerprint' => self::fingerprint($text, 'muse-date-reset'),
+                ];
+            }
+        }
+
+        if (preg_match(self::MUSE_CLOCK_RESET, $text, $m)) {
+            $at = self::nextClockTime($now, (int)$m[1], (int)($m[2] ?: 0), (string)$m[3], (string)($m[4] ?? ''));
+            if ($at !== null) {
+                return [
+                    'source' => 'quota-detect',
+                    'at' => $at,
+                    'reason' => 'Muse Code reported an explicit usage reset time.',
+                    'fingerprint' => self::fingerprint($text, 'muse-clock-reset'),
+                ];
+            }
+        }
+
+        // Do not replace a reset time that is shown but cannot be parsed with a guess.
+        if (preg_match(self::MUSE_RESET_TIME_HINT, $text)) return null;
+
+        return [
+            'source' => 'quota-detect',
+            'at' => $now + self::CODEX_FALLBACK_SECONDS,
+            'reason' => 'Muse Code reported a usage limit without a reset time; using the five-hour fallback.',
+            'fingerprint' => self::fingerprint($text, 'muse-fallback'),
         ];
     }
 
@@ -477,15 +529,11 @@ final class QuotaDetectionService
     }
 
     /**
-     * Send-time policy for an OpenCode/Kilo quota schedule:
-     *   'wait'   OpenCode's own "[retry in …]" wait is on screen; it owns the
-     *            retry, so keep the entry and look again on a later tick.
-     *   'clear'  the task resumed: the quota line is gone, newer output follows
-     *            it, or the agent is busy. Drop the Continue.
-     *   'send'   the quota line is still the newest output, with no countdown
-     *            and no busy marker: OpenCode gave up, so type the Continue.
-     * The readiness gate (paneAcceptsInput) still decides "idle at its prompt".
-     * Any other schedule returns 'send' (no extra check).
+     * Send-time policy for a detected quota schedule. Codex and Muse clear the
+     * entry when the stop line is gone or work resumed. OpenCode and Kilo wait
+     * while their retry countdown shows, clear on newer work, and send when
+     * their quota line stays newest after the countdown ends. The readiness
+     * gate still decides whether the pane is idle. Other schedules return send.
      */
     public static function sendDecision(string $agentId, string $raw, array $entry, ?int $now = null): string
     {
@@ -496,6 +544,10 @@ final class QuotaDetectionService
             // Typing Continue into an idle Codex would start a turn nobody asked for.
             if (self::codexLastLimitRow(self::codexTail($raw)) < 0) return 'clear';
             return self::codexResumedAfterLimit($raw) ? 'clear' : 'send';
+        }
+        if ($agentId === 'muse-code') {
+            if (self::museLastStopRow(self::codexTail($raw)) < 0) return 'clear';
+            return self::museResumedAfterLimit($raw) ? 'clear' : 'send';
         }
         $q = self::opencodeQuota($raw);
         if ($q === null || $q['newer']) return 'clear';
@@ -511,10 +563,10 @@ final class QuotaDetectionService
         return 'send';
     }
 
-    /** True for a detected OpenCode/Kilo/Codex quota schedule, which is checked again at send time. */
+    /** True for a detected OpenCode/Kilo/Codex/Muse quota schedule, which is checked again at send time. */
     public static function hasSendDecision(string $agentId, array $entry): bool
     {
-        return (in_array($agentId, self::OPENCODE_AGENTS, true) || $agentId === 'codex-cli') && ($entry['source'] ?? '') === 'quota-detect';
+        return (in_array($agentId, self::OPENCODE_AGENTS, true) || in_array($agentId, ['codex-cli', 'muse-code'], true)) && ($entry['source'] ?? '') === 'quota-detect';
     }
 
     /** The bottom rows of a Codex pane, as plain text. */
@@ -551,6 +603,34 @@ final class QuotaDetectionService
             if (PaneInputRules::safeMatch($busy, $t) || preg_match('/^Working\s*\(/u', ltrim($t, " \t•●·"))) return true;
             if (preg_match('/^[•●]\s*\S/u', $t)) return true;
             if (preg_match('/^›\s*(?!Ask\s+Codex\b)\S/u', $t)) return true;
+        }
+        return false;
+    }
+
+    /** Index of the LAST Muse stop row in the pane tail, or -1 when it is not on screen. */
+    private static function museLastStopRow(array $lines): int
+    {
+        $hit = -1;
+        foreach ($lines as $i => $line) {
+            $wrapped = implode(' ', array_slice($lines, $i, 3));
+            if (PaneInputRules::safeMatch(self::MUSE_STOP, $wrapped)) $hit = $i;
+        }
+        return $hit;
+    }
+
+    /** Muse: true when a person or the agent wrote new work below the last stop line. */
+    private static function museResumedAfterLimit(string $raw): bool
+    {
+        $lines = self::codexTail($raw);
+        $hit = self::museLastStopRow($lines);
+        if ($hit < 0) return false;
+        $busy = TransientErrorService::patterns()['busy']['esc-to-interrupt'];
+        foreach (array_slice($lines, $hit + 1) as $row) {
+            $t = trim((string)$row);
+            if ($t === '') continue;
+            if (PaneInputRules::safeMatch($busy, $t) || preg_match('/^Working\s*\(/u', ltrim($t, " \t•●·"))) return true;
+            if (preg_match('/^[•●]\s*\S/u', $t)) return true;
+            if (preg_match('/^›\s*(?!Ask\s+Muse\b)\S/u', $t)) return true;
         }
         return false;
     }
