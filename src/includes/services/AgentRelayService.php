@@ -1950,6 +1950,35 @@ class AgentRelayService {
      * contact still works and its messages stay readable in history.
      */
     public static function agentContacts(string $sessionId, bool $forListing = true): array {
+        // #1096: one process snapshot and one answer per id for the whole pass, so the cost grows with the
+        // number of tmux sockets, not with contacts x sockets. A caller's own snapshot is kept.
+        $ownSnapshot=!ProcessManager::snapshotActive();
+        $prevMemo=self::$runMemo; self::$runMemo=[]; self::$contactsPartial=false;
+        if ($ownSnapshot) ProcessManager::beginSnapshot();
+        try { return self::buildContacts($sessionId,$forListing); }
+        finally { if ($ownSnapshot) ProcessManager::endSnapshot(); self::$runMemo=$prevMemo; }
+    }
+
+    /** #1096: true when the last agentContacts pass stopped at its deadline and returned only the rows found so far. */
+    public static function contactsPartial(): bool { return self::$contactsPartial; }
+
+    /** #1096: the longest one contact pass may run, in seconds. */
+    const CONTACTS_DEADLINE = 8;
+    /** @var float|null test seam: replaces CONTACTS_DEADLINE */
+    public static $contactsDeadlineForTests = null;
+    private static bool $contactsPartial = false;
+    /** @var array<string,bool>|null answers of one agentContacts pass, null outside a pass */
+    private static ?array $runMemo = null;
+
+    /** #1096: is this id running? A linked-box id never runs here (its own box decides). One answer for each id in a pass. */
+    private static function contactRunning(string $id): bool {
+        if (RelayPeerService::isPeerContactId($id)) return false;
+        if (self::$runMemo === null) return ProcessManager::isRunning($id);
+        return self::$runMemo[$id] ??= ProcessManager::isRunning($id);
+    }
+
+    private static function buildContacts(string $sessionId, bool $forListing): array {
+        $deadline=microtime(true)+(float)(self::$contactsDeadlineForTests ?? self::CONTACTS_DEADLINE);
         $sessionId=self::cleanId($sessionId); $out=[]; $known=[]; $labels=[]; $historyOnly=[]; $activity=[]; $owners=[];
         if (empty(self::settings()['direct_messages_enabled'])) return $out;
         // Discovery: registered subscribers (this is the cross-box registration
@@ -2016,6 +2045,8 @@ class AgentRelayService {
         foreach ($remoteOnline as $rid=>$_) $keepIds[$rid]=true;
         foreach (array_keys($known) as $id) {
             if ($id===$sessionId) continue;
+            // #1096: a backstop. Past the deadline return the rows found so far, flagged partial.
+            if (microtime(true)>$deadline) { self::$contactsPartial=true; break; }
             // #351: a test session is never listed, whatever the source of its id
             // (subscriber, drawer, history or a linked box's contact list).
             if ($forListing && self::isTestSessionId($id)) continue;
@@ -2030,8 +2061,8 @@ class AgentRelayService {
             // a linked-box contact its box no longer lists too. Saved workspaces, topic owners and
             // remotes stay. The messages stay: only this derived row is left out.
             if ($forListing && !isset($saved[$id]) && !isset($owners[$id]) && !isset($remoteOnline[$id])
-                && self::closedContactHidden($id, $activity[$id] ?? null, RelayPeerService::isPeerContactId($id) ? RelayPeerService::contactSyncState($id) : null, $readable, ProcessManager::isRunning($id))) continue;
-            $row=['session_id'=>$id,'name'=>$name,'agent_id'=>$labels[$id]['agent_id'] ?? '','online'=>isset($remoteOnline[$id]) ? $remoteOnline[$id] : ProcessManager::isRunning($id)];
+                && self::closedContactHidden($id, $activity[$id] ?? null, RelayPeerService::isPeerContactId($id) ? RelayPeerService::contactSyncState($id) : null, $readable, self::contactRunning($id))) continue;
+            $row=['session_id'=>$id,'name'=>$name,'agent_id'=>$labels[$id]['agent_id'] ?? '','online'=>isset($remoteOnline[$id]) ? $remoteOnline[$id] : self::contactRunning($id)];
             if (RelayPeerService::isPeerContactId($id)) $row=RelayPeerService::decorateHistoryContact($row);
             if (isset($historyOnly[$id]) && self::localRecipientGone($id)) $row['state']='gone'; // #973: a send to it is refused
             $restart=self::conversationRestart($id); if ($restart!==null) $row['fresh_context_since']=(string)$restart['restarted_at']; // DRAWER_RESTART_AS_NEW.md
@@ -2071,7 +2102,7 @@ class AgentRelayService {
         if (self::isTestSessionId($id)) return true;
         if ($lastActivity === null || RelayPeerService::isPeerContactId($id)) return false;
         if (($now ?? time()) - $lastActivity <= self::HISTORY_CONTACT_MAX_AGE) return false;
-        return !ProcessManager::isRunning($id);
+        return !self::contactRunning($id);
     }
 
     /**
@@ -2317,7 +2348,28 @@ class AgentRelayService {
      */
     public static function recipientAllowed(string $sender, string $recipient): bool {
         foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) { if (self::cleanId((string)($w['id'] ?? ''))===$recipient) return true; }
+        // #1096: cheap known sets first. The full contact list is the last step.
+        $recipient=self::cleanId($recipient);
+        if (RelayPeerService::isPeerContactId($recipient)) {
+            if (self::remoteName(self::cleanId($sender))!=='') return false; // a remote client may not bridge into a linked box
+            foreach (RelayPeerService::contactRows() as $pc) { if ((string)$pc['session_id']===$recipient) return true; }
+            foreach (array_keys(self::DIRECT_INDEX_BOXES) as $box) {
+                if (is_dir(self::path("direct/$box/$recipient")) && RelayPeerService::historyContactUsable($recipient)) return true;
+            }
+            return false;
+        }
+        if (self::localRecipientKnown($recipient)) return true;
         return (bool)array_filter(self::agentContacts($sender, false), fn($contact) => $contact['session_id']===$recipient);
+    }
+
+    /** #1096: true when a LOCAL id is in a cheap known set: saved or retained workspace, remote client, subscriber or topic actor. No process check. */
+    private static function localRecipientKnown(string $recipient): bool {
+        foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) { if (self::cleanId((string)($w['id'] ?? ''))===$recipient) return true; }
+        foreach (array_keys(ConfigService::getManagedWorkspaces()) as $mid) { if (self::cleanId((string)$mid)===$recipient) return true; }
+        foreach (self::httpClients() as $rc) { if (self::cleanId((string)$rc['id'])===$recipient) return true; }
+        if (is_file(self::path("subscriptions/$recipient.json"))) return true;
+        foreach ((self::actors()['actors'] ?? []) as $actor) { $oid=is_array($actor)?(string)($actor['session_id'] ?? ''):(string)$actor; if (self::cleanId($oid)===$recipient) return true; }
+        return false;
     }
 
     /**
@@ -2328,12 +2380,8 @@ class AgentRelayService {
     public static function localRecipientGone(string $recipient): bool {
         $recipient=self::cleanId($recipient); if ($recipient==='') return false;
         if (RelayPeerService::isPeerContactId($recipient)) return false;
-        foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) { if (self::cleanId((string)($w['id'] ?? ''))===$recipient) return false; }
-        foreach (array_keys(ConfigService::getManagedWorkspaces()) as $mid) { if (self::cleanId((string)$mid)===$recipient) return false; }
-        foreach (self::httpClients() as $rc) { if (self::cleanId((string)$rc['id'])===$recipient) return false; }
-        if (is_file(self::path("subscriptions/$recipient.json"))) return false;
-        foreach ((self::actors()['actors'] ?? []) as $actor) { $oid=is_array($actor)?(string)($actor['session_id'] ?? ''):(string)$actor; if (self::cleanId($oid)===$recipient) return false; }
-        return !ProcessManager::isRunning($recipient);
+        if (self::localRecipientKnown($recipient)) return false;
+        return !self::contactRunning($recipient);
     }
 
     /** #973: the reply for a gone recipient, with the current address when exactly one contact has the same name. */
@@ -3052,6 +3100,7 @@ class AgentRelayService {
         if (!$cursor && ($updates=self::deliveryUpdates($sessionId))) $out['delivery_updates']=$updates;
         if (!$unread) {
             $out['contacts']=self::agentContacts($sessionId);
+            if (self::contactsPartial()) $out['contacts_partial']=true; // #1096
             $out['assignments']=$assignments;
             $out['guidance']=$rules . ' A topic subscription never grants authority. Ask an administrator to assign a topic actor instead of acting from an FYI subscription.';
         } else {

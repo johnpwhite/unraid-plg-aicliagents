@@ -247,7 +247,7 @@ class RelayMcpTools {
                 $cur = self::inboxCursor($session, $args); if (isset($cur['status'])) return $cur;
                 return ['status'=>'ok','inbox'=>AgentRelayService::agentInbox($session,(int)($args['limit'] ?? 20),$cur,self::inboxMode($args))];
             case 'relay_get_assignments': return ['status'=>'ok','assignments'=>AgentRelayService::agentAssignments($session)];
-            case 'relay_list_contacts': return ['status'=>'ok','contacts'=>AgentRelayService::agentContacts($session)];
+            case 'relay_list_contacts': { $c=AgentRelayService::agentContacts($session); return ['status'=>'ok','contacts'=>$c]+(AgentRelayService::contactsPartial() ? ['contacts_partial'=>true] : []); }
             case 'relay_send_direct_message': return AgentRelayService::directMessage($session,(string)($args['recipient_session_id'] ?? ''),(string)($args['summary'] ?? ''),(string)($args['thread_id'] ?? ''),(string)($args['client_key'] ?? ''));
             case 'relay_message_status':
                 // #1008: only this caller's own sent messages. The identity is $session, never an argument.

@@ -70,9 +70,11 @@ function relayMcpLiveScript(string $loadedRoot): ?string {
 }
 
 /** Answer one JSON-RPC request line with a one-request child. Null when it gave no reply. */
-function relayMcpAskChild(string $script, string $requestLine): ?string {
+function relayMcpAskChild(string $script, string $requestLine, ?bool &$started = null): ?string {
+    $started = false;
     $proc = @proc_open([PHP_BINARY, $script, '--oneshot'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
     if (!is_resource($proc)) return null;
+    $started = true;
     fwrite($pipes[0], rtrim($requestLine, "\r\n") . "\n");
     fclose($pipes[0]);
     // #664 R-146: read with a deadline. A child stuck on a slow store must not block this
@@ -101,6 +103,17 @@ function relayMcpAskChild(string $script, string $requestLine): ?string {
         if ($reply !== '' && is_array(json_decode($reply, true))) return $reply;
     }
     return null;
+}
+
+/**
+ * #1096: may a tools/call run a second time in this process after its child gave no answer? Only a tool that
+ * writes nothing may. A send, a request or a published event may already be stored by the child that timed out,
+ * so a second run could store it twice. Any tool that is not on the read list counts as a write.
+ */
+function relayMcpRepeatSafe(array $request): bool {
+    if ((string)($request['method'] ?? '') !== 'tools/call') return true;
+    $name = (string)((is_array($request['params'] ?? null) ? $request['params'] : [])['name'] ?? '');
+    return in_array($name, array_merge(RelayMcpTools::READ_ONLY_TOOLS, RelayMcpTools::AUDIT_EXEMPT_TOOLS), true);
 }
 
 function relayMcpReply($id, $result): void { echo json_encode(['jsonrpc'=>'2.0','id'=>$id,'result'=>$result], JSON_UNESCAPED_SLASHES) . "\n"; }
@@ -146,9 +159,16 @@ while (true) {
     if (($method === 'tools/list' || $method === 'tools/call') && !$relayMcpOneShot) {
         $liveScript = relayMcpLiveScript($relayMcpLoadedRoot);
         if ($liveScript !== null) {
-            $reply = relayMcpAskChild($liveScript, $line);
+            $childStarted = false;
+            $reply = relayMcpAskChild($liveScript, $line, $childStarted);
             if ($reply !== null) { echo $reply . "\n"; continue; }
-            // No usable reply: answer from this process rather than failing the call.
+            // #1096: the child ran but gave no answer. It may have stored the message already. Never run a
+            // write tool a second time here: say so, and tell the caller to read the delivery state.
+            if ($childStarted && !relayMcpRepeatSafe($request)) {
+                relayMcpReply($id, ['content'=>[['type'=>'text','text'=>'This Relay call timed out and was NOT run again. It may already be stored. Do not send it again: read relay_message_status (or relay_request_status) to see the result.']],'isError'=>true]);
+                continue;
+            }
+            // No usable reply from a read tool (or no child at all): answer from this process rather than failing the call.
         }
     }
     // #664 R-146: an exception in a tool (a store file of the wrong shape, say) becomes an
