@@ -602,7 +602,7 @@ final class AgentActionAudit
     private static function persistRotatedToFlash(string $closedPath): void
     {
         if (!is_file($closedPath)) return;
-        $dir = self::$flashDirOverride ?? dirname(StoragePathResolver::lifecycleLogPath());
+        $dir = self::$flashDirOverride ?? SecretPaths::flashRoot(); // #1009: the top of the flash folder (read-only in a view), not the data folder of the lifecycle log
         if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) return;
         $temporary = rtrim($dir, '/') . '/agent-actions.jsonl.tmp.' . bin2hex(random_bytes(4));
         if (!@copy($closedPath, $temporary)) return;
@@ -622,7 +622,7 @@ final class AgentActionAudit
 
     private static function flashArchivePath(int $index): string
     {
-        $dir = self::$flashDirOverride ?? dirname(StoragePathResolver::lifecycleLogPath());
+        $dir = self::$flashDirOverride ?? SecretPaths::flashRoot(); // #1009: the top of the flash folder (read-only in a view), not the data folder of the lifecycle log
         return rtrim($dir, '/') . '/agent-actions.jsonl.' . $index;
     }
 

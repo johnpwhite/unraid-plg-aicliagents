@@ -143,6 +143,8 @@ final class WorkspaceReparentService
         $worktreeNote = $wt !== null
             ? ' Its git worktree ' . (string)($wt['path'] ?? '') . ' and branch ' . (string)($wt['branch'] ?? '') . ' are kept. The plugin does not remove them any more.'
             : '';
+        // #1009: a person promoted it, so the helper mark of its protection record goes (the only path that lowers the mark).
+        GuardRecordStore::clearHelper($id);
         self::event('promote', $id, $name, $oldParentId, '', $before);
         self::note($oldParentId, $id, "A person made '$name' a top-level workspace. You are no longer its parent. These end for you: the parent tag on your text, direct commands with saved rules, closing it without approval, its time limit and its report to you. From now on you are like any other agent toward a top-level workspace.");
         if ($oldParentId !== '') {

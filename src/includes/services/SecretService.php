@@ -238,6 +238,7 @@ class SecretService {
 
     /** Change the free-form key list under the lock. $fn gets the list and returns the new list, or null for no change. */
     public static function updateFreeformKeys(callable $fn): bool {
+        if (!SecretPaths::flashTopWritable()) { self::$lastUpdateMessage = self::VIEW_REFUSAL; return false; }
         $ok = false;
         $busy = false;
         self::withLock(static function () use ($fn, &$ok) {
@@ -254,7 +255,11 @@ class SecretService {
         LogService::log('Secret store: NOT SAVED: the lock stayed busy for ' . self::$lockWaitSeconds . 's (' . $what . ')', LogService::LOG_ERROR, 'SecretService');
     }
 
+    /** #1009: the message when a secret is saved from inside a hidden view (the flash folder is read-only there). */
+    public const VIEW_REFUSAL = 'A secret cannot be saved from inside a hidden view. A person (in the Manager) or a parent without a view must set secrets.';
+
     private static function updateFile(string $file, callable $fn, string $what, bool $emptyRemoves = false): bool {
+        if (!SecretPaths::flashTopWritable()) { self::$lastUpdateMessage = self::VIEW_REFUSAL; return false; }
         ConfigService::refuseLiveStateInTests($file);
         $ok = false;
         $busy = false;

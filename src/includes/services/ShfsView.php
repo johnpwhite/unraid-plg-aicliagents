@@ -35,19 +35,14 @@ class ShfsView
     /**
      * #998: system folders that the view keeps read-only while "Drop admin powers" is on. A host process runs what is in
      * them later, outside the view: the boot disk (/boot/config/go, plugin files, cron files), the cron folders, and the web
-     * folder with the plugin code. The plugin's own flash folder is bound back read-write (FLASH_RO_NAMES stay read-only).
+     * folder with the plugin code. #1009: the plugin's flash folder stays read-only too. Only its data sub-folder
+     * (SecretPaths::DATA_DIR) is bound back read-write, because the plugin tools that a helper calls run INSIDE the view
+     * and write there (voice mail, favourites, Relay peers, the Notebook, background jobs, the secret vault of the
+     * workspace, `versions.json`), most of them with a temporary file and a rename in the same folder. So a helper cannot
+     * create a new `*.cron`, `*.sh`, `*.page` or `*.plg` file at the top of the flash folder. The protection records
+     * (SecretPaths::GUARD_DIR) are read-only there as well.
      */
     public const SYSTEM_RO = ['/boot', '/etc/cron.d', '/var/spool/cron', '/usr/local/emhttp'];
-
-    /**
-     * #998: names in the plugin's flash folder that stay read-only in the view. The rest of that folder stays writable,
-     * because the plugin tools that a helper calls run INSIDE the view and write there (voice mail, favourites, Relay
-     * peers, the Notebook state, the logs), most of them with a temporary file and a rename in the same folder.
-     * Read-only: the code and packages that the boot runs, the cron files, the server settings (the protections), the
-     * layer manifest and the stored layers.
-     */
-    public const FLASH_RO_NAMES = ['*.sh', '*.page', '*.plg', '*.cron', '*.txz', '*.tgz', '*.tar.gz', '*.tar.xz',
-        'unraid-aicliagents.cfg', 'layer_manifest.json', 'layer_manifest.json.bak', 'persistence', 'pkg-cache'];
 
     /** @var list<array<string,mixed>>|null the system binds (test seam; null reads the host) */
     public static ?array $systemBindsForTests = null;
@@ -438,17 +433,44 @@ class ShfsView
     public static function planForRecord(array $record, string $folder, ?array $ctx = null, ?array $credentialHomes = null): array
     {
         $ctx = $ctx ?? self::context();
-        $protections = GuardPolicy::effectiveProtections($record);
+        $protections = GuardPolicy::effectiveForLaunch($record);
         $shareView = !empty($protections['view']);
+        // #1009: for a helper the plan inputs come from its protection record (written on the host at spawn), not from the
+        // workspace store that the helper can edit. A helper with no plan in its record gets a strict plan: no host paths, no
+        // task paths, and the repository is read from the shape of its folder (<repo>/.aicli/worktrees/<name>), so the
+        // read-only parent checkout cannot be dropped by editing the store.
+        $trusted = GuardRecordStore::trustedRecord($record);
         $spawn = is_array($record['spawn'] ?? null) ? $record['spawn'] : [];
         $view = is_array($spawn['view'] ?? null) ? $spawn['view'] : [];
-        $extra = [];
         $repo = (string)($spawn['worktree']['repo'] ?? '');
+        $hostRaw = $view['hostPaths'] ?? [];
+        $taskRaw = (array)($view['taskPaths'] ?? []);
+        if (!empty($trusted['_guardHelper'])) {
+            $tp = $trusted['_guardPlan'] ?? null;
+            if ((!is_array($tp) || (string)($tp['path'] ?? '') === '') && !$shareView) {
+                // A credentials-only view binds no share paths: it needs no plan, and takes none from the store.
+                $hostRaw = [];
+                $taskRaw = [];
+                $repo = '';
+            } elseif (!is_array($tp) || (string)($tp['path'] ?? '') === '') {
+                // A helper whose record has no folder is not started with a folder, host paths or a repository from its own
+                // store. The start is refused. A person can save its Protection settings in the Manager: the save writes the
+                // plan from the saved record.
+                return ['covers' => [], 'binds' => [], 'masks' => [], 'skipped' => [],
+                    'errors' => ['this helper has no folder in its protection record; a person must open its Protection settings in the Manager and save them once']];
+            } else {
+                $folder = $tp['path'];
+                $hostRaw = $tp['hostPaths'];
+                $taskRaw = $tp['taskPaths'];
+                $repo = $tp['repo'];
+            }
+        }
+        $extra = [];
         if ($repo !== '' && $repo[0] === '/') $extra[] = rtrim($repo, '/') . '/.git';
         $parentRepo = (!empty($protections['viewParentCheckout']) && $repo !== '' && $repo[0] === '/') ? $repo : '';
-        [$hostPaths] = self::validateHostPaths($view['hostPaths'] ?? [], $ctx);
+        [$hostPaths] = self::validateHostPaths($hostRaw, $ctx);
         $task = [];
-        foreach ((array)($view['taskPaths'] ?? []) as $p) if (is_string($p) && !self::badChars($p)) $task[] = $p;
+        foreach ($taskRaw as $p) if (is_string($p) && !self::badChars($p)) $task[] = $p;
         $maskInfo = !empty($protections['credentials'])
             ? self::credentialMaskPaths($credentialHomes ?? self::credentialHomes((string)(ConfigService::getConfig()['user'] ?? 'root')))
             : ['paths' => [], 'errors' => []];
@@ -501,10 +523,31 @@ class ShfsView
         } catch (\Throwable $e) { /* best effort */ }
     }
 
+    /**
+     * #1009: best effort, never throws. Before a view starts, on the host (outside any view), move the plugin's writable
+     * flash state into the data folder, so that the read-write bind of that folder has a folder to bind and the tools in the
+     * view find their files. A move is safe to repeat (SecretPaths::migrateFlashData).
+     */
+    private static function migrateFlashData(): void
+    {
+        try {
+            SecretPaths::migrateFlashData(static function (string $m): void {
+                if (function_exists('aicli_log')) aicli_log($m, defined('AICLI_LOG_INFO') ? AICLI_LOG_INFO : 2, 'ShfsView');
+            });
+        } catch (\Throwable $e) { /* best effort */ }
+    }
+
     /** Make an empty root-only file for `unshare --mount=<file>`. Returns the file, or '' on a fault. */
-    public static function prepare(string $id): string
+    public static function prepare(string $id, ?array $mark = null): string
     {
         self::holdUnknownCron();
+        self::migrateFlashData();
+        // #1009: a workspace that has a parent and runs in a view is a helper for good. The mark is written here, on the host,
+        // before the view starts, with the plan inputs of the store as they are at this first start. It is never lowered
+        // except by a person (GuardRecordStore::clearHelper). Inside a view the guard folder is read-only and the write fails.
+        if ($mark !== null) {
+            try { GuardRecordStore::markHelper($id, isset($mark['plan']) && is_array($mark['plan']) ? $mark['plan'] : null); } catch (\Throwable $e) { /* best effort */ }
+        }
         $f = self::nsFile($id);
         if ($f === '') return '';
         $dir = dirname($f);
@@ -536,12 +579,14 @@ class ShfsView
         if ($unshare === '') return ['', 'tool_missing:unshare'];
         if ($dropCaps && $setpriv === '') return ['', 'tool_missing:setpriv'];
         $script = $activeSrc . '/scripts/guard/aicli-guard-view.sh';
-        $ns = self::prepare($id);
+        $ns = self::prepare($id, !empty($flags['helper']) ? ['plan' => $flags['plan'] ?? null] : null);
         if ($ns === '') return ['', 'namespace_file'];
         $args = '';
         foreach ((array)$plan['covers'] as $c) $args .= ' --cover=' . escapeshellarg((string)$c);
         // #998: with "Drop admin powers" on, the system folders are bound read-only too (systemBinds()).
-        $binds = $dropCaps ? self::orderBinds((array)$plan['binds'], self::systemBinds()) : (array)$plan['binds'];
+        // #1009: the plugin flash folder (read-only top, read-write data/ and the agent folders) is bound whenever the view
+        // is on, with or without "Drop admin powers".
+        $binds = self::orderBinds((array)$plan['binds'], self::systemBinds(null, null, $dropCaps));
         foreach ($binds as $b) {
             if (empty($b['apply'])) continue;
             $args .= ' --bind=' . escapeshellarg($b['mode'] . '|' . $b['from'] . '|' . $b['path']);
@@ -564,38 +609,36 @@ class ShfsView
     }
 
     /**
-     * #998: the read-only system binds of the view, and the plugin's flash folder bound back read-write. Each one binds a
-     * path onto itself (source 'system'). A path that does not exist is left out. A link is left out (a bind follows it).
+     * #998: the read-only system binds of the view. #1009: the plugin's flash folder is bound read-only, and only its data
+     * sub-folder is bound back read-write. Each one binds a path onto itself (source 'system'). A path that does not exist
+     * is left out. A link is left out (a bind follows it).
+     * The flash binds (the read-only top, the read-write data folder and the read-write agent folders) apply whenever the view
+     * is on. The four system folders apply with "Drop admin powers" (`$withSystem`).
      * @param callable|null $exists fn(string $path): bool, a test seam
-     * @param callable|null $glob fn(string $pattern): list<string>, a test seam
      * @return list<array<string,mixed>>
      */
-    public static function systemBinds(?string $flashDir = null, ?callable $exists = null, ?callable $glob = null): array
+    public static function systemBinds(?string $flashDir = null, ?callable $exists = null, bool $withSystem = true): array
     {
-        if (self::$systemBindsForTests !== null && $flashDir === null) return self::$systemBindsForTests;
+        if (self::$systemBindsForTests !== null && $flashDir === null) {
+            return $withSystem ? self::$systemBindsForTests
+                : array_values(array_filter(self::$systemBindsForTests, static fn(array $b): bool => !in_array((string)$b['path'], self::SYSTEM_RO, true)));
+        }
         $exists = $exists ?? static fn(string $p): bool => file_exists($p) && !is_link($p);
-        $glob = $glob ?? static fn(string $p): array => glob($p) ?: [];
         $flashDir = rtrim($flashDir ?? SecretPaths::flashRoot(), '/');
         $item = static fn(string $p, string $m): array => ['path' => $p, 'mode' => $m, 'source' => 'system', 'from' => $p, 'origin' => 'system', 'apply' => true];
         $out = [];
         $under = false;
         foreach (self::SYSTEM_RO as $p) {
-            if (!$exists($p)) continue;
-            $out[] = $item($p, 'ro');
             if (strncmp($flashDir . '/', $p . '/', strlen($p) + 1) === 0) $under = true;
+            if ($withSystem && $exists($p)) $out[] = $item($p, 'ro');
         }
         if ($under && !self::badChars($flashDir) && $exists($flashDir)) {
-            $out[] = $item($flashDir, 'rw');
-            $names = [];
-            foreach (self::FLASH_RO_NAMES as $pattern) {
-                foreach ($glob($flashDir . '/' . $pattern) as $p) {
-                    $p = (string)$p;
-                    if (dirname($p) !== $flashDir || self::badChars($p) || !$exists($p)) continue;
-                    $names[$p] = true;
-                }
+            // Read-only on its own, so that the top folder is read-only even when /boot is not in the list.
+            $out[] = $item($flashDir, 'ro');
+            foreach (array_merge([SecretPaths::DATA_DIR], SecretPaths::RW_DIRS) as $sub) {
+                $p = $flashDir . '/' . $sub;
+                if (!self::badChars($p) && $exists($p)) $out[] = $item($p, 'rw');
             }
-            ksort($names);
-            foreach (array_keys($names) as $p) $out[] = $item($p, 'ro');
         }
         return $out;
     }
@@ -603,7 +646,7 @@ class ShfsView
     /**
      * Join the binds of the plan and the system binds, in mount order: by depth, then by name. A path that the plan binds
      * already is not bound again by the system list. A deeper bind is mounted later, so a read-write workspace folder inside a
-     * read-only system folder stays writable, and a read-only file inside the read-write flash folder stays read-only.
+     * read-only system folder stays writable, and the read-write flash data folder stays writable inside the read-only flash folder.
      * @param list<array<string,mixed>> $planBinds
      * @param list<array<string,mixed>> $system
      * @return list<array<string,mixed>>

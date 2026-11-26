@@ -1013,7 +1013,7 @@ class SpawnService
             if ($deliveryNote !== '') $result['deliveryNote'] = $deliveryNote;
             if ($viewInput !== null) {
                 // #972: what the helper sees of the share filesystem. bound: path, mode (ro|rw), source (pool|shfs|network).
-                $protections = GuardPolicy::effectiveProtections((array)$created);
+                $protections = GuardPolicy::effectiveForLaunch((array)$created);
                 $on = !empty($protections['view']) || !empty($protections['credentials']);
                 $viewPlan = $on
                     ? ShfsView::planForRecord($created, $folder, null, ShfsView::credentialHomes((string)(ConfigService::getConfig()['user'] ?? 'root')))

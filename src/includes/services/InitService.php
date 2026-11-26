@@ -113,6 +113,15 @@ class InitService {
             }
         }
 
+        // #1009: the writable flash state lives in the data folder, and the protection records of the workspaces in the
+        // guard folder. Both run here, on the host, outside any hidden view. Each step is safe to repeat.
+        try {
+            SecretPaths::migrateFlashData(static function (string $m): void { LogService::log($m, LogService::LOG_INFO, 'InitService'); });
+            GuardRecordStore::seedMissing();
+        } catch (\Throwable $e) {
+            LogService::log('flash data move or protection records failed: ' . $e->getMessage(), LogService::LOG_WARN, 'InitService');
+        }
+
         // 1. Ensure Nginx configuration is updated and reloaded if necessary
         if (isset(self::$seams['nginx'])) { (self::$seams['nginx'])(); } else { ConfigService::ensureNginxConfig(); }
 

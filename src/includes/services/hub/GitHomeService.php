@@ -637,6 +637,13 @@ class GitHomeService {
         return ($env !== false && $env !== '') ? rtrim($env, '/') : \AICliAgents\Services\SecretPaths::flashRoot();
     }
 
+    /** #1009: the live file of a backed-up plugin setting. A moved name (versions.json) is in the flash data folder. */
+    private static function pluginCfgFile(string $name): string {
+        $env = getenv('AICLI_PLUGIN_CFG_DIR');
+        if ($env !== false && $env !== '') return rtrim($env, '/') . '/' . $name;
+        return \AICliAgents\Services\SecretPaths::flashData($name);
+    }
+
     /**
      * Snapshot the curated, secret-free plugin settings (PLUGIN_BACKUP_FILES) from flash
      * into ~/.aicli/plugin-backup so they ride along in the next commit. Runs in the plugin's
@@ -649,7 +656,8 @@ class GitHomeService {
         $dst = rtrim($home, '/') . '/' . self::PLUGIN_BACKUP_REL;
         if (!is_dir($dst)) @mkdir($dst, 0700, true);
         foreach (self::PLUGIN_BACKUP_FILES as $f) {
-            $s = "$src/$f"; $d = "$dst/$f";
+            $s = self::pluginCfgFile($f); $d = "$dst/$f";
+            if (\AICliAgents\Services\SecretPaths::linkInFlashDataPath($s) || is_link($s)) { continue; } // #1009: never read through a planted link
             if (is_file($s)) { @copy($s, $d); @chmod($d, 0600); }
             elseif (is_file($d)) { @unlink($d); }
         }
@@ -672,7 +680,13 @@ class GitHomeService {
         if (!is_dir($dst)) return ['status' => 'error', 'message' => 'plugin config dir missing'];
         $restored = [];
         foreach (self::PLUGIN_BACKUP_FILES as $f) {
-            if (is_file("$src/$f") && @copy("$src/$f", "$dst/$f")) { @chmod("$dst/$f", 0600); $restored[] = $f; }
+            $to = self::pluginCfgFile($f);
+            // #1009: the flash data folder is writable by a helper: never copy through a link that it planted there.
+            if (\AICliAgents\Services\SecretPaths::linkInFlashDataPath($to) || is_link($to)) {
+                LogService::log("hub git: refused to restore $f: the target is a link (#1009)", LogService::LOG_WARN, 'GitHomeService');
+                continue;
+            }
+            if (is_file("$src/$f") && @copy("$src/$f", $to)) { @chmod($to, 0600); $restored[] = $f; }
         }
         LogService::log('hub git: restored plugin settings [' . implode(',', $restored) . ']', LogService::LOG_INFO, 'GitHomeService');
         return ['status' => 'ok', 'restored' => $restored];

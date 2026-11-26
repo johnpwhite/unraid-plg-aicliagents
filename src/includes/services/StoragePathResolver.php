@@ -136,7 +136,9 @@ class StoragePathResolver {
      */
     public static function lifecycleLogPath(): string {
         $e = getenv('AICLI_LIFECYCLE_LOG');
-        return ($e !== false && $e !== '') ? $e : self::pluginBase() . '/lifecycle.log';
+        if ($e !== false && $e !== '') return $e;
+        self::pluginBase(); // refuses a live path in a test run
+        return SecretPaths::flashData('lifecycle.log'); // #1009: the flash data folder (old path until the move)
     }
 
     /**

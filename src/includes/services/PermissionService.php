@@ -36,8 +36,7 @@ class PermissionService {
      * Enforces security on sensitive plugin assets.
      */
     public static function enforcePluginPermissions() {
-        $bootConfig = SecretPaths::flashRoot();
-        $secretsFile = "$bootConfig/secrets.cfg";
+        $secretsFile = SecretPaths::flashRoot() . '/secrets.cfg'; // #1009: the vault stays at the top (read-only in a view)
 
         if (file_exists($secretsFile)) {
             @chmod($secretsFile, 0600);

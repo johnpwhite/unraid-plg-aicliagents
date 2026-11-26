@@ -36,7 +36,7 @@ class RelayPeerStore {
 
     public static function file(): string {
         $e = getenv('AICLI_RELAY_PEERS_FILE');   // test seam; unset in production
-        return ($e !== false && $e !== '') ? $e : SecretPaths::flashRoot() . '/relay-peers.json';
+        return ($e !== false && $e !== '') ? $e : SecretPaths::flashData('relay-peers.json');
     }
 
     public static function read(): array {

@@ -41,6 +41,7 @@ class LifecycleLogService {
     ): bool {
         $path = StoragePathResolver::lifecycleLogPath();
         $dir  = dirname($path);
+        if (self::linkInLogPath($path)) return false; // #1009: never append through a link in the flash data folder
 
         // A lock on a FUSE share can wait behind a stalled share worker.
         $fs = strtolower(StorageTargetService::fstypeAt($path));
@@ -113,6 +114,19 @@ class LifecycleLogService {
     }
 
     /**
+     * #1009: in the flash data folder (a helper can write there) the log, its rotation names or a folder on the way must not be a
+     * link. The path outside that folder (a test redirect, a pool) is not checked.
+     */
+    private static function linkInLogPath(string $path): bool
+    {
+        if (!SecretPaths::isUnderFlashData($path)) return false;
+        foreach ([$path, $path . '.1', $path . '.2', $path . '.3'] as $p) {
+            if (SecretPaths::linkInFlashDataPath($p)) return true;
+        }
+        return false;
+    }
+
+    /**
      * Rotates the log file if it exceeds the configured threshold.
      * Shift .1 → .2 → .3 (drop .3), rename current → .1.
      * Returns true if rotation was performed or not needed, false on error.
@@ -120,6 +134,7 @@ class LifecycleLogService {
     public static function rotateIfNeeded(): bool {
         $path     = StoragePathResolver::lifecycleLogPath();
         $maxBytes = self::DEFAULT_MAX_BYTES;
+        if (self::linkInLogPath($path)) return false; // #1009: never rotate through a link in the flash data folder
 
         if (!file_exists($path)) {
             return true;

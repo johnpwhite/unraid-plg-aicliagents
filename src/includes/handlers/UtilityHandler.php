@@ -422,10 +422,12 @@ class UtilityHandler {
         }
         $record = self::workspaceRecordById($id);
         if ($record === null) return ['status' => 'error', 'message' => 'Workspace not found'];
+        // #1009: show what the launch trusts (the protection record), not the fields the workspace can edit itself.
+        $trusted = \AICliAgents\Services\GuardPolicy::trustedView($record);
         return [
             'status' => 'ok',
-            'protections' => (object)\AICliAgents\Services\GuardPolicy::overrides($record),
-            'defaults' => \AICliAgents\Services\GuardPolicy::serverDefaults(\AICliAgents\Services\SpawnService::hasParent($record)),
+            'protections' => (object)$trusted['overrides'],
+            'defaults' => \AICliAgents\Services\GuardPolicy::serverDefaults($trusted['hasParent']),
             'masterOn' => \AICliAgents\Services\GuardPolicy::masterOn(),
             'secretMcpFallback' => \AICliAgents\Services\SecretGuardService::shellFallbackNotice((string)($record['agentId'] ?? '')),
             'relayDmMode' => \AICliAgents\Services\ConfigService::getWorkspaceRelayDmMode($id),
@@ -453,6 +455,11 @@ class UtilityHandler {
         [$new, $err] = \AICliAgents\Services\GuardPolicy::validateOverrides($raw);
         if ($err !== null) return ['status' => 'error', 'message' => $err];
         if (self::workspaceRecordById($id) === null) return ['status' => 'error', 'message' => 'Workspace not found'];
+        // #1009: only a person lowers the helper mark of a workspace (this browser action; no agent tool reaches it).
+        if (((string)($_POST['clearHelper'] ?? '')) === '1') {
+            if (!\AICliAgents\Services\GuardRecordStore::clearHelper($id)) return ['status' => 'error', 'message' => 'Could not clear the helper mark of this workspace. Retry in a moment.'];
+            \AICliAgents\Services\GuardEventService::recordProtectionChange($id, 'helper', 'helper', 'top-level');
+        }
         $before = \AICliAgents\Services\ConfigService::getWorkspaceProtections($id);
         $relayDmMode = null;
         $relayDmChanged = false;
@@ -467,7 +474,12 @@ class UtilityHandler {
             if (($before[$name] ?? 'default') !== ($new[$name] ?? 'default')) $changed[] = $name;
         }
         // A record that still holds the old `guardExempt` is written in the new form even when no value changes.
-        $legacy = (self::workspaceRecordById($id)['guardExempt'] ?? null) !== null;
+        $legacy = (self::workspaceRecordById($id)["guardExempt"] ?? null) !== null;
+        // #1009: a helper whose protection record has no folder yet (an upgrade, or a parent that ran in a view) is saved once, so that
+        // the save writes the plan from the saved record. The start of such a helper is refused until then.
+        $guardRec = \AICliAgents\Services\GuardRecordStore::read($id);
+        $needsPlan = \AICliAgents\Services\SpawnService::hasParent(self::workspaceRecordById($id)) && ($guardRec === null || $guardRec["plan"] === null || $guardRec["plan"]["path"] === "");
+        if ($needsPlan) $legacy = true;
         if ($changed === [] && !$legacy && !$relayDmChanged) {
             return ['status' => 'ok', 'protections' => (object)$new, 'relayDmMode' => $relayDmBefore, 'changed' => []];
         }

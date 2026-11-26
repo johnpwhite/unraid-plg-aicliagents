@@ -76,7 +76,7 @@ final class VoiceMailService {
     /** Live store on TMPFS (the state root under test is the sandbox) — written on every message. */
     public static function ramPath(): string   { return self::$ramPath ?? SecretPaths::stateRoot() . '/voicemail.json'; }
     /** Durable copy on Flash (the flash root under test is the sandbox) — written only by flush(). */
-    public static function flashPath(): string { return self::$flashPath ?? SecretPaths::flashRoot() . '/voicemail.json'; }
+    public static function flashPath(): string { return self::$flashPath ?? SecretPaths::flashData('voicemail.json'); }
     /** Coordination lock on TMPFS. */
     public static function lockPath(): string  { return self::$lockPath ?? SecretPaths::stateRoot() . '/voicemail.lock'; }
 
@@ -519,9 +519,13 @@ final class VoiceMailService {
      */
     private static function load(): array {
         $ram = self::ramPath();
-        if (!is_file($ram) && is_file(self::flashPath())) {
+        // #1009: voicemail.json is in the flash data folder (a helper can write there). A link at it, or on the way to it, is never
+        // copied through: the store starts empty and the foreign content is left where it is (not renamed, not read).
+        $flashCopy = self::flashPath();
+        $flashLinked = is_link($flashCopy) || SecretPaths::linkInFlashDataPath($flashCopy);
+        if (!is_file($ram) && !$flashLinked && is_file($flashCopy)) {
             @mkdir(dirname($ram), 0755, true);
-            @copy(self::flashPath(), $ram);
+            @copy($flashCopy, $ram);
         }
         if (!is_file($ram)) return ['schema' => self::SCHEMA_VERSION, 'messages' => []];
 

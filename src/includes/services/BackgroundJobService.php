@@ -137,7 +137,8 @@ final class BackgroundJobService
         $kind = strtolower(trim((string)($input['kind'] ?? 'command')));
         if (!in_array($kind, ['command','ci'], true)) return ['error' => 'kind must be command or ci.'];
         $command = '';
-        $cwd = (string)($owner['path'] ?? '');
+        $trustedPath = self::trustedOwnerPath($owner); // #1009: the record plan for a helper, never the store of a helper
+        $cwd = (string)($trustedPath ?? ($owner['path'] ?? ''));
         if ($kind === 'command') {
             if (isset($input['command']) && !is_string($input['command'])) return ['error' => 'command must be text.'];
             $command = (string)($input['command'] ?? '');
@@ -145,7 +146,7 @@ final class BackgroundJobService
             if (isset($input['cwd']) && !is_string($input['cwd'])) return ['error' => 'cwd must be a path.'];
             $requestedCwd = trim((string)($input['cwd'] ?? ''));
             if ($requestedCwd !== '') $cwd = $requestedCwd;
-            $workspacePath = rtrim((string)($owner['path'] ?? ''), '/');
+            $workspacePath = rtrim((string)($trustedPath ?? ($owner['path'] ?? '')), '/');
             $normalCwd = ShfsGuard::normalizePath($cwd, $workspacePath);
             if ($workspacePath === '' || ($normalCwd !== $workspacePath && strpos($normalCwd, $workspacePath . '/') !== 0)) return ['error' => 'cwd must be inside this workspace.'];
             if (!is_dir($normalCwd) || !is_readable($normalCwd)) return ['error' => 'cwd must be an existing, readable folder in this workspace.'];
@@ -157,7 +158,8 @@ final class BackgroundJobService
         } else {
             $parentId = (string)((is_array($owner['spawn'] ?? null) ? ($owner['spawn']['parent'] ?? '') : '') ?: ($owner['createdBy'] ?? ''));
             if (!SpawnService::isHelper($owner) || $parentId === '') return ['error' => 'Only a helper workspace can request a CI job.'];
-            if (!self::isHelperWorktreePath((string)($owner['path'] ?? ''))) return ['error' => 'A CI job requires this helper workspace’s own worktree as its target.'];
+            if ($trustedPath === null) return ['error' => 'This helper has no protection record with its folder yet, so a CI job cannot start. A person can open its Protection settings and save them.'];
+            if (!self::isHelperWorktreePath($trustedPath)) return ['error' => 'A CI job requires this helper workspace’s own worktree as its target.'];
             if ($settings['background_jobs_ci_enabled'] !== '1') return ['error' => 'Helpers cannot run CI through their parent. A person must enable this setting.'];
             if (isset($input['command']) || isset($input['cwd'])) return ['error' => 'CI jobs do not accept command or cwd.'];
             $stages = $input['ciStages'] ?? [];
@@ -172,7 +174,7 @@ final class BackgroundJobService
             $filter = (string)($input['phpFilter'] ?? '');
             if (!self::validPhpFilter($filter)) return ['error' => 'phpFilter may contain only a PHP test class or method pattern.'];
             $command = 'CI';
-            $cwd = (string)($owner['path'] ?? '');
+            $cwd = $trustedPath;
             $input = array_merge($input, ['ciStages' => $cleanStages, 'phpFilter' => $filter]);
         }
 
@@ -363,7 +365,7 @@ final class BackgroundJobService
         if ($job === null) return ['error' => 'No background job has that id.'];
         if (!self::canAccess($job, $callerId, 'screenRead', $manager)) return ['error' => 'This workspace cannot read that job.'];
         $path = BackgroundJobStore::logPath($jobId);
-        if (is_link($path)) return ['error' => 'The job log is not available.'];
+        if (is_link($path) || SecretPaths::linkInFlashDataPath($path)) return ['error' => 'The job log is not available.'];
         $size = is_file($path) ? (int)(@filesize($path) ?: 0) : 0;
         $offset = max(0, min($size, $offset)); $maxBytes = max(1, min(32768, $maxBytes));
         $fh = is_file($path) ? @fopen($path, 'rb') : false;
@@ -581,6 +583,23 @@ final class BackgroundJobService
     {
         $path = self::ciProofPath($jobId);
         if ($path !== null && (is_file($path) || is_link($path))) @unlink($path);
+    }
+
+    /**
+     * #1009: the folder of the owner workspace that a job may trust. For a helper it is the folder in its protection record
+     * (written on the host at spawn); the helper can edit `path` in its own workspace store, so the store is not trusted. Null
+     * for a helper with no folder in its record. For any other workspace it is the store path, as before.
+     * @param array<string,mixed>|null $owner
+     */
+    private static function trustedOwnerPath(?array $owner): ?string
+    {
+        if (!is_array($owner)) return null;
+        $t = GuardRecordStore::trustedRecord($owner);
+        if (!empty($t['_guardHelper'])) {
+            $p = is_array($t['_guardPlan'] ?? null) ? (string)($t['_guardPlan']['path'] ?? '') : '';
+            return $p !== '' ? $p : null;
+        }
+        return (string)($owner['path'] ?? '');
     }
 
     /** Resolve only the trusted CI entrypoint beside the main checkout, never a worktree copy. */
@@ -825,7 +844,15 @@ final class BackgroundJobService
                 $cwd = (string)($job['cwd'] ?? '');
                 $targetPath = realpath($cwd);
                 $owner = SpawnService::findRecord((string)($job['ownerWorkspaceId'] ?? ''));
-                $ownerPath = is_array($owner) ? realpath((string)($owner['path'] ?? '')) : false;
+                $ownerTrusted = self::trustedOwnerPath($owner);
+                $ownerPath = ($ownerTrusted !== null && $ownerTrusted !== '') ? realpath($ownerTrusted) : false; // #1009: the record plan, not the store
+                // #1009: a queued job file sits in the flash data folder, which a helper can write. The job is forged unless the
+                // CI switches are still on for the owner now, and unless the owner has a folder in its protection record.
+                $ownerSettings = self::settings((string)($job['ownerWorkspaceId'] ?? ''));
+                if ($ownerTrusted === null || $ownerSettings['background_jobs_enabled'] !== '1' || $ownerSettings['background_jobs_ci_enabled'] !== '1') {
+                    self::finishFailed($job, 'ci_not_allowed_at_dispatch');
+                    continue;
+                }
                 if (!SpawnService::isHelper($owner) || !is_string($targetPath) || $ownerPath !== $targetPath || self::trustedCiRunnerPath($cwd) === null) {
                     self::finishFailed($job, 'ci_target_or_runner_untrusted');
                     continue;
@@ -871,7 +898,14 @@ final class BackgroundJobService
     private static function workerArgv(array $job, array $launch): ?array
     {
         if (($job['kind'] ?? '') === 'ci') {
-            $cwd = (string)($launch['cwd'] ?? '');
+            // #1009: the launch file is in the flash data folder (a helper can write it). The folder comes ONLY from the
+            // protection record of the owner; a launch file with another cwd is refused.
+            $owner = SpawnService::findRecord((string)($job['ownerWorkspaceId'] ?? ''));
+            $trusted = self::trustedOwnerPath($owner);
+            if ($trusted === null || $trusted === '') return null;
+            $cwd = $trusted;
+            $launchCwd = (string)($launch['cwd'] ?? '');
+            if ($launchCwd === '' || realpath($launchCwd) !== realpath($trusted)) return null;
             $target = realpath($cwd);
             $ci = self::trustedCiRunnerPath($cwd);
             $stages = (array)($launch['ciStages'] ?? []);
@@ -1149,7 +1183,7 @@ final class BackgroundJobService
             $path = BackgroundJobStore::logPath($id);
             if (!is_link($path)) @unlink($path);
             BackgroundJobStore::removeLaunch($id);
-            $path = SecretPaths::flashRoot() . '/background-jobs/jobs/' . $id . '.json';
+            $path = SecretPaths::flashData('background-jobs') . '/jobs/' . $id . '.json';
             if (!is_link($path)) @unlink($path);
         }
     }

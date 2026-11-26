@@ -4932,7 +4932,9 @@ _RELAY_PEER_PID=""
 _relay_peer_tick() {
     [ "$(command -v php)" ] || return 0
     _feature_switch_on relay_enabled || return 0   # FEATURE_SWITCHES.md (#1010)
-    local peers="${AICLI_RELAY_PEERS_FILE:-${PLUGIN_BASE}/relay-peers.json}"
+    # #1009: the file is in the flash data folder; an install that is not migrated yet has it at the old path.
+    local peers="${AICLI_RELAY_PEERS_FILE:-${PLUGIN_BASE}/data/relay-peers.json}"
+    [ -n "${AICLI_RELAY_PEERS_FILE:-}" ] || [ -e "$peers" ] || peers="${PLUGIN_BASE}/relay-peers.json"
     [ -s "$peers" ] || return 0
     grep -q '"peer_' "$peers" 2>/dev/null || return 0
     local now; now=$(date +%s)

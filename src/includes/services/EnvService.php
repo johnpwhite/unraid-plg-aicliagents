@@ -32,6 +32,23 @@ class EnvService {
         'NODE_COMPILE_CACHE', 'DEBUG_LOG', 'PWD', 'OLDPWD',
     ];
 
+    /**
+     * #1009: names that load code or change a shell at start (loader and shell start-up keys). A value in any tier (the vault,
+     * the workspace vault, an agent env, a workspace env) is dropped when the launch env is built, and the drop is logged with
+     * the name only. The workspace vault of a parent is read by the host at every launch, so one such value is root code.
+     */
+    private const LOADER_KEYS = ['BASH_ENV', 'ENV', 'PROMPT_COMMAND', 'SHELLOPTS', 'BASHOPTS', 'PS4', 'GCONV_PATH', 'NODE_OPTIONS'];
+    private const LOADER_PREFIXES = ['LD_', 'DYLD_', 'BASH_FUNC_'];
+
+    /** #1009: is this a loader or shell start-up key that a launch env never carries? */
+    public static function isLoaderKey(string $k): bool {
+        if (in_array($k, self::LOADER_KEYS, true)) return true;
+        foreach (self::LOADER_PREFIXES as $p) {
+            if (strpos($k, $p) === 0) return true;
+        }
+        return false;
+    }
+
     /** Prefixes the user MUST NOT set — plugin-internal namespaces. */
     private const RESERVED_PREFIXES = ['AICLI_', 'frozen_'];
 
@@ -311,6 +328,15 @@ class EnvService {
         if ($path !== null && $path !== '') {
             foreach (self::getWorkspaceEnvs($path, $agentId) as $k => $v) {
                 $env[$k] = (string)$v;
+            }
+        }
+
+        // #1009: no tier may carry a loader or shell start-up key (LD_*, BASH_ENV, PROMPT_COMMAND ...). It is refused on read,
+        // so a value that an older version stored, or that a helper wrote into a file, never reaches a launch. Name only in the log.
+        foreach (array_keys($env) as $k) {
+            if (self::isLoaderKey((string)$k)) {
+                unset($env[$k]);
+                LogService::log("Launch env: refused the loader or shell start-up variable '$k' (#1009)", LogService::LOG_WARN, 'EnvService');
             }
         }
 

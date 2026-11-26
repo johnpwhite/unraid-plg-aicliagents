@@ -16,7 +16,7 @@ class AgentRegistry {
     /** The agents manifest on flash (the flash root under test is the sandbox). */
     public static function defaultManifestFile(): string { return SecretPaths::flashRoot() . "/agents.json"; }
     /** The versions file on flash (the flash root under test is the sandbox). */
-    public static function defaultVersionsFile(): string { return SecretPaths::flashRoot() . "/versions.json"; }
+    public static function defaultVersionsFile(): string { return SecretPaths::flashData("versions.json"); }
     /** Where op_mount keeps an agent's writable layer when the upper is in zram (the state root under test is the sandbox). */
     public static function zramUpperBase(): string { return SecretPaths::stateRoot() . '/zram_upper'; }
     const AGENT_BASE    = "/usr/local/emhttp/plugins/unraid-aicliagents/agents";
@@ -37,13 +37,17 @@ class AgentRegistry {
         return getenv('AICLI_VERSIONS_FILE') ?: self::defaultVersionsFile(); // the live default (#646, F19)
     }
 
+    /** #1009: how long a versions save waits for the lock (seconds); a test lowers it. */
+    public static float $versionsLockWaitSeconds = 5.0;
+
     /**
      * Serialize the versions.json read/modify/write transaction.
      *
      * A temp-file rename prevents torn JSON, but it does not prevent a stale
      * reader from replacing a newer channel selection. The channel selector,
      * install discovery, and self-heal paths all use this lock so they merge
-     * their change with the current file contents before writing.
+     * their change with the current file contents before writing. #1009: the wait is bounded (a helper can hold a lock in the
+     * flash data folder).
      */
     private static function withVersionsLock(callable $callback) {
         $path = self::versionsPath();
@@ -51,8 +55,22 @@ class AgentRegistry {
         $dir = dirname($lockPath);
         if (!is_dir($dir)) @mkdir($dir, 0755, true);
 
+        // #1009: the lock file is in the flash data folder, which a helper can write. Never open a link there, and never wait for
+        // a lock that a helper holds: poll without blocking to a deadline (repo rule for flock).
+        if (SecretPaths::linkInFlashDataPath($lockPath) || SecretPaths::linkInFlashDataPath($path)) {
+            LogService::log("Refused the versions lock: a link in the flash data folder path ($lockPath)", LogService::LOG_WARN, "AgentRegistry");
+            return null;
+        }
         $fp = @fopen($lockPath, 'c');
-        if ($fp === false || !@flock($fp, LOCK_EX)) {
+        $locked = false;
+        if ($fp !== false) {
+            $deadline = microtime(true) + self::$versionsLockWaitSeconds;
+            do {
+                if (@flock($fp, LOCK_EX | LOCK_NB)) { $locked = true; break; }
+                usleep(50000);
+            } while (microtime(true) < $deadline);
+        }
+        if ($fp === false || !$locked) {
             if (is_resource($fp)) @fclose($fp);
             LogService::log("Unable to lock versions file: $lockPath", LogService::LOG_WARN, "AgentRegistry");
             return null;

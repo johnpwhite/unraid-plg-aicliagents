@@ -84,11 +84,11 @@ class NotebookService {
     public const RATE_PER_MINUTE   = 60;
     public const LOCK_WAIT_SECONDS = 5;
     /** The global notebook folder on flash (the flash root under test is the sandbox). */
-    public static function globalRoot(): string { return SecretPaths::flashRoot() . '/notebook/global'; }
+    public static function globalRoot(): string { return SecretPaths::flashData('notebook') . '/global'; }
     /** The notebook state folder in RAM (the state root under test is the sandbox). */
     private static function stateDirDefault(): string { return SecretPaths::stateRoot() . '/notebook-state'; }
     /** The durable mirror of the notebook state folder on flash. */
-    private static function stateDirFlash(): string { return SecretPaths::flashRoot() . '/notebook-state'; }
+    private static function stateDirFlash(): string { return SecretPaths::flashData('notebook-state'); }
 
     /** Setting notebook_quiet_hours: HH:MM-HH:MM (may wrap midnight) or empty. */
     private const QUIET_RE = '/^(?:|([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d)$/D';

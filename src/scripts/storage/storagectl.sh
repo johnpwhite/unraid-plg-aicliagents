@@ -80,7 +80,7 @@ ZRAM_BASE="${MOUNT_ROOT}/zram_upper"
 ITEST_ROOT="${MOUNT_ROOT}/itest"
 # #1254: honour the test-only AICLI_LIFECYCLE_LOG redirect so the lifecycle-event
 # READER (here) stays aligned with the WRITER (resolve_paths.sh lifecycle_log_path).
-LIFECYCLE_LOG="${AICLI_LIFECYCLE_LOG:-${PLUGIN_BASE}/lifecycle.log}"
+LIFECYCLE_LOG="$(lifecycle_log_path)"   # #1009: the flash data folder (old path until the move)
 
 _sc_err() { printf '[storagectl] %s\n' "$*" >&2; }
 

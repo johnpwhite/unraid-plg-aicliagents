@@ -197,7 +197,15 @@ manifest_path() {
 }
 
 lifecycle_log_path() {
-    echo "${AICLI_LIFECYCLE_LOG:-$PLUGIN_BASE/lifecycle.log}"
+    # #1009: the lifecycle log is in the flash data folder (a hidden view can append there). An install that is not moved
+    # yet still has it at the old path; the next host-side move renames it (SecretPaths::migrateFlashData).
+    if [ -n "${AICLI_LIFECYCLE_LOG:-}" ]; then echo "$AICLI_LIFECYCLE_LOG"; return; fi
+    if [ -e "$PLUGIN_BASE/lifecycle.log" ] && [ ! -e "$PLUGIN_BASE/data/lifecycle.log" ]; then
+        echo "$PLUGIN_BASE/lifecycle.log"
+    else
+        mkdir -p "$PLUGIN_BASE/data" 2>/dev/null || true
+        echo "$PLUGIN_BASE/data/lifecycle.log"
+    fi
 }
 
 # home_mount <user>
@@ -684,6 +692,16 @@ lifecycle_log() {
     log_file=$(lifecycle_log_path)
     local log_dir
     log_dir=$(dirname "$log_file")
+
+    # #1009: the flash data folder is writable by a helper. Never append or rotate through a link that it planted there:
+    # the folder, the log or one of its rotation names being a link refuses the write.
+    case "$log_file" in
+        "$PLUGIN_BASE"/data/*)
+            if [ -L "$PLUGIN_BASE/data" ] || [ -L "$log_file" ] || [ -L "${log_file}.1" ] || [ -L "${log_file}.2" ] || [ -L "${log_file}.3" ]; then
+                return 1
+            fi
+            ;;
+    esac
 
     # Ensure directory exists
     [ -d "$log_dir" ] || mkdir -p "$log_dir" 2>/dev/null || return 1

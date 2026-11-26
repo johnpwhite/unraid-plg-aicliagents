@@ -31,8 +31,139 @@ class SecretPaths {
      * to a temp folder so a test never reads or writes the real flash files (#646).
      */
     public static function flashRoot(): string {
-        $e = getenv('AICLI_FLASH_ROOT');
-        return ($e !== false && $e !== '') ? rtrim($e, '/') : self::LIVE_FLASH_ROOT;
+        // #1009: the env redirect is honoured in test mode only. A process of a helper must never move the flash root.
+        if (self::testMode()) {
+            $e = getenv('AICLI_FLASH_ROOT');
+            if ($e !== false && $e !== '') return rtrim($e, '/');
+        }
+        return self::LIVE_FLASH_ROOT;
+    }
+
+    /** @var bool|null test seam for testMode() */
+    public static ?bool $testModeForTests = null;
+
+    /**
+     * #1009: test mode. True inside PHPUnit (the constant AICLI_TEST_TMP of tests/bootstrap.php) and for a script that the
+     * test harness starts with AICLI_TEST_MODE=1 (smoke and integration tests that point the flash root at a temp folder).
+     * Production sets neither.
+     */
+    public static function testMode(): bool {
+        if (self::$testModeForTests !== null) return self::$testModeForTests;
+        return defined('AICLI_TEST_TMP') || getenv('AICLI_TEST_MODE') === '1';
+    }
+
+    /** @var bool|null test seam for flashTopWritable() */
+    public static ?bool $topWritableForTests = null;
+
+    /**
+     * #1009: can this process write at the top of the flash folder? False inside a hidden view (the top is a read-only
+     * bind mount; access() reports it even for root). The host-only steps (the move, the protection records) check it.
+     */
+    public static function flashTopWritable(): bool {
+        if (self::$topWritableForTests !== null) return self::$topWritableForTests;
+        return is_writable(self::flashRoot());
+    }
+
+    /**
+     * #1009 (docs/specs/SHFS_RECURSIVE_READ_GUARD.md, "Flash data folder"): the sub-folder of the flash folder that holds
+     * the state which the plugin tools write INSIDE a helper's hidden view. The view binds the top flash folder read-only
+     * and binds only this folder (DATA_DIR) back read-write, so a helper cannot create a new `*.cron`, `*.sh` or `*.page`
+     * file at the top of the flash folder.
+     */
+    public const DATA_DIR = 'data';
+
+    /**
+     * #1009: the folder of the protection records (GuardRecordStore). The view keeps it read-only. Only the host side
+     * (the Manager save and the spawn by a parent outside a view) writes it.
+     */
+    public const GUARD_DIR = 'guard';
+
+    /**
+     * #1009: the names that moved from the top of the flash folder to DATA_DIR. Each is written by a tool that runs inside
+     * a helper's view (voice mail, favourites, Relay peers, the Notebook, background jobs, auto-continue rules, the agent
+     * channel in versions.json, the lifecycle log). A name that is not here stays at the top and is read-only in the view.
+     * The secrets (`secrets.cfg`, `secrets/`, `secrets_freeform_keys.json`) stay at the top on purpose: data/ is writable by
+     * a helper, and a secret is injected into every launch on the host. A sibling such as `<name>.bak`, `<name>.lock` or
+     * `lifecycle.log.1` moves with its name; a writer's temporary file does not.
+     */
+    public const DATA_NAMES = ['voicemail.json', 'favourites.json', 'relay-peers.json', 'notebook', 'notebook-state',
+        'background-jobs', 'auto-continue-rules.json', 'versions.json', 'lifecycle.log'];
+
+    /**
+     * #1009: folders at the top of the flash folder that the tools in a view write at their old paths: the captive agent
+     * state (an absolute link of a generation layer points to it) and the agent temporary folder (TMPDIR on the boot disk).
+     * The view binds each one read-write on itself; the host creates them, because a view cannot create them.
+     */
+    public const RW_DIRS = ['agent-state', 'agent-tmp'];
+
+    /** The writable data folder of the flash folder (`<flash>/data`). */
+    public static function flashDataRoot(): string {
+        return self::flashRoot() . '/' . self::DATA_DIR;
+    }
+
+    /**
+     * #1009: is this path inside the flash data folder (a folder a helper can write)? Plain prefix test on the normalised path.
+     */
+    public static function isUnderFlashData(string $path): bool {
+        $root = rtrim(self::flashDataRoot(), '/');
+        $p = preg_replace('#/+#', '/', $path) ?? $path;
+        return $p === $root || strncmp($p, $root . '/', strlen($root) + 1) === 0;
+    }
+
+    /**
+     * #1009: a host-side write into the flash data folder must not follow a link that a helper planted. True when the data
+     * folder itself, a folder between it and the target, or the target is a link. Call it before the write, and again after
+     * the temporary file exists. A path outside the data folder gives false.
+     */
+    public static function linkInFlashDataPath(string $path): bool {
+        if (!self::isUnderFlashData($path)) return false;
+        $root = rtrim(self::flashDataRoot(), '/');
+        $p = preg_replace('#/+#', '/', $path) ?? $path;
+        if (is_link($root)) return true;
+        $rel = substr($p, strlen($root));
+        $cur = $root;
+        foreach (explode('/', trim($rel, '/')) as $seg) {
+            if ($seg === '' || $seg === '.') continue;
+            if ($seg === '..') return true;
+            $cur .= '/' . $seg;
+            if (is_link($cur)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * #1009: where a moved flash name lives. The data folder when the name is there, the old top-level path when only that
+     * exists (the install is not migrated yet, so the reader still finds the data), and the data folder for a new name.
+     * A name that is not in DATA_NAMES (by its first path segment) keeps its old top-level path. The caller adds any
+     * sub-path (`flashData('notebook') . '/global'`).
+     */
+    public static function flashData(string $name): string {
+        $name = ltrim($name, '/');
+        $first = explode('/', $name, 2)[0];
+        $root = self::flashRoot();
+        if (!in_array($first, self::DATA_NAMES, true)) return $root . '/' . $name;
+        $new = $root . '/' . self::DATA_DIR . '/' . $name;
+        if (file_exists($new) || is_link($new)) return $new;
+        $old = $root . '/' . $name;
+        if (file_exists($old) || is_link($old)) return $old;
+        // A new name: make sure the data folder exists (the host creates it; a view cannot, and does not need to).
+        $dir = $root . '/' . self::DATA_DIR;
+        if (!is_dir($dir) && !is_link($dir)) @mkdir($dir, 0755, true);
+        return $new;
+    }
+
+    /**
+     * #1009: the host-side move of the DATA_NAMES (and their siblings `<name>.*`, not a writer's temporary file) from the top
+     * of the flash folder into DATA_DIR, and the reconcile of a name that an old long-running process writes at the top
+     * again. It runs on the host, outside any view: at the plugin init and before each hidden view starts, under a
+     * non-blocking lock, and it skips the work when the host-only marker `guard/.migrated` holds this boot id and nothing is
+     * left at the top. See FlashDataMigration for the rules (never deletes, never follows a link, sha256 for a copy).
+     * Until a name is moved, flashData() gives the old path, so a reader finds it.
+     * @param ?callable $log fn(string $message): void
+     * @return array{moved:list<string>,kept:list<string>,reconciled:list<string>,failed:list<string>,skipped:string}
+     */
+    public static function migrateFlashData(?callable $log = null): array {
+        return FlashDataMigration::run($log);
     }
 
     /**
@@ -41,7 +172,7 @@ class SecretPaths {
      * moves the flash root moves this too.
      */
     public static function bootConfigRoot(): string {
-        $e = getenv('AICLI_BOOT_CONFIG_ROOT');
+        $e = self::testMode() ? getenv('AICLI_BOOT_CONFIG_ROOT') : false; // #1009: test mode only
         if ($e !== false && $e !== '') return rtrim($e, '/');
         $base = self::bootBase();
         // A test flash root (tests/bootstrap.php: <tmp>/flash) has no /config/plugins shape: use a sandbox
@@ -55,7 +186,7 @@ class SecretPaths {
      * aicli_boot_storage_root in scripts/installer/storage_location.sh.
      */
     public static function bootStorageRoot(): string {
-        $e = getenv('AICLI_BOOT_STORAGE_ROOT');
+        $e = self::testMode() ? getenv('AICLI_BOOT_STORAGE_ROOT') : false; // #1009: test mode only
         if ($e !== false && $e !== '') return rtrim($e, '/');
         $base = self::bootBase();
         return ($base !== null ? $base : dirname(self::flashRoot()) . '/boot') . '/aicliagents/persistence';

@@ -2048,7 +2048,8 @@ class ConfigService {
     public static function getWorkspaceProtections(string $id): array {
         if ($id === '') return [];
         foreach ((self::getWorkspaces()['sessions'] ?? []) as $w) {
-            if (is_array($w) && (string)($w['id'] ?? '') === $id) return GuardPolicy::overrides($w);
+            // #1009: the trusted overrides (the guard record), not the fields that the workspace itself can edit.
+            if (is_array($w) && (string)($w['id'] ?? '') === $id) return GuardPolicy::trustedView($w)['overrides'];
         }
         return [];
     }
@@ -2095,11 +2096,19 @@ class ConfigService {
             self::$guardExemptWriter = true;
             self::$relayDmModeWriter = $relayDmMode !== null;
             try {
-                return (bool)self::saveWorkspaces(['sessions' => [$record]], []);
+                $saved = (bool)self::saveWorkspaces(['sessions' => [$record]], []);
             } finally {
                 self::$guardExemptWriter = false;
                 self::$relayDmModeWriter = false;
             }
+            // #1009: the protection record that the launch trusts. The person's save is the host-side writer. A helper's
+            // view cannot write the guard folder, so an agent tool never reaches this method (it is not an agent path).
+            // The helper mark never goes back to false here: a helper that edited its own store record to look like a
+            // top-level workspace stays a helper when the person saves (GuardRecordStore::savePersonSetting).
+            if ($saved && !GuardRecordStore::savePersonSetting($id, SpawnService::hasParent($record), $clean, GuardRecordStore::planOf($record))) {
+                LogService::log("setWorkspaceProtections: the protection record of $id could not be written; the launch uses the strict default for a helper (#1009)", LogService::LOG_WARN, "ConfigService");
+            }
+            return $saved;
         }, $busy);
         return $ok === true && !$busy;
     }
@@ -2157,10 +2166,14 @@ class ConfigService {
             $changed = true;
             self::$guardExemptWriter = true;
             try {
-                return (bool)self::saveWorkspaces(['sessions' => [$record]], []);
+                $saved = (bool)self::saveWorkspaces(['sessions' => [$record]], []);
             } finally {
                 self::$guardExemptWriter = false;
             }
+            // #1009: also tighten the protection record when it can be written here (outside a view). Inside a view the
+            // guard folder is read-only; the launch still honours the `on` in the store (an agent may only tighten).
+            if ($saved) GuardRecordStore::tighten($record, 'credentials');
+            return $saved;
         }, $busy);
         if ($ok === true && !$busy && $changed) {
             GuardEventService::recordProtectionChange($id, 'credentials', $from, 'on', AgentChangeGuard::callerName(CallerIdentity::sessionId()), false);
@@ -2256,6 +2269,11 @@ class ConfigService {
                 self::$parentTieWriter = false;
             }
             if (!$saved) return false;
+            // #1009: keep the protection record in step with the tie (a helper that is promoted is no helper any more).
+            // Inside a view the guard folder is read-only and the write fails; the record then keeps its old kind.
+            // This writer never lowers the helper mark (a person's promote does, in WorkspaceReparentService); a record
+            // that moves under a new parent gets a mark and its plan inputs when it has none.
+            if (SpawnService::hasParent($next)) GuardRecordStore::markHelper($id, GuardRecordStore::planOf($next));
             // The retained Relay snapshot of a topic owner must not bring the old parent back after a close.
             if (self::getManagedWorkspace($id) !== null) self::rememberRelayManagedWorkspace($next);
             // A change of `createdBy` alone is not a field of the diff (it is volatile): the drawer still needs the event.
@@ -2336,9 +2354,33 @@ class ConfigService {
             return false;
         }
         LogService::log("saveWorkspaces ok: count=$count path=$file", LogService::LOG_INFO, "ConfigService");
+        self::recordGuardForNewHelpers($before['sessions'] ?? [], $data['sessions'] ?? []);
         self::releaseRemovedWorkspaceState($before['sessions'] ?? [], $data['sessions'] ?? [], $removedIds);
         if ($publish) self::publishWorkspaceDiff($before['sessions'] ?? [], $data['sessions'] ?? [], $removedIds);
         return true;
+    }
+
+    /**
+     * #1009: a workspace record that is new in this save and has a parent (a helper, or a child that a workspace made)
+     * gets its protection record now, with no override: it starts with the server default. This is the host-side write of
+     * the spawn. A parent that runs inside a hidden view cannot write the guard folder; the write fails here, and the
+     * helper then gets the strict server default at launch (GuardRecordStore::trustedRecord). Never throws.
+     * @param array<int,mixed> $before the records before the save
+     * @param array<int,mixed> $after the records after the save
+     */
+    private static function recordGuardForNewHelpers(array $before, array $after): void {
+        try {
+            $known = [];
+            foreach ($before as $w) if (is_array($w) && isset($w['id'])) $known[(string)$w['id']] = true;
+            foreach ($after as $w) {
+                if (!is_array($w) || !isset($w['id'])) continue;
+                $id = (string)$w['id'];
+                if (isset($known[$id]) || !SpawnService::hasParent($w)) continue;
+                GuardRecordStore::markHelper($id, GuardRecordStore::planOf($w));
+            }
+        } catch (\Throwable $e) {
+            // Best effort: the strict default covers a helper that has no record.
+        }
     }
 
     /** User-safe explanation for the current request's failed workspace save. */

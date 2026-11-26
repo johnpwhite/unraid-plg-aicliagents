@@ -34,7 +34,7 @@ final class FavouritesService {
     public const SCHEMA_VERSION = 1;
 
     /** Real path on Flash (the flash root under test is the sandbox). self::$path overrides it for tests. */
-    private static function realPath(): string { return SecretPaths::flashRoot() . '/favourites.json'; }
+    private static function realPath(): string { return SecretPaths::flashData('favourites.json'); }
 
     /** Real lock path on TMPFS (the state root under test is the sandbox). self::$lockPath overrides it for tests. */
     private static function realLockPath(): string { return SecretPaths::stateRoot() . '/favourites.lock'; }
@@ -263,7 +263,8 @@ final class FavouritesService {
     private static function load(): array {
         $empty = ['version' => self::SCHEMA_VERSION, 'favourites' => []];
         $file = self::path();
-        if (!is_file($file)) {
+        // #1009: favourites.json is in the flash data folder (a helper can write there): never read, or set aside, through a link.
+        if (is_link($file) || SecretPaths::linkInFlashDataPath($file) || !is_file($file)) {
             return $empty;
         }
         $raw = @file_get_contents($file);

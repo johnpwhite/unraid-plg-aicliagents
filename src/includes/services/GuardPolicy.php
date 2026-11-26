@@ -133,7 +133,10 @@ class GuardPolicy
     public static function effectiveProtections(array $workspaceRecord, ?array $config = null): array
     {
         $config = $config ?? self::config();
-        $defaults = self::serverDefaults(SpawnService::hasParent($workspaceRecord), $config);
+        // #1009: a record that went through GuardRecordStore::trustedRecord() carries `_guardHelper`, the kind of the
+        // protection record. Any other record reads its own fields (the pure form that the unit tests use).
+        $hasParent = array_key_exists('_guardHelper', $workspaceRecord) ? (bool)$workspaceRecord['_guardHelper'] : SpawnService::hasParent($workspaceRecord);
+        $defaults = self::serverDefaults($hasParent, $config);
         $over = self::overrides($workspaceRecord);
         $out = [];
         foreach (self::NAMES as $name) {
@@ -147,6 +150,32 @@ class GuardPolicy
             }
         }
         return $out;
+    }
+
+    /**
+     * #1009: what is on for one workspace at LAUNCH. The helper's own fields in the workspace store are not trusted (the
+     * helper can edit that store from inside its view). The protection record in the read-only guard folder decides; a helper
+     * without one gets the strict server default. Every launch decision uses this method, never effectiveProtections() on a
+     * raw store record (a guard test pins that).
+     * @param array<string,mixed> $workspaceRecord
+     * @param array<string,mixed>|null $config
+     * @return array<string,bool>
+     */
+    public static function effectiveForLaunch(array $workspaceRecord, ?array $config = null): array
+    {
+        return self::effectiveProtections(GuardRecordStore::trustedRecord($workspaceRecord), $config);
+    }
+
+    /**
+     * #1009: the overrides and the kind (helper or not) that the Manager shows for one record, from the same trusted source
+     * as the launch.
+     * @param array<string,mixed> $workspaceRecord
+     * @return array{overrides:array<string,string>,hasParent:bool}
+     */
+    public static function trustedView(array $workspaceRecord): array
+    {
+        $t = GuardRecordStore::trustedRecord($workspaceRecord);
+        return ['overrides' => self::overrides($t), 'hasParent' => (bool)$t['_guardHelper']];
     }
 
     /**

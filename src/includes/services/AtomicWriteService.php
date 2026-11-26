@@ -75,7 +75,13 @@ class AtomicWriteService {
         // Resolve a live link to its real target so the temp file lands beside the
         // target and renames ONTO it, keeping the link. A dangling link (realpath
         // false) falls through and is replaced, matching the previous behaviour.
-        if (is_link($path)) {
+        // #1009: a path in the flash data folder (a helper can write there) is never resolved through a link and never
+        // written through one: refuse when the folder, a folder below it or the target is a link.
+        $inData = SecretPaths::isUnderFlashData($path);
+        if ($inData && SecretPaths::linkInFlashDataPath($path)) {
+            return self::fail('link', $path, 'a link in the flash data folder path');
+        }
+        if (!$inData && is_link($path)) {
             $real = realpath($path);
             if ($real !== false) $path = $real;
         }
@@ -108,10 +114,16 @@ class AtomicWriteService {
         // A file that must be private never exists with a loose mode, not even for the
         // moment between fopen and chmod.
         $oldUmask = ($mode !== null || $keepMode !== null) ? umask(0077) : null;
-        [$fh, $warning] = self::captureWarning(static fn() => fopen($tmpPath, 'w'));
+        // In the data folder the temporary file is created exclusively ('x' never follows a link at the temp name).
+        [$fh, $warning] = self::captureWarning(static fn() => fopen($tmpPath, $inData ? 'x' : 'w'));
         if ($oldUmask !== null) umask($oldUmask);
         if ($fh === false) {
             return self::fail('fopen', $path, $warning);
+        }
+        if ($inData && (is_link($tmpPath) || SecretPaths::linkInFlashDataPath($path))) {
+            fclose($fh);
+            @unlink($tmpPath);
+            return self::fail('link', $path, 'a link appeared in the flash data folder path');
         }
         stream_set_write_buffer($fh, 0);
         [$written, $warning] = self::captureWarning(static fn() => fwrite($fh, $content));

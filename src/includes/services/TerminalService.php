@@ -637,8 +637,18 @@ class TerminalService {
     /** startTerminal() body. Call it only while this process holds the workspace's SessionLaunchLock. */
     private static function startTerminalLocked($id, $path, $chatId, $agentId, string $origin): array {
         $workspaceRecord = SpawnService::findRecord((string)$id);
+        // #1009: the protection record is read by the START id. A helper whose store record is missing or renamed (the helper
+        // edited its own store) is not started with the defaults of an unknown workspace: the start is refused.
+        if ($workspaceRecord === null) {
+            $guardOfId = GuardRecordStore::read((string)$id);
+            if ($guardOfId !== null && $guardOfId['helper']) {
+                LogService::log("Start of $id refused: its protection record says helper, but the workspace record is missing or was renamed (#1009).", LogService::LOG_ERROR, 'TerminalService');
+                return ['ok' => false, 'reason' => 'helper_record_missing',
+                    'message' => 'This helper workspace has a protection record, but its workspace record is missing or renamed, so it was not started. A person can check the workspace list.'];
+            }
+        }
         $spawnMeta = is_array($workspaceRecord['spawn'] ?? null) ? $workspaceRecord['spawn'] : [];
-        $runMeta = is_array($spawnMeta['run'] ?? null) ? $spawnMeta['run'] : (is_array($spawnMeta['runUserSignIn'] ?? null) ? $spawnMeta['runUserSignIn'] : []);
+        $runMeta =is_array($spawnMeta['run'] ?? null) ? $spawnMeta['run'] : (is_array($spawnMeta['runUserSignIn'] ?? null) ? $spawnMeta['runUserSignIn'] : []);
         $isRunUserSignIn = is_array($spawnMeta['runUserSignIn'] ?? null);
         $markedRestricted = RunUserService::isMarkedRestricted((string)$id);
         $runUserView = $isRunUserSignIn || (string)($workspaceRecord['runAs'] ?? '') === RunUserService::USER
@@ -832,7 +842,10 @@ class TerminalService {
         LogService::log("Found ttyd at: $ttyd", LogService::LOG_DEBUG, "TerminalService");
 
         // R16: the workspace record and sign-in flag were captured before the launch trap was armed.
-        $workspaceRecord = $runUserContext['record'];
+        $workspaceRecord = $runUserContext["record"];
+        // #1009: the guard record is read by the START id, also when the store record is missing (a helper cannot start with no
+        // store record: see startTerminalLocked). This copy carries the id for every guard decision below.
+        $guardRecord = array_merge((array)$workspaceRecord, ["id" => (string)$id]);
         $spawnMeta = $runUserContext['spawn'];
         $runMeta = $runUserContext['runMeta'];
         $isRunUserSignIn = $runUserContext['isRunUserSignIn'];
@@ -1116,7 +1129,10 @@ class TerminalService {
         // R18 (#972): what is on for this workspace is decided here, once, from the master switch, the server defaults and the
         // workspace's own overrides (GuardPolicy). aicli-shell.sh builds the shell wrappers only for AICLI_GUARD_SHELL=1 and
         // exports AICLI_GUARD_HOOKS=1 for the agent hooks. The AICLI_ prefix is reserved: no env tier can set these.
-        $guardOn = GuardPolicy::effectiveProtections((array)$workspaceRecord);
+        // #1009: the first start of a workspace that has a parent, on the host, is the trust point for its record: it gets its
+        // helper mark and its plan from the store as they are now. A later start never adds or replaces a plan from the store.
+        if (SpawnService::hasParent($guardRecord)) GuardRecordStore::markHelper((string)$id, GuardRecordStore::planOf($guardRecord));
+        $guardOn = GuardPolicy::effectiveForLaunch($guardRecord);
         $env['AICLI_GUARD_SHELL'] = $guardOn['shell'] ? '1' : '0';
         $env['AICLI_GUARD_HOOKS'] = $guardOn['hooks'] ? '1' : '0';
 
@@ -1210,7 +1226,7 @@ class TerminalService {
         // Restricted runs keep their own view. The plan is made here, and the command below is wrapped with the mount script (fail closed).
         $shfsPlan = null;
         if (!$runUserView && $origin !== self::ORIGIN_BRIDGE_WARM && !empty($path) && ($guardOn['view'] || $guardOn['credentials'])) {
-            $shfsPlan = ShfsView::planForRecord((array)$workspaceRecord, (string)$path, null, ShfsView::credentialHomes($username));
+            $shfsPlan = ShfsView::planForRecord($guardRecord, (string)$path, null, ShfsView::credentialHomes($username));
             if ($guardOn['view']) {
                 $env['AICLI_GUARD_VIEW'] = '1';
                 $env['AICLI_GUARD_VIEW_DOCKER'] = $guardOn['viewDocker'] ? '1' : '0';
@@ -1303,7 +1319,9 @@ class TerminalService {
         }
         if ($shfsPlan !== null && $ensureCmd !== '') {
             [$wrapped, $viewWhy] = ShfsView::wrapCommand($activeSrc, (string)$id, $ensureCmd, $shfsPlan,
-                ShfsView::sshHideFolders($username), ['ssh' => $guardOn['view'] && $guardOn['viewSsh'], 'caps' => $guardOn['view'] && $guardOn['viewCaps']]);
+                ShfsView::sshHideFolders($username), ['ssh' => $guardOn['view'] && $guardOn['viewSsh'], 'caps' => $guardOn['view'] && $guardOn['viewCaps'],
+                    // #1009: a workspace with a parent that runs in a view is marked a helper on the host, with its plan inputs.
+                    'helper' => SpawnService::hasParent($guardRecord), 'plan' => GuardRecordStore::planOf($guardRecord)]);
             if ($wrapped === '') {
                 LogService::log("Start of $id refused: the hidden share view could not be prepared ($viewWhy).", LogService::LOG_ERROR, 'TerminalService');
                 self::recordStartFailure($actId, $agentName, 'The private disk view of this helper workspace could not be prepared (' . $viewWhy . '), so it was not started.', self::START_RECOVERY, $startMeta);

@@ -58,7 +58,7 @@ final class SecretGuardService
         foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $workspace) {
             if (!is_array($workspace) || (string)($workspace['agentId'] ?? '') !== $agentId) continue;
             if (self::normalPath((string)($workspace['path'] ?? '')) !== self::normalPath((string)$path)) continue;
-            $effective = GuardPolicy::effectiveProtections($workspace, $config);
+            $effective = GuardPolicy::effectiveForLaunch($workspace, $config);
             return (bool)($effective[$protection] ?? false);
         }
         $defaults = GuardPolicy::serverDefaults(false, $config);
@@ -74,7 +74,7 @@ final class SecretGuardService
             if (!is_array($workspace)) continue;
             if ($user !== '' && isset($workspace['user']) && (string)$workspace['user'] !== $user) continue;
             $found = true;
-            $effective = GuardPolicy::effectiveProtections($workspace, $config);
+            $effective = GuardPolicy::effectiveForLaunch($workspace, $config);
             if (!empty($effective[$protection])) return true;
         }
         if ($found) return false;

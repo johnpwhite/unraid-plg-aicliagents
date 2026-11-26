@@ -16,7 +16,7 @@ final class BackgroundJobStore
     {
         $testDir = getenv('AICLI_BACKGROUND_JOBS_DIR');
         if (defined('AICLI_TEST_TMP') && is_string($testDir) && $testDir !== '') return rtrim($testDir, '/');
-        return SecretPaths::flashRoot() . '/background-jobs';
+        return SecretPaths::flashData('background-jobs');
     }
 
     private static function ensureDir(string $path): bool
@@ -43,6 +43,8 @@ final class BackgroundJobStore
         $base = self::dir();
         if (!self::ensureDir($base)) return false;
         $safe = preg_match('/^[a-z0-9_-]{1,48}$/D', $name) === 1 ? $name : 'store';
+        // #1009: the folder is in the flash data folder, which a helper can write: never open a lock through a link there.
+        if (SecretPaths::linkInFlashDataPath($base . '/' . $safe . '.lock')) return false;
         $handle = @fopen($base . '/' . $safe . '.lock', 'c');
         if (!is_resource($handle)) return false;
         $deadline = microtime(true) + max(0.1, min(10.0, $deadlineSeconds));
@@ -160,7 +162,7 @@ final class BackgroundJobStore
         $dir = self::dir() . '/logs';
         if (!self::ensureDir(self::dir()) || !self::ensureDir($dir)) return ['written' => 0, 'truncated' => true];
         $path = $dir . '/' . $id . '.log';
-        if (is_link($path)) return ['written' => 0, 'truncated' => true];
+        if (is_link($path) || SecretPaths::linkInFlashDataPath($path)) return ['written' => 0, 'truncated' => true]; // #1009
         $lock = self::lock('log-' . substr($id, -16));
         if (!is_resource($lock)) return ['written' => 0, 'truncated' => true];
         try {
