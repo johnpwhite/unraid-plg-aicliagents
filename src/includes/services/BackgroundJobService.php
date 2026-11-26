@@ -910,7 +910,7 @@ final class BackgroundJobService
             $ci = self::trustedCiRunnerPath($cwd);
             $stages = (array)($launch['ciStages'] ?? []);
             $home = (string)($job['ciHostHome'] ?? '');
-            if ($cwd === '' || !is_string($target) || $ci === null || $home === '' || $stages === []) return null;
+            if (!is_string($target) || $ci === null || $home === '' || $stages === []) return null;
             foreach ($stages as $stage) if (!in_array($stage, self::CI_STAGES, true)) return null;
             $argv = ['/usr/bin/setsid', '/usr/bin/env', 'HOME=' . $home, 'CI_PLUGIN_DIR=' . $target, 'CI_HOST_LOCK=1', '/usr/bin/bash', $ci];
             foreach ($stages as $stage) $argv[] = (string)$stage;
