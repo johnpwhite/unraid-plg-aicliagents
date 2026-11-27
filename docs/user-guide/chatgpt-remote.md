@@ -54,7 +54,7 @@ The phone can show a request to approve a command or file change. Only the termi
 
 Each workspace can use the share default, **On** or **Off**. **Off** blocks the phone from joining that workspace at once. The terminal can finish its current work. **On** applies the next time the workspace starts. If live sharing cannot start, the plugin starts Codex in the normal terminal mode and reports that sharing is unavailable.
 
-The plugin checks every minute for a missing shared service. It restores the service only when **ChatGPT Remote for Codex** and workspace sharing are On, and the workspace is running outside restricted mode. It does not restart the terminal. The workspace row says **Sharing needs a restart.**
+The plugin checks every minute for a missing shared service. It restores the service only when **ChatGPT Remote for Codex** and workspace sharing are On, and the workspace is running outside restricted mode. After a plugin upgrade, it restarts a still-running shared terminal only when its screen is idle. It resumes the same conversation and does not send automatic **Continue**. A busy terminal stays open. Its row says **Sharing needs a restart.**
 
 If the terminal starts without its phone connection, the plugin starts Codex in local mode and writes an error to its debug log. The workspace row says **Phone not connected; restart this workspace to share.** Restart the workspace to connect the terminal and phone to the same live session.
 

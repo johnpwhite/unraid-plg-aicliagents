@@ -310,12 +310,14 @@ class TerminalHandler {
      */
     private static function recordContinue(string $id, string $agentId, string $trigger, array $result): void {
         $status = (string)($result['status'] ?? '');
+        $reason = trim((string)($result['reason'] ?? ''));
+        $reasonText = $reason === '' ? '' : " ($reason)";
         $who = [
             'menu'         => 'requested from the workspace menu (a user click)',
             'auto_restart' => 'sent automatically after the workspace restarted',
             'unstated'     => 'origin not stated (an older page, or not the workspace drawer)',
         ][$trigger];
-        \AICliAgents\Services\LogService::log("Continue for $id ($agentId): $who — result: $status",
+        \AICliAgents\Services\LogService::log("Continue for $id ($agentId): $who — result: $status$reasonText",
             \AICliAgents\Services\LogService::LOG_INFO, 'TerminalHandler');
         if ($trigger === 'auto_restart' && $status === 'busy') return;
         if (class_exists('\AICliAgents\Services\LifecycleLogService')) {

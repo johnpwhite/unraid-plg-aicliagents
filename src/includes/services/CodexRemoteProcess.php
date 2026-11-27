@@ -1260,16 +1260,17 @@ final class CodexRemoteProcess {
         // turns it on again must not wait for a block to expire.
         if ($reason !== 'disabled') self::block($reason);
         $busy = false;
-        $r = FileLock::run(self::ensureControlDir() . '/ctl.lock', 5.0, static fn(): array => self::stopRecorded($budgetSeconds), $busy);
+        $r = FileLock::run(self::ensureControlDir() . '/ctl.lock', 5.0,
+            static fn(): array => self::stopRecorded($budgetSeconds, true, $reason), $busy);
         if ($busy || !is_array($r)) {
             // The lock is held by a start. The block marker is set, so that start ends at its next check. Stop without the lock.
-            $r = self::stopRecorded($budgetSeconds, false);
+            $r = self::stopRecorded($budgetSeconds, false, $reason);
         }
         return $r;
     }
 
     /** @return array{ok:bool,stopped:list<int>,left:list<int>,message:string} */
-    private static function stopRecorded(int $budgetSeconds, bool $removeHistorySocket = true): array {
+    private static function stopRecorded(int $budgetSeconds, bool $removeHistorySocket = true, string $reason = ''): array {
         $targets = [];
         $unverifiedWorkspaceRecords = [];
         $router = self::readRouterRecord();
@@ -1359,12 +1360,29 @@ final class CodexRemoteProcess {
             @unlink(self::controlDir() . '/router-control.sock');
             foreach ((array)glob(self::phoneSocketDir() . '/phone-*.sock') as $socket) @unlink($socket);
             if ($removeHistorySocket) @unlink(self::historySocket());
-            foreach ((array)glob(self::controlDir() . '/workspace-*.launch.json') as $launchFile) @unlink($launchFile);
+            foreach ((array)glob(self::controlDir() . '/workspace-*.launch.json') as $launchFile) {
+                if ($reason === 'upgrade' && self::launchRecordHasRunningTerminal($launchFile)) continue;
+                @unlink($launchFile);
+            }
         }
         return ['ok' => $ok, 'stopped' => $stopped, 'left' => $leftPids,
             'message' => $ok ? 'stopped' : ($unverifiedWorkspaceRecords !== []
                 ? 'Unverified workspace app-server records remain: ' . implode(',', $unverifiedWorkspaceRecords) . '.'
                 : 'The history server, workspace app-server, phone router or a proxy did not exit. Process ids: ' . implode(',', $leftPids) . '.')];
+    }
+
+    /** Keep an upgrade's launch record only while its terminal still runs. */
+    private static function launchRecordHasRunningTerminal(string $file): bool {
+        if (is_link($file)) return false;
+        $raw = @file_get_contents($file);
+        $record = is_string($raw) ? json_decode($raw, true) : null;
+        $workspaceId = is_array($record) ? (string)($record['workspace_id'] ?? '') : '';
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId) || self::workspaceLaunchFile($workspaceId) !== $file) return false;
+        try {
+            return ProcessManager::isRunning($workspaceId);
+        } catch (\Throwable $e) {
+            return true;
+        }
     }
 
     /** @param array<string,mixed> $target */

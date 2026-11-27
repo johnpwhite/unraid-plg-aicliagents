@@ -33,6 +33,8 @@ final class CodexRemoteService {
     public static ?string $conversationModeForTests = null;
     /** Test seam: fn(workspace): array replaces starting one recovered workspace server. */
     public static $workspaceRecoveryStarterForTests = null;
+    /** Test seam: fn(action, workspaceId): array replaces the idle-safe terminal relaunch action. */
+    public static $workspaceTerminalRelauncherForTests = null;
 
     // ---- who may change a setting -----------------------------------------------------
 
@@ -470,9 +472,48 @@ final class CodexRemoteService {
             }
             CodexRemoteProcess::clearRecoveryState($id);
             $out['recovered'][] = $id;
-            LogService::log("Codex Remote recovered the app-server for workspace $id; restart the terminal to share it.", LogService::LOG_INFO, 'CodexRemoteService');
+            $terminal = self::relaunchRecoveredWorkspaceTerminal($id, $deadline);
+            if (($terminal['status'] ?? '') === 'ok' && !empty($terminal['reloaded'])) {
+                LogService::log("Codex Remote restarted the terminal for workspace $id and resumed its conversation with the shared service.",
+                    LogService::LOG_INFO, 'CodexRemoteService');
+            } elseif (($terminal['status'] ?? '') === 'busy') {
+                LogService::log("Codex Remote restored the shared service for workspace $id. The terminal is busy and still needs a restart.",
+                    LogService::LOG_INFO, 'CodexRemoteService');
+            } else {
+                LogService::log("Codex Remote restored the shared service for workspace $id. The terminal still needs a restart.",
+                    LogService::LOG_INFO, 'CodexRemoteService');
+            }
         }
         return $out;
+    }
+
+    /** A terminal relaunch (close, then resume) needs this much of the recovery budget, so the supervisor timeout never cuts one off. */
+    public const RECOVERY_MIN_RELAUNCH_SECONDS = 8.0;
+
+    /**
+     * Reuse TerminalHandler's idle-gated resume path and suppress its automatic Continue.
+     * force=1 is "Restart and resume": the terminal must restart to share the new server even when the plugin and agent
+     * versions did not change (a reinstall of the same version, or a server that stopped by itself). busy_ok is never set,
+     * so a busy pane is refused and keeps its restart mark.
+     */
+    private static function relaunchRecoveredWorkspaceTerminal(string $workspaceId, ?float $deadline = null): array {
+        if ($deadline !== null && ($deadline - microtime(true)) < self::RECOVERY_MIN_RELAUNCH_SECONDS) {
+            return ['status' => 'deferred', 'reason' => 'no_time_left'];
+        }
+        $previousGet = $_GET;
+        $_GET['continue'] = '0';
+        $_GET['force'] = '1';
+        unset($_GET['busy_ok']);
+        try {
+            $result = self::$workspaceTerminalRelauncherForTests !== null
+                ? (self::$workspaceTerminalRelauncherForTests)('reload_onto_current', $workspaceId)
+                : \AICliAgents\Handlers\TerminalHandler::handle('reload_onto_current', $workspaceId);
+        } catch (\Throwable $e) {
+            $result = ['status' => 'error'];
+        } finally {
+            $_GET = $previousGet;
+        }
+        return is_array($result) ? $result : ['status' => 'error'];
     }
 
     /**
