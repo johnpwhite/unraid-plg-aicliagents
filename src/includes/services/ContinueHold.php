@@ -26,8 +26,15 @@ class ContinueHold
      */
     public const HOLD_SECONDS = 180;
 
-    /** Five minutes covers delayed restart polls and lets a later crash continue. */
+    /** Five minutes after the START covers delayed restart polls and lets a later crash continue. */
     public const IDLE_STOP_SECONDS = 300;
+
+    /**
+     * An idle-stop marker waits up to seven days for the next start of the workspace: a person can
+     * close a finished workspace and open it again much later, and it must still get no Continue.
+     * Tmpfs only, so a reboot clears it earlier.
+     */
+    public const IDLE_STOP_PENDING_SECONDS = 604800;
 
     /** Marker base dir. AICLI_TMP_BASE redirects it for tests (PHPUnit isolation). */
     private static function dir(): string
@@ -63,7 +70,7 @@ class ContinueHold
         $dir = dirname($path);
         @mkdir($dir, 0777, true);
         $tmp = @tempnam($dir, '.idle-stop-');
-        if (!is_string($tmp) || $tmp === '') return false;
+        if (!is_string($tmp)) return false;
         $written = @file_put_contents($tmp, (string)$at, LOCK_EX);
         if ($written === false || !@rename($tmp, $path)) {
             @unlink($tmp);
@@ -82,10 +89,32 @@ class ContinueHold
     }
 
     /** True only while a marker is inside its age limit and its clock is valid. */
-    private static function timestampIsFresh(int $at, int $now): bool
+    private static function timestampIsFresh(int $at, int $now, int $limit = self::IDLE_STOP_SECONDS): bool
     {
         $age = $now - $at;
-        return $at > 0 && $age >= 0 && $age < self::IDLE_STOP_SECONDS;
+        return $at > 0 && $age >= 0 && $age < $limit;
+    }
+
+    /**
+     * Call after a real start of the workspace (TerminalService::startTerminal). A pending idle-stop
+     * marker becomes the all-pages guard, stamped with the start time, so the auto_restart Continue
+     * of every page is refused for IDLE_STOP_SECONDS after THIS start. A crash later than that
+     * continues as usual. Returns true when a guard was armed.
+     */
+    public static function armIdleStopGuardAtStart(string $id, ?int $now = null): bool
+    {
+        $now ??= time();
+        $pending = self::idleStopMarkerPath($id);
+        $used = self::idleStopMarkerPath($id, true);
+        if ($pending === null || $used === null) return false;
+        $pendingAt = self::timestampAt($pending);
+        if (!self::timestampIsFresh($pendingAt, $now, self::IDLE_STOP_PENDING_SECONDS)) {
+            if ($pendingAt > 0 || is_file($pending)) @unlink($pending);
+            return false;
+        }
+        if (!self::writeTimestamp($used, $now)) return false;
+        @unlink($pending);
+        return true;
     }
 
     /**
@@ -125,8 +154,10 @@ class ContinueHold
         if (self::timestampIsFresh($usedAt, $now)) return true;
         if ($usedAt > 0 || is_file($used)) @unlink($used);
 
+        // Normally the start already turned the pending marker into the guard. This path covers a
+        // start that did not go through startTerminal: the same pending age limit applies.
         $pendingAt = self::timestampAt($pending);
-        if (!self::timestampIsFresh($pendingAt, $now)) {
+        if (!self::timestampIsFresh($pendingAt, $now, self::IDLE_STOP_PENDING_SECONDS)) {
             if ($pendingAt > 0 || is_file($pending)) @unlink($pending);
             return false;
         }

@@ -101,7 +101,11 @@ class TerminalService {
                 return ['ok' => false, 'reason' => 'lock_timeout'];
             }
             try {
-                return self::startTerminalLocked($id, $path, $chatId, $agentId, $origin);
+                $started = self::startTerminalLocked($id, $path, $chatId, $agentId, $origin);
+                // #1101: the idle-stop guard counts from this start, not from the close, so a
+                // workspace that a person opens again an hour later still gets no Continue.
+                if (!empty($started['ok']) && ($started['reason'] ?? '') === 'started') ContinueHold::armIdleStopGuardAtStart((string)$id);
+                return $started;
             } finally {
                 SessionLaunchLock::release((string)$id);
             }
