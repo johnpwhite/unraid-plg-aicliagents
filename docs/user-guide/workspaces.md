@@ -223,6 +223,7 @@ When you close a workspace, the plugin reads from the exit screen or from the fi
 The plugin keeps one resume record for each workspace. Two open workspaces with the same agent and the same folder do not take each other's conversation. When the plugin cannot tell which conversation belongs to which workspace, it prefers an empty start to the wrong conversation. For example, after a crash, a workspace that never closed cleanly can open empty. A workspace that you close and open again later on the same folder keeps working as described above.
 
 The setting **Continue after a restart** (Settings, Configuration) is **On** by default. A workspace then continues its work by itself after a restart, an upgrade or a reload that the plugin detects, but never after a plain page load.
+A workspace that was idle when it was closed does not get the automatic Continue.
 
 #### Restart as new
 
