@@ -2,17 +2,14 @@
 /**
  * <module_context>
  *     <name>ContinueHold</name>
- *     <description>Tmpfs marker that stops the automatic Continue after a
- *     restart the operator started with "do not continue" (the Switch to the
- *     installed agent version menu item, reload_onto_current continue=0).
- *     (/tmp/unraid-aicliagents/continue-hold/&lt;safeId&gt;) Forgejo #349,
- *     2026-09-29: see docs/specs/CONTINUE_ON_RESTART.md, "2026-09-29: an
- *     operator switch holds the automatic Continue".</description>
+ *     <description>Tmpfs markers that stop an automatic Continue after an
+ *     operator switch or a deliberate close of an idle workspace.
+ *     (/tmp/unraid-aicliagents/continue-hold/&lt;safeId&gt;) Forgejo #349 and
+ *     #1101: see docs/specs/CONTINUE_ON_RESTART.md.</description>
  *     <dependencies>None.</dependencies>
  *     <constraints>Static methods only. Never throws: marker bookkeeping must
- *     not break a restart or a Continue. The hold ends by age
- *     (HOLD_SECONDS), so a later crash relaunch continues again as usual.
- *     Tmpfs only: a reboot clears every marker.</constraints>
+ *     not break a restart or a Continue. Markers end by age, so a later crash
+ *     relaunch continues again as usual. Tmpfs only: a reboot clears every marker.</constraints>
  * </module_context>
  */
 
@@ -28,6 +25,9 @@ class ContinueHold
      * relaunch later in the day still continues by itself.
      */
     public const HOLD_SECONDS = 180;
+
+    /** Five minutes covers delayed restart polls and lets a later crash continue. */
+    public const IDLE_STOP_SECONDS = 300;
 
     /** Marker base dir. AICLI_TMP_BASE redirects it for tests (PHPUnit isolation). */
     private static function dir(): string
@@ -47,6 +47,94 @@ class ContinueHold
     {
         $safe = self::safeId($id);
         return $safe === '' ? null : self::dir() . '/' . $safe;
+    }
+
+    /** Marker written before a deliberate close of an idle workspace. */
+    private static function idleStopMarkerPath(string $id, bool $used = false): ?string
+    {
+        $safe = self::safeId($id);
+        if ($safe === '') return null;
+        return self::dir() . '/' . $safe . ($used ? '.idle-stop-used' : '.idle-stop');
+    }
+
+    /** Write a timestamp by rename, so readers never see a partial marker. */
+    private static function writeTimestamp(string $path, int $at): bool
+    {
+        $dir = dirname($path);
+        @mkdir($dir, 0777, true);
+        $tmp = @tempnam($dir, '.idle-stop-');
+        if (!is_string($tmp) || $tmp === '') return false;
+        $written = @file_put_contents($tmp, (string)$at, LOCK_EX);
+        if ($written === false || !@rename($tmp, $path)) {
+            @unlink($tmp);
+            return false;
+        }
+        return true;
+    }
+
+    /** Read a marker timestamp, or 0 when it is missing or invalid. */
+    private static function timestampAt(string $path): int
+    {
+        clearstatcache(true, $path);
+        if (!is_file($path)) return 0;
+        $at = (int)trim((string)@file_get_contents($path));
+        return $at > 0 ? $at : 0;
+    }
+
+    /** True only while a marker is inside its age limit and its clock is valid. */
+    private static function timestampIsFresh(int $at, int $now): bool
+    {
+        $age = $now - $at;
+        return $at > 0 && $age >= 0 && $age < self::IDLE_STOP_SECONDS;
+    }
+
+    /**
+     * Mark that a deliberate stop began while the pane was idle.
+     * The caller must read the pane first and must not call this for a busy pane.
+     */
+    public static function markStoppedWhileIdle(string $id, ?int $now = null): bool
+    {
+        $pending = self::idleStopMarkerPath($id);
+        $used = self::idleStopMarkerPath($id, true);
+        if ($pending === null || $used === null) return false;
+        self::clearStoppedWhileIdle($id);
+        return self::writeTimestamp($pending, $now ?? time());
+    }
+
+    /** Clear both the unconsumed marker and its all-pages guard. */
+    public static function clearStoppedWhileIdle(string $id): void
+    {
+        foreach ([self::idleStopMarkerPath($id), self::idleStopMarkerPath($id, true)] as $path) {
+            if ($path !== null) @unlink($path);
+        }
+    }
+
+    /**
+     * Block auto_restart requests after an idle stop.
+     * The first request moves the pending marker to an all-pages guard. That guard
+     * keeps later tabs from typing after the pending marker has been used.
+     */
+    public static function blockAutoRestartAfterIdleStop(string $id, ?int $now = null): bool
+    {
+        $now ??= time();
+        $pending = self::idleStopMarkerPath($id);
+        $used = self::idleStopMarkerPath($id, true);
+        if ($pending === null || $used === null) return false;
+
+        $usedAt = self::timestampAt($used);
+        if (self::timestampIsFresh($usedAt, $now)) return true;
+        if ($usedAt > 0 || is_file($used)) @unlink($used);
+
+        $pendingAt = self::timestampAt($pending);
+        if (!self::timestampIsFresh($pendingAt, $now)) {
+            if ($pendingAt > 0 || is_file($pending)) @unlink($pending);
+            return false;
+        }
+
+        // Stamp the guard with the decision time. Keep the pending marker if this
+        // write fails, so another page can still block its own Continue request.
+        if (self::writeTimestamp($used, $now)) @unlink($pending);
+        return true;
     }
 
     /**

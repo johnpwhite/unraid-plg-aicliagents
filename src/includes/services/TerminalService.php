@@ -2762,6 +2762,8 @@ class TerminalService {
         }
 
         [$sessName, $tmuxSock, $tmuxBin] = ProcessManager::findTmuxSessionForId($safeId);
+        // Read the pane before captureResumeForClose sends its exit keys.
+        \AICliAgents\Handlers\TerminalHandler::recordIdleStopBeforeClose($safeId, $agentId, $ctx);
         if ($sessName !== '') {
             @mkdir(SecretPaths::stateRoot(), 0755, true);
             \AICliAgents\Handlers\TerminalHandler::captureResumeForClose(

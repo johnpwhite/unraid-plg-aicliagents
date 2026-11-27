@@ -91,6 +91,10 @@ class TerminalHandler {
             // workspace run again; the server says no for all of them. The menu
             // Continue ('menu') is not held: a click is always the operator's choice.
             $result = ['status' => 'ok', 'delivered' => false, 'deferred' => true, 'reason' => 'held-after-switch'];
+        } elseif ($trigger === 'auto_restart' && \AICliAgents\Services\ContinueHold::blockAutoRestartAfterIdleStop($id)) {
+            // #1101: a deliberate close of an idle workspace cannot cut off work.
+            // The tmpfs guard blocks every open page, then expires for a later crash.
+            $result = ['status' => 'ok', 'delivered' => false, 'deferred' => true, 'reason' => 'idle-before-stop'];
         } elseif (($slot = self::claimContinueSlot($id)) === null) {
             // #851: another page's request for this session is pasting right now.
             $result = ['status' => 'ok', 'delivered' => false, 'deferred' => true, 'reason' => 'in-flight'];
@@ -116,6 +120,44 @@ class TerminalHandler {
         }
         self::recordContinue($id, $agentId, $trigger, $result);
         return $result;
+    }
+
+    /**
+     * Mark a deliberate stop only when the existing pane reader says it is idle.
+     * A failed read keeps the current auto-Continue behaviour and leaves a log line.
+     */
+    public static function recordIdleStopBeforeClose(string $id, string $agentId, string $context = ''): bool
+    {
+        $safeId = (string)preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
+        $agentId = trim($agentId);
+        if ($safeId === '' || $agentId === '') {
+            \AICliAgents\Services\ContinueHold::clearStoppedWhileIdle($id);
+            aicli_log("idleStopContinue: no marker for session=$safeId: agent or session id is unavailable | $context", AICLI_LOG_WARN, 'TerminalHandler');
+            return false;
+        }
+
+        try {
+            $state = \AICliAgents\Services\TmuxService::paneAcceptsInput($agentId, $safeId);
+        } catch (\Throwable $e) {
+            $state = ['ready' => false, 'reason' => 'reader-error'];
+        }
+        if (($state['ready'] ?? false) === true) {
+            $marked = \AICliAgents\Services\ContinueHold::markStoppedWhileIdle($safeId);
+            if (!$marked) {
+                aicli_log("idleStopContinue: could not write idle-stop marker for session=$safeId | $context", AICLI_LOG_WARN, 'TerminalHandler');
+            }
+            return $marked;
+        }
+
+        // A new busy or unreadable stop must not inherit an older idle marker.
+        \AICliAgents\Services\ContinueHold::clearStoppedWhileIdle($safeId);
+        $reason = (string)($state['reason'] ?? 'state-unavailable');
+        $unreadable = in_array($reason, ['no-session', 'no-live-agent', 'capture-failed', 'reader-error', 'pane-blank', 'unstable-pane'], true);
+        $message = $unreadable
+            ? "idleStopContinue: pane state could not be read as idle for session=$safeId (reason=$reason) | $context"
+            : "idleStopContinue: no marker for session=$safeId: pane was not idle (reason=$reason) | $context";
+        aicli_log($message, $unreadable ? AICLI_LOG_WARN : AICLI_LOG_INFO, 'TerminalHandler');
+        return false;
     }
 
     /**
@@ -1049,6 +1091,8 @@ class TerminalHandler {
         // fall back to the session's /var/run metadata otherwise.
         $path    = $_GET['path'] ?? '';
         $agentId = $_GET['agentId'] ?? '';
+        $paneAgentId = \AICliAgents\Services\ConfigService::resolveAgentId($agentId, (string)$id, (string)$path);
+        self::recordIdleStopBeforeClose((string)$id, $paneAgentId, 'stop');
         if ($path !== '' && $agentId !== '') {
             $diskId = self::discoverLatestSessionId($agentId, $path);
             // Disk-only (newest on disk): guarded on a shared folder (RESUME_IDENTITY_PER_WORKSPACE.md V3).
@@ -1263,6 +1307,9 @@ class TerminalHandler {
                 $agentId !== '' ? $agentId : 'unknown',
                 $path !== '' ? $path : 'unknown'
             );
+
+            // Read the pane before captureResumeForClose sends its exit keys.
+            self::recordIdleStopBeforeClose((string)$id, (string)$agentId, $ctx);
 
             $capturedId = null;
 
