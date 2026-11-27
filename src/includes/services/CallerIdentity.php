@@ -140,9 +140,78 @@ final class CallerIdentity
             $parent = self::parentPid($cur);
             if ($parent <= 0 || $parent === $cur) return '';
             if (self::isTmuxServer($parent)) return self::workspaceOfPane($parent, $cur);
+            $codexWorkspace = self::codexWorkspaceOfServer($parent);
+            if ($codexWorkspace !== '') return $codexWorkspace;
             $cur = $parent;
         }
         return '';
+    }
+
+    /**
+     * The workspace of a shared Codex app-server, or '' (#1103). In a workspace that shares the Codex server, the
+     * agent's shell commands and MCP servers run under that workspace's own app-server, which the plugin starts
+     * outside tmux. The plugin's process records in the control folder name the candidate workspaces; the kernel
+     * fact is the listening socket: the process must listen on the fixed socket of that workspace (or the
+     * /tmp/codex-daemon-<uid>/<sha256> path that the socket links to). Only one process can listen on a path.
+     */
+    private static function codexWorkspaceOfServer(int $pid): string
+    {
+        $comm = @file_get_contents(self::proc() . "/$pid/comm");
+        if (!is_string($comm) || trim($comm) !== 'codex') return '';
+        $paths = self::listeningPaths($pid);
+        if ($paths === []) return '';
+        try {
+            if (!class_exists(CodexRemoteProcess::class)) return '';
+            $files = glob(CodexRemoteProcess::controlDir() . '/workspace-*.pid') ?: [];
+        } catch (\Throwable $e) {
+            return '';
+        }
+        $found = [];
+        foreach ($files as $file) {
+            if (is_link($file)) continue;
+            $raw = @file_get_contents($file);
+            $record = is_string($raw) ? json_decode($raw, true) : null;
+            $id = is_array($record) ? (string)($record['workspace_id'] ?? '') : '';
+            if (!preg_match('/^' . self::ID_RE . '$/D', $id)) continue;
+            try {
+                if (CodexRemoteProcess::workspacePidfile($id) !== $file) continue;
+                $socket = CodexRemoteProcess::workspaceSocket($id);
+            } catch (\Throwable $e) {
+                continue;
+            }
+            $aliases = [$socket];
+            $target = @readlink($socket);
+            if (is_string($target) && $target !== '') $aliases[] = str_starts_with($target, '/') ? $target : dirname($socket) . '/' . $target;
+            $daemon = '#^/tmp/codex-daemon-\d+/' . hash('sha256', $socket) . '$#D';
+            foreach ($paths as $path) {
+                if (in_array($path, $aliases, true) || preg_match($daemon, $path)) { $found[$id] = true; break; }
+            }
+        }
+        return count($found) === 1 ? (string)array_key_first($found) : '';
+    }
+
+    /** @return list<string> The paths of the Unix sockets that $pid listens on (its own fds, read from /proc/<pid>/net/unix). */
+    private static function listeningPaths(int $pid): array
+    {
+        $proc = self::proc();
+        $inodes = [];
+        foreach (@scandir("$proc/$pid/fd") ?: [] as $fd) {
+            if (!ctype_digit((string)$fd)) continue;
+            $link = @readlink("$proc/$pid/fd/$fd");
+            if (is_string($link) && preg_match('/^socket:\[(\d+)\]$/D', $link, $m)) $inodes[$m[1]] = true;
+        }
+        if ($inodes === []) return [];
+        $table = @file_get_contents("$proc/$pid/net/unix");
+        if (!is_string($table)) return [];
+        $paths = [];
+        foreach (explode("\n", $table) as $line) {
+            $f = preg_split('/\s+/', trim($line));
+            if (!is_array($f) || count($f) < 8 || !ctype_digit($f[6])) continue;
+            if (!isset($inodes[$f[6]])) continue;
+            if ((hexdec($f[3]) & self::SO_ACCEPTCON) === 0) continue;
+            $paths[$f[7]] = true;
+        }
+        return array_keys($paths);
     }
 
     /** PPid from /proc/<pid>/stat. The name field is in brackets and may hold spaces, so the fields after the LAST ')' count. */
