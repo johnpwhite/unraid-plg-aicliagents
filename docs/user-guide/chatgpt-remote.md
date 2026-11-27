@@ -84,11 +84,12 @@ Set **ChatGPT Remote for Codex** to **Off**. The plugin stops the Codex service 
 
 ## When the array stops or the plugin upgrades
 
-The plugin stops the Codex service for the phone before it closes your sessions. It does the same before an upgrade replaces Codex. The phone can connect again after the array starts or the upgrade ends.
+The plugin stops the Codex service for the phone before it closes your sessions. It also stops the service before an upgrade replaces Codex. When the upgrade ends, the plugin restores each shared server and resumes its terminal when the screen is idle. The terminal keeps the same conversation, and the plugin does not send automatic **Continue**. A busy terminal stays open. Its row says **Sharing needs a restart**; restart it when safe. The phone reconnects after the terminal joins the shared service.
 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-27** — After a plugin upgrade, the plugin restores a shared server and resumes an idle terminal without automatic Continue; a busy terminal stays open with **Sharing needs a restart**. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1102.
 - **2026-11-27** — The phone shows only conversations of running shared workspaces without file or credential protection. The choice **All saved conversations** is gone; a saved choice becomes **Running workspaces only**. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1098.
 - **2026-11-26** — A workspace with file or credential protection on is not shared with the ChatGPT app. The phone now gets the same sandbox and approval setting as the terminal. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1098.
 - **2026-11-26** — The plugin restores a missing shared service without restarting its terminal and shows when the terminal needs a restart or has no phone connection. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1098.
