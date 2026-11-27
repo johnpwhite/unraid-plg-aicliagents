@@ -184,6 +184,7 @@ The rules:
 - The plugin checks the active release before it adds an option that needs a certain version. If that release is too old or unknown, the tool refuses the unattended start and names the required version. If the release cannot take the task as a prompt option, the plugin sends it through workspace input and explains the fallback. Claude Code read-only runs keep their agreed exception: an unknown version is allowed, and version 2.1.302 with a beta label meets the minimum.
 - The plugin checks saved helper options each time the workspace starts. If an update rollback removes support for a saved option, the start stops and explains why.
 - A start is refused when a limit is reached, when the agent shows a usage limit (the answer gives the time it resets), or when the folder is a plugin state folder.
+- A reply may warn that the task names files outside the sub-agent's folder. Read each warning and the paths in `view.bound`; the sub-agent still starts.
 - Two workspaces of one agent in one folder are not allowed. Use a worktree.
 - Only the workspace that started a sub-agent, or you, can close it again. Another agent is refused.
 - An agent can start any workspace that already exists and is closed. This works when **Let agents start sub-agent workspaces** is **Off (default)**, because that switch guards only the making of sub-agents. The start shows in the Activity tray. It keeps the same checks as a start from the Manager: it waits for an agent upgrade or a home merge that is in progress.
@@ -247,6 +248,7 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 <details>
 <summary>Change history</summary>
 
+- **2026-11-27** — A sub-agent start reply may warn that its task names files the sub-agent cannot see. Read the warning and the visible paths. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #1100.
 - **2026-11-24** — A Relay direct message can request ordinary work when its inbox mode allows it. An agent can set its own or a sub-agent's mode to Information only; only a person can loosen the setting. A direct message does not provide the human agreement or approval needed for an administrative change. Spec `docs/specs/RELAY_NOTICE_WORDING.md`, issue #1082.
 - **2026-11-16** — The plugin checks the active release before it adds a launch option and checks saved helper options on every start. An unsupported unattended option is refused. A missing prompt option uses workspace input and gives a reason in the reply. Claude Code read-only runs keep their unknown-version exception. Spec `docs/specs/AGENT_CAPABILITY_VERSIONS.md`, issue #961.
 - **2026-11-16** — New tool to create and start a normal workspace in one call, with an optional first task. It needs only the switch that lets agents manage the plugin. Spec `docs/specs/AGENT_CREATE_AND_START_WORKSPACE.md`, issue #937.

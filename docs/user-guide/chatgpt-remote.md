@@ -39,7 +39,8 @@ If you lose the key, remove the device and add it again.
 
 - **Running workspaces only** shows conversations from Codex workspaces that are running. This is the default. It does not use the separate **Show in ChatGPT Remote** choice.
 - **Workspaces set to Show** uses the existing server default and the **Show in ChatGPT Remote** choice for each workspace.
-- **All saved conversations** shows every saved conversation in this plugin user's Codex home, including conversations from closed or hidden workspaces. It does not show conversations from restricted runs.
+
+The phone sees only conversations in the folders of Codex workspaces that are running, have sharing on and have no file or credential protection. The server of that workspace serves the conversation, with the same sandbox and approval setting as the terminal. A conversation in a folder with no such workspace is not shown and cannot be opened. There is no choice any more to show all saved conversations. If your setting was **All saved conversations**, the plugin changed it to **Running workspaces only** and wrote a line in the log.
 
 The router checks the selected choice when it lists a conversation, opens it by ID and sends live updates. A conversation that becomes hidden cannot be opened on the phone, even if the phone has its ID from an earlier list. A new conversation can start only in a plugin-managed Codex workspace.
 
@@ -52,6 +53,14 @@ When you open or resume a conversation that is still running in a shared workspa
 The phone can show a request to approve a command or file change. Only the terminal can approve or reject it. A phone response does not resolve the request.
 
 Each workspace can use the share default, **On** or **Off**. **Off** blocks the phone from joining that workspace at once. The terminal can finish its current work. **On** applies the next time the workspace starts. If live sharing cannot start, the plugin starts Codex in the normal terminal mode and reports that sharing is unavailable.
+
+The plugin checks every minute for a missing shared service. It restores the service only when **ChatGPT Remote for Codex** and workspace sharing are On, and the workspace is running outside restricted mode. It does not restart the terminal. The workspace row says **Sharing needs a restart.**
+
+If the terminal starts without its phone connection, the plugin starts Codex in local mode and writes an error to its debug log. The workspace row says **Phone not connected; restart this workspace to share.** Restart the workspace to connect the terminal and phone to the same live session.
+
+A workspace that has file protection or credential protection on is not shared with the ChatGPT app. Its row says **Not shared: file or credential protection is on for this workspace.** Its terminal keeps using local Codex. This is because the shared service runs outside those protections. Helper workspaces have file protection on by default.
+
+If you change the workspace's Codex flags for sandbox or approval after the terminal started, the terminal keeps working with local Codex until you restart the workspace. The phone loses access to that workspace at once, because the shared service still has the old setting. If the phone connection fails when the terminal starts, the terminal starts local Codex once with your own flags and the row says **Phone not connected; restart this workspace to share.**
 
 ## Limits on a device key
 
@@ -80,6 +89,9 @@ The plugin stops the Codex service for the phone before it closes your sessions.
 <details>
 <summary>Change history</summary>
 
+- **2026-11-27** — The phone shows only conversations of running shared workspaces without file or credential protection. The choice **All saved conversations** is gone; a saved choice becomes **Running workspaces only**. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1098.
+- **2026-11-26** — A workspace with file or credential protection on is not shared with the ChatGPT app. The phone now gets the same sandbox and approval setting as the terminal. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1098.
+- **2026-11-26** — The plugin restores a missing shared service without restarting its terminal and shows when the terminal needs a restart or has no phone connection. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1098.
 - **2026-11-24** — Opening or resuming a conversation from a shared running workspace joins its live Codex session. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1072.
 - **2026-11-22** — The server and each workspace can set whether a live Codex session is shared with ChatGPT Remote. Turning sharing off blocks phone access at once; turning it on applies at the next workspace start. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1072.
 - **2026-11-22** — The phone can view an approval request, but only the terminal can approve or reject it. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1072.
