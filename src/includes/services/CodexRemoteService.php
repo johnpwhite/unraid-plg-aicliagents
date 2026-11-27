@@ -31,6 +31,8 @@ final class CodexRemoteService {
     public static ?array $workspacesForTests = null;
     /** Test seam: selects the conversation filter without changing the test flash config. */
     public static ?string $conversationModeForTests = null;
+    /** Test seam: fn(workspace): array replaces starting one recovered workspace server. */
+    public static $workspaceRecoveryStarterForTests = null;
 
     // ---- who may change a setting -----------------------------------------------------
 
@@ -55,6 +57,34 @@ final class CodexRemoteService {
         return (string)(ConfigService::getConfig()['codex_remote_enabled'] ?? '0') === '1';
     }
 
+    /** Set once the saved "all" value was rewritten in this process (the rewrite happens once on disk too). */
+    public static bool $allMigrated = false;
+    /** Test seam: counts the migrations that would write the config. */
+    public static ?array $migrationLogForTests = null;
+
+    /**
+     * The conversation setting is "running" or "shown". The old value "all" (all saved history) cannot be honoured any more,
+     * because the phone is served only by the app-servers of running shared workspaces. A saved "all" is read as "running", the
+     * config is rewritten once, and the change is logged (review round 5, John 27 Nov 2026).
+     */
+    public static function normalizedConversations(string $saved): string {
+        if ($saved === 'running' || $saved === 'shown') return $saved;
+        if ($saved === 'all') self::migrateAllConversations();
+        return 'running';
+    }
+
+    private static function migrateAllConversations(): void {
+        if (self::$allMigrated) return;
+        self::$allMigrated = true;
+        if (self::$migrationLogForTests !== null) { self::$migrationLogForTests[] = 'all->running'; return; }
+        try {
+            ConfigService::saveConfig(['codex_remote_conversations_default' => 'running']);
+            LogService::log('ChatGPT Remote: the conversation setting "All saved conversations" is gone; it is now "Running workspaces only".', LogService::LOG_INFO, 'CodexRemoteService');
+        } catch (\Throwable $e) {
+            self::$allMigrated = false;
+        }
+    }
+
     public static function defaults(): array {
         $c = ConfigService::getConfig();
         $maxMessage = self::boundedInteger($c['codex_remote_max_message_bytes'] ?? '16777216', 0, self::SAFETY_CEILING_BYTES) ?? 16777216;
@@ -67,8 +97,7 @@ final class CodexRemoteService {
         return [
             'enabled' => (string)($c['codex_remote_enabled'] ?? '0') === '1',
             'show' => (string)($c['codex_remote_show_default'] ?? '1') !== '0',
-            'conversations' => in_array((string)($c['codex_remote_conversations_default'] ?? 'running'), ['running', 'shown', 'all'], true)
-                ? (string)($c['codex_remote_conversations_default'] ?? 'running') : 'running',
+            'conversations' => self::normalizedConversations((string)($c['codex_remote_conversations_default'] ?? 'running')),
             'share' => (string)($c['codex_remote_share_default'] ?? '1') !== '0',
             'restrict' => (string)($c['codex_remote_restrict_default'] ?? '1') !== '0',
             'ip_pin' => (string)($c['codex_remote_ip_pin_default'] ?? '0') === '1',
@@ -90,7 +119,7 @@ final class CodexRemoteService {
             if (array_key_exists($field, $in)) $save[$key] = ((string)$in[$field] === '1') ? '1' : '0';
         }
         if (array_key_exists('conversations', $in)) {
-            if (!in_array((string)$in['conversations'], ['running', 'shown', 'all'], true)) return ['status' => 'error', 'message' => 'Choose a valid conversation setting.'];
+            if (!in_array((string)$in['conversations'], ['running', 'shown'], true)) return ['status' => 'error', 'message' => 'Choose a valid conversation setting.'];
             $save['codex_remote_conversations_default'] = (string)$in['conversations'];
         }
         foreach (['max_message_bytes' => 'codex_remote_max_message_bytes', 'max_buffer_bytes' => 'codex_remote_max_buffer_bytes'] as $field => $key) {
@@ -303,9 +332,48 @@ final class CodexRemoteService {
         return $ok === true ? ['status' => 'ok'] : ['status' => 'error', 'message' => 'Could not save the sharing choice. Try again.'];
     }
 
+    /** Test seam: the text of the Codex config.toml, instead of the file in the plugin home. */
+    public static ?string $configTomlForTests = null;
+
+    /**
+     * The policy for a launch: CodexRemotePolicy over the arguments, and not ok when the Codex config.toml sets a profile.
+     * TerminalService, the supervisor recovery and the shell (codex-remote-ctl.php policy) all call this one method.
+     * @return array{ok:bool,sandbox:string,approval:string,reason:string}
+     */
+    public static function mapLaunchPolicy(string $effectiveArgs, string $pluginArgs): array {
+        $p = CodexRemotePolicy::fromArgs($effectiveArgs, $pluginArgs);
+        if (!$p['ok']) return $p;
+        $toml = self::$configTomlForTests;
+        if ($toml === null) {
+            $user = (string)(ConfigService::getConfig()['user'] ?? 'root');
+            $raw = @file_get_contents(CodexRemoteProcess::codexHome($user) . '/config.toml');
+            $toml = is_string($raw) ? $raw : '';
+        }
+        if (CodexRemotePolicy::tomlSetsProfile($toml)) {
+            return ['ok' => false, 'sandbox' => '', 'approval' => '', 'reason' => 'the Codex config.toml sets a profile, which is not mapped'];
+        }
+        return $p;
+    }
+
+    /**
+     * Review round 3, item 3: the shared app-server runs outside the hidden share view and outside the credential guard, so a
+     * command that Codex runs there would see what those protections hide. A workspace with the file-view protection or the
+     * credential protection in effect is therefore never shared with the ChatGPT app; its terminal stays local. If the
+     * protections cannot be read, it counts as protected.
+     */
+    public static function workspaceProtected(array $ws): bool {
+        try {
+            $guard = GuardPolicy::effectiveForLaunch(array_merge($ws, ['id' => (string)($ws['id'] ?? '')]));
+            return !empty($guard['view']) || !empty($guard['credentials']);
+        } catch (\Throwable $e) {
+            return true;
+        }
+    }
+
     /** Return the effective person-set live-sharing choice for one unrestricted Codex workspace. */
     public static function workspaceShareEnabled(array $ws, ?array $overrides = null, ?bool $shareDefault = null): bool {
         if (!self::workspaceIsUnrestrictedCodex($ws)) return false;
+        if (self::workspaceProtected($ws)) return false;
         $overrides ??= self::workspaceShareOverrides();
         $shareDefault ??= self::defaults()['share'];
         $value = $overrides[(string)($ws['id'] ?? '')] ?? 'default';
@@ -328,6 +396,112 @@ final class CodexRemoteService {
         return $out;
     }
 
+    /** The whole recovery pass stays inside this budget. The supervisor tick that calls it has a 30 second timeout. */
+    public const RECOVERY_BUDGET_SECONDS = 20.0;
+    /** A start needs up to the server readiness time plus the stop of an old server, so no attempt begins with less time left. */
+    public const RECOVERY_MIN_ATTEMPT_SECONDS = 9.0;
+
+    /**
+     * Restart a missing app-server for a running workspace whose terminal was shared (launch record shared) or fell back to local
+     * because its socket was missing (phone disconnected). A workspace started local on purpose, and one whose sharing was turned
+     * on after its start, are left alone: nothing in their terminal expects a server. A workspace that fails
+     * RECOVERY_MAX_FAILURES times is given up until its terminal starts again. Each state change is logged once.
+     * @return array{checked:int,recovered:list<string>,failed:list<array{id:string,message:string}>,deferred:list<string>,given_up:list<string>,skipped:?string}
+     */
+    public static function recoverMissingWorkspaceServers(?callable $runningCheck = null, ?float $budgetSeconds = null): array {
+        $out = ['checked' => 0, 'recovered' => [], 'failed' => [], 'deferred' => [], 'given_up' => [], 'skipped' => null];
+        if (!self::enabled()) {
+            $out['skipped'] = 'ChatGPT Remote is off.';
+            return $out;
+        }
+        if (CodexRemoteProcess::blockedReason() !== null) {
+            $out['skipped'] = 'A Codex Remote start block is active.';
+            return $out;
+        }
+        $deadline = microtime(true) + ($budgetSeconds ?? self::RECOVERY_BUDGET_SECONDS);
+
+        foreach (self::sharedRunningWorkspaces($runningCheck) as $workspace) {
+            $id = (string)($workspace['id'] ?? '');
+            if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $id)) continue;
+            $launch = CodexRemoteProcess::workspaceLaunchStatus($id);
+            if (!is_array($launch) || empty($launch['requested']) || (empty($launch['shared']) && empty($launch['phone_disconnected']))) continue;
+            $out['checked']++;
+            $server = CodexRemoteProcess::workspaceStatus($id);
+            if (!empty($server['available'])) {
+                // The server is there. A terminal that fell back to local already shows "restart"; a shared one is connected.
+                continue;
+            }
+            if (CodexRemoteProcess::recoveryState($id)['gave_up']) {
+                $out['given_up'][] = $id;
+                continue;
+            }
+            if (($deadline - microtime(true)) < self::RECOVERY_MIN_ATTEMPT_SECONDS) {
+                $out['deferred'][] = $id;
+                continue;
+            }
+
+            $launchId = CodexRemoteProcess::workspaceLaunchId($id);
+            // Review round 3, item 5: count the try BEFORE the slow part. If the supervisor's timeout kills this run in the middle
+            // of a start, the failure is already on record, so the three-failure cap still trips. Success clears it.
+            $state = CodexRemoteProcess::recordRecoveryFailure($id, 'The recovery try did not finish.');
+            try {
+                $attempt = self::$workspaceRecoveryStarterForTests !== null
+                    ? (self::$workspaceRecoveryStarterForTests)($workspace)
+                    : self::startRecoveredWorkspaceServer($workspace, $deadline);
+            } catch (\Throwable $e) {
+                $attempt = ['ok' => false, 'message' => 'The workspace app-server could not be started.'];
+            }
+            if (!is_array($attempt) || empty($attempt['ok'])) {
+                $message = is_array($attempt) ? (string)($attempt['message'] ?? 'The workspace app-server could not be started.') : 'The workspace app-server could not be started.';
+                CodexRemoteProcess::setRecoveryMessage($id, $message);
+                $out['failed'][] = ['id' => $id, 'message' => $message];
+                if ($state['gave_up']) $out['given_up'][] = $id;
+                if ($state['changed']) {
+                    LogService::log("Codex Remote could not recover the app-server for workspace $id: $message"
+                        . ($state['gave_up'] ? ' It stops trying until this workspace restarts.' : ''), LogService::LOG_WARN, 'CodexRemoteService');
+                }
+                continue;
+            }
+            if (!CodexRemoteProcess::markWorkspaceRestartRequired($id, $launchId)) {
+                CodexRemoteProcess::setRecoveryMessage($id, 'The workspace restart state could not be saved.');
+                $out['failed'][] = ['id' => $id, 'message' => 'The workspace restart state could not be saved.'];
+                if ($state['changed']) LogService::log("Codex Remote recovered the app-server for workspace $id, but could not save its restart state.", LogService::LOG_ERROR, 'CodexRemoteService');
+                continue;
+            }
+            CodexRemoteProcess::clearRecoveryState($id);
+            $out['recovered'][] = $id;
+            LogService::log("Codex Remote recovered the app-server for workspace $id; restart the terminal to share it.", LogService::LOG_INFO, 'CodexRemoteService');
+        }
+        return $out;
+    }
+
+    /**
+     * Start the missing server of one workspace with the same environment (TerminalService::codexServerEnv) and the same policy
+     * (CodexRemotePolicy over the same arguments) as the terminal start. Arguments that cannot be mapped fail the start.
+     */
+    private static function startRecoveredWorkspaceServer(array $workspace, ?float $deadline = null): array {
+        $id = (string)($workspace['id'] ?? '');
+        $path = (string)($workspace['path'] ?? '');
+        if ($id === '' || $path === '') return ['ok' => false, 'message' => 'The workspace path is not available.'];
+        $config = ConfigService::getConfig();
+        $registry = AgentRegistry::getRegistry();
+        $agent = (array)($registry[self::AGENT_ID] ?? []);
+        $primary = (string)($agent['binary'] ?? '');
+        $fallback = (string)($agent['binary_fallback'] ?? '');
+        $binary = $primary !== '' && is_file($primary) ? $primary : ($fallback !== '' && is_file($fallback) ? $fallback : $primary);
+        if ($binary === '') return ['ok' => false, 'message' => 'The installed Codex binary is not available.'];
+
+        $policy = CodexRemoteService::mapLaunchPolicy(ArgsService::getEffectiveArgs($path, self::AGENT_ID, $id), (string)($agent['plugin_args'] ?? ''));
+        if (!$policy['ok']) return ['ok' => false, 'message' => 'The terminal arguments cannot be mapped to a server policy: ' . $policy['reason'] . '.'];
+
+        $user = (string)($config['user'] ?? 'root');
+        if ($user === '' || !function_exists('posix_getpwnam') || !is_array(@posix_getpwnam($user))) $user = 'root';
+        $env = TerminalService::codexServerEnv($id, $user, $path, $binary);
+        $cwd = (string)$env['AICLI_CWD'];
+        if (!is_dir($cwd)) return ['ok' => false, 'message' => 'The workspace folder is not available.'];
+        return CodexRemoteProcess::ensureWorkspace($id, $binary, $user, $cwd, $env, $path, $policy, $deadline);
+    }
+
     /** The effective value for one Codex workspace record: server default unless an override says on or off. R13: a restricted run is never shown. */
     public static function workspaceVisible(array $ws, ?array $overrides = null, ?bool $showDefault = null): bool {
         if (!self::workspaceIsUnrestrictedCodex($ws)) return false;
@@ -341,17 +515,6 @@ final class CodexRemoteService {
         if ((string)($ws['agentId'] ?? '') !== self::AGENT_ID) return false;
         if ((string)($ws['runAs'] ?? '') !== '' && (string)$ws['runAs'] !== 'root') return false;
         return !is_array($ws['spawn']['run'] ?? null) || (string)($ws['spawn']['run']['runAs'] ?? 'root') === 'root';
-    }
-
-    /** True only for a known Codex workspace that does not run with restricted-user rights. */
-    public static function isManagedWorkspaceCwd(string $cwd): bool {
-        if ($cwd === '') return false;
-        $canonical = self::canonicalWorkspaceCwd($cwd);
-        foreach (self::codexWorkspaces() as $workspace) {
-            $path = (string)($workspace['path'] ?? '');
-            if ($path !== '' && self::canonicalWorkspaceCwd($path) === $canonical && self::workspaceIsUnrestrictedCodex($workspace)) return true;
-        }
-        return false;
     }
 
     /** @return list<array<string,mixed>> */
@@ -377,15 +540,14 @@ final class CodexRemoteService {
     /** Whether the selected conversation mode can use the managed history service. */
     public static function hasEligibleConversationWorkspace(?callable $runningCheck = null): bool {
         $mode = self::conversationMode();
-        if ($mode === 'all') return true;
         if ($mode === 'shown') return self::anyVisible();
         return self::conversationCwds('running', $runningCheck) !== [];
     }
 
-    /** @return list<string> exact working directories allowed by the selected filter; null means all saved history */
+    /** @return list<string> exact working directories allowed by the selected filter (a stale "all" counts as "running") */
     public static function conversationCwds(?string $mode = null, ?callable $runningCheck = null): ?array {
         $mode ??= self::conversationMode();
-        if ($mode === 'all') return null;
+        if ($mode === 'all') $mode = 'running';
         if (!in_array($mode, ['running', 'shown'], true)) return [];
         $paths = [];
         $overrides = self::workspaceOverrides();
@@ -394,6 +556,7 @@ final class CodexRemoteService {
             $id = (string)($workspace['id'] ?? '');
             $path = (string)($workspace['path'] ?? '');
             if ($id === '' || $path === '' || !self::workspaceIsUnrestrictedCodex($workspace)) continue;
+            if (self::workspaceProtected($workspace)) continue;   // review round 4: a protected workspace is not in the phone's list
             if ($mode === 'shown' && !self::workspaceVisible($workspace, $overrides, $showDefault)) continue;
             if ($mode === 'running') {
                 try {
@@ -408,13 +571,77 @@ final class CodexRemoteService {
         return array_keys($paths);
     }
 
-    /** Use the same launch path for workspace identity and Codex thread CWD comparisons. */
+    /** @var (callable(array):array{0:string,1:string})|null test seam: fn(workspace): [effective args, plugin args] */
+    public static $launchArgsForTests = null;
+
+    /**
+     * The sandbox and approval that a terminal of this workspace would use now, mapped from its saved arguments and the agent's
+     * plugin arguments; null when they cannot be mapped (review round 4, items 1 and the policy-mismatch minor).
+     * @return array{sandbox:string,approval:string}|null
+     */
+    public static function workspaceMappedPolicy(array $workspace): ?array {
+        if (self::$launchArgsForTests !== null) {
+            [$effective, $plugin] = (self::$launchArgsForTests)($workspace);
+        } else {
+            $id = (string)($workspace['id'] ?? '');
+            $path = (string)($workspace['path'] ?? '');
+            if ($id === '' || $path === '') return null;
+            $agent = (array)(AgentRegistry::getRegistry()[self::AGENT_ID] ?? []);
+            $effective = ArgsService::getEffectiveArgs($path, self::AGENT_ID, $id);
+            $plugin = (string)($agent['plugin_args'] ?? '');
+        }
+        $p = self::mapLaunchPolicy($effective, $plugin);
+        return $p['ok'] ? ['sandbox' => $p['sandbox'], 'approval' => $p['approval']] : null;
+    }
+
+    /**
+     * Use the same launch path for workspace identity and Codex thread CWD comparisons. When the folder exists, the real path
+     * is used, so a symlink alias of a workspace folder is the same folder (review round 5).
+     */
     public static function canonicalWorkspaceCwd(string $cwd): string {
         if ($cwd === '' || str_contains($cwd, "\0")) return '';
         $path = rtrim($cwd, '/');
         if ($path === '') $path = '/';
         $canonical = PoolPathService::launchDirectory($path, ConfigService::getConfig());
-        return rtrim($canonical, '/') ?: '/';
+        $canonical = rtrim($canonical, '/') ?: '/';
+        $real = @realpath($canonical);
+        return is_string($real) && $real !== '' ? (rtrim($real, '/') ?: '/') : $canonical;
+    }
+
+    /** @var (callable(string):bool)|null test seam: fn(workspaceId): bool replaces ProcessManager::isRunning */
+    public static $terminalRunningForTests = null;
+
+    /**
+     * True when a Codex terminal other than $ownerId runs on the same real folder. Every Codex workspace counts, whatever its
+     * sharing, protection, policy or restricted-run state. A scan-to-forward race remains (a terminal may start right after this
+     * check); see docs/specs/CODEX_REMOTE_APP.md R54.
+     */
+    public static function otherTerminalOnFolder(string $cwd, string $ownerId): bool {
+        $folder = self::canonicalWorkspaceCwd($cwd);
+        if ($folder === '') return true;
+        foreach (self::codexWorkspaces() as $workspace) {
+            $id = (string)($workspace['id'] ?? '');
+            $path = (string)($workspace['path'] ?? '');
+            if ($id === '' || $id === $ownerId || $path === '' || self::canonicalWorkspaceCwd($path) !== $folder) continue;
+            try {
+                $running = self::$terminalRunningForTests !== null ? (bool)(self::$terminalRunningForTests)($id) : ProcessManager::isRunning($id);
+            } catch (\Throwable $e) { $running = true; }   // unknown: count it as running
+            if ($running) return true;
+        }
+        return false;
+    }
+
+    /** True when $cwd is the folder of a protected (or restricted) Codex workspace, or lies inside it. */
+    public static function insideProtectedWorkspace(string $cwd): bool {
+        $c = self::canonicalWorkspaceCwd($cwd);
+        if ($c === '') return true;
+        foreach (self::codexWorkspaces() as $workspace) {
+            $path = (string)($workspace['path'] ?? '');
+            if ($path === '' || !self::workspaceProtected($workspace)) continue;
+            $p = self::canonicalWorkspaceCwd($path);
+            if ($p !== '' && ($c === $p || ($p !== '/' && str_starts_with($c, $p . '/')))) return true;
+        }
+        return false;
     }
 
     /** Include configured and launch paths in exact Codex queries, then authorize rows by the canonical path. */
@@ -430,19 +657,22 @@ final class CodexRemoteService {
         return array_keys($set);
     }
 
-    /** A thread's recorded cwd must match an eligible workspace, except All saved conversations in this user's Codex home. */
+    /**
+     * A thread's recorded cwd must be the folder of an eligible workspace (running, or set to Show, per the mode). A protected or
+     * restricted workspace, a symlink alias of it, and a folder inside it are never allowed (round 4 and 5). There is no "all
+     * saved conversations" mode any more: a folder that no eligible workspace owns is not served.
+     */
     public static function conversationCwdAllowed(string $cwd, ?string $mode = null, ?callable $runningCheck = null): bool {
         if ($cwd === '' || str_contains($cwd, "\0")) return false;
         $canonicalCwd = self::canonicalWorkspaceCwd($cwd);
+        if ($canonicalCwd === '' || self::insideProtectedWorkspace($cwd)) return false;
         $mode ??= self::conversationMode();
         foreach (self::codexWorkspaces() as $workspace) {
             $path = (string)($workspace['path'] ?? '');
             if ($path === '' || self::canonicalWorkspaceCwd($path) !== $canonicalCwd) continue;
             $runAs = (string)($workspace['runAs'] ?? ($workspace['spawn']['run']['runAs'] ?? 'root'));
             if ($runAs !== '' && $runAs !== 'root') return false;
-            if ($mode === 'all') return true;
         }
-        if ($mode === 'all') return true;
         return in_array($canonicalCwd, self::conversationCwds($mode, $runningCheck) ?? [], true);
     }
 
@@ -839,11 +1069,14 @@ final class CodexRemoteService {
                 ? (!empty($launchStatus['unavailable']) || (!empty($launchStatus['shared']) && empty($remoteServer['available'])))
                 : ($shareEnabled && empty($remoteServer['available'])));
             $shareNeedsRestart = $workspaceRunning && !$shareUnavailable && (is_array($launchStatus)
-                ? ($shareEnabled !== !empty($launchStatus['shared'])) : $shareEnabled);
+                ? (!empty($launchStatus['needs_restart']) || ($shareEnabled !== !empty($launchStatus['shared']))) : $shareEnabled);
+            $sharePhoneDisconnected = $workspaceRunning && $shareEnabled && is_array($launchStatus) && !empty($launchStatus['phone_disconnected']);
             $workspaces[] = ['id' => $id, 'name' => (string)($w['name'] ?? basename((string)($w['path'] ?? $id))), 'override' => $over[$id] ?? 'default',
                 'visible' => self::workspaceVisible($w, $over, $defaults['show']), 'workspace_running' => $workspaceRunning, 'share_override' => $shareValue,
                 'share_enabled' => $shareEnabled, 'share_server_running' => !empty($remoteServer['running']),
-                'share_available' => !empty($remoteServer['available']), 'share_unavailable' => $shareUnavailable, 'share_needs_restart' => $shareNeedsRestart];
+                'share_available' => !empty($remoteServer['available']), 'share_unavailable' => $shareUnavailable, 'share_needs_restart' => $shareNeedsRestart,
+                'share_phone_disconnected' => $sharePhoneDisconnected,
+                'share_protected' => self::workspaceProtected($w)];
         }
         $user = (string)(ConfigService::getConfig()['user'] ?? 'root');
         return [

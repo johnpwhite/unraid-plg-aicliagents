@@ -160,6 +160,45 @@ class TerminalService {
     }
 
     /**
+     * The environment of the shared Codex workspace app-server. The normal terminal start and the supervisor recovery both
+     * call this one function, so the identity and guard keys cannot differ between the two (#1098, review round 2, item 5).
+     * Commands that Codex runs inside the app-server see these keys: the shell and hook guard marks, the shared-folder
+     * mark and the installed version. Secrets are not here; EnvService adds the workspace tiers in CodexRemoteProcess.
+     * @param array<string,mixed>|null $guardRecord the workspace record with its id; read from the store when null
+     * @return array<string,string>
+     */
+    public static function codexServerEnv(string $id, string $username, string $path, string $binary, ?array $guardRecord = null): array
+    {
+        $agentId = CodexRemoteService::AGENT_ID;
+        $config = ConfigService::getConfig();
+        $agent = (array)(AgentRegistry::getRegistry()[$agentId] ?? []);
+        $guardRecord = array_merge($guardRecord ?? (array)(SpawnService::findRecord($id) ?? []), ['id' => $id]);
+        $folderShared = $path !== '' && ConfigService::isSharedFolder($path, $agentId, $id);
+        $env = [
+            'AICLI_SESSION_ID' => $id,
+            'AICLI_INSTALLED_VERSION' => AgentRegistry::getInstalledVersion($agentId),
+            'AICLI_USER' => $username,
+            'AGENT_ID' => $agentId,
+            'AGENT_NAME' => (string)($agent['name'] ?? 'Codex CLI'),
+            'BINARY' => $binary,
+            'AICLI_HOME' => UtilityService::getWorkDir($username) . '/home',
+            'AICLI_ROOT' => $path !== '' ? $path : '/mnt',
+            'AICLI_CWD' => $path !== '' ? PoolPathService::launchDirectory($path, $config) : '/mnt',
+            'AICLI_RELAY_COMMAND' => '/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/relay-agent.php',
+            'AICLI_ADMIN_COMMAND' => '/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/admin-agent.php',
+            'AICLI_FOLDER_SHARED' => $folderShared ? '1' : '0',
+            'NODE_PATH' => AgentRegistry::agentPath($agentId) . '/node_modules',
+        ];
+        $guardOn = GuardPolicy::effectiveForLaunch($guardRecord);
+        $env['AICLI_GUARD_SHELL'] = $guardOn['shell'] ? '1' : '0';
+        $env['AICLI_GUARD_HOOKS'] = $guardOn['hooks'] ? '1' : '0';
+        // No AICLI_GUARD_VIEW* keys: the server does not run in the hidden share view, and a key would claim a protection that
+        // it does not have. A workspace with the view or credential protection in effect is not shared at all
+        // (CodexRemoteService::workspaceProtected, review round 3, item 3).
+        return $env;
+    }
+
+    /**
      * The ensure-session command, which makes the tmux server of the workspace and starts the agent in it.
      * #781: it starts through aicli-clean-exec.sh, so the server and the agent get no descriptor above 2
      * and umask 022 from the PHP process. Under aicli-run that process runs below the caller's script.
@@ -1120,6 +1159,9 @@ class TerminalService {
             // Set only after the matching per-workspace app-server is ready. The shell keeps this fixed endpoint in its
             // detached tmux run script; no workspace argument or environment override can select a socket.
             'AICLI_CODEX_REMOTE_SOCKET' => '',
+            // The sandbox/approval pair that the workspace server runs with. The shell relaunches in remote mode only while its
+            // own arguments still map to this exact pair; otherwise it stays local with its original arguments.
+            'AICLI_CODEX_REMOTE_POLICY' => '',
             // SIDE_BY_SIDE_AGENT_INSTALLS.md Phase 1: route through the resolver
             // instead of the literal AGENT_BASE path.
             'NODE_PATH'         => AgentRegistry::agentPath($agentId) . "/node_modules"
@@ -1282,23 +1324,51 @@ class TerminalService {
             $shareRecord['path'] = (string)$path;
             $shareRequested = CodexRemoteService::enabled() && CodexRemoteService::workspaceShareEnabled($shareRecord);
             if ($shareRequested) {
-                // CodexRemoteProcess builds the launch environment and passes it to proc_open as an environment map.
-                // Keep secret values out of this launch command; aicli-shell.sh injects them through its RUN_SCRIPT.
-                $remote = CodexRemoteProcess::ensureWorkspace((string)$id, (string)$effectiveBin, $username,
-                    (string)$env['AICLI_CWD'], $env, (string)$path);
-                if (!empty($remote['ok'])) {
-                    $env['AICLI_CODEX_REMOTE_SOCKET'] = (string)$remote['socket'];
-                    $shareStarted = true;
-                    LogService::log("Shared Codex app-server is ready for workspace $id.", LogService::LOG_INFO, 'TerminalService');
-                } else {
+                // The server must run with the policy that this terminal would have had locally: the same plugin, agent and
+                // workspace arguments, mapped by CodexRemotePolicy. An argument that cannot be mapped keeps the terminal local.
+                $policy = CodexRemoteService::mapLaunchPolicy(ArgsService::getEffectiveArgs((string)$path, (string)$agentId, (string)$id), (string)($agent['plugin_args'] ?? ''));
+                if ($reattach) {
+                    // Review round 3, item 2: the terminal already runs. A reconnect never starts, restarts or stops the server (a
+                    // policy change would stop it under a live terminal and lose work). Settings says "restart needed" when they differ.
+                    $running = CodexRemoteProcess::workspacePolicy((string)$id);
+                    $launched = CodexRemoteProcess::workspaceLaunchStatus((string)$id);
+                    if ($policy['ok'] && $running !== null && $running === ['sandbox' => $policy['sandbox'], 'approval' => $policy['approval']]
+                        && !empty($launched['shared']) && !CodexRemoteProcess::workspacePolicyBlocked((string)$id)) {
+                        $env['AICLI_CODEX_REMOTE_SOCKET'] = CodexRemoteProcess::workspaceSocket((string)$id);
+                        $env['AICLI_CODEX_REMOTE_POLICY'] = $policy['sandbox'] . '/' . $policy['approval'];
+                    } elseif ($running !== null && (!$policy['ok'] || $running !== ['sandbox' => $policy['sandbox'], 'approval' => $policy['approval']])) {
+                        // The server runs with another pair than the arguments map to now (or they cannot be mapped). Say "restart
+                        // needed" in Settings and close the phone route; the server and the terminal are left as they are.
+                        CodexRemoteProcess::markWorkspacePolicyBlocked((string)$id);
+                    }
+                } elseif (!$policy['ok']) {
                     $shareUnavailable = true;
-                    LogService::log("Live Codex sharing is unavailable for workspace $id: " . (string)$remote['message'], LogService::LOG_WARN, 'TerminalService');
+                    LogService::log("Live Codex sharing is off for workspace $id; the terminal stays local with its own arguments: " . $policy['reason'] . '.', LogService::LOG_WARN, 'TerminalService');
+                } else {
+                    // CodexRemoteProcess adds the workspace tiers and passes the map to proc_open as an environment map.
+                    // Keep secret values out of this launch command; aicli-shell.sh injects them through its RUN_SCRIPT.
+                    $serverEnv = self::codexServerEnv((string)$id, $username, (string)$path, (string)$effectiveBin, $guardRecord);
+                    $remote = CodexRemoteProcess::ensureWorkspace((string)$id, (string)$effectiveBin, $username,
+                        (string)$serverEnv['AICLI_CWD'], $serverEnv, (string)$path, $policy);
+                    if (!empty($remote['ok'])) {
+                        $env['AICLI_CODEX_REMOTE_SOCKET'] = (string)$remote['socket'];
+                        $env['AICLI_CODEX_REMOTE_POLICY'] = $policy['sandbox'] . '/' . $policy['approval'];
+                        $shareStarted = true;
+                        LogService::log("Shared Codex app-server is ready for workspace $id (sandbox {$policy['sandbox']}, approval {$policy['approval']}).", LogService::LOG_INFO, 'TerminalService');
+                    } else {
+                        $shareUnavailable = true;
+                        LogService::log("Live Codex sharing is unavailable for workspace $id: " . (string)$remote['message'], LogService::LOG_WARN, 'TerminalService');
+                    }
                 }
             }
         } elseif ($agentId === CodexRemoteService::AGENT_ID && $origin === self::ORIGIN_BRIDGE_WARM) {
             $remoteStatus = CodexRemoteProcess::workspaceStatus((string)$id);
             $launchStatus = CodexRemoteProcess::workspaceLaunchStatus((string)$id);
-            if (!empty($remoteStatus['available']) && !empty($launchStatus['shared'])) $env['AICLI_CODEX_REMOTE_SOCKET'] = CodexRemoteProcess::workspaceSocket((string)$id);
+            $serverPolicy = CodexRemoteProcess::workspacePolicy((string)$id);
+            if (!empty($remoteStatus['available']) && !empty($launchStatus['shared']) && $serverPolicy !== null) {
+                $env['AICLI_CODEX_REMOTE_SOCKET'] = CodexRemoteProcess::workspaceSocket((string)$id);
+                $env['AICLI_CODEX_REMOTE_POLICY'] = $serverPolicy['sandbox'] . '/' . $serverPolicy['approval'];
+            }
         }
         if ($agentId === CodexRemoteService::AGENT_ID && !$runUserView && !$reattach && $origin !== self::ORIGIN_BRIDGE_WARM) {
             CodexRemoteProcess::recordWorkspaceLaunch((string)$id, $shareRequested, $shareStarted, $shareUnavailable);

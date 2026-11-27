@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 return [
     'codex-remote-conversations' => <<<'HTML'
-<p>Choose which saved Codex conversations ChatGPT Remote can show. The default shows conversations from workspaces that are running. You can show conversations from selected workspaces or all saved conversations in this plugin's Codex home.</p>
+<p>Choose which Codex conversations ChatGPT Remote can show. ChatGPT Remote shows only conversations in the folders of workspaces that are running with sharing on and without file or credential protection. The default shows all of them. You can limit this to the workspaces that you set to Show. A conversation in a folder with no running shared workspace is not shown.</p>
 HTML,
     'codex-remote-share' => <<<'HTML'
 <p>When sharing is on, your terminal and ChatGPT Remote use the same running Codex session. Both can follow live updates and send input. The phone can view approval requests, but only the terminal can approve or reject them. Off blocks phone access at once; the terminal can finish its current work. On takes effect the next time the workspace starts.</p>

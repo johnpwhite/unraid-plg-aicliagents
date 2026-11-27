@@ -689,6 +689,7 @@ frozen_resume_latest="$RESUME_LATEST"
 frozen_agent_name="${AGENT_NAME:-$AGENT_ID}"
 frozen_chat_id="$AICLI_CHAT_SESSION_ID"
 frozen_codex_remote_socket="${AICLI_CODEX_REMOTE_SOCKET:-}"
+frozen_codex_remote_policy="${AICLI_CODEX_REMOTE_POLICY:-}"
 frozen_env_prefix="$ENV_PREFIX"
 # Plugin-level default flags for this agent (e.g. codex sandbox overrides).
 # These are NOT user-editable workspace args — they are always prepended to the
@@ -1130,6 +1131,9 @@ PRIOEOF
     printf 'export frozen_plugin_args=%q\n' "$frozen_plugin_args" >> "$RUN_SCRIPT"
     printf 'export frozen_chat_id=%q\n' "$frozen_chat_id" >> "$RUN_SCRIPT"
     printf 'export AICLI_CODEX_REMOTE_SOCKET=%q\n' "$frozen_codex_remote_socket" >> "$RUN_SCRIPT"
+    printf 'export frozen_codex_remote_socket=%q\n' "$frozen_codex_remote_socket" >> "$RUN_SCRIPT"
+    printf 'export AICLI_CODEX_REMOTE_POLICY=%q\n' "$frozen_codex_remote_policy" >> "$RUN_SCRIPT"
+    printf 'export frozen_codex_remote_policy=%q\n' "$frozen_codex_remote_policy" >> "$RUN_SCRIPT"
     printf 'export AICLI_ENV_HASH=%q\n'  "$ENV_HASH"       >> "$RUN_SCRIPT"
     # #988: R4 guard for the run loop's disk-only resume sync. TerminalService sets 1 when
     # another open workspace shares this folder and agent.
@@ -1330,6 +1334,196 @@ _build_fresh_cmd() {
     [ -n "$_eff" ]    && _cmd="$_cmd $_eff"
     [ -n "$_plugin" ] && _cmd="$_cmd $_plugin"
     printf '%s' "$_cmd"
+}
+
+# ---- Codex Remote launch (docs/specs/CODEX_REMOTE_APP.md, "Policy mapping") ----------------------------------------
+# In shared mode the workspace app-server owns the sandbox and the approval policy, and Codex 0.172 refuses explicit
+# permission overrides when a TUI resumes a remote task. So the remote TUI gets its arguments without the permission
+# options, and only while they still map to the policy that the server started with. Anything else keeps the terminal
+# local with its ORIGINAL arguments.
+# Source: https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/tui/src/app/startup.rs
+# https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/tui/src/app/config_persistence.rs
+# https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/tui/src/resume_permissions.rs
+# https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/utils/cli/src/shared_options.rs
+
+# True when the line holds a ? [ or { outside quotes (the shell would glob or brace-expand it).
+_aicli_has_unquoted_glob() {
+    local _a="$1" _q="" _i _c _len=${#1}
+    for ((_i = 0; _i < _len; _i++)); do
+        _c="${_a:_i:1}"
+        if [ "$_q" = "'" ]; then [ "$_c" = "'" ] && _q=""; continue; fi
+        if [ "$_c" = '\' ]; then _i=$((_i + 1)); continue; fi
+        if [ "$_q" = '"' ]; then [ "$_c" = '"' ] && _q=""; continue; fi
+        if [ "$_c" = "'" ] || [ "$_c" = '"' ]; then _q="$_c"; continue; fi
+        case "$_c" in '?'|'['|'{') return 0 ;; esac
+    done
+    return 1
+}
+
+# Remove the permission options from an argument line or a command template. A template placeholder such as {binary},
+# {args} or {chatId} stays a bare word, so _aicli_build_resume_cmd can still fill it. Returns 1 (and prints nothing)
+# when the line cannot be split safely.
+_aicli_codex_remote_args() {
+    local _raw="$1" _i=0 _token _next _key _arg _quoted _out="" _ph='^\{[A-Za-z_]+\}$' _chk
+    local -a _tokens=() _kept=()
+    [ -n "$_raw" ] || return 0
+    if _aicli_args_unsafe "$_raw"; then
+        log_aicli "WARN" 1 "Codex Remote: the arguments hold a shell operator, so the terminal stays local with its own arguments"
+        return 1
+    fi
+    # The mapper (CodexRemotePolicy::split) refuses an unquoted ? [ { and the eval below would glob or brace-expand it; refuse too.
+    _chk="${_raw//\{binary\}/}"; _chk="${_chk//\{args\}/}"; _chk="${_chk//\{chatId\}/}"
+    if _aicli_has_unquoted_glob "$_chk"; then
+        log_aicli "WARN" 1 "Codex Remote: the arguments hold an unquoted ? [ or {, so the terminal stays local with its own arguments"
+        return 1
+    fi
+    if ! eval "_tokens=( $_raw )" 2>/dev/null; then
+        log_aicli "WARN" 1 "Codex Remote: the arguments could not be split, so the terminal stays local with its own arguments"
+        return 1
+    fi
+    while [ "$_i" -lt "${#_tokens[@]}" ]; do
+        _token="${_tokens[_i]}"
+        case "$_token" in
+            --dangerously-bypass-approvals-and-sandbox|--yolo|--approve-for-me|--not-so-yolo)
+                ;;
+            --sandbox|-s|--ask-for-approval|-a|--add-dir)
+                _i=$((_i + 1))
+                ;;
+            --sandbox=*|--ask-for-approval=*|--add-dir=*)
+                ;;
+            -c|--config)
+                _next="${_tokens[_i + 1]:-}"
+                _key="${_next%%=*}"
+                if [[ "$_key" =~ [[:space:]] ]]; then log_aicli "WARN" 1 "Codex Remote: a config key with a space is not mapped, so the terminal stays local with its own arguments"; return 1; fi
+                case "$_key" in
+                    approval_policy|approvals_reviewer|sandbox_mode|default_permissions|permission_profile|sandbox_workspace_write|sandbox_workspace_write.*|permissions|permissions.*|network|network.*)
+                        _i=$((_i + 1))
+                        ;;
+                    *)
+                        _kept+=("$_token")
+                        if [ "$_i" -lt "$(( ${#_tokens[@]} - 1 ))" ]; then
+                            _kept+=("$_next")
+                            _i=$((_i + 1))
+                        fi
+                        ;;
+                esac
+                ;;
+            --config=*)
+                _next="${_token#--config=}"
+                _key="${_next%%=*}"
+                if [[ "$_key" =~ [[:space:]] ]]; then log_aicli "WARN" 1 "Codex Remote: a config key with a space is not mapped, so the terminal stays local with its own arguments"; return 1; fi
+                case "$_key" in
+                    approval_policy|approvals_reviewer|sandbox_mode|default_permissions|permission_profile|sandbox_workspace_write|sandbox_workspace_write.*|permissions|permissions.*|network|network.*) ;;
+                    *) _kept+=("$_token") ;;
+                esac
+                ;;
+            -c*=*)
+                _next="${_token#-c}"
+                _key="${_next%%=*}"
+                if [[ "$_key" =~ [[:space:]] ]]; then log_aicli "WARN" 1 "Codex Remote: a config key with a space is not mapped, so the terminal stays local with its own arguments"; return 1; fi
+                case "$_key" in
+                    approval_policy|approvals_reviewer|sandbox_mode|default_permissions|permission_profile|sandbox_workspace_write|sandbox_workspace_write.*|permissions|permissions.*|network|network.*) ;;
+                    *) _kept+=("$_token") ;;
+                esac
+                ;;
+            *)
+                _kept+=("$_token")
+                ;;
+        esac
+        _i=$((_i + 1))
+    done
+    for _arg in "${_kept[@]}"; do
+        if [[ "$_arg" =~ $_ph ]]; then _quoted="$_arg"; else printf -v _quoted '%q' "$_arg"; fi
+        _out="${_out:+$_out }$_quoted"
+    done
+    printf '%s' "$_out"
+}
+
+# The sandbox/approval pair that the plugin maps from the effective and the plugin arguments (CodexRemotePolicy).
+# Prints "<sandbox>/<approval>"; returns 1 and logs the reason when the arguments cannot be mapped.
+_aicli_codex_remote_policy() {
+    local _ctl="${PLUGIN_SRC:-}/scripts/codex-remote-ctl.php" _out _err
+    [ -f "$_ctl" ] || return 1
+    _err="$(mktemp "${MOUNT_ROOT:-/tmp}/.codex-policy.XXXXXX" 2>/dev/null)" || _err=/dev/null
+    _out=$(php "$_ctl" policy "$1" "$2" 2>"$_err")
+    local _rc=$?
+    if [ "$_rc" -ne 0 ]; then
+        log_aicli "WARN" 1 "Codex Remote policy check failed: $(head -c 300 "$_err" 2>/dev/null)"
+    fi
+    [ "$_err" = /dev/null ] || rm -f "$_err"
+    [ "$_rc" -eq 0 ] || return 1
+    printf '%s' "$_out"
+}
+
+# Tell the plugin that this terminal runs local (restart applies sharing) or joined the shared server. Best effort, once per state.
+_aicli_codex_remote_mark() {
+    local _verb="$1"
+    [ "${_codex_remote_marked:-}" = "$_verb" ] && return 0
+    [ -n "${PLUGIN_SRC:-}" ] && [ -n "${AICLI_SESSION_ID:-}" ] || return 0
+    # The policy-blocked mark closes the phone route, so it is not best effort: retry briefly, and log a failure. The router also
+    # closes the route by itself when the server's policy differs from the arguments (review round 4).
+    local _try=0 _max=1
+    [ "$_verb" = "workspace-policy-blocked" ] && _max=4
+    while [ "$_try" -lt "$_max" ]; do
+        if php "$PLUGIN_SRC/scripts/codex-remote-ctl.php" "$_verb" "$AICLI_SESSION_ID" >/dev/null 2>&1; then
+            _codex_remote_marked="$_verb"
+            return 0
+        fi
+        _try=$((_try + 1))
+        [ "$_try" -lt "$_max" ] && sleep 0.3
+    done
+    [ "$_verb" = "workspace-policy-blocked" ] && log_aicli "WARN" 1 "Codex Remote: the policy-blocked mark could not be written; the router closes the phone route by itself"
+    _codex_remote_marked="$_verb"
+    return 0
+}
+
+# The fixed endpoint must have the shape that the plugin makes, and it must be a socket now.
+_aicli_codex_remote_socket_ready() {
+    [[ "$1" =~ ^/[A-Za-z0-9._/-]+/workspace-[a-f0-9]{24}\.sock$ ]] && [ -S "$1" ]
+}
+
+# Decide how one launch iteration starts Codex. Sets launch_effective_args, launch_plugin_args, launch_resume_cmd,
+# launch_resume_latest and codex_remote_active. Remote needs all of: a managed socket that exists, arguments that map to a
+# policy, and that policy equal to the one the server started with. Otherwise the launch keeps the original arguments.
+_aicli_codex_remote_decide() {
+    local _policy _e _p _r _l
+    launch_effective_args="$frozen_effective_args"
+    launch_plugin_args="$frozen_plugin_args"
+    launch_resume_cmd="$frozen_resume_cmd"
+    launch_resume_latest="$frozen_resume_latest"
+    codex_remote_active=0
+    [ "$AGENT_ID" = "codex-cli" ] && [ -n "$frozen_codex_remote_socket" ] || return 0
+    if [ "${codex_remote_forced_local:-0}" = "1" ]; then
+        log_aicli "WARN" 1 "Codex Remote: the remote client failed at start, so this terminal stays local until the workspace restarts"
+        return 0
+    fi
+    if ! _aicli_codex_remote_socket_ready "$frozen_codex_remote_socket"; then
+        log_aicli "ERROR" 0 "Codex Remote socket is unavailable; starting local Codex. Restart this workspace to share it."
+        _aicli_codex_remote_mark workspace-local
+        return 0
+    fi
+    if ! _policy=$(_aicli_codex_remote_policy "$frozen_effective_args" "$frozen_plugin_args"); then
+        log_aicli "WARN" 1 "Codex Remote: the arguments cannot be mapped to a server policy; starting local Codex with its own arguments"
+        _aicli_codex_remote_mark workspace-policy-blocked
+        return 0
+    fi
+    if [ "$_policy" != "$frozen_codex_remote_policy" ]; then
+        log_aicli "WARN" 1 "Codex Remote: the arguments now map to policy '$_policy' but the shared server runs '$frozen_codex_remote_policy'; starting local Codex until the workspace restarts"
+        _aicli_codex_remote_mark workspace-policy-blocked
+        return 0
+    fi
+    _e=$(_aicli_codex_remote_args "$frozen_effective_args") || { _aicli_codex_remote_mark workspace-policy-blocked; return 0; }
+    _p=$(_aicli_codex_remote_args "$frozen_plugin_args") || { _aicli_codex_remote_mark workspace-policy-blocked; return 0; }
+    _r=$(_aicli_codex_remote_args "$frozen_resume_cmd") || { _aicli_codex_remote_mark workspace-policy-blocked; return 0; }
+    _l=$(_aicli_codex_remote_args "$frozen_resume_latest") || { _aicli_codex_remote_mark workspace-policy-blocked; return 0; }
+    launch_effective_args="${_e:+$_e }--remote $(printf '%q' "unix://$frozen_codex_remote_socket")"
+    launch_plugin_args="$_p"
+    launch_resume_cmd="$_r"
+    launch_resume_latest="$_l"
+    codex_remote_active=1
+    _aicli_codex_remote_mark workspace-joined
+    log_aicli "INFO" 2 "Codex terminal is using its shared workspace app-server (policy $_policy)"
+    return 0
 }
 
 # docs/specs/AGENT_SPAWN_WORKSPACE.md R6 and R22: the first prompt of a helper workspace.
@@ -2184,16 +2378,8 @@ while true; do
     status="fail"
     last_launch_duration=0
     last_launch_rc=1
-    launch_effective_args="$frozen_effective_args"
-    if [ "$AGENT_ID" = "codex-cli" ] && [ -n "$frozen_codex_remote_socket" ]; then
-        if [[ "$frozen_codex_remote_socket" =~ ^/[A-Za-z0-9._/-]+/workspace-[a-f0-9]{24}\.sock$ ]] && [ -S "$frozen_codex_remote_socket" ]; then
-            _remote_endpoint="unix://$frozen_codex_remote_socket"
-            launch_effective_args="$launch_effective_args --remote $(printf '%q' "$_remote_endpoint")"
-            log_aicli "INFO" 2 "Codex terminal is using its shared workspace app-server"
-        else
-            log_aicli "WARN" 1 "Codex workspace sharing is unavailable; starting the local terminal client"
-        fi
-    fi
+    # Codex Remote: remote client with filtered arguments, or local with the original ones (see _aicli_codex_remote_decide).
+    _aicli_codex_remote_decide
     if [ "$AGENT_ID" == "terminal" ]; then
         /bin/bash
         status="ok"
@@ -2209,7 +2395,7 @@ while true; do
         # produces a broken command line. printf %q yields a safely-quoted
         # token that bash re-parses back to the literal. Bare-UUID ids round-
         # trip unchanged, so existing agents are unaffected.
-        FINAL_CMD=$(_aicli_build_resume_cmd "$frozen_resume_cmd" "$frozen_chat_id" "$frozen_binary" "$launch_effective_args")
+        FINAL_CMD=$(_aicli_build_resume_cmd "$launch_resume_cmd" "$frozen_chat_id" "$frozen_binary" "$launch_effective_args")
         log_aicli "INFO" 2 "Attempting Resume: $FINAL_CMD"
 
         # 1. Command-based Execution (Uses PATH or absolute path)
@@ -2231,7 +2417,7 @@ while true; do
             status="resume_failed"
         fi
     elif [ "$can_resume" == "1" ]; then
-        LATEST_CMD=$(_aicli_build_resume_cmd "$frozen_resume_latest" "" "$frozen_binary" "$launch_effective_args")
+        LATEST_CMD=$(_aicli_build_resume_cmd "$launch_resume_latest" "" "$frozen_binary" "$launch_effective_args")
         log_aicli "INFO" 2 "Attempting Latest Resume: $LATEST_CMD"
         _attempt_started=$(date +%s)
         safe_exec "$LATEST_CMD"
@@ -2274,7 +2460,7 @@ while true; do
         # Append plugin_args (e.g. codex sandbox overrides) AFTER user workspace
         # args so codex's last-`-c`-wins makes the plugin value override any
         # user workspace arg. These are plugin-injected and not user-editable.
-        FRESH_CMD=$(_build_fresh_cmd "$frozen_binary" "$launch_effective_args" "$frozen_plugin_args")
+        FRESH_CMD=$(_build_fresh_cmd "$frozen_binary" "$launch_effective_args" "$launch_plugin_args")
         # Helper workspace: the first prompt goes in once, on the first fresh launch only.
         FRESH_CMD="$FRESH_CMD$(_aicli_task_prompt_suffix)"
         log_aicli "INFO" 2 "Attempting Fresh Launch: $FRESH_CMD"
@@ -2308,6 +2494,17 @@ while true; do
         fi
     fi
     
+    # Codex Remote: a remote client that exits at once (the socket was there, but the connection or the start failed) must not
+    # leave a dead terminal. Relaunch ONCE as local Codex with the original arguments, and show "phone not connected".
+    # The local launch keeps running until the workspace restarts (codex_remote_forced_local stays set).
+    if [ "${codex_remote_active:-0}" = "1" ] && [ "$status" != "ok" ] && ! _aicli_resume_was_established "$last_launch_duration"; then
+        log_aicli "ERROR" 0 "Codex Remote client exited at start (rc=$last_launch_rc after ${last_launch_duration}s); starting local Codex with the original arguments"
+        codex_remote_forced_local=1
+        _codex_remote_marked=""
+        _aicli_codex_remote_mark workspace-local
+        continue
+    fi
+
     if [ "$status" = "resume_failed" ]; then
         log_aicli "ERROR" 1 "Resume failed for $AGENT_ID (rc=$last_launch_rc); refusing silent fresh fallback"
     elif [ "$status" != "ok" ]; then

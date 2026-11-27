@@ -462,6 +462,7 @@ class ProcessManager {
         'scripts/priority.sh',      // RESPONSIVE_PRIORITY.md: runs after a tmux server starts
         'scripts/agent-tmp.sh',     // AGENT_TEMP_FOLDER.md: runs while the run script is written
         'scripts/ensure-command-env.php', // AGENT_SPAWN_WORKSPACE.md R21: runs before each agent launch
+        'scripts/codex-remote-ctl.php',   // CODEX_REMOTE_APP.md R38/R39: the run loop maps the policy and marks local or joined
     ];
 
     /**

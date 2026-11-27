@@ -2155,7 +2155,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                     <select id="aicli-cr-show" data-testid="codex-remote-show-default" style="width:100%;"><option value="1">On</option><option value="0">Off</option></select></label>
                                 <?=aicli_help_panel('codex-remote-show')?>
                                 <label>Conversations shown in ChatGPT Remote <?=aicli_help_btn('codex-remote-conversations', 'Conversations shown in ChatGPT Remote')?>
-                                    <select id="aicli-cr-conversations" data-testid="codex-remote-conversations" style="width:100%;"><option value="running">Running workspaces only</option><option value="shown">Workspaces set to Show</option><option value="all">All saved conversations</option></select></label>
+                                    <select id="aicli-cr-conversations" data-testid="codex-remote-conversations" style="width:100%;"><option value="running">Running workspaces only</option><option value="shown">Workspaces set to Show</option></select></label>
                                 <?=aicli_help_panel('codex-remote-conversations')?>
                                 <label>Share Codex workspaces with ChatGPT Remote <?=aicli_help_btn('codex-remote-share', 'Share Codex workspaces with ChatGPT Remote')?>
                                     <select id="aicli-cr-share" data-testid="codex-remote-share-default" style="width:100%;"><option value="1">On</option><option value="0">Off</option></select></label>
@@ -2368,10 +2368,14 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 window.aicliLoadCodexRemote();
                             });
                         }));
-                        if (w.workspace_running && w.share_unavailable) {
+                        if (w.share_protected) {
+                            shareRow.appendChild(el('span', 'font-size:10px;color:#fbbf24;', 'Not shared: file or credential protection is on for this workspace.'));
+                        } else if (w.workspace_running && w.share_unavailable) {
                             shareRow.appendChild(el('span', 'font-size:10px;color:#fbbf24;', 'Live sharing is unavailable; the terminal uses local Codex.'));
+                        } else if (w.workspace_running && w.share_phone_disconnected) {
+                            shareRow.appendChild(el('span', 'font-size:10px;color:#fbbf24;', 'Phone not connected; restart this workspace to share.'));
                         } else if (w.workspace_running && w.share_needs_restart) {
-                            shareRow.appendChild(el('span', 'font-size:10px;color:#fbbf24;', w.share_enabled ? 'Restart to start sharing.' : 'Phone access is off. Restart to use local Codex.'));
+                            shareRow.appendChild(el('span', 'font-size:10px;color:#fbbf24;', w.share_enabled ? 'Sharing needs a restart.' : 'Phone access is off. Restart to use local Codex.'));
                         } else if (w.share_server_running && !w.share_enabled) {
                             shareRow.appendChild(el('span', 'font-size:10px;opacity:.8;', 'Phone access is off; the terminal can finish its current work.'));
                         }

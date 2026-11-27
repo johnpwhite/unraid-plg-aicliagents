@@ -777,7 +777,7 @@ class ConfigService {
             $newConfig['codex_remote_ip_pin_addr'] = (string)(CodexRemoteService::cleanFrom((string)$newConfig['codex_remote_ip_pin_addr']) ?? '');
         }
         if (array_key_exists('codex_remote_conversations_default', $newConfig)
-            && !in_array((string)$newConfig['codex_remote_conversations_default'], ['running', 'shown', 'all'], true)) {
+            && !in_array((string)$newConfig['codex_remote_conversations_default'], ['running', 'shown'], true)) {
             $newConfig['codex_remote_conversations_default'] = 'running';
         }
         foreach (['codex_remote_max_message_bytes' => '16777216', 'codex_remote_max_buffer_bytes' => '33554432'] as $crLimit => $crDefault) {

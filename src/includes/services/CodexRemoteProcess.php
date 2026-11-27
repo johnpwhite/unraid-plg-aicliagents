@@ -20,6 +20,7 @@ final class CodexRemoteProcess {
     /** Readiness poll of the start: 50 tries at 0.1 seconds. */
     public const READY_TRIES = 50;
     public const READY_SLEEP_US = 100000;
+    public const WORKSPACE_READY_TIMEOUT_SECONDS = 5.0;
     /** How long a block marker from an upgrade or an array stop keeps starts out, in seconds. */
     public const BLOCK_TTL_UPGRADE = 300;
     public const BLOCK_TTL_ARRAY_STOP = 600;
@@ -34,7 +35,7 @@ final class CodexRemoteProcess {
     public static $spawnForTests = null;
     /** @var (callable(string,array<string,string>,string):?int)|null */
     public static $routerSpawnForTests = null;
-    /** @var (callable(string,array<string,string>,string,string,string):?int)|null */
+    /** @var (callable(string,array<string,string>,string,string,string,string,string):?int)|null fn(binary, env, log, cwd, socket, sandbox, approval): ?pid */
     public static $workspaceSpawnForTests = null;
     /** @var (callable(string,array<string,string>,string):bool)|null */
     public static $workspaceReadyProbeForTests = null;
@@ -560,26 +561,182 @@ final class CodexRemoteProcess {
 
     /** The Settings card can report whether a workspace server is available without exposing its pid. */
     public static function workspaceStatus(string $workspaceId): array {
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)) return ['running' => false, 'available' => false];
         $record = self::readWorkspaceRecord($workspaceId);
         $running = $record !== null && self::workspaceRecordMatches($record);
-        return ['running' => $running, 'available' => $running && file_exists(self::workspaceSocket($workspaceId))];
+        return ['running' => $running, 'available' => $running && self::workspaceSocketReady(self::workspaceSocket($workspaceId))];
     }
 
-    /** Record which mode this terminal launch uses so Settings can explain when a restart applies a new choice. */
+    /** Record which mode this terminal launch uses so Settings can explain when a restart applies a new choice. A new launch also resets the recovery backoff. */
     public static function recordWorkspaceLaunch(string $workspaceId, bool $requested, bool $shared, bool $unavailable = false): void {
         if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)) return;
-        self::ensureControlDir();
-        AtomicWriteService::writeJson(self::workspaceLaunchFile($workspaceId), ['workspace_id' => $workspaceId, 'requested' => $requested,
-            'shared' => $shared, 'unavailable' => $unavailable, 'started' => time()]);
-        @chmod(self::workspaceLaunchFile($workspaceId), 0600);
+        self::withLaunchLock(static function () use ($workspaceId, $requested, $shared, $unavailable): bool {
+            return self::writeWorkspaceLaunchRecord($workspaceId, ['workspace_id' => $workspaceId, 'requested' => $requested,
+                'shared' => $shared, 'unavailable' => $unavailable, 'needs_restart' => false, 'phone_disconnected' => false, 'started' => time(),
+                'launch_id' => bin2hex(random_bytes(8))]);
+        }, false);
+        self::clearRecoveryState($workspaceId);
     }
 
-    /** @return array{requested:bool,shared:bool,unavailable:bool}|null */
-    public static function workspaceLaunchStatus(string $workspaceId): ?array {
+    /** The id of the newest launch record of a workspace, or an empty string. */
+    public static function workspaceLaunchId(string $workspaceId): string {
+        $record = self::readWorkspaceLaunchRecord($workspaceId);
+        return $record === null ? '' : (string)($record['launch_id'] ?? '');
+    }
+
+    /**
+     * Mark a recovered server as ready while the existing terminal still needs a restart to join it.
+     * $expectedLaunchId is the launch id that the caller read before it started the server. When a newer launch has
+     * written its record since then, that record is the truth and is left alone (the call returns true: nothing to fix).
+     */
+    public static function markWorkspaceRestartRequired(string $workspaceId, ?string $expectedLaunchId = null): bool {
+        return (bool)self::withLaunchLock(static function () use ($workspaceId, $expectedLaunchId): bool {
+            $record = self::readWorkspaceLaunchRecord($workspaceId);
+            if ($expectedLaunchId !== null && $record !== null && (string)($record['launch_id'] ?? '') !== $expectedLaunchId) return true;
+            $record ??= ['workspace_id' => $workspaceId, 'started' => time(), 'phone_disconnected' => false];
+            $record['requested'] = true;
+            $record['shared'] = false;
+            $record['unavailable'] = false;
+            $record['needs_restart'] = true;
+            $record['phone_disconnected'] = !empty($record['phone_disconnected']);
+            return self::writeWorkspaceLaunchRecord($workspaceId, $record);
+        }, false);
+    }
+
+    /** Mark the terminal's local fallback after its fixed Remote socket is missing or its remote client failed at start. */
+    public static function markWorkspacePhoneDisconnected(string $workspaceId): bool {
+        return (bool)self::withLaunchLock(static function () use ($workspaceId): bool {
+            $record = self::readWorkspaceLaunchRecord($workspaceId);
+            if ($record === null || empty($record['requested'])) return false;
+            $record['shared'] = false;
+            $record['unavailable'] = false;
+            $record['needs_restart'] = true;
+            $record['phone_disconnected'] = true;
+            return self::writeWorkspaceLaunchRecord($workspaceId, $record);
+        }, false);
+    }
+
+    /**
+     * The terminal went local because its arguments no longer map to the policy of the running server (or cannot be mapped).
+     * The server keeps its old policy, so the phone must not be routed to it until the workspace restarts (review round 3, item 1).
+     */
+    public static function markWorkspacePolicyBlocked(string $workspaceId): bool {
+        return (bool)self::withLaunchLock(static function () use ($workspaceId): bool {
+            $record = self::readWorkspaceLaunchRecord($workspaceId);
+            if ($record === null || empty($record['requested'])) return false;
+            $record['shared'] = false;
+            $record['unavailable'] = false;
+            $record['needs_restart'] = true;
+            $record['phone_disconnected'] = true;
+            $record['policy_blocked'] = true;
+            return self::writeWorkspaceLaunchRecord($workspaceId, $record);
+        }, false);
+    }
+
+    /** True while the phone must not use this workspace's server because the terminal's policy no longer matches it. */
+    public static function workspacePolicyBlocked(string $workspaceId): bool {
+        $record = self::readWorkspaceLaunchRecord($workspaceId);
+        return $record !== null && !empty($record['policy_blocked']);
+    }
+
+    /** A terminal launch joined the shared server: it is shared again and needs no restart. */
+    public static function markWorkspaceJoined(string $workspaceId): bool {
+        return (bool)self::withLaunchLock(static function () use ($workspaceId): bool {
+            $record = self::readWorkspaceLaunchRecord($workspaceId);
+            if ($record === null || empty($record['requested'])) return false;
+            $record['policy_blocked'] = false;
+            $record['shared'] = true;
+            $record['unavailable'] = false;
+            $record['needs_restart'] = false;
+            $record['phone_disconnected'] = false;
+            return self::writeWorkspaceLaunchRecord($workspaceId, $record);
+        }, false);
+    }
+
+    /** @return mixed what $fn returns, or $busyValue when the small launch lock stays busy */
+    private static function withLaunchLock(callable $fn, mixed $busyValue = null): mixed {
+        $dir = self::ensureControlDir();
+        $busy = false;
+        $result = FileLock::run($dir . '/launch.lock', 3.0, $fn, $busy);
+        return $busy ? $busyValue : $result;
+    }
+
+    // ---- recovery backoff ---------------------------------------------------------------
+
+    public const RECOVERY_MAX_FAILURES = 3;
+
+    private static function recoveryFile(string $workspaceId): string { return self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.recovery.json'; }
+
+    /** @return array{failures:int,message:string,gave_up:bool} */
+    public static function recoveryState(string $workspaceId): array {
+        $raw = @file_get_contents(self::recoveryFile($workspaceId));
+        $d = is_string($raw) ? json_decode($raw, true) : null;
+        return ['failures' => is_array($d) ? max(0, (int)($d['failures'] ?? 0)) : 0, 'message' => is_array($d) ? (string)($d['message'] ?? '') : '',
+            'gave_up' => is_array($d) && !empty($d['gave_up'])];
+    }
+
+    /**
+     * Count one failed recovery. After RECOVERY_MAX_FAILURES the workspace is given up until its terminal starts again.
+     * @return array{failures:int,message:string,gave_up:bool,changed:bool} changed = the first failure or the give-up: one log line each
+     */
+    public static function recordRecoveryFailure(string $workspaceId, string $message): array {
+        $before = self::recoveryState($workspaceId);
+        $failures = $before['failures'] + 1;
+        $gaveUp = $failures >= self::RECOVERY_MAX_FAILURES;
+        $changed = $failures === 1 || ($gaveUp && !$before['gave_up']);
+        self::ensureControlDir();
+        AtomicWriteService::writeJson(self::recoveryFile($workspaceId), ['workspace_id' => $workspaceId, 'failures' => $failures, 'message' => $message, 'gave_up' => $gaveUp, 'at' => time()]);
+        @chmod(self::recoveryFile($workspaceId), 0600);
+        return ['failures' => $failures, 'message' => $message, 'gave_up' => $gaveUp, 'changed' => $changed];
+    }
+
+    /** Keep the failure count; replace the last message. */
+    public static function setRecoveryMessage(string $workspaceId, string $message): void {
+        $s = self::recoveryState($workspaceId);
+        self::ensureControlDir();
+        AtomicWriteService::writeJson(self::recoveryFile($workspaceId), ['workspace_id' => $workspaceId, 'failures' => $s['failures'], 'message' => $message,
+            'gave_up' => $s['gave_up'], 'at' => time()]);
+        @chmod(self::recoveryFile($workspaceId), 0600);
+    }
+
+    public static function clearRecoveryState(string $workspaceId): void {
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)) return;
+        @unlink(self::recoveryFile($workspaceId));
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function readWorkspaceLaunchRecord(string $workspaceId): ?array {
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)) return null;
         $raw = @file_get_contents(self::workspaceLaunchFile($workspaceId));
         $record = is_string($raw) ? json_decode($raw, true) : null;
         if (!is_array($record) || (string)($record['workspace_id'] ?? '') !== $workspaceId) return null;
-        return ['requested' => !empty($record['requested']), 'shared' => !empty($record['shared']), 'unavailable' => !empty($record['unavailable'])];
+        return $record;
+    }
+
+    /** @param array<string,mixed> $record */
+    private static function writeWorkspaceLaunchRecord(string $workspaceId, array $record): bool {
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)) return false;
+        self::ensureControlDir();
+        $record['workspace_id'] = $workspaceId;
+        $record['requested'] = !empty($record['requested']);
+        $record['shared'] = !empty($record['shared']);
+        $record['unavailable'] = !empty($record['unavailable']);
+        $record['needs_restart'] = !empty($record['needs_restart']);
+        $record['phone_disconnected'] = !empty($record['phone_disconnected']);
+        $record['policy_blocked'] = !empty($record['policy_blocked']);
+        $record['started'] = (int)($record['started'] ?? time());
+        $path = self::workspaceLaunchFile($workspaceId);
+        if (!AtomicWriteService::writeJson($path, $record)) return false;
+        @chmod($path, 0600);
+        return true;
+    }
+
+    /** @return array{requested:bool,shared:bool,unavailable:bool,needs_restart:bool,phone_disconnected:bool}|null */
+    public static function workspaceLaunchStatus(string $workspaceId): ?array {
+        $record = self::readWorkspaceLaunchRecord($workspaceId);
+        if ($record === null) return null;
+        return ['requested' => !empty($record['requested']), 'shared' => !empty($record['shared']), 'unavailable' => !empty($record['unavailable']),
+            'needs_restart' => !empty($record['needs_restart']), 'phone_disconnected' => !empty($record['phone_disconnected'])];
     }
 
     private static function writeRecord(array $record): void {
@@ -678,16 +835,25 @@ final class CodexRemoteProcess {
     }
 
     /** Start or reuse the private app-server owned by one shared workspace. */
-    public static function ensureWorkspace(string $workspaceId, string $binary, string $user, string $cwd, array $runtimeEnv = [], ?string $envPath = null): array {
+    public static function ensureWorkspace(string $workspaceId, string $binary, string $user, string $cwd, array $runtimeEnv = [], ?string $envPath = null, ?array $policy = null, ?float $deadline = null): array {
         if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId) || $cwd === '' || !is_dir($cwd)) {
             return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server inputs are not valid.'];
+        }
+        // The server owns the policy of a shared terminal. The caller passes the policy that CodexRemotePolicy mapped from the
+        // terminal's own arguments; no caller means the plugin defaults.
+        $sandbox = (string)($policy['sandbox'] ?? self::DEFAULT_SANDBOX);
+        $approval = (string)($policy['approval'] ?? self::DEFAULT_APPROVAL);
+        if (!in_array($sandbox, CodexRemotePolicy::SANDBOXES, true) || !in_array($approval, CodexRemotePolicy::APPROVALS, true)) {
+            return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server policy is not valid.'];
         }
         $why = self::blockedReason();
         if ($why !== null) return ['ok' => false, 'started' => false, 'message' => $why];
         $dir = self::ensureControlDir();
         $envPath = $envPath !== null && $envPath !== '' ? $envPath : $cwd;
         $busy = false;
-        $result = FileLock::run($dir . '/ctl.lock', 5.0, static function () use ($workspaceId, $binary, $user, $cwd, $runtimeEnv, $envPath): array {
+        // $deadline (microtime) bounds the whole call: the lock wait, the stop of an old server, the readiness wait and the cleanup stop.
+        $lockWait = $deadline === null ? 5.0 : max(0.0, min(5.0, $deadline - microtime(true)));
+        $result = FileLock::run($dir . '/ctl.lock', $lockWait, static function () use ($workspaceId, $binary, $user, $cwd, $runtimeEnv, $envPath, $sandbox, $approval, $deadline): array {
             $again = self::blockedReason();
             if ($again !== null) return ['ok' => false, 'started' => false, 'message' => $again];
             if (!CodexRemoteService::enabled()) return ['ok' => false, 'started' => false, 'message' => 'ChatGPT Remote is off.'];
@@ -714,7 +880,8 @@ final class CodexRemoteProcess {
             if (empty($recovery['ok'])) return ['ok' => false, 'started' => false, 'message' => 'The previous workspace app-server state cannot be verified.'];
             $record = $recovery['record'];
             if ($record !== null && self::workspaceRecordMatches($record)) {
-                if ((string)($record['cwd'] ?? '') === $cwd && (string)($record['binary'] ?? '') === $binary && self::probeWorkspaceReady($binary, $env, $socket)) {
+                $samePolicy = (string)($record['sandbox'] ?? self::DEFAULT_SANDBOX) === $sandbox && (string)($record['approval'] ?? self::DEFAULT_APPROVAL) === $approval;
+                if ((string)($record['cwd'] ?? '') === $cwd && (string)($record['binary'] ?? '') === $binary && $samePolicy && self::probeWorkspaceReady($binary, $env, $socket)) {
                     return ['ok' => true, 'started' => false, 'message' => 'running', 'socket' => $socket];
                 }
                 if (!self::stopWorkspaceRecord($record, $pidfile, 3)) {
@@ -733,8 +900,8 @@ final class CodexRemoteProcess {
             @chmod(self::ensureControlDir(), 0700);
             $log = self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.log';
             $pid = self::$workspaceSpawnForTests !== null
-                ? (self::$workspaceSpawnForTests)($binary, $env, $log, $cwd, $socket)
-                : self::spawnWorkspace($binary, $env, $log, $cwd, $socket);
+                ? (self::$workspaceSpawnForTests)($binary, $env, $log, $cwd, $socket, $sandbox, $approval)
+                : self::spawnWorkspace($binary, $env, $log, $cwd, $socket, $sandbox, $approval);
             if ($pid === null || $pid <= 1) return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server did not start.'];
             $identity = null;
             for ($i = 0; $i < 20 && $identity === null; $i++) {
@@ -743,9 +910,12 @@ final class CodexRemoteProcess {
             }
             if ($identity === null) return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server exited at once.'];
             $record = ['workspace_id' => $workspaceId, 'pid' => $pid, 'start' => $identity['start'], 'home' => $env['HOME'],
-                'codex_home' => $env['CODEX_HOME'], 'cwd' => $cwd, 'binary' => $binary, 'socket' => $socket, 'started' => time()];
+                'codex_home' => $env['CODEX_HOME'], 'cwd' => $cwd, 'binary' => $binary, 'socket' => $socket, 'started' => time(),
+                'sandbox' => $sandbox, 'approval' => $approval];
             self::writeWorkspaceRecord($workspaceId, $record);
-            for ($i = 0; $i < self::READY_TRIES; $i++) {
+            $readyDeadline = microtime(true) + self::WORKSPACE_READY_TIMEOUT_SECONDS;
+            if ($deadline !== null) $readyDeadline = min($readyDeadline, $deadline);
+            for ($i = 0; $i < self::READY_TRIES && microtime(true) < $readyDeadline; $i++) {
                 if (self::workspaceRecordMatches($record) && self::probeWorkspaceReady($binary, $env, $socket)) {
                     @chmod($socket, 0600);
                     return ['ok' => true, 'started' => true, 'message' => 'started', 'socket' => $socket];
@@ -753,23 +923,40 @@ final class CodexRemoteProcess {
                 if (!self::workspaceRecordMatches($record)) break;
                 usleep(self::READY_SLEEP_US);
             }
-            self::stopWorkspaceRecord($record, self::workspacePidfile($workspaceId), self::STOP_BUDGET_SECONDS);
+            $cleanup = $deadline === null ? self::STOP_BUDGET_SECONDS : max(1, min(self::STOP_BUDGET_SECONDS, (int)ceil($deadline - microtime(true))));
+            self::stopWorkspaceRecord($record, self::workspacePidfile($workspaceId), $cleanup);
             return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server did not become ready.'];
         }, $busy);
         if ($busy || !is_array($result)) return ['ok' => false, 'started' => false, 'message' => 'Another start or stop is busy. Try again.'];
         return $result;
     }
 
-    /** The root options pin approval, sandbox and self-update behavior to the plugin defaults. */
-    public static function workspaceServerCommand(string $binary, string $socket): array {
-        return [$binary, '-c', 'sandbox_mode=danger-full-access', '-c', 'approval_policy=on-request', '-c', 'check_for_update_on_startup=false',
+    /** The policy that a workspace server runs with when the caller gives none: the plugin defaults of a Codex terminal. */
+    public const DEFAULT_SANDBOX = 'danger-full-access';
+    public const DEFAULT_APPROVAL = 'on-request';
+
+    /** The root options pin approval and sandbox to the policy of the terminal's own arguments, and pin self-update off. */
+    public static function workspaceServerCommand(string $binary, string $socket, string $sandbox = self::DEFAULT_SANDBOX, string $approval = self::DEFAULT_APPROVAL): array {
+        return [$binary, '-c', 'sandbox_mode=' . $sandbox, '-c', 'approval_policy=' . $approval, '-c', 'check_for_update_on_startup=false',
             'app-server', '--listen', 'unix://' . $socket];
     }
 
-    private static function spawnWorkspace(string $binary, array $env, string $log, string $cwd, string $socket): ?int {
+    /** The sandbox and approval that the recorded workspace server runs with, or null when no live record exists. */
+    public static function workspacePolicy(string $workspaceId): ?array {
+        $record = self::readWorkspaceRecord($workspaceId);
+        if ($record === null || !self::workspaceRecordMatches($record)) return null;
+        // A record without its own pair (a server from before the pair was recorded) has an unknown policy: null, so the router
+        // refuses and the workspace gets no phone route until its terminal starts again. Nothing is filled in with defaults.
+        $sandbox = (string)($record['sandbox'] ?? '');
+        $approval = (string)($record['approval'] ?? '');
+        if (!in_array($sandbox, CodexRemotePolicy::SANDBOXES, true) || !in_array($approval, CodexRemotePolicy::APPROVALS, true)) return null;
+        return ['sandbox' => $sandbox, 'approval' => $approval];
+    }
+
+    private static function spawnWorkspace(string $binary, array $env, string $log, string $cwd, string $socket, string $sandbox = self::DEFAULT_SANDBOX, string $approval = self::DEFAULT_APPROVAL): ?int {
         $setsid = is_executable('/usr/bin/setsid') ? '/usr/bin/setsid' : (is_executable('/bin/setsid') ? '/bin/setsid' : null);
         $cmd = $setsid !== null ? [$setsid] : [];
-        array_push($cmd, ...self::workspaceServerCommand($binary, $socket));
+        array_push($cmd, ...self::workspaceServerCommand($binary, $socket, $sandbox, $approval));
         $old = umask(077);
         $pipes = [];
         $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $cwd, $env);
@@ -780,18 +967,19 @@ final class CodexRemoteProcess {
 
     private static function probeWorkspaceReady(string $binary, array $env, string $socket): bool {
         if (self::$workspaceReadyProbeForTests !== null) return (bool)(self::$workspaceReadyProbeForTests)($binary, $env, $socket);
-        $pipes = [];
-        $proc = @proc_open([$binary, 'app-server', 'proxy', '--sock', $socket], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, (string)($env['HOME'] ?? '/'), $env);
-        if (!is_resource($proc)) return false;
-        $deadline = microtime(true) + 2.0;
-        while (microtime(true) < $deadline) {
-            $status = proc_get_status($proc);
-            if (!$status['running']) { $code = (int)$status['exitcode']; proc_close($proc); return $code === 0; }
-            usleep(50000);
-        }
-        proc_terminate($proc);
-        proc_close($proc);
-        return false;
+        return self::workspaceSocketReady($socket);
+    }
+
+    /** Test whether the app-server accepts a Unix socket connection without starting a proxy client. */
+    public static function workspaceSocketReady(string $socket, float $timeoutSeconds = 0.2): bool {
+        if ($socket === '' || $socket[0] !== '/' || str_contains($socket, "\0")) return false;
+        $timeoutSeconds = max(0.01, min(1.0, $timeoutSeconds));
+        $errno = 0;
+        $error = '';
+        $client = @stream_socket_client('unix://' . $socket, $errno, $error, $timeoutSeconds, STREAM_CLIENT_CONNECT);
+        if (!is_resource($client)) return false;
+        fclose($client);
+        return true;
     }
 
     private static function writeWorkspaceRecord(string $workspaceId, array $record): void {

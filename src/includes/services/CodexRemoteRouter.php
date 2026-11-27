@@ -29,12 +29,37 @@ final class CodexRemoteRouter {
         'thread/read', 'thread/turns/list', 'thread/items/list', 'thread/resume', 'turn/start', 'turn/steer', 'turn/interrupt',
         'thread/queue/add', 'thread/queue/list', 'thread/queue/start',
     ];
+    /** The only methods that the history server may still answer: the handshake and the account and model reads. They name no thread, folder or policy. */
+    public const HISTORY_METHODS = ['initialize', 'account/read', 'account/rateLimits/read', 'model/list'];
+    /**
+     * Review round 5: the params that a phone may send, per method (camelCase, as on the wire; checked against the Codex 0.172.0
+     * app-server protocol, v2/thread.rs and v2/turn.rs). A field that is not listed refuses the request. The policy fields on
+     * thread/start and turn/start are listed because the router compares them with the owning server's pair and writes them itself.
+     * thread/list, thread/search and thread/loaded/list are not listed: their rows are filtered by folder after the answer.
+     */
+    private const PARAM_ALLOW = [
+        'thread/start' => ['cwd', 'model', 'serviceTier', 'personality', 'ephemeral', 'serviceName', 'experimentalRawEvents', 'sessionStartSource',
+            'threadSource', 'projectId', 'approvalPolicy', 'approvalsReviewer', 'sandbox'],
+        'thread/resume' => ['threadId', 'cwd', 'model', 'serviceTier', 'personality', 'excludeTurns', 'initialTurnsPage'],
+        'turn/start' => ['threadId', 'input', 'clientUserMessageId', 'cwd', 'model', 'serviceTier', 'serviceTierForTurn', 'effort', 'summary',
+            'personality', 'outputSchema', 'responsesapiClientMetadata', 'additionalContext', 'approvalPolicy', 'approvalsReviewer', 'sandboxPolicy'],
+        'turn/steer' => ['threadId', 'input', 'expectedTurnId', 'clientUserMessageId', 'responsesapiClientMetadata', 'additionalContext'],
+        'turn/interrupt' => ['threadId', 'turnId'],
+        'thread/read' => ['threadId', 'includeTurns'],
+        'thread/turns/list' => ['threadId', 'cursor', 'limit', 'sortDirection', 'itemsView'],
+        'thread/items/list' => ['threadId', 'turnId', 'cursor', 'limit', 'sortDirection', 'deferOutput'],
+        'thread/queue/add' => ['threadId', 'input', 'clientUserMessageId', 'responsesapiClientMetadata'],
+        'thread/queue/list' => ['threadId', 'cursor', 'limit'],
+        'thread/queue/start' => ['threadId', 'queuedSubmissionId'],
+    ];
     private const POLICY_FIELDS = ['approvalPolicy', 'approval_policy', 'approvalsReviewer', 'approvals_reviewer', 'sandbox', 'sandboxPolicy', 'sandbox_policy',
         'permissions', 'runtimeWorkspaceRoots', 'runtime_workspace_roots', 'selectedCapabilityRoots', 'selected_capability_roots',
         'disabledPluginIds', 'disabled_plugin_ids', 'config', 'environments'];
     public const INPUT_SAFETY_CEILING_BYTES = CodexRemoteService::SAFETY_CEILING_BYTES;
     public const SELECT_FAILURE_BACKOFF_MICROSECONDS = 100000;
 
+    /** @var (callable(string):?array)|null test seam: fn(workspaceId): ?array{sandbox,approval} replaces the recorded server policy */
+    public static $workspacePolicyForTests = null;
     /** @var (callable(int):void)|null test seam for the select-failure backoff */
     public static $selectFailureBackoffForTests = null;
     /** Test seam: supplies verified shared workspace destinations without reading process records. */
@@ -323,54 +348,13 @@ final class CodexRemoteRouter {
         return CodexRemoteProcess::isUnixSocketPath($path);
     }
 
-    /** Restrict a list request to server-selected exact working directories. */
-    public static function constrainDiscovery(array $message, string $mode, ?array $allowedCwds): array {
-        if (!in_array((string)($message['method'] ?? ''), ['thread/list', 'thread/search'], true) || $mode === 'all') return $message;
-        if (!is_array($message['params'] ?? null)) $message['params'] = [];
-        if ((string)$message['method'] === 'thread/list') {
-            $requested = $message['params']['cwd'] ?? null;
-            if (is_string($requested)) $requested = [$requested];
-            if (is_array($requested)) $allowedCwds = array_values(array_intersect($allowedCwds ?? [], array_filter($requested, 'is_string')));
-            $message['params']['cwd'] = array_values($allowedCwds ?? []);
-        }
-        return $message;
-    }
-
-    /** Filter list and search rows again after Codex returns them. Unknown metadata fails closed. */
-    public static function filterDiscovery(array $message, string $mode, callable $cwdAllowed, array &$threadCwds): array {
-        $method = (string)($message['method'] ?? '');
-        $result = $message['result'] ?? null;
-        if (!is_array($result) || !is_array($result['data'] ?? null)) return $message;
-        if ($method === 'thread/list' || $method === 'thread/search') {
-            $kept = [];
-            $allowedIds = [];
-            foreach ($result['data'] as $row) {
-                $thread = $method === 'thread/search' ? ($row['thread'] ?? null) : $row;
-                if (!is_array($thread)) continue;
-                $id = (string)($thread['id'] ?? '');
-                $cwd = (string)($thread['cwd'] ?? '');
-                if ($id === '' || $cwd === '' || !$cwdAllowed($cwd, $mode)) continue;
-                $threadCwds[$id] = $cwd;
-                $allowedIds[$id] = true;
-                $kept[] = $row;
-            }
-            $result['data'] = $kept;
-            if (is_array($result['readStates'] ?? null)) {
-                $result['readStates'] = array_intersect_key($result['readStates'], $allowedIds);
-            }
-        } elseif ($method === 'thread/loaded/list') {
-            $result['data'] = array_values(array_filter($result['data'], static fn($id): bool => is_string($id) && isset($threadCwds[$id]) && $cwdAllowed($threadCwds[$id], $mode)));
-        }
-        $message['result'] = $result;
-        return $message;
-    }
-
     /** Return a unique eligible workspace for an exact cwd. Duplicate paths fail closed. */
     public static function workspaceForCwd(string $cwd, array $workspaces): ?string {
         if ($cwd === '' || str_contains($cwd, "\0")) return null;
         $matches = [];
         foreach ($workspaces as $workspace) {
-            if (!is_array($workspace) || (string)($workspace['path'] ?? '') !== $cwd) continue;
+            // The eligible destinations carry the canonical folder as 'cwd'; a workspace record carries 'path'.
+            if (!is_array($workspace) || (string)($workspace['cwd'] ?? $workspace['path'] ?? '') !== $cwd) continue;
             $id = (string)($workspace['id'] ?? '');
             if ($id !== '') $matches[$id] = true;
         }
@@ -424,12 +408,23 @@ final class CodexRemoteRouter {
         return is_array($thread) && is_string($thread['cwd'] ?? null) ? $thread['cwd'] : null;
     }
 
+    /** True when a request of a listed method holds a param that is not on its allow-list (or its params are not an object). */
+    public static function hasUnknownParams(array $message, string $method): bool {
+        if (!isset(self::PARAM_ALLOW[$method])) return false;
+        $params = $message['params'] ?? [];
+        if (!is_array($params)) return true;
+        foreach (array_keys($params) as $name) {
+            if (!is_string($name) || !in_array($name, self::PARAM_ALLOW[$method], true)) return true;
+        }
+        return false;
+    }
+
     /** Validate supplied policy fields against plugin values and reject alternate-history fields. */
-    public static function hasUnsafeThreadOptions(array $message, string $method): bool {
+    public static function hasUnsafeThreadOptions(array $message, string $method, ?array $policy = null): bool {
         $params = is_array($message['params'] ?? null) ? $message['params'] : [];
         foreach (self::POLICY_FIELDS as $field) {
             if (!array_key_exists($field, $params) || $params[$field] === null) continue;
-            if (!self::isPinnedPolicyValue($method, $field, $params[$field])) return true;
+            if (!self::isPinnedPolicyValue($method, $field, $params[$field], $policy)) return true;
         }
         if ($method === 'thread/resume') {
             foreach (['path', 'history'] as $field) {
@@ -439,22 +434,32 @@ final class CodexRemoteRouter {
         return false;
     }
 
-    /** Pin thread policy to the values used by the plugin-managed app-server. */
-    public static function pinEffectivePolicy(array $message, string $method): ?array {
-        if (self::hasUnsafeThreadOptions($message, $method)) return null;
-        $fields = match ($method) {
-            'thread/start' => [
-                'approvalPolicy' => 'on-request',
-                'approvalsReviewer' => 'user',
-                'sandbox' => 'danger-full-access',
-            ],
-            'turn/start' => [
-                'approvalPolicy' => 'on-request',
-                'approvalsReviewer' => 'user',
-                'sandboxPolicy' => ['type' => 'dangerFullAccess'],
-            ],
+    /**
+     * Pin thread policy to the policy of the OWNING app-server (its recorded sandbox and approval), never to a fixed value.
+     * A turn/start override persists for later turns of the thread, so a looser value here would loosen the terminal too.
+     * With no known policy the request is refused (null). workspace-write sends no sandboxPolicy on a turn: the thread keeps the
+     * sandbox that its thread/start pinned.
+     * @param array{sandbox:string,approval:string}|null $policy
+     */
+    public static function pinEffectivePolicy(array $message, string $method, ?array $policy = null): ?array {
+        if ($policy === null || !in_array((string)($policy['sandbox'] ?? ''), CodexRemotePolicy::SANDBOXES, true)
+            || !in_array((string)($policy['approval'] ?? ''), CodexRemotePolicy::APPROVALS, true)) return null;
+        if (self::hasUnsafeThreadOptions($message, $method, $policy)) return null;
+        $turnSandbox = match ($policy['sandbox']) {
+            'read-only' => ['sandboxPolicy' => ['type' => 'readOnly']],
+            'danger-full-access' => ['sandboxPolicy' => ['type' => 'dangerFullAccess']],
             default => [],
         };
+        $fields = match ($method) {
+            'thread/start' => [
+                'approvalPolicy' => $policy['approval'],
+                'approvalsReviewer' => 'user',
+                'sandbox' => $policy['sandbox'],
+            ],
+            'turn/start' => ['approvalPolicy' => $policy['approval'], 'approvalsReviewer' => 'user'] + $turnSandbox,
+            default => [],
+        };
+        if ($method === 'turn/start' && $turnSandbox === [] && is_array($message['params'] ?? null)) unset($message['params']['sandboxPolicy']);
         if ($fields !== []) {
             if (!is_array($message['params'] ?? null)) $message['params'] = [];
             foreach ($fields as $field => $value) $message['params'][$field] = $value;
@@ -463,21 +468,25 @@ final class CodexRemoteRouter {
     }
 
     /** A caller may repeat the plugin values, but cannot select a different policy. */
-    private static function isPinnedPolicyValue(string $method, string $field, $value): bool {
+    private static function isPinnedPolicyValue(string $method, string $field, $value, ?array $policy = null): bool {
         if (in_array($field, ['approval_policy', 'approvals_reviewer', 'sandbox_policy', 'runtime_workspace_roots', 'selected_capability_roots',
             'disabled_plugin_ids'], true)) return false;
+        // The pair of the OWNING server (review round 4); without one, the plugin defaults.
+        $sandbox = (string)($policy['sandbox'] ?? CodexRemoteProcess::DEFAULT_SANDBOX);
+        $approval = (string)($policy['approval'] ?? CodexRemoteProcess::DEFAULT_APPROVAL);
         if (in_array($method, ['thread/start', 'thread/resume'], true)) {
             return match ($field) {
-                'approvalPolicy' => $value === 'on-request',
+                'approvalPolicy' => $value === $approval,
                 'approvalsReviewer' => $value === 'user',
-                'sandbox' => $value === 'danger-full-access',
+                'sandbox' => $value === $sandbox,
                 default => false,
             };
         }
         if ($method === 'turn/start') {
-            if ($field === 'approvalPolicy') return $value === 'on-request';
+            $turnType = ['read-only' => 'readOnly', 'workspace-write' => 'workspaceWrite', 'danger-full-access' => 'dangerFullAccess'][$sandbox] ?? '';
+            if ($field === 'approvalPolicy') return $value === $approval;
             if ($field === 'approvalsReviewer') return $value === 'user';
-            if ($field === 'sandboxPolicy') return is_array($value) && count($value) === 1 && ($value['type'] ?? null) === 'dangerFullAccess';
+            if ($field === 'sandboxPolicy') return is_array($value) && count($value) === 1 && ($value['type'] ?? null) === $turnType;
         }
         return false;
     }
@@ -498,23 +507,56 @@ final class CodexRemoteRouter {
         return $removed;
     }
 
-    /** Phone turns may not ask the root app-server to read local image or audio paths. */
+    /**
+     * Phone turns may not make the root app-server read a local file. The UserInput variants of the Codex 0.172.0 protocol
+     * (app-server-protocol v2/turn.rs, `enum UserInput`) are text, image, localImage, audio, localAudio, skill and mention. The
+     * local ones (localImage, localAudio) and the two that carry a `path` (skill, mention) are refused, and so is any item with
+     * a `path` key or a file: URL.
+     * https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/turn.rs
+     */
     public static function hasLocalMediaInput(array $message): bool {
         $params = is_array($message['params'] ?? null) ? $message['params'] : [];
         $input = $params['input'] ?? null;
         if (!is_array($input)) return false;
+        // Round 7: an ALLOW-LIST of item shapes. Only `text` (type, text, text_elements) and `image` by URL (type, url, detail) pass.
+        // A non-object item, any other type (localImage, localAudio, skill, mention, audio, an unknown one), any other key and a
+        // file: URL are refused.
         foreach ($input as $item) {
-            if (!is_array($item)) continue;
-            if (in_array($item['type'] ?? null, ['localImage', 'localAudio'], true)
-                || array_key_exists('localImage', $item) || array_key_exists('localAudio', $item)) return true;
+            if (!is_array($item)) return true;
+            $type = $item['type'] ?? null;
+            $keys = array_keys($item);
+            if ($type === 'text') {
+                if (!is_string($item['text'] ?? null) || array_diff($keys, ['type', 'text', 'text_elements', 'textElements']) !== []) return true;
+            } elseif ($type === 'image') {
+                if (!is_string($item['url'] ?? null) || stripos(ltrim($item['url']), 'file:') === 0
+                    || array_diff($keys, ['type', 'url', 'detail']) !== []) return true;
+            } else {
+                return true;
+            }
         }
         return false;
     }
 
-    /** Reject local files on every method that carries the Codex UserInput array. */
+    /**
+     * `additionalContext` is a map of entries {value, kind, name} (v2/turn.rs `AdditionalContextEntry`, kind untrusted or
+     * application). It carries text, not a path. The phone may send only `untrusted` text entries with those three keys:
+     * the `application` kind speaks with the application's authority, and any other key could name a file.
+     */
+    public static function hasUnsafeAdditionalContext(array $message): bool {
+        $params = is_array($message['params'] ?? null) ? $message['params'] : [];
+        if (!array_key_exists('additionalContext', $params) || $params['additionalContext'] === null) return false;
+        if (!is_array($params['additionalContext'])) return true;
+        foreach ($params['additionalContext'] as $entry) {
+            if (!is_array($entry) || ($entry['kind'] ?? null) !== 'untrusted' || !is_string($entry['value'] ?? null)) return true;
+            foreach (array_keys($entry) as $key) if (!in_array($key, ['value', 'kind', 'name'], true)) return true;
+        }
+        return false;
+    }
+
+    /** Reject local files on every method that carries the Codex UserInput array or an additionalContext map. */
     public static function hasUnsafeLocalMediaRequest(array $message): bool {
         $params = is_array($message['params'] ?? null) ? $message['params'] : [];
-        return array_key_exists('input', $params) && self::hasLocalMediaInput($message);
+        return (array_key_exists('input', $params) && self::hasLocalMediaInput($message)) || self::hasUnsafeAdditionalContext($message);
     }
 
     /** Admission counts both one-use listeners and established phone peers. */
@@ -753,7 +795,10 @@ final class CodexRemoteRouter {
             if ($p['close_after_flush'] && $p['to_client'] === '' && $p['to_backend'] === '' && ($p['backend_pending_out'] ?? '') === '') {
                 self::closePeer((string)$id, $peers, 'close_after_flush');
             }
-            if (isset($peers[$id])) self::syncWorkspaceBackends((string)$id, $peers);
+            if (isset($peers[$id])) {
+                self::expireLookups($peers[$id], $now);
+                self::syncWorkspaceBackends((string)$id, $peers);
+            }
         }
     }
 
@@ -931,6 +976,12 @@ final class CodexRemoteRouter {
             $status = CodexRemoteProcess::workspaceStatus($id);
             $socket = CodexRemoteProcess::workspaceSocket($id);
             if (empty($status['available']) || is_link($socket) || !self::isWorkspaceUnixSocket($socket)) continue;
+            // The terminal went local because its arguments no longer match this server's policy: the server keeps the old
+            // policy, so the phone is not routed to it (a live phone connection is closed as a revoked share).
+            // Round 4: the router also decides by itself. When the pair that the server runs with is not the pair that the
+            // workspace's arguments map to now (or cannot be mapped), the route is closed, even if the terminal's mark was not written.
+            $recordedPolicy = CodexRemoteProcess::workspacePolicy($id);
+            if (CodexRemoteProcess::workspacePolicyBlocked($id) || $recordedPolicy === null || $recordedPolicy !== CodexRemoteService::workspaceMappedPolicy($workspace)) continue;
             if (strlen('unix://' . $socket) > CodexRemoteProcess::MAX_UNIX_SOCKET_ENDPOINT_BYTES) continue;
             $out[$id] = ['id' => $id, 'cwd' => CodexRemoteService::canonicalWorkspaceCwd($cwd), 'socket_path' => $socket];
         }
@@ -1478,12 +1529,22 @@ final class CodexRemoteRouter {
                 return;
             }
         } else {
-            $message = self::pinEffectivePolicy($message, $method);
+            // Every method except thread/resume refuses a policy, permission, config, environment, root or plugin field that it was not
+            // given (master did this for all of them; round 2 dropped it for all but two). For thread/start and turn/start the owner
+            // is not known yet (a lookup may come first): forwardClientRequest() compares the values with the owner's own pair.
+            if (!in_array($method, ['thread/start', 'turn/start'], true) && self::hasUnsafeThreadOptions($message, $method)) $message = null;
             if ($message === null) {
                 self::queueClientError($p, $clientRequestId, -32602, 'The requested policy or thread source is not allowed.');
                 self::logPeer($p, $method, self::safeId($clientRequestId), 'deny_policy');
                 return;
             }
+        }
+        // Round 5: an ALLOW-LIST of params per method. A field that is not on the list (collaborationMode, multiAgentMode,
+        // cyberAccessProgram, developerInstructions, baseInstructions, modelProvider, ...) refuses the request with a fixed error.
+        if (self::hasUnknownParams($message, $method)) {
+            self::queueClientError($p, $clientRequestId, -32602, 'The request holds a field that is not allowed.');
+            self::logPeer($p, $method, self::safeId($clientRequestId), 'deny_param');
+            return;
         }
         if (self::hasUnsafeLocalMediaRequest($message)) {
             self::queueClientError($p, $message['id'], -32602, 'Local image and audio files are not available from the phone.');
@@ -1504,13 +1565,9 @@ final class CodexRemoteRouter {
             return;
         }
         if (in_array($method, ['thread/list', 'thread/search'], true)) {
-            $mode = CodexRemoteService::conversationMode();
-            $cwds = CodexRemoteService::conversationDiscoveryCwds($mode);
-            if ($mode !== 'all' && $cwds === []) {
-                self::queueClientMessage($p, ['jsonrpc' => '2.0', 'id' => $message['id'], 'result' => ['data' => [], 'nextCursor' => null, 'backwardsCursor' => null]]);
-                return;
-            }
-            $message = self::constrainDiscovery($message, $mode, $cwds);
+            // Round 5: never the history server. Each eligible workspace server lists the saved threads of its own folder.
+            self::beginListDiscovery($id, $message, $peers);
+            return;
         }
         if ($method === 'thread/loaded/list') {
             self::beginLoadedDiscovery($id, $message, $peers);
@@ -1530,7 +1587,9 @@ final class CodexRemoteRouter {
             }
             $owner = $p['thread_owners'][$threadId] ?? null;
             if (!self::needsWorkspaceOwnerLookup($owner)) {
-                if (($owner !== 'history' && (empty($p['workspace_backends'][$owner]['ready']) || !self::workspaceRouteAvailable((string)$owner)))
+                // The cached owner is re-checked before every forward: the folder must still be that owner's alone (round 7).
+                if (($owner !== 'history' && (empty($p['workspace_backends'][$owner]['ready']) || !self::workspaceRouteAvailable((string)$owner)
+                        || !self::cwdIsOwnerFolder((string)($p['thread_cwds'][$threadId] ?? ''), (string)$owner)))
                     || !self::threadRequestAllowed($message, $p['thread_cwds'], CodexRemoteService::conversationMode(), [CodexRemoteService::class, 'conversationCwdAllowed'])) {
                     self::queueClientError($p, $message['id'], -32001, 'This conversation is not available.');
                     self::logPeer($p, $method, self::safeId($message['id']), 'deny_thread', $threadId);
@@ -1542,6 +1601,13 @@ final class CodexRemoteRouter {
             self::beginOwnerLookup($id, $message, $threadId, $peers);
             return;
         }
+        // Round 5: the history server answers only the handshake and the account and model reads. Nothing that names a thread,
+        // a folder or a policy goes there; every other method is refused.
+        if (!in_array($method, self::HISTORY_METHODS, true)) {
+            self::queueClientError($p, $message['id'], -32601, 'Method not found.');
+            self::logPeer($p, $method, self::safeId($message['id']), 'deny_history');
+            return;
+        }
         self::forwardClientRequest($p, $message, $method, $threadId, 'history');
     }
 
@@ -1549,7 +1615,6 @@ final class CodexRemoteRouter {
         $params = is_array($message['params'] ?? null) ? $message['params'] : [];
         $cwd = $params['cwd'] ?? null;
         if (!is_string($cwd) || $cwd === '' || str_contains($cwd, "\0")) return false;
-        if ($mode === 'all') return CodexRemoteService::isManagedWorkspaceCwd($cwd);
         return CodexRemoteService::conversationCwdAllowed($cwd, $mode);
     }
 
@@ -1566,6 +1631,7 @@ final class CodexRemoteRouter {
 
     private static function beginOwnerLookup(string $id, array $message, string $threadId, array &$peers): void {
         if (!isset($peers[$id])) return;
+        if (self::refuseAtLookupCap($peers[$id], $message)) return;
         self::syncWorkspaceBackends($id, $peers);
         if (!isset($peers[$id])) return;
         $eligible = self::eligibleWorkspaceDestinations();
@@ -1574,17 +1640,17 @@ final class CodexRemoteRouter {
             if (!empty($backend['ready']) && self::workspaceRouteAvailable((string)$workspaceId)) $targets[] = (string)$workspaceId;
         }
         if (count($targets) !== count($eligible)) {
-            if ($eligible === []) self::startHistoryThreadRead($id, $message, $threadId, $peers);
+            if ($eligible === []) self::denyNoWorkspace($peers[$id], $message, $threadId);
             else {
                 self::queueClientError($peers[$id], $message['id'], -32001, 'Live workspace routing is not ready.');
                 self::logPeer($peers[$id], (string)$message['method'], self::safeId($message['id']), 'workspace_not_ready', $threadId);
             }
             return;
         }
-        if ($targets === []) { self::startHistoryThreadRead($id, $message, $threadId, $peers); return; }
+        if ($targets === []) { self::denyNoWorkspace($peers[$id], $message, $threadId); return; }
         $lookupId = self::newBackendId($peers[$id]);
         $peers[$id]['route_discovery'][$lookupId] = ['kind' => 'owner', 'message' => $message, 'client_id' => $message['id'],
-            'thread_id' => $threadId, 'remaining' => count($targets), 'claims' => []];
+            'thread_id' => $threadId, 'remaining' => count($targets), 'claims' => [], 'failed' => false, 'deadline' => self::lookupDeadline($peers[$id])];
         foreach ($targets as $workspaceId) {
             $requestId = self::newBackendId($peers[$id]);
             $peers[$id]['lookup_requests'][self::idKey($requestId)] = ['kind' => 'owner_scan', 'lookup_id' => $lookupId, 'backend_key' => $workspaceId];
@@ -1593,19 +1659,129 @@ final class CodexRemoteRouter {
         }
     }
 
-    private static function startHistoryThreadRead(string $id, array $message, string $threadId, array &$peers): void {
+    /** A lookup (owner scan, cwd read, list, loaded list, owner confirmation) must be answered by this time: the setup timeout, 10 s when it is off. */
+    private static function lookupDeadline(array $peer): float {
+        $seconds = (int)($peer['limits']['setup_timeout'] ?? 10);
+        return microtime(true) + min(self::LOOKUP_DEADLINE_MAX_SECONDS, $seconds > 0 ? $seconds : 10);
+    }
+
+    /** No lookup waits longer than this, whatever the setup timeout (round 8). */
+    public const LOOKUP_DEADLINE_MAX_SECONDS = 30;
+    /** At most this many open lookups (owner scans, cwd reads, lists, loaded lists, confirmations) on one phone connection. */
+    public const LOOKUP_CAP = 64;
+
+    /** Refuse a new lookup at the cap: the fixed text to the phone, true when refused. */
+    private static function refuseAtLookupCap(array &$peer, array $message): bool {
+        if (!self::lookupCapReached($peer)) return false;
+        self::queueClientError($peer, $message['id'], -32001, 'This conversation is not available.');
+        self::logPeer($peer, (string)($message['method'] ?? ''), self::safeId($message['id']), 'deny_lookup_cap');
+        return true;
+    }
+
+    /** True when the connection already holds the most open lookups that it may. A new one is refused with the fixed text. */
+    public static function lookupCapReached(array $peer): bool {
+        return count((array)($peer['route_discovery'] ?? [])) + count((array)($peer['internal'] ?? [])) + count((array)($peer['lookup_requests'] ?? [])) >= self::LOOKUP_CAP;
+    }
+
+    /**
+     * Round 7: a server that never answers a lookup must not leave the phone waiting. At the deadline the phone gets the fixed
+     * refusal, and the lookup is forgotten, so a late answer is dropped as unmatched.
+     */
+    public static function expireLookups(array &$peer, ?float $now = null): int {
+        $now ??= microtime(true);
+        $expired = 0;
+        foreach ((array)($peer['route_discovery'] ?? []) as $lookupId => $lookup) {
+            if (!isset($lookup['deadline']) || $now < (float)$lookup['deadline']) continue;
+            unset($peer['route_discovery'][$lookupId]);
+            foreach ((array)($peer['lookup_requests'] ?? []) as $key => $request) {
+                if ((string)($request['lookup_id'] ?? '') === (string)$lookupId) unset($peer['lookup_requests'][$key]);
+            }
+            self::queueClientError($peer, $lookup['client_id'], -32001, 'This conversation is not available.');
+            self::logPeer($peer, (string)($lookup['message']['method'] ?? $lookup['method'] ?? ''), self::safeId($lookup['client_id']), 'deny_lookup_timeout');
+            $expired++;
+        }
+        foreach ((array)($peer['internal'] ?? []) as $key => $lookup) {
+            if (!isset($lookup['deadline']) || $now < (float)$lookup['deadline']) continue;
+            unset($peer['internal'][$key]);
+            self::queueClientError($peer, $lookup['client_id'], -32001, 'This conversation is not available.');
+            self::logPeer($peer, 'thread/read', self::safeId($lookup['client_id']), 'deny_lookup_timeout');
+            $expired++;
+        }
+        foreach ((array)($peer['lookup_requests'] ?? []) as $key => $request) {
+            if (($request['kind'] ?? '') !== 'validate_owner' || !isset($request['deadline']) || $now < (float)$request['deadline']) continue;
+            unset($peer['lookup_requests'][$key]);
+            self::queueClientError($peer, $request['client_id'], -32001, 'This conversation is not available.');
+            self::logPeer($peer, 'thread/read', self::safeId($request['client_id']), 'deny_lookup_timeout');
+            $expired++;
+        }
+        return $expired;
+    }
+
+    private static function denyNoWorkspace(array &$peer, array $message, string $threadId): void {
+        self::queueClientError($peer, $message['id'], -32001, 'No running shared workspace serves this conversation.');
+        self::logPeer($peer, (string)$message['method'], self::safeId($message['id']), 'deny_no_workspace', $threadId);
+    }
+
+    /**
+     * Round 5: a saved thread that no running server has loaded. The phone is never routed to the history server for it. Any ready
+     * eligible workspace server reads the thread (the servers share one Codex home) to learn its cwd; the request then goes to
+     * the eligible workspace whose folder equals that cwd, and that server resumes the thread and owns it. No match: refused.
+     */
+    private static function startWorkspaceThreadRead(string $id, array $message, string $threadId, array &$peers): void {
         if (!isset($peers[$id])) return;
+        if (self::refuseAtLookupCap($peers[$id], $message)) return;
+        $reader = null;
+        foreach ((array)$peers[$id]['workspace_backends'] as $workspaceId => $backend) {
+            if (!empty($backend['ready']) && self::workspaceRouteAvailable((string)$workspaceId)) { $reader = (string)$workspaceId; break; }
+        }
+        if ($reader === null) { self::denyNoWorkspace($peers[$id], $message, $threadId); return; }
         $internalId = self::newBackendId($peers[$id]);
         $peers[$id]['internal'][self::idKey($internalId)] = ['message' => $message, 'client_id' => $message['id'],
-            'thread_id' => $threadId, 'backend_key' => 'history'];
-        self::queueBackend($peers[$id], 'history', json_encode(['jsonrpc' => '2.0', 'id' => $internalId,
+            'thread_id' => $threadId, 'backend_key' => $reader, 'deadline' => self::lookupDeadline($peers[$id])];
+        self::queueBackend($peers[$id], $reader, json_encode(['jsonrpc' => '2.0', 'id' => $internalId,
             'method' => 'thread/read', 'params' => ['threadId' => $threadId, 'includeTurns' => false]], JSON_UNESCAPED_SLASHES) . "\n");
+    }
+
+    /** True when $cwd is the real folder of the eligible workspace $workspaceId: a thread belongs to the folder of its owner only. */
+    public static function cwdIsOwnerFolder(string $cwd, string $workspaceId): bool {
+        $all = self::eligibleWorkspaceDestinations();
+        $dest = $all[$workspaceId] ?? null;
+        if ($dest === null || $cwd === '') return false;
+        $canonical = CodexRemoteService::canonicalWorkspaceCwd($cwd);
+        $folder = CodexRemoteService::canonicalWorkspaceCwd((string)$dest['cwd']);
+        if ($canonical === '' || $canonical !== $folder) return false;
+        // A folder that two eligible workspaces share has no single owner: refused, like the owner lookup by cwd does.
+        foreach ($all as $otherId => $other) {
+            if ((string)$otherId !== $workspaceId && CodexRemoteService::canonicalWorkspaceCwd((string)$other['cwd']) === $folder) return false;
+        }
+        return true;
+    }
+
+    /** The ready, eligible workspace whose real folder equals $cwd (a protected one is never eligible). Null when none or two match. */
+    public static function eligibleWorkspaceForCwd(string $cwd, array $backends, array $eligible): ?string {
+        $canonical = CodexRemoteService::canonicalWorkspaceCwd($cwd);
+        if ($canonical === '' || CodexRemoteService::insideProtectedWorkspace($cwd)) return null;
+        $match = null;
+        foreach ($eligible as $workspaceId => $dest) {
+            if (CodexRemoteService::canonicalWorkspaceCwd((string)($dest['cwd'] ?? '')) !== $canonical) continue;
+            if (empty($backends[$workspaceId]['ready'])) continue;
+            if ($match !== null) return null;
+            $match = (string)$workspaceId;
+        }
+        return $match;
     }
 
     private static function resolveOwnerLookup(string $id, string $lookupId, array &$peers): void {
         if (!isset($peers[$id]['route_discovery'][$lookupId])) return;
         $lookup = $peers[$id]['route_discovery'][$lookupId];
         unset($peers[$id]['route_discovery'][$lookupId]);
+        // Round 7: the scan fails CLOSED. A server whose answer was an error, malformed or only one page of several cannot
+        // be trusted to say "not loaded here", so the thread is not routed by its folder.
+        if (!empty($lookup['failed'])) {
+            self::queueClientError($peers[$id], $lookup['client_id'], -32001, 'This conversation is not available.');
+            self::logPeer($peers[$id], (string)$lookup['message']['method'], self::safeId($lookup['client_id']), 'deny_scan_incomplete', (string)$lookup['thread_id']);
+            return;
+        }
         $owner = self::uniqueThreadOwner((array)$lookup['claims']);
         if (count(array_unique((array)$lookup['claims'])) > 1) {
             $threadId = (string)$lookup['thread_id'];
@@ -1615,20 +1791,22 @@ final class CodexRemoteRouter {
             self::logPeer($peers[$id], (string)$lookup['message']['method'], self::safeId($lookup['client_id']), 'duplicate_owner', $threadId);
             return;
         }
-        if ($owner === null) { self::startHistoryThreadRead($id, $lookup['message'], (string)$lookup['thread_id'], $peers); return; }
+        if ($owner === null) { self::startWorkspaceThreadRead($id, $lookup['message'], (string)$lookup['thread_id'], $peers); return; }
         if (empty($peers[$id]['workspace_backends'][$owner]['ready']) || !self::workspaceRouteAvailable($owner)) {
             self::queueClientError($peers[$id], $lookup['client_id'], -32001, 'This conversation is not available.');
             return;
         }
         $requestId = self::newBackendId($peers[$id]);
         $peers[$id]['lookup_requests'][self::idKey($requestId)] = ['kind' => 'validate_owner', 'backend_key' => $owner,
-            'message' => $lookup['message'], 'client_id' => $lookup['client_id'], 'thread_id' => $lookup['thread_id']];
+            'message' => $lookup['message'], 'client_id' => $lookup['client_id'], 'thread_id' => $lookup['thread_id'],
+            'deadline' => self::lookupDeadline($peers[$id])];
         self::queueBackend($peers[$id], $owner, json_encode(['jsonrpc' => '2.0', 'id' => $requestId,
             'method' => 'thread/read', 'params' => ['threadId' => $lookup['thread_id'], 'includeTurns' => false]], JSON_UNESCAPED_SLASHES) . "\n");
     }
 
     private static function beginLoadedDiscovery(string $id, array $message, array &$peers): void {
         if (!isset($peers[$id])) return;
+        if (self::refuseAtLookupCap($peers[$id], $message)) return;
         self::syncWorkspaceBackends($id, $peers);
         if (!isset($peers[$id])) return;
         $eligible = self::eligibleWorkspaceDestinations();
@@ -1651,7 +1829,7 @@ final class CodexRemoteRouter {
             return;
         }
         $lookupId = self::newBackendId($peers[$id]);
-        $peers[$id]['route_discovery'][$lookupId] = ['kind' => 'loaded', 'client_id' => $message['id'], 'remaining' => count($targets), 'ids' => []];
+        $peers[$id]['route_discovery'][$lookupId] = ['kind' => 'loaded', 'client_id' => $message['id'], 'remaining' => count($targets), 'ids' => [], 'deadline' => self::lookupDeadline($peers[$id])];
         foreach ($targets as $workspaceId) {
             $requestId = self::newBackendId($peers[$id]);
             $peers[$id]['lookup_requests'][self::idKey($requestId)] = ['kind' => 'loaded_scan', 'lookup_id' => $lookupId, 'backend_key' => $workspaceId];
@@ -1660,18 +1838,149 @@ final class CodexRemoteRouter {
         }
     }
 
+    /**
+     * thread/list and thread/search (round 5): the phone's list is the union of what each eligible workspace server finds in its
+     * own folder. The history server is not asked. The answer has no cursor (a cursor of one server means nothing to another).
+     */
+    private static function beginListDiscovery(string $id, array $message, array &$peers): void {
+        if (!isset($peers[$id])) return;
+        if (self::refuseAtLookupCap($peers[$id], $message)) return;
+        self::syncWorkspaceBackends($id, $peers);
+        if (!isset($peers[$id])) return;
+        $mode = CodexRemoteService::conversationMode();
+        $empty = ['jsonrpc' => '2.0', 'id' => $message['id'], 'result' => ['data' => [], 'nextCursor' => null, 'backwardsCursor' => null]];
+        $params = is_array($message['params'] ?? null) ? $message['params'] : [];
+        $requested = null;
+        if ((string)$message['method'] === 'thread/list' && array_key_exists('cwd', $params) && $params['cwd'] !== null) {
+            $list = is_array($params['cwd']) ? $params['cwd'] : [$params['cwd']];
+            $requested = [];
+            foreach ($list as $item) if (is_string($item) && $item !== '') $requested[CodexRemoteService::canonicalWorkspaceCwd($item)] = true;
+        }
+        $allowed = [];
+        $destinations = self::eligibleWorkspaceDestinations();
+        $perFolder = [];
+        foreach ($destinations as $dest) $perFolder[(string)$dest['cwd']] = ($perFolder[(string)$dest['cwd']] ?? 0) + 1;
+        foreach ($destinations as $workspaceId => $dest) {
+            // Two eligible workspaces on one folder: nobody owns it with certainty, so it is not listed (a resume refuses it too).
+            if (($perFolder[(string)$dest['cwd']] ?? 0) > 1) continue;
+            if (!CodexRemoteService::conversationCwdAllowed((string)$dest['cwd'], $mode)) continue;
+            if ($requested !== null && !isset($requested[(string)$dest['cwd']])) continue;
+            $allowed[(string)$workspaceId] = $dest;
+        }
+        if ($allowed === []) { self::queueClientMessage($peers[$id], $empty); return; }
+        $targets = [];
+        foreach ($allowed as $workspaceId => $dest) {
+            if (!empty($peers[$id]['workspace_backends'][$workspaceId]['ready'])) $targets[$workspaceId] = $dest;
+        }
+        if (count($targets) !== count($allowed)) {
+            self::queueClientError($peers[$id], $message['id'], -32001, 'Live workspace discovery is not ready.');
+            return;
+        }
+        $lookupId = self::newBackendId($peers[$id]);
+        $peers[$id]['route_discovery'][$lookupId] = ['kind' => 'list', 'client_id' => $message['id'], 'method' => (string)$message['method'],
+            'remaining' => count($targets), 'rows' => [], 'limit' => max(0, (int)($params['limit'] ?? 0)), 'deadline' => self::lookupDeadline($peers[$id])];
+        $configured = [];
+        foreach (CodexRemoteService::codexWorkspaces() as $w) $configured[(string)($w['id'] ?? '')] = (string)($w['path'] ?? '');
+        unset($params['cursor']);
+        foreach ($targets as $workspaceId => $dest) {
+            $scan = $params;
+            if ((string)$message['method'] === 'thread/list') {
+                $scan['cwd'] = array_values(array_unique(array_filter([(string)$dest['cwd'], $configured[$workspaceId] ?? ''], static fn($v): bool => $v !== '')));
+            }
+            $requestId = self::newBackendId($peers[$id]);
+            $peers[$id]['lookup_requests'][self::idKey($requestId)] = ['kind' => 'list_scan', 'lookup_id' => $lookupId, 'backend_key' => $workspaceId];
+            self::queueBackend($peers[$id], $workspaceId, json_encode(['jsonrpc' => '2.0', 'id' => $requestId,
+                'method' => (string)$message['method'], 'params' => $scan], JSON_UNESCAPED_SLASHES) . "\n");
+        }
+    }
+
+    private static function finishListDiscovery(string $id, string $lookupId, array &$peers): void {
+        if (!isset($peers[$id]['route_discovery'][$lookupId])) return;
+        $lookup = $peers[$id]['route_discovery'][$lookupId];
+        if ((int)$lookup['remaining'] > 0) return;
+        unset($peers[$id]['route_discovery'][$lookupId]);
+        $rows = array_values((array)$lookup['rows']);
+        $stamp = static function ($row) use ($lookup): int {
+            $thread = (string)$lookup['method'] === 'thread/search' && is_array($row) ? ($row['thread'] ?? []) : $row;
+            return is_array($thread) ? (int)($thread['updatedAt'] ?? $thread['createdAt'] ?? 0) : 0;
+        };
+        usort($rows, static fn($a, $b): int => $stamp($b) <=> $stamp($a));
+        if ((int)$lookup['limit'] > 0) $rows = array_slice($rows, 0, (int)$lookup['limit']);
+        self::queueClientMessage($peers[$id], ['jsonrpc' => '2.0', 'id' => $lookup['client_id'],
+            'result' => ['data' => $rows, 'nextCursor' => null, 'backwardsCursor' => null]]);
+    }
+
     private static function finishLoadedDiscovery(string $id, string $lookupId, array &$peers): void {
         if (!isset($peers[$id]['route_discovery'][$lookupId])) return;
         $lookup = $peers[$id]['route_discovery'][$lookupId];
         if ((int)$lookup['remaining'] > 0) return;
         unset($peers[$id]['route_discovery'][$lookupId]);
-        $ids = array_keys((array)$lookup['ids']);
+        // Round 8: any server that did not give a full valid page refuses the list, and nothing is saved.
+        if (!empty($lookup['failed'])) {
+            self::queueClientError($peers[$id], $lookup['client_id'], -32001, 'This conversation is not available.');
+            self::logPeer($peers[$id], 'thread/loaded/list', self::safeId($lookup['client_id']), 'deny_scan_incomplete');
+            return;
+        }
+        $ids = [];
+        foreach ((array)($lookup['claims'] ?? []) as $threadId => $owners) {
+            $threadId = (string)$threadId;
+            $passes = (array)$owners;
+            $owners = array_keys($passes);
+            $existing = $peers[$id]['thread_owners'][$threadId] ?? null;
+            // Exactly one claimant that passes the folder checks becomes the owner. Two claimants (whatever their folders), a single
+            // claimant that fails the folder checks, or a conflict with a known owner: the thread is ambiguous and nothing is saved.
+            if (count($owners) !== 1 || empty($passes[$owners[0]]) || !empty($peers[$id]['ambiguous_threads'][$threadId])
+                || ($existing !== null && $existing !== 'history' && $existing !== $owners[0])) {
+                $peers[$id]['ambiguous_threads'][$threadId] = true;
+                unset($peers[$id]['thread_owners'][$threadId], $peers[$id]['thread_cwds'][$threadId]);
+                self::log((string)$peers[$id]['marker'], 'thread/loaded/list', '', 'duplicate_owner', $threadId);
+                continue;
+            }
+            $peers[$id]['thread_cwds'][$threadId] = (string)$lookup['cwds'][$threadId];
+            $peers[$id]['thread_owners'][$threadId] = $owners[0];
+            $ids[] = $threadId;
+        }
         self::queueClientMessage($peers[$id], ['jsonrpc' => '2.0', 'id' => $lookup['client_id'],
             'result' => ['data' => $ids, 'nextCursor' => null, 'backwardsCursor' => null]]);
     }
 
     private static function forwardClientRequest(array &$peer, array $message, string $method, ?string $threadId, string $backendKey = 'history'): void {
         $clientId = $message['id'];
+        if ($backendKey === 'history' && !in_array($method, self::HISTORY_METHODS, true)) {
+            self::queueClientError($peer, $clientId, -32601, 'Method not found.');
+            self::logPeer($peer, $method, self::safeId($clientId), 'deny_history');
+            return;
+        }
+        if ($backendKey !== 'history' && in_array($method, ['thread/resume', 'turn/start', 'turn/steer', 'thread/queue/add', 'thread/queue/start'], true)) {
+            // Round 7: a second Codex terminal on the folder (shared or local, protected, blocked or sharing off) is a second writer
+            // of the same thread files. Only the owner's own terminal may be there, so the phone's write is refused.
+            $dest = self::eligibleWorkspaceDestinations()[$backendKey] ?? null;
+            if ($dest === null || CodexRemoteService::otherTerminalOnFolder((string)$dest['cwd'], $backendKey)) {
+                self::queueClientError($peer, $clientId, -32001, 'This conversation is not available.');
+                self::logPeer($peer, $method, self::safeId($clientId), 'deny_other_terminal', $threadId ?? '');
+                return;
+            }
+        }
+        // The phone's own cwd text is not passed on (a relative path or a symlink would name another folder to the server): the
+        // thread keeps the folder that it was started in (round 7).
+        if (in_array($method, ['thread/resume', 'turn/start'], true) && is_array($message['params'] ?? null)) unset($message['params']['cwd']);
+        if (in_array($method, ['thread/start', 'turn/start'], true)) {
+            // Round 3: the owning workspace server's own recorded policy, or no request. Round 5: the history server never
+            // receives a thread, a turn or a policy; a request that would go there is refused.
+            if ($backendKey === 'history') {
+                self::queueClientError($peer, $clientId, -32601, 'Method not found.');
+                self::logPeer($peer, $method, self::safeId($clientId), 'deny_history');
+                return;
+            }
+            $policy = self::$workspacePolicyForTests !== null ? (self::$workspacePolicyForTests)($backendKey) : CodexRemoteProcess::workspacePolicy($backendKey);
+            $pinned = self::pinEffectivePolicy($message, $method, $policy);
+            if ($pinned === null) {
+                self::queueClientError($peer, $clientId, -32602, 'The shared workspace policy is not known, so the request is refused.');
+                self::logPeer($peer, $method, self::safeId($clientId), 'deny_policy_unknown');
+                return;
+            }
+            $message = $pinned;
+        }
         $backendId = self::newBackendId($peer);
         $message['id'] = $backendId;
         $peer['pending'][self::idKey($backendId)] = ['client_id' => $clientId, 'method' => $method, 'thread_id' => $threadId, 'backend_key' => $backendKey,
@@ -1720,19 +2029,24 @@ final class CodexRemoteRouter {
                 self::handleLookupResponse($id, $lookupRequest, $message, $peers);
                 return;
             }
-            if ($backendKey === 'history' && isset($p['internal'][$idKey])) {
+            if ($backendKey !== 'history' && isset($p['internal'][$idKey]) && (string)($p['internal'][$idKey]['backend_key'] ?? '') === $backendKey) {
+                // Round 5: the cwd read of a saved thread. The thread goes to the eligible workspace whose folder is its cwd.
                 $lookup = $p['internal'][$idKey];
                 unset($p['internal'][$idKey]);
                 if (array_key_exists('error', $message)) {
-                    $message['id'] = $lookup['client_id'];
-                    self::queueClientMessage($p, $message);
+                    // A fixed answer: the server's own text can hold a saved-file path or tell whether a thread id exists.
+                    self::queueClientError($p, $lookup['client_id'], -32001, 'This conversation is not available.');
+                    self::logPeer($p, 'thread/read', self::safeId($lookup['client_id']), 'deny_thread', (string)$lookup['thread_id']);
                     return;
                 }
                 $thread = $message['result']['thread'] ?? null;
                 $cwd = self::responseThreadCwd($message);
                 $threadId = (string)$lookup['thread_id'];
                 $mode = CodexRemoteService::conversationMode();
-                if (!is_array($thread) || (string)($thread['id'] ?? '') !== $threadId || $cwd === null
+                $owner = $cwd === null ? null : self::eligibleWorkspaceForCwd($cwd, (array)$p['workspace_backends'], self::eligibleWorkspaceDestinations());
+                // cwdIsOwnerFolder also counts the eligible servers that are not ready: a second workspace on the folder refuses.
+                if (!is_array($thread) || (string)($thread['id'] ?? '') !== $threadId || $cwd === null || $owner === null
+                    || !self::cwdIsOwnerFolder($cwd, $owner)
                     || !CodexRemoteService::conversationCwdAllowed($cwd, $mode)
                     || !self::threadCwdMatches($lookup['message'], $cwd)) {
                     self::queueClientError($p, $lookup['client_id'], -32001, 'This conversation is not available.');
@@ -1740,13 +2054,9 @@ final class CodexRemoteRouter {
                     return;
                 }
                 $p['thread_cwds'][$threadId] = $cwd;
-                $p['thread_owners'][$threadId] = 'history';
-                if ((string)$lookup['message']['method'] === 'thread/read') {
-                    $message['id'] = $lookup['client_id'];
-                    self::queueClientMessage($p, $message);
-                    return;
-                }
-                self::forwardClientRequest($p, $lookup['message'], (string)$lookup['message']['method'], $threadId, 'history');
+                $p['thread_owners'][$threadId] = $owner;
+                // The phone's own request (a thread/read that asks for turns, too) goes to the owner; the turn-less lookup answer does not.
+                self::forwardClientRequest($p, $lookup['message'], (string)$lookup['message']['method'], $threadId, $owner);
                 return;
             }
             if (!isset($p['pending'][$idKey]) || (string)($p['pending'][$idKey]['backend_key'] ?? 'history') !== $backendKey) {
@@ -1794,6 +2104,7 @@ final class CodexRemoteRouter {
                 $thread = $message['result']['thread'] ?? null;
                 if ($threadId === null || $cwd === null || !is_array($thread) || (string)($thread['id'] ?? '') !== $threadId
                     || !CodexRemoteService::conversationCwdAllowed($cwd, CodexRemoteService::conversationMode())
+                    || !self::cwdIsOwnerFolder($cwd, $backendKey)
                     || ($p['thread_cwds'][$threadId] ?? null) !== $cwd
                     || ($p['thread_owners'][$threadId] ?? null) !== $backendKey) {
                     self::queueClientError($p, $pending['client_id'], -32001, 'This conversation is not available.');
@@ -1801,22 +2112,10 @@ final class CodexRemoteRouter {
                     return;
                 }
             }
+            // thread/list and thread/search never become a pending request: beginListDiscovery() answers them (round 5).
             if (in_array($method, ['thread/list', 'thread/search'], true)) {
-                $message['method'] = $method;
-                $message = self::filterDiscovery($message, CodexRemoteService::conversationMode(), [CodexRemoteService::class, 'conversationCwdAllowed'], $p['thread_cwds']);
-                unset($message['method']);
-                $rows = (array)($message['result']['data'] ?? []);
-                $seen = [];
-                $kept = [];
-                foreach ($rows as $row) {
-                    $thread = $method === 'thread/search' ? ($row['thread'] ?? null) : $row;
-                    $threadIdInRow = is_array($thread) ? (string)($thread['id'] ?? '') : '';
-                    if ($threadIdInRow === '' || isset($seen[$threadIdInRow])) continue;
-                    $seen[$threadIdInRow] = true;
-                    if (!isset($p['thread_owners'][$threadIdInRow])) $p['thread_owners'][$threadIdInRow] = 'history';
-                    $kept[] = $row;
-                }
-                $message['result']['data'] = $kept;
+                self::queueClientError($p, $pending['client_id'], -32001, 'This conversation is not available.');
+                return;
             }
             $message['id'] = $pending['client_id'];
             self::queueClientMessage($p, $message);
@@ -1834,10 +2133,12 @@ final class CodexRemoteRouter {
             if ($threadId !== null && $method === 'thread/started') {
                 $cwd = self::eventThreadCwd($message);
                 if ($cwd === null || !CodexRemoteService::conversationCwdAllowed($cwd, $mode)
-                    || ($backendKey !== 'history' && !self::workspaceRouteAvailable($backendKey))) {
+                    || $backendKey === 'history' || !self::workspaceRouteAvailable($backendKey)) {
                     self::logPeer($p, $method, '', 'drop_unknown_thread', $threadId);
                     return;
                 }
+                // A second server that announces a known thread makes it ambiguous (refused from now on). That is decided
+                // BEFORE the folder rule, so a late duplicate is not just dropped (round 7).
                 $existingOwner = $p['thread_owners'][$threadId] ?? null;
                 if ($existingOwner !== null && $existingOwner !== 'history' && $existingOwner !== $backendKey) {
                     $p['ambiguous_threads'][$threadId] = true;
@@ -1845,8 +2146,18 @@ final class CodexRemoteRouter {
                     self::logPeer($p, $method, '', 'duplicate_owner', $threadId);
                     return;
                 }
+                if (!self::cwdIsOwnerFolder($cwd, $backendKey)) {
+                    self::logPeer($p, $method, '', 'drop_unknown_thread', $threadId);
+                    return;
+                }
+                // Round 8: a first announcement from one server makes the folder known, not the owner (like a list row). The first
+                // phone write on the thread runs the fail-closed owner scan over every eligible server. The announcement itself is
+                // delivered; the live events of the thread follow once the owner is verified.
                 $p['thread_cwds'][$threadId] = $cwd;
-                $p['thread_owners'][$threadId] = $backendKey;
+                if (($p['thread_owners'][$threadId] ?? null) === null) {
+                    self::queueClientMessage($p, $message);
+                    return;
+                }
             }
             if ($threadId !== null && (($p['thread_owners'][$threadId] ?? null) !== $backendKey
                 || !self::approvalResponseAllowed($threadId, $p['thread_cwds'], $mode, [CodexRemoteService::class, 'conversationCwdAllowed'])
@@ -1891,10 +2202,43 @@ final class CodexRemoteRouter {
         $p =& $peers[$id];
         $lookupId = (string)($lookupRequest['lookup_id'] ?? '');
         $kind = (string)($lookupRequest['kind'] ?? '');
+        if ($kind === 'list_scan') {
+            if (isset($p['route_discovery'][$lookupId])) {
+                $workspaceId = (string)$lookupRequest['backend_key'];
+                $dest = self::eligibleWorkspaceDestinations()[$workspaceId] ?? null;
+                $method = (string)$p['route_discovery'][$lookupId]['method'];
+                $mode = CodexRemoteService::conversationMode();
+                if (!array_key_exists('error', $message) && $dest !== null && is_array($message['result']['data'] ?? null)) {
+                    $folderCache = [];    // one realpath and one protection check for each distinct cwd in this answer
+                    $allowedCache = [];
+                    foreach ($message['result']['data'] as $row) {
+                        $thread = $method === 'thread/search' ? (is_array($row) ? ($row['thread'] ?? null) : null) : $row;
+                        if (!is_array($thread)) continue;
+                        $threadId = (string)($thread['id'] ?? '');
+                        $cwd = (string)($thread['cwd'] ?? '');
+                        // Only a thread in this workspace's own folder is listed, and only while the folder is allowed. The row
+                        // makes the folder known, not the owner: the live-owner check (thread/loaded/list on every eligible
+                        // server) still runs before the first request on the thread (review round 6, item 1).
+                        if ($threadId === '' || $cwd === '' || ($folderCache[$cwd] ??= CodexRemoteService::canonicalWorkspaceCwd($cwd)) !== (string)$dest['cwd']
+                            || !($allowedCache[$cwd] ??= CodexRemoteService::conversationCwdAllowed($cwd, $mode))) continue;
+                        $p['thread_cwds'][$threadId] = $cwd;
+                        $p['route_discovery'][$lookupId]['rows'][$threadId] = $row;
+                    }
+                }
+                $p['route_discovery'][$lookupId]['remaining']--;
+                self::finishListDiscovery($id, $lookupId, $peers);
+            }
+            return;
+        }
         if ($kind === 'owner_scan') {
-            if (isset($p['route_discovery'][$lookupId]) && !array_key_exists('error', $message)
-                && in_array((string)$p['route_discovery'][$lookupId]['thread_id'], self::loadedThreadIds($message), true)) {
-                $p['route_discovery'][$lookupId]['claims'][] = (string)$lookupRequest['backend_key'];
+            if (isset($p['route_discovery'][$lookupId])) {
+                $result = $message['result'] ?? null;
+                if (array_key_exists('error', $message) || !is_array($result) || !is_array($result['data'] ?? null)
+                    || ($result['nextCursor'] ?? null) !== null) {
+                    $p['route_discovery'][$lookupId]['failed'] = true;   // an error, no data array or a partial page: not an answer
+                } elseif (in_array((string)$p['route_discovery'][$lookupId]['thread_id'], self::loadedThreadIds($message), true)) {
+                    $p['route_discovery'][$lookupId]['claims'][] = (string)$lookupRequest['backend_key'];
+                }
             }
             if (isset($p['route_discovery'][$lookupId])) {
                 $p['route_discovery'][$lookupId]['remaining']--;
@@ -1904,7 +2248,21 @@ final class CodexRemoteRouter {
         }
         if ($kind === 'loaded_scan') {
             if (!isset($p['route_discovery'][$lookupId])) return;
-            $threadIds = array_key_exists('error', $message) ? [] : self::loadedThreadIds($message);
+            // Round 8: fails closed. An error, a malformed result or a partial page (non-null nextCursor) is not an answer: the whole
+            // list is refused and no owner is saved.
+            $result = $message['result'] ?? null;
+            if (array_key_exists('error', $message) || !is_array($result) || !is_array($result['data'] ?? null) || ($result['nextCursor'] ?? null) !== null) {
+                $p['route_discovery'][$lookupId]['failed'] = true;
+                $threadIds = [];
+            } else {
+                $threadIds = self::loadedThreadIds($message);
+                // Round 9: the per-thread reads count against the cap too. Too many loaded threads fail the scan.
+                $room = self::LOOKUP_CAP - (count((array)($p['route_discovery'] ?? [])) + count((array)($p['internal'] ?? [])) + count((array)($p['lookup_requests'] ?? [])));
+                if (count($threadIds) > max(0, $room)) {
+                    $p['route_discovery'][$lookupId]['failed'] = true;
+                    $threadIds = [];
+                }
+            }
             $p['route_discovery'][$lookupId]['remaining'] += count($threadIds) - 1;
             foreach ($threadIds as $threadId) {
                 $requestId = self::newBackendId($p);
@@ -1922,20 +2280,16 @@ final class CodexRemoteRouter {
                 $thread = $message['result']['thread'] ?? null;
                 $cwd = self::responseThreadCwd($message);
                 $owner = (string)$lookupRequest['backend_key'];
-                if (!array_key_exists('error', $message) && is_array($thread) && (string)($thread['id'] ?? '') === $threadId
-                    && $cwd !== null && CodexRemoteService::conversationCwdAllowed($cwd, CodexRemoteService::conversationMode())
-                    && self::workspaceRouteAvailable($owner)) {
-                    $existingOwner = $p['thread_owners'][$threadId] ?? null;
-                    if (($existingOwner !== null && $existingOwner !== 'history' && $existingOwner !== $owner) || !empty($p['ambiguous_threads'][$threadId])) {
-                        $p['ambiguous_threads'][$threadId] = true;
-                        unset($p['thread_owners'][$threadId], $p['thread_cwds'][$threadId]);
-                        unset($p['route_discovery'][$lookupId]['ids'][$threadId]);
-                        self::log($id, 'thread/loaded/list', '', 'duplicate_owner', $threadId);
-                    } else {
-                        $p['thread_cwds'][$threadId] = $cwd;
-                        $p['thread_owners'][$threadId] = $owner;
-                        $p['route_discovery'][$lookupId]['ids'][$threadId] = true;
-                    }
+                if (array_key_exists('error', $message) || !is_array($thread) || (string)($thread['id'] ?? '') !== $threadId || $cwd === null) {
+                    $p['route_discovery'][$lookupId]['failed'] = true;   // a loaded thread that cannot be read is not a full answer
+                } elseif (!self::workspaceRouteAvailable($owner)) {
+                    $p['route_discovery'][$lookupId]['failed'] = true;   // the server stopped being eligible during the scan
+                } else {
+                    // Round 9: EVERY server that has the thread loaded is a claimant, whatever its folder. The claim stays inside
+                    // the lookup, with the result of the folder checks; nothing is saved until every server has answered in full.
+                    $passes = CodexRemoteService::conversationCwdAllowed($cwd, CodexRemoteService::conversationMode()) && self::cwdIsOwnerFolder($cwd, $owner);
+                    $p['route_discovery'][$lookupId]['claims'][$threadId][$owner] = $passes;
+                    if ($passes) $p['route_discovery'][$lookupId]['cwds'][$threadId] = $cwd;
                 }
                 $p['route_discovery'][$lookupId]['remaining']--;
                 self::finishLoadedDiscovery($id, $lookupId, $peers);
@@ -1949,7 +2303,8 @@ final class CodexRemoteRouter {
             $cwd = self::responseThreadCwd($message);
             $mode = CodexRemoteService::conversationMode();
             if (array_key_exists('error', $message) || !is_array($thread) || (string)($thread['id'] ?? '') !== $threadId
-                || $cwd === null || !CodexRemoteService::conversationCwdAllowed($cwd, $mode) || !self::workspaceRouteAvailable($owner)) {
+                || $cwd === null || !CodexRemoteService::conversationCwdAllowed($cwd, $mode) || !self::workspaceRouteAvailable($owner)
+                || !self::cwdIsOwnerFolder($cwd, $owner)) {
                 self::queueClientError($p, $lookupRequest['client_id'], -32001, 'This conversation is not available.');
                 self::logPeer($p, 'thread/read', self::safeId($lookupRequest['client_id']), 'deny_thread');
                 return;
@@ -1962,11 +2317,6 @@ final class CodexRemoteRouter {
             }
             $p['thread_cwds'][$threadId] = $cwd;
             $p['thread_owners'][$threadId] = $owner;
-            if ((string)$request['method'] === 'thread/read') {
-                $message['id'] = $lookupRequest['client_id'];
-                self::queueClientMessage($p, $message);
-                return;
-            }
             self::forwardClientRequest($p, $request, (string)$request['method'], $threadId, $owner);
         }
     }

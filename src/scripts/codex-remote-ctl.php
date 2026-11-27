@@ -16,6 +16,9 @@ declare(strict_types=1);
  *   stop <reason>     array-stop or upgrade. Block new starts, then stop the app-server and the proxies with a bounded wait.
  *                     Exit 0 only when every recorded process has exited.
  *   selfcheck         R14: remove a Codex Remote key whose restrict or forced command is missing. Prints a short summary.
+ *   workspace-local   Record that one shared terminal fell back to local Codex because its fixed socket was missing or its remote client failed.
+ *   workspace-joined  Record that a terminal launch joined the shared server (clears the restart and phone-disconnected marks).
+ *   policy <args> <plugin args>  Print "<sandbox>/<approval>" that the shared server needs for these arguments, or exit 1 with the reason.
  *   unblock           Remove the start block (the array is up again).
  */
 
@@ -23,6 +26,7 @@ $_SERVER['DOCUMENT_ROOT'] = '/usr/local/emhttp';
 require_once dirname(__DIR__) . '/includes/AICliAgentsManager.php';
 
 use AICliAgents\Services\CodexRemoteCommand;
+use AICliAgents\Services\CodexRemotePolicy;
 use AICliAgents\Services\CodexRemoteProcess;
 use AICliAgents\Services\CodexRemoteRouter;
 use AICliAgents\Services\CodexRemoteService;
@@ -79,15 +83,38 @@ switch ($cmd) {
         $workspaceServers = CodexRemoteProcess::stopOrphanedWorkspaceServers();
         // #1010: a server that runs while the switch is off is stopped (the config was changed outside the page).
         if (!CodexRemoteService::enabled() && CodexRemoteProcess::isRunning()) CodexRemoteProcess::stop('disabled');
+        $recovery = CodexRemoteService::recoverMissingWorkspaceServers();
         echo 'checked ' . $r['checked'] . ', removed ' . count($r['removed']) . ', rewritten ' . count($r['reinstalled'])
-            . ', stopped orphaned workspace servers ' . count($workspaceServers['stopped']) . "\n";
+            . ', stopped orphaned workspace servers ' . count($workspaceServers['stopped']) . ', recovered shared workspace servers ' . count($recovery['recovered'])
+            . ', recovery failures ' . count($recovery['failed']) . ', recovery given up ' . count($recovery['given_up']) . "\n";
+        // A failed recovery is counted and logged once by the service (backoff); it does not make the check fail every minute.
         exit(!empty($workspaceServers['ok']) ? 0 : 1);
+
+    case 'workspace-local':
+        $workspaceId = (string)($argv[2] ?? '');
+        exit(CodexRemoteProcess::markWorkspacePhoneDisconnected($workspaceId) ? 0 : 1);
+
+    case 'workspace-policy-blocked':
+        // The terminal went local because its arguments no longer match the running server's policy: the phone loses the route.
+        $workspaceId = (string)($argv[2] ?? '');
+        exit(CodexRemoteProcess::markWorkspacePolicyBlocked($workspaceId) ? 0 : 1);
+
+    case 'workspace-joined':
+        $workspaceId = (string)($argv[2] ?? '');
+        exit(CodexRemoteProcess::markWorkspaceJoined($workspaceId) ? 0 : 1);
+
+    case 'policy':
+        // policy <effective args> <plugin args>: print "<sandbox>/<approval>", or the reason on stderr and exit 1.
+        $p = CodexRemoteService::mapLaunchPolicy((string)($argv[2] ?? ''), (string)($argv[3] ?? ''));
+        if (!$p['ok']) { fwrite(STDERR, $p['reason'] . "\n"); exit(1); }
+        echo $p['sandbox'] . '/' . $p['approval'] . "\n";
+        exit(0);
 
     case 'unblock':
         CodexRemoteProcess::unblock();
         exit(0);
 
     default:
-        fwrite(STDERR, "usage: codex-remote-ctl.php classify|env|ensure|register <marker> <fingerprint>|stop <array-stop|upgrade>|selfcheck|unblock\n");
+        fwrite(STDERR, "usage: codex-remote-ctl.php classify|env|ensure|register <marker> <fingerprint>|stop <array-stop|upgrade>|selfcheck|workspace-local <id>|workspace-joined <id>|policy <args> <plugin args>|unblock\n");
         exit(2);
 }
