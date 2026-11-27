@@ -1087,7 +1087,7 @@ class SpawnService
                 ];
                 if (!empty($viewPlan['skipped'])) $result['view']['skipped'] = $viewPlan['skipped'];
                 $warning = self::missingTaskFilesWarning(
-                    $task, $folder, (array)($viewInput['hostPaths'] ?? []), (array)($viewInput['taskPaths'] ?? []), $result['view']
+                    $task, $folder, (array)($viewInput['hostPaths'] ?? []), $viewInput['taskPaths'], $result['view']
                 );
                 if ($warning !== null) {
                     $result['warnings'] = [$warning];
