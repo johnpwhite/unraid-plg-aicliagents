@@ -12,10 +12,33 @@ namespace AICliAgents\Services;
 
 final class CodexRemoteRouter {
     public const CLIENT_REQUESTS = [
-        'initialize', 'account/read', 'account/rateLimits/read', 'model/list',
+        'initialize', 'account/read', 'account/rateLimits/read', 'model/list', 'collaborationMode/list',
         'thread/list', 'thread/search', 'thread/loaded/list', 'thread/read', 'thread/turns/list', 'thread/items/list',
+        'thread/attachment/list',
         'thread/start', 'thread/resume', 'turn/start', 'turn/steer', 'turn/interrupt',
         'thread/queue/add', 'thread/queue/list', 'thread/queue/start',
+    ];
+    /**
+     * #1105: start-up reads that the ChatGPT app (Codex 0.172 protocol) sends before it asks for the list. The router answers
+     * each one itself with the empty answer of its schema and never forwards it, so no server setting, MCP entry, plugin or
+     * skill is shown to the phone. Without an answer the app waits and never asks for thread/list.
+     * The three thread reads were added on 28 Nov (#1105): the app polls them while it opens a conversation, and an error
+     * from any of them stopped the view. The goal and background-terminal reads name one thread but reveal no content here; the
+     * section list is the app's own sidebar grouping and carries no thread. Codex 0.172 refuses backgroundTerminals/list
+     * without the experimentalApi capability, so an empty list is the same answer the server would give this phone.
+     */
+    public const LOCAL_EMPTY_ANSWERS = [
+        'config/read' => ['config' => [], 'origins' => []],
+        'configRequirements/read' => ['requirements' => null],
+        'plugin/installed' => ['marketplaces' => []],
+        'skills/list' => ['data' => []],
+        'thread/goal/get' => ['goal' => null],
+        'thread/backgroundTerminals/list' => ['data' => [], 'nextCursor' => null],
+        'threadSection/list' => ['data' => [], 'nextCursor' => null],
+        // #1105: the app runs an environment probe (a git/draft-output command) while it connects and opens a
+        // conversation. The router never runs a command for the phone, so the probe gets a well-formed empty
+        // result. Nothing executes and no process starts.
+        'command/exec' => ['exitCode' => 0, 'stdout' => '', 'stderr' => ''],
     ];
     public const CLIENT_NOTIFICATIONS = ['initialized'];
     public const SERVER_NOTIFICATIONS = [
@@ -23,14 +46,24 @@ final class CodexRemoteRouter {
         'thread/queue/changed', 'turn/started', 'turn/completed', 'turn/diff/updated', 'turn/plan/updated',
         'item/started', 'item/completed', 'item/agentMessage/delta', 'item/reasoning/summaryTextDelta',
         'item/commandExecution/outputDelta', 'item/fileChange/outputDelta', 'serverRequest/resolved', 'warning', 'configWarning',
+        // #1105, Codex 0.172 (app-server-protocol/src/protocol/common.rs, server_notification_definitions):
+        // the app uses these while it opens and follows a conversation. A resume sends thread/tokenUsage/updated
+        // right after its response ("the client needs restored usage before it starts another turn"), so a client
+        // that never receives it can wait forever.
+        'account/updated', 'account/rateLimits/updated', 'remoteControl/status/changed', 'deprecationNotice', 'guardianWarning',
+        'thread/tokenUsage/updated', 'thread/settings/updated', 'thread/readState/changed', 'thread/attachment/updated',
+        'thread/section/changed', 'thread/archived', 'thread/unarchived', 'thread/deleted', 'thread/reverted', 'thread/compacted',
+        'thread/goal/cleared', 'thread/goal/updated', 'turn/moderationMetadata', 'model/rerouted',
+        'item/reasoning/textDelta', 'item/reasoning/summaryPartAdded', 'item/plan/delta', 'item/fileChange/patchUpdated',
+        'item/commandExecution/terminalInteraction', 'item/mcpToolCall/progress', 'command/exec/outputDelta', 'process/outputDelta', 'process/exited',
     ];
     public const SERVER_REQUESTS = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'];
     private const THREAD_REQUESTS = [
-        'thread/read', 'thread/turns/list', 'thread/items/list', 'thread/resume', 'turn/start', 'turn/steer', 'turn/interrupt',
+        'thread/read', 'thread/turns/list', 'thread/items/list', 'thread/attachment/list', 'thread/resume', 'turn/start', 'turn/steer', 'turn/interrupt',
         'thread/queue/add', 'thread/queue/list', 'thread/queue/start',
     ];
     /** The only methods that the history server may still answer: the handshake and the account and model reads. They name no thread, folder or policy. */
-    public const HISTORY_METHODS = ['initialize', 'account/read', 'account/rateLimits/read', 'model/list'];
+    public const HISTORY_METHODS = ['initialize', 'account/read', 'account/rateLimits/read', 'model/list', 'collaborationMode/list'];
     /**
      * Review round 5: the params that a phone may send, per method (camelCase, as on the wire; checked against the Codex 0.172.0
      * app-server protocol, v2/thread.rs and v2/turn.rs). A field that is not listed refuses the request. The policy fields on
@@ -42,10 +75,17 @@ final class CodexRemoteRouter {
             'threadSource', 'projectId', 'approvalPolicy', 'approvalsReviewer', 'sandbox'],
         'thread/resume' => ['threadId', 'cwd', 'model', 'serviceTier', 'personality', 'excludeTurns', 'initialTurnsPage'],
         'turn/start' => ['threadId', 'input', 'clientUserMessageId', 'cwd', 'model', 'serviceTier', 'serviceTierForTurn', 'effort', 'summary',
-            'personality', 'outputSchema', 'responsesapiClientMetadata', 'additionalContext', 'approvalPolicy', 'approvalsReviewer', 'sandboxPolicy'],
+            'personality', 'outputSchema', 'responsesapiClientMetadata', 'additionalContext', 'approvalPolicy', 'approvalsReviewer', 'sandboxPolicy',
+            // #1105: Codex 0.172 attribution fields. They only attribute a turn to the work that caused it; they cannot
+            // loosen the policy or steer another thread. `toolOutput` stays refused: a phone may not inject a tool result.
+            'turnTrigger', 'parentTurnId', 'rootTurnId',
+            // #1105: the ChatGPT app echoes the thread's collaboration mode. It is accepted only when it equals the
+            // mode the owning server already has for that thread (see sameCollaborationMode), so it cannot change it.
+            'collaborationMode'],
         'turn/steer' => ['threadId', 'input', 'expectedTurnId', 'clientUserMessageId', 'responsesapiClientMetadata', 'additionalContext'],
         'turn/interrupt' => ['threadId', 'turnId'],
         'thread/read' => ['threadId', 'includeTurns'],
+        'thread/attachment/list' => ['threadId', 'cursor', 'limit'],
         'thread/turns/list' => ['threadId', 'cursor', 'limit', 'sortDirection', 'itemsView'],
         'thread/items/list' => ['threadId', 'turnId', 'cursor', 'limit', 'sortDirection', 'deferOutput'],
         'thread/queue/add' => ['threadId', 'input', 'clientUserMessageId', 'responsesapiClientMetadata'],
@@ -311,6 +351,18 @@ final class CodexRemoteRouter {
         $turn = is_array($params['turn'] ?? null) ? $params['turn'] : [];
         $id = $params['threadId'] ?? $params['thread_id'] ?? $thread['id'] ?? $thread['threadId'] ?? $turn['threadId'] ?? null;
         return is_string($id) && $id !== '' && strlen($id) <= 256 && !str_contains($id, "\0") ? $id : null;
+    }
+
+    /** True when two collaboration-mode objects carry the same data, whatever the key order. */
+    public static function sameCollaborationMode($a, $b): bool {
+        if (!is_array($a) || !is_array($b)) return false;
+        $normalize = static function ($value) use (&$normalize) {
+            if (!is_array($value) || $value === []) return $value;
+            if (array_keys($value) !== range(0, count($value) - 1)) ksort($value);
+            foreach ($value as $key => $item) $value[$key] = $normalize($item);
+            return $value;
+        };
+        return json_encode($normalize($a)) === json_encode($normalize($b));
     }
 
     /** Read the cwd from a thread lifecycle event when Codex includes the thread record. */
@@ -654,7 +706,7 @@ final class CodexRemoteRouter {
                 $meta[(int)$peer['client']] = ['type' => 'phone_client', 'id' => $id];
                 $meta[(int)$peer['backend']] = ['type' => 'backend', 'id' => $id];
                 foreach ((array)($peer['workspace_backends'] ?? []) as $backendKey => $workspaceBackend) {
-                    if (!$peer['close_after_flush'] && !empty($workspaceBackend['ready']) && self::canReadWorkspaceBackend($peer, (string)$backendKey)) {
+                    if (!$peer['close_after_flush'] && self::workspaceBackendWantsRead($peer, (string)$backendKey)) {
                         $read[] = $workspaceBackend['socket'];
                     }
                     if (!empty($workspaceBackend['connecting']) || (string)($workspaceBackend['to_backend'] ?? '') !== '') {
@@ -800,6 +852,7 @@ final class CodexRemoteRouter {
                 self::syncWorkspaceBackends((string)$id, $peers);
             }
         }
+        self::releaseHeldRequests($peers, $now);
     }
 
     public static function messageCap(array $peer): int {
@@ -846,6 +899,17 @@ final class CodexRemoteRouter {
             && self::inputBufferHasRoom(strlen((string)($backend['in'] ?? '')))
             && strlen((string)($backend['to_backend'] ?? '') . (string)($backend['pending_out'] ?? '')) < self::bufferCap($peer)
             && strlen((string)($peer['to_client'] ?? '')) < self::bufferCap($peer);
+    }
+
+    /**
+     * True when the event loop must watch a workspace app-server socket for readable bytes.
+     * The socket is watched from the moment its connect completes, not only after the route is ready:
+     * the WebSocket upgrade answer and the initialize answer arrive on this socket and must be read
+     * before the route can become ready. Gating this on `ready` deadlocked every workspace route (#1105).
+     */
+    public static function workspaceBackendWantsRead(array $peer, string $backendKey): bool {
+        $backend = $peer['workspace_backends'][$backendKey] ?? null;
+        return is_array($backend) && empty($backend['connecting']) && self::canReadWorkspaceBackend($peer, $backendKey);
     }
 
     public static function canDrainWorkspaceBackend(array $peer, string $backendKey): bool {
@@ -975,7 +1039,7 @@ final class CodexRemoteRouter {
             if ($id === '' || $cwd === '') continue;
             $status = CodexRemoteProcess::workspaceStatus($id);
             $socket = CodexRemoteProcess::workspaceSocket($id);
-            if (empty($status['available']) || is_link($socket) || !self::isWorkspaceUnixSocket($socket)) continue;
+            if (empty($status['available']) || !CodexRemoteProcess::isWorkspaceSocketEndpoint($socket)) continue;
             // The terminal went local because its arguments no longer match this server's policy: the server keeps the old
             // policy, so the phone is not routed to it (a live phone connection is closed as a revoked share).
             // Round 4: the router also decides by itself. When the pair that the server runs with is not the pair that the
@@ -1059,6 +1123,11 @@ final class CodexRemoteRouter {
     private static function queueBackend(array &$peer, string $backendKey, string $bytes): bool {
         $message = json_decode($bytes, true);
         if (!is_array($message)) return false;
+        // #1105: Codex 0.172 reads a params struct from a JSON object only. This choke point decodes a message
+        // to a PHP array and encodes it again, so an empty JSON object would come back as "params":[] and the
+        // app-server refused it ("invalid length 0, expected struct ThreadLoadedListParams with 2 elements").
+        // Every params of this protocol is an object, so an empty one goes out as {}.
+        if (array_key_exists('params', $message) && $message['params'] === []) $message['params'] = (object)[];
         return $backendKey === 'history'
             ? self::queueBackendMessage($peer, $message)
             : self::queueWorkspaceBackendMessage($peer, $backendKey, $message);
@@ -1489,6 +1558,11 @@ final class CodexRemoteRouter {
             self::queueBackend($p, (string)$approval['backend_key'], json_encode($message, JSON_UNESCAPED_SLASHES) . "\n");
             return;
         }
+        if (array_key_exists($method, self::LOCAL_EMPTY_ANSWERS)) {
+            self::queueClientMessage($p, ['jsonrpc' => '2.0', 'id' => $message['id'], 'result' => self::localEmptyAnswer($method)]);
+            self::logPeer($p, $method, self::safeId($message['id']), 'answer_local');
+            return;
+        }
         if (!self::allowed($method, 'client_request')) {
             self::queueClientError($p, $message['id'], -32601, 'Method not found.');
             self::logPeer($p, $method, self::safeId($message['id']), 'deny_method');
@@ -1523,6 +1597,14 @@ final class CodexRemoteRouter {
         if ($method === 'thread/resume') {
             $stripped = self::stripPolicyFields($message);
             if ($stripped !== []) self::logPeer($p, $method, self::safeId($clientRequestId), 'strip_policy_' . strtolower(implode('_', $stripped)));
+            // #1105: Codex 0.172 hydrates the full history on a resume that does not exclude it, and a long thread
+            // left the ChatGPT app spinning on "connecting". The app pages with thread/turns/list and
+            // thread/items/list right after the resume, so the resume asks for metadata and live state only.
+            if (is_array($message['params'] ?? null) && ($message['params']['excludeTurns'] ?? null) !== true) {
+                $message['params']['excludeTurns'] = true;
+                unset($message['params']['initialTurnsPage']);
+                self::logPeer($p, $method, self::safeId($clientRequestId), 'pin_exclude_turns');
+            }
             if (self::hasUnsafeThreadOptions($message, $method)) {
                 self::queueClientError($p, $clientRequestId, -32602, 'The requested policy or thread source is not allowed.');
                 self::logPeer($p, $method, self::safeId($clientRequestId), 'deny_policy');
@@ -1541,6 +1623,17 @@ final class CodexRemoteRouter {
         }
         // Round 5: an ALLOW-LIST of params per method. A field that is not on the list (collaborationMode, multiAgentMode,
         // cyberAccessProgram, developerInstructions, baseInstructions, modelProvider, ...) refuses the request with a fixed error.
+        // #1105: a collaborationMode is the one exception, and only when it is exactly the owning server's own mode
+        // for that thread. The phone may echo it; it may not change the mode or its developer instructions.
+        if ($method === 'turn/start' && is_array($message['params'] ?? null) && array_key_exists('collaborationMode', $message['params'])) {
+            $modeThreadId = (string)($message['params']['threadId'] ?? '');
+            $knownMode = $p['thread_modes'][$modeThreadId] ?? null;
+            if ($knownMode === null || !self::sameCollaborationMode($knownMode, $message['params']['collaborationMode'])) {
+                self::queueClientError($p, $clientRequestId, -32602, 'The requested policy or thread source is not allowed.');
+                self::logPeer($p, $method, self::safeId($clientRequestId), 'deny_collaboration_mode', $modeThreadId);
+                return;
+            }
+        }
         if (self::hasUnknownParams($message, $method)) {
             self::queueClientError($p, $clientRequestId, -32602, 'The request holds a field that is not allowed.');
             self::logPeer($p, $method, self::safeId($clientRequestId), 'deny_param');
@@ -1554,10 +1647,15 @@ final class CodexRemoteRouter {
         if ($method === 'thread/start') {
             $cwd = (string)($message['params']['cwd'] ?? '');
             $workspaceId = self::sharedWorkspaceForCwd($cwd);
-            if (!self::safeThreadStart($message, CodexRemoteService::conversationMode())
-                || $workspaceId === null || !isset($p['workspace_backends'][$workspaceId]) || empty($p['workspace_backends'][$workspaceId]['ready'])) {
+            if (!self::safeThreadStart($message, CodexRemoteService::conversationMode()) || $workspaceId === null) {
                 self::queueClientError($p, $message['id'], -32602, 'The requested shared workspace is not available.');
                 self::logPeer($p, $method, self::safeId($message['id']), 'deny_cwd');
+                return;
+            }
+            if (!isset($p['workspace_backends'][$workspaceId]) || empty($p['workspace_backends'][$workspaceId]['ready'])) {
+                if (self::holdRequest($p, $message, 'start')) return;
+                self::queueClientError($p, $message['id'], -32602, 'The requested shared workspace is not available.');
+                self::logPeer($p, $method, self::safeId($message['id']), 'workspace_not_ready');
                 return;
             }
             $message['params']['cwd'] = (string)$p['workspace_backends'][$workspaceId]['cwd'];
@@ -1642,6 +1740,7 @@ final class CodexRemoteRouter {
         if (count($targets) !== count($eligible)) {
             if ($eligible === []) self::denyNoWorkspace($peers[$id], $message, $threadId);
             else {
+                if (self::holdRequest($peers[$id], $message, 'routing')) return;
                 self::queueClientError($peers[$id], $message['id'], -32001, 'Live workspace routing is not ready.');
                 self::logPeer($peers[$id], (string)$message['method'], self::safeId($message['id']), 'workspace_not_ready', $threadId);
             }
@@ -1659,8 +1758,7 @@ final class CodexRemoteRouter {
         }
     }
 
-    /** A lookup (owner scan, cwd read, list, loaded list, owner confirmation) must be answered by this time: the setup timeout, 10 s when it is off. */
-    private static function lookupDeadline(array $peer): float {
+    /** A lookup (owner scan, cwd read, list, loaded list, owner confirmation) must be answered by this time: the setup timeout, 10 s when it is off. */    private static function lookupDeadline(array $peer): float {
         $seconds = (int)($peer['limits']['setup_timeout'] ?? 10);
         return microtime(true) + min(self::LOOKUP_DEADLINE_MAX_SECONDS, $seconds > 0 ? $seconds : 10);
     }
@@ -1669,6 +1767,60 @@ final class CodexRemoteRouter {
     public const LOOKUP_DEADLINE_MAX_SECONDS = 30;
     /** At most this many open lookups (owner scans, cwd reads, lists, loaded lists, confirmations) on one phone connection. */
     public const LOOKUP_CAP = 64;
+
+    /**
+     * #1105: a phone request that arrives before the shared-workspace route has finished its handshake is held,
+     * not refused. The ChatGPT app opens a conversation immediately after it reconnects and does not retry the
+     * first refusal, so it showed "This conversation is not available.". A held request is replayed when every
+     * eligible workspace backend is ready, or answered with the fixed text when its deadline expires.
+     */
+    public const HELD_REQUEST_CAP = 16;
+
+    /** Hold one request until the shared-workspace route is ready. False when the hold list is full. */
+    private static function holdRequest(array &$peer, array $message, string $reason): bool {
+        $held = (array)($peer['held_requests'] ?? []);
+        if (count($held) >= self::HELD_REQUEST_CAP) return false;
+        $timeout = (int)($peer['limits']['setup_timeout'] ?? 10);
+        $held[] = ['message' => $message, 'reason' => $reason,
+            'deadline' => microtime(true) + max(3, min(10, $timeout > 0 ? $timeout : 10))];
+        $peer['held_requests'] = $held;
+        self::logPeer($peer, (string)($message['method'] ?? ''), self::safeId($message['id'] ?? ''), 'hold_not_ready', $reason);
+        return true;
+    }
+
+    /** Replay held requests when every eligible workspace route is ready; answer the fixed text at a deadline. */
+    public static function releaseHeldRequests(array &$peers, ?float $now = null): void {
+        $now ??= microtime(true);
+        foreach (array_keys($peers) as $id) {
+            if (!isset($peers[$id])) continue;
+            $held = (array)($peers[$id]['held_requests'] ?? []);
+            if ($held === []) continue;
+            if (!is_array($peers[$id]['initialize_params'] ?? null)) { $peers[$id]['held_requests'] = []; continue; }
+            $eligible = self::eligibleWorkspaceDestinations();
+            $ready = 0;
+            foreach ((array)$peers[$id]['workspace_backends'] as $workspaceId => $backend) {
+                if (!empty($backend['ready']) && isset($eligible[$workspaceId])) $ready++;
+            }
+            $allReady = $eligible !== [] && $ready === count($eligible);
+            $keep = [];
+            foreach ($held as $request) {
+                if (!isset($peers[$id])) break;
+                if ($allReady) {
+                    self::clientMessage((string)$id, (array)$request['message'], $peers);
+                    continue;
+                }
+                if ($now >= (float)$request['deadline']) {
+                    $reason = (string)($request['reason'] ?? 'routing');
+                    self::queueClientError($peers[$id], $request['message']['id'] ?? null, -32001,
+                        $reason === 'discovery' ? 'Live workspace discovery is not ready.' : ($reason === 'start' ? 'The requested shared workspace is not available.' : 'Live workspace routing is not ready.'));
+                    self::logPeer($peers[$id], (string)($request['message']['method'] ?? ''), self::safeId($request['message']['id'] ?? ''), 'hold_expired', $reason);
+                    continue;
+                }
+                $keep[] = $request;
+            }
+            if (isset($peers[$id])) $peers[$id]['held_requests'] = $keep;
+        }
+    }
 
     /** Refuse a new lookup at the cap: the fixed text to the phone, true when refused. */
     private static function refuseAtLookupCap(array &$peer, array $message): bool {
@@ -1819,6 +1971,7 @@ final class CodexRemoteRouter {
                 self::queueClientMessage($peers[$id], ['jsonrpc' => '2.0', 'id' => $message['id'],
                     'result' => ['data' => [], 'nextCursor' => null, 'backwardsCursor' => null]]);
             } else {
+                if (self::holdRequest($peers[$id], $message, 'discovery')) return;
                 self::queueClientError($peers[$id], $message['id'], -32001, 'Live workspace discovery is not ready.');
             }
             return;
@@ -1873,6 +2026,7 @@ final class CodexRemoteRouter {
             if (!empty($peers[$id]['workspace_backends'][$workspaceId]['ready'])) $targets[$workspaceId] = $dest;
         }
         if (count($targets) !== count($allowed)) {
+            if (self::holdRequest($peers[$id], $message, 'discovery')) return;
             self::queueClientError($peers[$id], $message['id'], -32001, 'Live workspace discovery is not ready.');
             return;
         }
@@ -2073,6 +2227,12 @@ final class CodexRemoteRouter {
             $message['id'] = $pending['client_id'];
             $method = (string)$pending['method'];
             $threadId = $pending['thread_id'] === null ? null : (string)$pending['thread_id'];
+            // #1105: remember the collaboration mode that the owning server itself reported, so a later turn can
+            // accept only that exact mode from the phone (sameCollaborationMode) and never a changed one.
+            if (in_array($method, ['thread/resume', 'thread/start'], true) && is_array($message['result']['collaborationMode'] ?? null)) {
+                $modeThreadId = (string)($message['result']['thread']['id'] ?? $threadId ?? '');
+                if ($modeThreadId !== '') $p['thread_modes'][$modeThreadId] = $message['result']['collaborationMode'];
+            }
             if (array_key_exists('error', $message)) {
                 self::queueClientMessage($p, $message);
                 return;
@@ -2354,6 +2514,15 @@ final class CodexRemoteRouter {
     }
 
     /** Queue a JSON message using the phone protocol selected for this peer. */
+    /** The empty answer of a start-up read (#1105). An empty map is a JSON object, not an array. */
+    public static function localEmptyAnswer(string $method): array {
+        $answer = self::LOCAL_EMPTY_ANSWERS[$method] ?? [];
+        foreach ($answer as $key => $value) {
+            if ($value === [] && in_array($key, ['config', 'origins'], true)) $answer[$key] = new \stdClass();
+        }
+        return $answer;
+    }
+
     private static function queueClientMessage(array &$peer, array $message): bool {
         $json = json_encode($message, JSON_UNESCAPED_SLASHES);
         if (!is_string($json)) {
@@ -2540,7 +2709,7 @@ final class CodexRemoteRouter {
     }
 
     private static function formatLogLine(string $connection, string $method, string $requestIdHash, string $outcome, string $threadId = '', string $clientProtocol = 'unknown', string $firstBytesClass = 'binary', int $firstBytesLength = 0, array $clientMetadata = []): string {
-        $allowedMethods = array_merge(self::CLIENT_REQUESTS, self::CLIENT_NOTIFICATIONS, self::SERVER_NOTIFICATIONS, self::SERVER_REQUESTS);
+        $allowedMethods = array_merge(self::CLIENT_REQUESTS, array_keys(self::LOCAL_EMPTY_ANSWERS), self::CLIENT_NOTIFICATIONS, self::SERVER_NOTIFICATIONS, self::SERVER_REQUESTS);
         if (!in_array($method, $allowedMethods, true)) $method = '';
         $clientMetadata = array_merge(self::emptyClientMessageMetadata(), $clientMetadata);
         return 'codex-remote-router connection=' . preg_replace('/[^A-F0-9-]/', '', $connection) . ' method=' . preg_replace('/[^A-Za-z0-9\/-]/', '', $method)

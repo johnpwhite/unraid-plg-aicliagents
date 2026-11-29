@@ -41,6 +41,8 @@ final class CodexRemoteProcess {
     public static $workspaceReadyProbeForTests = null;
     public static ?string $controlDirForTests = null;
     public static ?string $workspaceSocketDirForTests = null;
+    /** Test seam for the Codex daemon folder (production: /tmp/codex-daemon-<euid>). */
+    public static ?string $codexDaemonDirForTests = null;
     public static ?string $workspaceSocketProcRootForTests = null;
 
     // ---- places ----------------------------------------------------------------------
@@ -353,6 +355,18 @@ final class CodexRemoteProcess {
     public static function isUnixSocketPath(string $path): bool {
         $stat = @lstat($path);
         return is_array($stat) && (($stat['mode'] & 0170000) === 0140000);
+    }
+
+    /**
+     * The workspace socket the router may connect to (#1105). Codex makes the path $socket a symlink to
+     * /tmp/codex-daemon-<euid>/<sha256 of $socket>, as it does for history.sock. A real socket at the path, or a link
+     * with exactly that target that is itself a real socket, is accepted. Any other link is refused.
+     */
+    public static function isWorkspaceSocketEndpoint(string $socket): bool {
+        if (!is_link($socket)) return self::isUnixSocketPath($socket);
+        $target = @readlink($socket);
+        $expected = (self::$codexDaemonDirForTests ?? '/tmp/codex-daemon-' . self::effectiveUserId()) . '/' . hash('sha256', $socket);
+        return is_string($target) && $target === $expected && !is_link($target) && self::isUnixSocketPath($target);
     }
 
     /** @return array<string,mixed>|null */
@@ -798,7 +812,7 @@ final class CodexRemoteProcess {
             $record = self::readRecord();
             if ($record !== null && self::recordMatches($record)) {
                 if (!self::probeReady(self::codexBinary(), $env)) {
-                    $stopped = self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
+                    $stopped = self::stopSharedServiceOnly();
                     if (!$stopped['ok']) return ['ok' => false, 'started' => false, 'message' => $stopped['message']];
                     $bin = self::codexBinary();
                     if (self::$spawnForTests === null && !is_executable($bin)) {
@@ -821,8 +835,15 @@ final class CodexRemoteProcess {
                 if (self::probeReady($bin, $env)) {
                     return self::ensureRouterLocked($user, (int)$orphan['pid'], false);
                 }
-                $stopped = self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
+                $stopped = self::stopSharedServiceOnly();
                 if (!$stopped['ok']) return ['ok' => false, 'started' => false, 'message' => $stopped['message']];
+            }
+            // #1080: a process that still holds the history socket is not ours (ours was adopted or stopped above).
+            // A second server would fail with "control socket is already in use". Never signal it: report it.
+            $foreign = self::historySocketListenerPids();
+            if ($foreign !== []) {
+                return ['ok' => false, 'started' => false,
+                    'message' => 'Another process holds the Codex history socket and it is not the plugin\'s server. It was not stopped. Process ids: ' . implode(',', $foreign) . '.'];
             }
             $bin = self::codexBinary();
             if (self::$spawnForTests === null && !is_executable($bin)) {
@@ -1094,7 +1115,7 @@ final class CodexRemoteProcess {
             usleep(self::READY_SLEEP_US);
         }
         // Never leave a server that is not ready: stop what we just started.
-        self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
+        self::stopSharedServiceOnly();
         return ['ok' => false, 'started' => false, 'message' => 'The Codex app-server did not become ready.'];
     }
 
@@ -1179,7 +1200,7 @@ final class CodexRemoteProcess {
             ? (self::$routerSpawnForTests)($php, $env, $log)
             : self::spawnRouter($php, self::routerScript(), $user, $env, $log);
         if ($pid === null || $pid <= 1) {
-            self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
+            self::stopSharedServiceOnly();
             return ['ok' => false, 'started' => false, 'message' => 'The phone router did not start.'];
         }
         $id = null;
@@ -1188,7 +1209,7 @@ final class CodexRemoteProcess {
             if ($id === null) usleep(self::READY_SLEEP_US / 2);
         }
         if ($id === null) {
-            self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
+            self::stopSharedServiceOnly();
             return ['ok' => false, 'started' => false, 'message' => 'The phone router exited at once.'];
         }
         self::writeRouterRecord(['pid' => $pid, 'start' => $id['start'], 'started' => time()]);
@@ -1199,7 +1220,7 @@ final class CodexRemoteProcess {
             if (!self::recordMatches(['pid' => $pid, 'start' => $id['start']], 'codex-remote-router.php')) break;
             usleep(self::READY_SLEEP_US);
         }
-        self::stopRecorded(self::STOP_BUDGET_SECONDS, false);
+        self::stopSharedServiceOnly();
         return ['ok' => false, 'started' => false, 'message' => 'The phone router did not become ready.'];
     }
 
@@ -1270,7 +1291,16 @@ final class CodexRemoteProcess {
     }
 
     /** @return array{ok:bool,stopped:list<int>,left:list<int>,message:string} */
-    private static function stopRecorded(int $budgetSeconds, bool $removeHistorySocket = true, string $reason = ''): array {
+    /**
+     * #1108: stop the history server, the router and the phone proxies after a failed start or check. Workspace servers
+     * and their launch records stay: a workspace keeps its own server while the shared service restarts.
+     */
+    private static function stopSharedServiceOnly(): array {
+        LogService::log('Codex Remote restarts the shared service only; workspace servers keep running (#1108).', LogService::LOG_INFO, 'CodexRemoteProcess');
+        return self::stopRecorded(self::STOP_BUDGET_SECONDS, false, '', false);
+    }
+
+    private static function stopRecorded(int $budgetSeconds, bool $removeHistorySocket = true, string $reason = '', bool $workspaces = true): array {
         $targets = [];
         $unverifiedWorkspaceRecords = [];
         $router = self::readRouterRecord();
@@ -1278,7 +1308,8 @@ final class CodexRemoteProcess {
         foreach (self::proxyRecords() as $file => $rec) {
             $targets[] = ['rec' => $rec, 'needle' => null, 'file' => $file];
         }
-        foreach ((array)glob(self::controlDir() . '/workspace-*.pid') as $file) {
+        // #1108: a repair of the shared service (history server, router) never stops a workspace server.
+        if ($workspaces) foreach ((array)glob(self::controlDir() . '/workspace-*.pid') as $file) {
             $raw = @file_get_contents($file);
             $record = is_string($raw) ? json_decode($raw, true) : null;
             if (!is_array($record) || !preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', (string)($record['workspace_id'] ?? ''))
@@ -1360,7 +1391,7 @@ final class CodexRemoteProcess {
             @unlink(self::controlDir() . '/router-control.sock');
             foreach ((array)glob(self::phoneSocketDir() . '/phone-*.sock') as $socket) @unlink($socket);
             if ($removeHistorySocket) @unlink(self::historySocket());
-            foreach ((array)glob(self::controlDir() . '/workspace-*.launch.json') as $launchFile) {
+            if ($workspaces) foreach ((array)glob(self::controlDir() . '/workspace-*.launch.json') as $launchFile) {
                 if ($reason === 'upgrade' && self::launchRecordHasRunningTerminal($launchFile)) continue;
                 @unlink($launchFile);
             }
