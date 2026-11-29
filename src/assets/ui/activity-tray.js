@@ -402,7 +402,7 @@
         + '.row .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }'
         // R1: the title wraps to two lines; the full text stays in the tooltip.
         + '.row .label { font-weight: 700; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;'
-        + '  -webkit-line-clamp: 2; line-clamp: 2; word-break: break-word; min-width: 0; }'
+        + '  -webkit-line-clamp: 2; line-clamp: 2; word-break: break-word; min-width: 0; flex: 1 1 auto; }'
         + '.row .status { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em;'
         + '  padding: 1px 7px; border-radius: 9px; flex-shrink: 0; }'
         // Epic #307: each status label mixes its hue with the theme text colour,
@@ -415,6 +415,8 @@
         + '.status.done    { background: rgba(0,128,64,0.2); color: color-mix(in srgb, #4caf50 50%, var(--text-color, #e0e0e0)); }'
         // R3: a finished record shows its age as plain small text, not a state pill.
         + '.status.age { background: transparent; text-transform: none; letter-spacing: 0; font-size: 11px; opacity: 0.7; padding: 1px 0; }'
+        // The "Earlier" rows show the status and the age: the age has a fixed width on the right, so every status pill lines up in one column.
+        + '.row.hist .status.age { min-width: 6.5em; text-align: right; }'
         // An approved proposal is being carried out: a calmer purple than the "needs you" pill.
         + '.status.approved { background: rgba(155,89,182,0.12); color: color-mix(in srgb, #9b59b6 70%, var(--text-color, #e0e0e0)); }'
         // pending_approval: Tier 3 (PLUGIN_MANAGEMENT_TOOLS.md "Phase 3 as built",
