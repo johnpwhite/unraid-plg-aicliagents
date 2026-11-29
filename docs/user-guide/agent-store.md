@@ -46,6 +46,7 @@ Notes on this table:
 - The plugin does not ship a sign-in note for OpenCode, OpenCode 2, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI or NanoCoder. Use the API key field, or follow the agent's own documentation for other ways to sign in.
 - Codex CLI runs without an operating-system sandbox on Unraid. The sandbox does not work on the Unraid root file system. Codex still asks you to approve its commands. Muse Code runs the same way: the plugin turns its sandbox off, and Muse still asks you to approve its commands.
 - The first-run setup guide lists the sign-in note of each installed agent. You can read the same notes again on this page.
+- Ctrl-C then Enter in the pane of Muse Code, Kimi Code or Grok Build resumes the same conversation. **New workspace** also lists the earlier conversations of a folder for these agents. See [Workspaces](workspaces.md).
 - The sign-in is a one-time step for each agent. The login is kept in the home of the Unraid user, not in the agent files, so an upgrade does not remove it.
 
 ### OpenCode and OpenCode 2
@@ -494,6 +495,7 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 <details>
 <summary>Change history</summary>
 
+- **2026-11-30** — Ctrl-C then Enter in a Muse Code, Kimi Code or Grok Build pane resumes the same conversation, and **New workspace** lists their earlier conversations. Spec `docs/specs/RESUME_IDENTITY_PER_WORKSPACE.md`, issues #1127, #1134.
 - **2026-11-25** — New setting **Automatic updates for script-installed agents** (Settings, Protections), Off by default: the plugin does not reinstall a script-installed agent by itself. Press **Install** or **Upgrade** on the card. Spec `docs/specs/NON_NPM_INSTALLER.md`, issue #996.
 - **2026-11-25** — New agent **Muse Code**, the terminal agent from Meta. It installs from the install script of the maker and keeps its own data. Spec `docs/specs/MUSE_CODE_AGENT.md`.
 - **2026-11-16** — The **Update** button is always shown when an update exists, the button **Update all (N)** updates every agent with a newer version, and **Switch idle workspaces now** moves idle workspaces after an update. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.

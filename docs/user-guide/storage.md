@@ -631,6 +631,12 @@ It warns that a temporary home will be used while the array is stopped, and that
 
 Press **Proceed & Stop Array** to go on, or **Cancel**. If your storage is on the USB flash drive and no workspace folder is under `/mnt/`, the plugin shows nothing and the array stops as usual.
 
+When your home is on a pool, a stop of the array ends every session, as a shutdown does. A session cannot keep running, because each session uses the home as its HOME folder, and a pool cannot be released while the home is in use. The plugin saves each home and unmounts only its own images and mounts. It does not unmount your user shares, pools or disks. Unraid can then stop the array without the message "target is busy". A session keeps running during an array stop only when the home is on the boot disk or in RAM.
+
+A pool can be late to mount at boot. The plugin waits for it. It shows no **Missing layer detected** notice for a layer that is only on a pool that has not mounted yet. A missing-layer halt that an earlier version wrote clears by itself when all the layers are on disk again. A real checksum error does not clear by itself and waits for a repair.
+
+When merges are switched off for a home after two failed merges, the plugin waits quietly. It writes no repeated lines to the boot disk. Press **Consolidate** to try again.
+
 ### Reboot or power off
 
 When Unraid stops, the plugin does these steps, in this order:
@@ -763,6 +769,7 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 <details>
 <summary>Change history</summary>
 
+- **2026-11-30** — Stopping the array with the home on a pool ends the sessions and releases the home, and it no longer unmounts the user shares and pools. Boot waits for a pool that mounts late, and a home with merges switched off no longer fills the boot disk log. Spec `docs/specs/SHUTDOWN_BAKE.md`, issues #1128, GitHub #44 #43 #38 #36 #35.
 - **2026-11-25** — A fresh install keeps its storage in `/boot/aicliagents/persistence`, outside `/boot/config` (plain folders on an internal boot pool, compressed layers on a USB flash drive). A new place under `/boot/config` is refused. Storage that is still there gets a notice with a **Move** button and a Health warning. Spec `docs/specs/STORAGE_OUTSIDE_BOOT_CONFIG.md`, issue #1090.
 - **2026-11-20** — The **Boot disk space** card and Activity tray show measured fill rates, adjustable warning levels, and the confirmed **Archive…** and **Move old sessions…** actions. Spec `docs/specs/STORAGE_AGENT_TOOLS.md`, issue #1050.
 - **2026-11-19** — While a measure runs, the tooltip of the grey **Measure now** button says a measurement is running, not a storage migration. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1029.

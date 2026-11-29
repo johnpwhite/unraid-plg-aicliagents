@@ -88,6 +88,8 @@ Each row has three parts, and each part has one job:
 | **needs approval** | An agent proposed a destructive job. The title is the question; the full statement of what approval does sits under it. See [Plugin management tools for agents](agent-tools.md). | **Approve**, **Reject** |
 | **done** | The job finished. The grey line shows a result only when there is one to show ("16 agents in 6 s"). | none; the row disappears after 60 seconds. |
 
+The rows under **Earlier in this page session** show the state or the time on the right. The time column has a fixed width, so the chips of all earlier rows line up in one column, however long a title is.
+
 The panel closes with Escape when the focus is in it, and the focus goes back to the pill. A redraw keeps the focus on the button that you used. A screen reader hears a sentence when a row fails, needs approval or has a message that waits. When rows have finished, a grey pill **Activity** stays in the corner for this page session. Its panel shows a part **Earlier in this page session** with the last 20 finished rows and a link **Open the full log**. A page reload clears the list.
 
 A Relay notice that waits shows as "Message waiting for <workspace>", with "from <sender> · held because …" under it, and the buttons **Go to**, **Force inject** (or **Press Enter**) and **Dismiss**. See [Agent Relay](relay.md). A page that an agent changed in your Notebook shows with an **Open note** button; several changes within ten seconds fold into one row, "2 Notebook pages updated", that lists the page titles.
@@ -253,6 +255,7 @@ If the problem is not here, build a support bundle and ask on the forum thread f
 <details>
 <summary>Change history</summary>
 
+- **2026-11-29** — The Activity tray lines up the chips of the earlier rows in one column on the right.
 - **2026-11-25** — The finished-row example counts 16 agents: Muse Code joins the Agent Store. Spec `docs/specs/MUSE_CODE_AGENT.md`.
 - **2026-11-16** — The Activity tray closes with Escape, keeps the focus, announces failures and approvals, and keeps the finished rows of the page session. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
 - **2026-11-07** — Each scheduled job writes a run record. The command `$AICLI_ADMIN_COMMAND jobs-status` shows the state of every job. Spec `docs/specs/CRON_JOB_REPORTING.md`, issue #925.

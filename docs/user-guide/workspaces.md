@@ -92,7 +92,7 @@ The picker decides which buttons to show when you select an agent or a folder. T
 
 **Which conversation does Resume open?** Under the buttons the picker says it. For Claude Code and Codex CLI it reads: **Resume opens: "{first words or name}", last used 2 days ago.** For the other agents it reads: **Resume opens the last conversation of {agent} in this folder.**
 
-**Choose conversation…** shows for Claude Code and Codex CLI when the folder has earlier conversations. Press it to see up to twelve of them, newest first, with the first words and the age. Select one. The text under the buttons then names it, and **Resume** opens that conversation. If the folder has no saved conversation but has earlier ones, **Resume** shows after you select one. For the other agents the picker shows no list, because the plugin cannot list their conversations for one folder with certainty. Open an older conversation from the agent itself.
+**Choose conversation…** shows for Claude Code, Codex CLI, Muse Code, Kimi Code and Grok Build when the folder has earlier conversations. Press it to see up to twelve of them, newest first, with the first words and the age. Select one. The text under the buttons then names it, and **Resume** opens that conversation. If the folder has no saved conversation but has earlier ones, **Resume** shows after you select one. For the other agents the picker shows no list, because the plugin cannot list their conversations for one folder with certainty. Open an older conversation from the agent itself. For Muse Code, Kimi Code and Grok Build the list also works after you closed the workspace that held the conversation. Muse Code titles a conversation with its session name.
 
 ### Use the drawer
 
@@ -173,7 +173,7 @@ The menu groups its available actions under clear headings. A group appears when
 | **Storage** | **Upload file** | Always. | Closes the drawer and opens the upload window for the folder of this workspace. See [The terminal](terminal.md). |
 | **Storage** | **Export bundle** | Always. | Saves the settings of this workspace in a file. See [Workspace settings and automation](workspace-settings-and-automation.md). |
 | **Advanced** | **Workspace settings** | Always. | Opens **Workspace settings** with the tabs **Variables**, **Terminal** and **Start options** for this workspace. See [Workspace settings and automation](workspace-settings-and-automation.md). |
-| **Advanced** | **Protection settings…** | When person-only protection controls are available. | Opens a dialog with one row for each share and secret protection. Each row is **Use the server default**, **On** or **Off** for this workspace. Turning a protection Off asks first. Secret routing applies when the workspace starts; save and sweep choices apply at the next home save or timed sweep. A shared home keeps the strictest saved-workspace choice. Unsupported MCP environments show a shell-access warning. See [The share guard](share-guard.md). |
+| **Advanced** | **Protection settings…** | When person-only protection controls are available. | Opens a dialog with one row for each share and secret protection. Each row is **Use the server default**, **On** or **Off** for this workspace. The row **Keep shared secrets from helpers** has the field **Secrets this helper may get** for the names of vault secrets that the helper may receive. Turning a protection Off asks first. Secret routing applies when the workspace starts; save and sweep choices apply at the next home save or timed sweep. A shared home keeps the strictest saved-workspace choice. Unsupported MCP environments show a shell-access warning. See [The share guard](share-guard.md). |
 | **Advanced** | **Agent rights and limits…** | When person-only workspace overrides are available. | Sets this workspace's plugin tools, access and limits. |
 | **Advanced** | **Move to another server…** | The workspace is a top-level workspace, and moving is on for the server and for this workspace. | Opens the move dialog. See "Move a workspace to another server". |
 | **Advanced** | **Commands other workspaces may send** | This is a sub-agent workspace. | Opens the list of commands that another workspace may type into this one without asking. A person edits the list here. See [Plugin management tools for agents](agent-tools.md). |
@@ -217,6 +217,7 @@ When you close a workspace, the plugin reads from the exit screen or from the fi
 
 - **Claude Code** shows the name of a conversation on exit when you named it. The plugin looks for the matching conversation in the project store of the folder and saves its identifier. So **Resume** opens the right conversation and not the picker of Claude Code. If several conversations have the same name and the plugin cannot decide, it keeps the name. Claude Code may then show its own list.
 - **Codex CLI** conversations come from the files of Codex. The plugin skips the helper threads that Codex keeps next to your own.
+- **Muse Code**, **Kimi Code** and **Grok Build** print no conversation identifier when they exit. The plugin finds the conversation in the session files of each agent. When you press Ctrl-C in the pane and then Enter, the same conversation resumes. A restricted run keeps the conversation it started with.
 - **OpenCode** resumes the newest conversation of this folder, not the newest conversation of any folder.
 - **Codex CLI**, **Kilo Code** and **Goose** continue their newest saved conversation when the agent exits and starts again in the same workspace. The workspace does not open a blank chat at each restart.
 
@@ -311,6 +312,7 @@ An agent can only propose a move. The proposal is a line in the Activity tray wi
 The layout changes when the page is 480 pixels wide or less.
 
 - **The tab at the left edge is short.** It shows three parts: open or close the drawer, the microphone and a "more" button (three dots). Press "more" to show pin, temporary terminal, SSH or tmux copy, paste, copy and voice. These parts fold again after five seconds, after you use one, and when the drawer opens. Drag the first part up or down to move the tab. The tab never goes above the Unraid header.
+- **Change agent sits in the same row as the chosen agent.** In **New workspace**, when the list of agents is folded to the chosen agent, the button **Change agent** shows beside it. A narrow screen moves the button to the next line.
 - **Rows are taller.** Each row is 44 pixels high. A name may use two lines and breaks at hyphens and dots. A name does not scroll.
 - **No hover card.** Press and hold a row for about half a second to open the details sheet. You can also use **Details** in the row menu. The sheet shows the full name and the full path.
 - **Dialogs use the full width.** The buttons are 44 pixels high, and the action buttons stay at the bottom of the dialog.
@@ -378,6 +380,9 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-11-30** — **Choose conversation…** also lists the earlier conversations of a folder for Muse Code, Kimi Code and Grok Build, and Ctrl-C then Enter in the pane of these agents resumes the same conversation. Spec `docs/specs/RESUME_IDENTITY_PER_WORKSPACE.md`, issues #1127, #1134.
+- **2026-11-30** — **Protection settings…** shows **Keep shared secrets from helpers** with the field **Secrets this helper may get**. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1106.
+- **2026-11-27** — On a phone, **Change agent** sits in the same row as the chosen agent in **New workspace**. Issue #1104.
 - **2026-11-23** — The row menu uses **Session**, **Workspace**, **Background jobs**, **Storage**, **Advanced** and **Danger** groups. Submenus open as flyouts or as a phone page with **Back**. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1076.
 - **2026-11-18** — **Protection settings…** includes the secret protections. A shared home keeps the strictest saved-workspace choice. Secret routing applies at workspace start; home-save and sweep choices apply at the next save or sweep. Spec `docs/specs/SECRET_GUARD.md`, issue #1017.
 - **2026-11-17** — A workspace shows **Unraid Starting** only during array startup or while an automatic array start waits for its first mount. A stopped array shows **Storage Unavailable**. Spec `docs/specs/WORKSPACE_PATH_WAIT_RETRY.md`, issue #1016.

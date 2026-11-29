@@ -78,6 +78,10 @@ Saved limit changes apply to new phone connections. The conversation choice appl
 
 The plugin checks the key list of the server when it starts and then every minute. It removes a device key at once when the key lost its restrictions, for example after Unraid rebuilt its key list. A red box on the card then reads **Key removed: options were lost**. Add the device again. Select **Dismiss** to clear the box.
 
+## If the phone cannot open a conversation
+
+The phone can open a conversation of a shared Codex workspace and drive it. It can show the mode of the conversation, but it cannot change the mode. When the phone cannot start the Codex history service, the plugin shows the reason: **Another process holds the Codex history socket and it is not the plugin's server. It was not stopped.** The message lists the process ids. The plugin does not stop a process that is not its own. Stop that process yourself, or ask who started it, and then try again from the phone.
+
 ## Turn it off
 
 Set **ChatGPT Remote for Codex** to **Off**. The plugin stops the Codex service for the phone. It refuses every command from a phone. The device list is hidden. Your keys stay saved, so you can turn the feature on again.
@@ -89,6 +93,7 @@ The plugin stops the Codex service for the phone before it closes your sessions.
 <details>
 <summary>Change history</summary>
 
+- **2026-11-29** — The phone opens and drives a conversation of a shared Codex workspace, it may echo but never change the mode of a conversation, and a start that meets a foreign process on the Codex history socket gives a clear message. Spec `docs/specs/CODEX_REMOTE_APP.md`, issues #1105, #1108, #1080.
 - **2026-11-27** — After a plugin upgrade, the plugin restores a shared server and resumes an idle terminal without automatic Continue; a busy terminal stays open with **Sharing needs a restart**. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1102.
 - **2026-11-27** — The phone shows only conversations of running shared workspaces without file or credential protection. The choice **All saved conversations** is gone; a saved choice becomes **Running workspaces only**. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1098.
 - **2026-11-26** — A workspace with file or credential protection on is not shared with the ChatGPT app. The phone now gets the same sandbox and approval setting as the terminal. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1098.

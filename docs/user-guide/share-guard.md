@@ -35,8 +35,11 @@ Words used on this page:
 | **Drop admin powers** | The hidden view drops the admin powers that could undo it or reach past it: mounts, other processes, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It keeps the boot disk (`/boot`), the cron folders and the web folder of the server (`/usr/local/emhttp`) read-only. The plugin's own folder on the boot disk is read-only in every hidden view, with this setting On or Off, except its data folders. Applies only when the hidden view is On. | On |
 | **Keep the parent checkout read-only** | A helper that works in a git worktree cannot write to the checkout of its parent project. It can write to its own worktree folder and to the repository's `.git` folder, so it can still commit and push. Applies only when the hidden view is On. | On |
 | **Hide credentials from sub-agents** | The helper view hides existing Git, GitHub, Git-server, SSH, Docker and cloud credential paths in the shared home. This still works when the hidden share view is Off. If the plugin cannot hide a path, the helper does not start. | On for helpers |
+| **Keep shared secrets from helpers** | A helper that an agent starts gets no shared secret from the vault, and no general variable that looks like a secret. The agent that starts it may name secrets that it has itself, and only those pass. A workspace that an agent makes keeps this protection too. The dialog shows the field **Secrets this helper may get** under this row. | On |
 
 The master setting **Guard the share filesystem (recommended)** comes first. When it is Off, the six share protections are off for every workspace. It does not turn off secret protections or **Hide credentials from sub-agents**.
+
+The protection **Keep shared secrets from helpers** protects secrets, not shares. Its server default (Settings, Configuration, Protections) applies to helpers that were made after the protection came in. Turn it On for one older helper in **Protection settings…** to filter that helper too.
 
 The value of a protection for one workspace is its own choice, or else the server default. The plugin fixes the value when the workspace starts.
 
@@ -81,6 +84,8 @@ An agent cannot change these settings.
 5. Expect: a short message says that the change applies from the next start of the workspace. The Activity tray shows one record for each protection that you changed. Close and start the workspace again to use it.
 
 The dialog says when the master setting is Off. Then the six share protections are off, whatever you choose in the dialog. Credential hiding follows its own setting.
+
+Under **Keep shared secrets from helpers**, type the names of vault secrets in **Secrets this helper may get**, separated by commas. Only those names pass to the helper. An empty field means none. Only you change this list after the helper starts. A bad name refuses the whole save.
 
 Only you can turn a protection Off or return a workspace to the server default. An agent can turn **Hide credentials from sub-agents** On for its own workspace or a child workspace. An agent cannot turn it Off or remove that choice.
 
@@ -130,6 +135,7 @@ A helper cannot read `~/.claude/secrets`. To give helpers one key (for example t
 <details>
 <summary>Change history</summary>
 
+- **2026-11-29** — New protection **Keep shared secrets from helpers** and the field **Secrets this helper may get**. A helper that an agent starts, and a workspace that an agent makes, gets no shared secret unless the agent names it. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issues #1106, #1129, #1132.
 - **2026-11-26** — In the hidden view, the plugin's own folder on the boot disk is read-only, except its data sub-folder. A helper can no longer add a new file there, and its next start ignores what it writes in its own record about its protections. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issue #1009.
 - **2026-11-25** — New setting **Keep the parent checkout read-only**: a helper cannot write to the checkout of its parent project. A helper can read keys that you put in the folder `~/.config/aicli/helper-keys/`; the folder is read-only for the helper, and `~/.claude/secrets` stays hidden. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issues #1074 and #1083.
 - **2026-11-24** — Helpers hide existing credential paths from their shared home. The protection works when the share view is off, and an agent can only turn it on. Spec `docs/specs/SUBAGENT_CREDENTIAL_HIDING.md`, issue #1032.
