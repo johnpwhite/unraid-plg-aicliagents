@@ -33,6 +33,7 @@ final class ProtectionChangeRecorder {
         'guard_view_caps'               => 'Share guard: capabilities',
         'guard_view_parent_checkout'             => 'Share guard: parent checkout read-only',
         'guard_hide_credentials_helpers' => 'Hide credentials from sub-agents',
+        'guard_helper_secrets'          => 'Keep shared secrets from helpers',
         // RELAY_NOTICE_WORDING.md (#1082): a direct message mode and custom typed notice.
         'relay_dm_mode'                 => 'Relay direct-message handling',
         'relay_dm_act_custom'           => 'Relay direct-message notice text',
@@ -278,7 +279,7 @@ final class ProtectionChangeRecorder {
             'secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'secret_sweep_interval_minutes',
             'secret_sweep_limit_seconds', 'secret_snapshot_limit_seconds',
             // #1032: a switch about credentials, not a credential. It showed "(hidden)" in the Activity tray.
-            'guard_hide_credentials_helpers',
+            'guard_hide_credentials_helpers', 'guard_helper_secrets',
         ], true);
         if (!$secretGuardSetting && $key !== 'notebook_allow_prod_secrets' && preg_match(self::SECRET_NAME, $key) === 1) return '(hidden)';
         if (isset(self::WORDS[$key][$value])) return self::WORDS[$key][$value];

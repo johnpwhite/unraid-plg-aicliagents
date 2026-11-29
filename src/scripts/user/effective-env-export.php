@@ -17,7 +17,12 @@ require_once $manager;
 // buildLaunchEnv adds the launch-only OpenCode skill-scan switches (#741). A pinned
 // older manager has only buildEffectiveEnv; use that then.
 $builder = method_exists('\AICliAgents\Services\EnvService', 'buildLaunchEnv') ? 'buildLaunchEnv' : 'buildEffectiveEnv';
-$env = \AICliAgents\Services\EnvService::$builder($rootDir !== '' ? $rootDir : null, $agentId);
+// HELPER_SECRET_GUARD.md R3: AICLI_SESSION_ID names the workspace, so the launch filter of a helper applies. An older
+// manager ignores the extra arguments.
+$sessionId = getenv('AICLI_SESSION_ID');
+// The dropped names are logged once for each launch, not on a reload (M8). An older manager has no such switch.
+if ($mode === 'startup' && property_exists('\AICliAgents\Services\EnvService', 'logFilterDrops')) \AICliAgents\Services\EnvService::$logFilterDrops = true;
+$env = \AICliAgents\Services\EnvService::$builder($rootDir !== '' ? $rootDir : null, $agentId, null, is_string($sessionId) && $sessionId !== '' ? $sessionId : null);
 $names = [];
 foreach ($env as $key => $value) {
     if (\AICliAgents\Services\EnvService::isReservedKey($key)) {

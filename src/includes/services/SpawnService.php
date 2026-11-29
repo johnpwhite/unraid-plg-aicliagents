@@ -849,6 +849,16 @@ class SpawnService
                 $viewInput = ['hostPaths' => $hostPaths, 'taskPaths' => ShfsView::extractTaskPaths($task)];
             }
 
+            // HELPER_SECRET_GUARD.md R2, R5: the vault names that the helper may get. Checked before any side effect; a bad name
+            // refuses the whole request. A run (a script) has its own vault list and gets no secret scope here.
+            $secretGrant = [];
+            // A script run and the sign-in workspace of the run user have their own vault rules and get no secret scope.
+            $scoped = !$isRun && !is_array($run['runUserSignIn'] ?? null);
+            if ($scoped) {
+                [$secretGrant, $secretError] = self::checkSecretKeys($p['secretKeys'] ?? null, $callerId);
+                if ($secretError !== null) return ['error' => $secretError];
+            }
+
             // Folder or worktree: exactly one.
             $path = trim((string)($p['path'] ?? ''));
             $wtReq = is_array($p['worktree'] ?? null) ? $p['worktree'] : null;
@@ -991,6 +1001,23 @@ class SpawnService
                 // R18b: the sign-in workspace of the run user. It is a normal workspace that a person controls.
                 $record['spawn']['runUserSignIn'] = $run['runUserSignIn'] + ['runAs' => $runAs];
             }
+            // HELPER_SECRET_GUARD.md R2, R5, I3: the host-side protection record, written before the workspace is saved, so the first
+            // launch already filters. `secretScope` marks a helper of this version; `secretAllow` is the grant. The helper cannot
+            // change this record (the guard folder is read-only in its view). A caller that runs in a view cannot write the guard
+            // folder: the spawn still goes on. The requested names then travel in the store record (`spawn.secretKeys`), and the
+            // first host-side start writes the record with the scope (TerminalService), after it checks the names again against
+            // what the PARENT receives (deferredSecretKeys()).
+            $secretDeferred = false;
+            if (!$scoped) {
+                // Written here, so the default scope of a record that THIS version makes does not reach a run (its approval lists its own keys).
+                GuardRecordStore::markHelper($id, GuardRecordStore::planOf($record), false, []);
+            } else {
+                if (!GuardRecordStore::markHelper($id, GuardRecordStore::planOf($record), true, $secretGrant)) {
+                    GuardRecordStore::remove($id);
+                    $secretDeferred = true;
+                    if ($secretGrant !== []) $record['spawn']['secretKeys'] = $secretGrant;
+                }
+            }
             // WORKSPACE_REPARENT.md: a person can move the caller under a parent while this call runs. The caller is checked again
             // under the save lock, so a sub-agent never starts a sub-agent (one level only).
             $callerNowHelper = false;
@@ -1000,9 +1027,11 @@ class SpawnService
                 return (bool)ConfigService::saveWorkspaces(['sessions' => [$record]], []);
             }, $lockBusy);
             if ($callerNowHelper) {
+                GuardRecordStore::remove($id);
                 return ['error' => 'The workspace that asked became a sub-agent while this call ran, and a sub-agent workspace cannot start another sub-agent workspace. ' . self::undoWithoutRecord($id, $madeWorktree)];
             }
             if (!$saved) {
+                GuardRecordStore::remove($id);
                 // #865 third review 1: no record exists, so only the mark, the worktree and the branch of this call are undone.
                 return ['error' => ($lockBusy ? 'The workspace list is busy with another save, so this change was not saved. Retry in a moment.' : (ConfigService::lastWorkspaceSaveMessage() ?? 'Could not save the sub-agent workspace.')) . ' ' . self::undoWithoutRecord($id, $madeWorktree)];
             }
@@ -1057,6 +1086,9 @@ class SpawnService
                 ($isRun ? "Run workspace '$name'" : "Sub-agent workspace '$name'") . " started by '$callerName'",
                 ['parent' => $callerId, 'taskTitle' => $title, 'autoClose' => $autoClose, 'delivery' => $delivery]);
 
+            // R5: one Activity entry for a grant. Names only, never a value.
+            if ($scoped && $secretGrant !== []) GuardEventService::recordSecretGrant($callerId, $callerName, $id, $name, $secretGrant);
+
             $mine2 = self::runningHelpers($callerId, $agentId)[1];
             $result = [
                 'id' => $id, 'workspaceId' => $id, 'name' => $name, 'path' => $folder, 'agentId' => $agentId,
@@ -1070,13 +1102,17 @@ class SpawnService
             if ($promptDecision['reason'] !== '') {
                 $result['capabilityNotes'] = [$promptDecision['reason'] . ' The task was sent through workspace input instead.'];
             }
+            if ($scoped) {
+                // R5: what the helper gets of the shared secrets. `protected` is false when a person turned the protection off.
+                $result['secrets'] = ['protected' => !empty(GuardPolicy::effectiveForLaunch((array)$created)['helperSecrets']), 'granted' => $secretGrant] + ($secretDeferred ? ['deferred' => true] : []);
+            }
             if ($worktree !== null) $result['worktree'] = ['path' => $worktree['path'], 'branch' => $worktree['branch'], 'base' => $worktree['base'], 'sparse' => $worktree['sparse'] ?? []];
             if (!empty($filesNote['note'])) $result['note'] = $filesNote['note'];
             if ($deliveryNote !== '') $result['deliveryNote'] = $deliveryNote;
             if ($viewInput !== null) {
                 // #972: what the helper sees of the share filesystem. bound: path, mode (ro|rw), source (pool|shfs|network).
                 $protections = GuardPolicy::effectiveForLaunch((array)$created);
-                $on = !empty($protections['view']) || !empty($protections['credentials']);
+                $on = !empty($protections['view']) || !empty($protections['credentials']) || !empty($protections['helperSecrets']);
                 $viewPlan = $on
                     ? ShfsView::planForRecord($created, $folder, null, ShfsView::credentialHomes((string)(ConfigService::getConfig()['user'] ?? 'root')))
                     : ['binds' => [], 'masks' => [], 'skipped' => []];
@@ -1100,6 +1136,85 @@ class SpawnService
             $undo = !$recordSaved && ($id !== '' || $madeWorktree !== null) ? ' ' . self::undoWithoutRecord($id, $madeWorktree) : '';
             return ['error' => 'The sub-agent workspace could not be started: ' . self::safeText($e->getMessage(), 300) . $undo];
         }
+    }
+
+    /**
+     * R5: why one requested name cannot be given, or null. A sentence that names the name (never a value).
+     * @param mixed $name
+     * @param array<string,string> $vault
+     * @param list<string>|null $callerAllow the names that the giver receives (null: every name)
+     */
+    private static function secretKeyProblem($name, array $vault, ?array $callerAllow): ?string
+    {
+        if (!is_string($name) || !GuardRecordStore::validName($name)) {
+            return (is_string($name) ? "'" . self::safeText($name, 60) . "'" : 'an entry') . ' is not a valid vault key name (capital letters, digits and underscores).';
+        }
+        if (SecretService::isInternalKey($name)) return "'$name' is a key of the plugin itself and is never given to a helper.";
+        if (!array_key_exists($name, $vault)) return "'$name' is not in the vault.";
+        if ($callerAllow !== null && !in_array($name, $callerAllow, true)) return "this workspace does not receive '$name' itself, so it cannot give it to a helper.";
+        return null;
+    }
+
+    /**
+     * I3: the names that a helper may get when its protection record is made by its FIRST host-side start (the spawn ran in a
+     * view and could not write the record). The store is writable by workspaces, so the list in `spawn.secretKeys` is checked
+     * again here against what the PARENT receives (its trusted record). A name that fails is dropped; the log names it, never a
+     * value. Nothing is returned when a protection record exists already.
+     * @param array<string,mixed> $record the workspace record from the store
+     * @return list<string>
+     */
+    public static function deferredSecretKeys(array $record): array
+    {
+        $id = (string)($record['id'] ?? '');
+        $spawn = is_array($record['spawn'] ?? null) ? $record['spawn'] : [];
+        $raw = $spawn['secretKeys'] ?? null;
+        if ($id === '' || !is_array($raw) || $raw === [] || GuardRecordStore::read($id) !== null) return [];
+        $parentId = (string)($spawn['parent'] ?? $record['createdBy'] ?? '');
+        $parent = $parentId !== '' ? self::findRecord($parentId) : null;
+        if ($parent === null) {
+            LogService::log("Helper $id: the secret names that its spawn asked for were dropped: its parent is not known (HELPER_SECRET_GUARD)", LogService::LOG_WARN, 'Spawn');
+            return [];
+        }
+        $vault = SecretService::getAgentSecrets();
+        $parentAllow = SecretGuardService::helperSecretFilter((string)($parent['path'] ?? ''), (string)($parent['agentId'] ?? ''), $parentId);
+        $ok = [];
+        $dropped = [];
+        foreach ($raw as $name) {
+            if (self::secretKeyProblem($name, $vault, $parentAllow) === null) $ok[(string)$name] = true;
+            else $dropped[] = is_string($name) ? self::safeText($name, 60) : '?';
+        }
+        if ($dropped !== []) LogService::log("Helper $id: dropped secret names that its parent does not receive or that are not valid: " . implode(', ', $dropped) . ' (HELPER_SECRET_GUARD)', LogService::LOG_WARN, 'Spawn');
+        $names = array_keys($ok);
+        sort($names, SORT_STRING);
+        return $names;
+    }
+
+    /**
+     * HELPER_SECRET_GUARD.md R5: check the `secretKeys` of a spawn request. Every name must be a valid vault key name, not a
+     * plugin-internal key, in the vault now, and a name that the caller itself receives (a caller that is a helper with the
+     * protection on has only the names of its own allow list). One bad name refuses the whole request.
+     * @param mixed $raw
+     * @return array{0:list<string>,1:?string} the sorted names, and an error sentence
+     */
+    public static function checkSecretKeys($raw, string $callerId): array
+    {
+        if ($raw === null || $raw === []) return [[], null];
+        if (!is_array($raw) || array_keys($raw) !== range(0, count($raw) - 1)) return [[], 'secretKeys must be a list of vault key names.'];
+        if (count($raw) > 32) return [[], 'secretKeys holds at most 32 names.'];
+        $vault = SecretService::getAgentSecrets();
+        $callerRecord = self::findRecord($callerId);
+        $callerAllow = $callerRecord !== null
+            ? SecretGuardService::helperSecretFilter((string)($callerRecord['path'] ?? ''), (string)($callerRecord['agentId'] ?? ''), $callerId)
+            : null;
+        $out = [];
+        foreach ($raw as $name) {
+            $problem = self::secretKeyProblem($name, $vault, $callerAllow);
+            if ($problem !== null) return [[], 'secretKeys: ' . $problem . ' Nothing was started.'];
+            $out[(string)$name] = true;
+        }
+        $names = array_keys($out);
+        sort($names, SORT_STRING);
+        return [$names, null];
     }
 
     /**

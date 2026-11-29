@@ -442,12 +442,12 @@ class TerminalService {
      * The environment of a restricted run as shell `export` lines, built by root from the same five tiers as
      * effective-env-export.php (finding 12). The run user cannot read the vault, so it reads this file instead.
      */
-    private static function restrictedEnvText(string $rootDir, string $agentId, ?array $vaultKeys = null): string
+    private static function restrictedEnvText(string $rootDir, string $agentId, ?array $vaultKeys = null, ?string $workspaceId = null): string
     {
         $builder = method_exists(EnvService::class, 'buildLaunchEnv') ? 'buildLaunchEnv' : 'buildEffectiveEnv';
         $text = '';
         // #993: a restricted run gets no global vault key, only the names its approval lists (none by default).
-        $env = EnvService::$builder($rootDir !== '' ? $rootDir : null, $agentId, $vaultKeys === null ? null : array_values(array_filter($vaultKeys, 'is_string')));
+        $env = EnvService::$builder($rootDir !== '' ? $rootDir : null, $agentId, $vaultKeys === null ? null : array_values(array_filter($vaultKeys, 'is_string')), $workspaceId);
         foreach ((array)$env as $key => $value) {
             $key = (string)$key;
             if (EnvService::isReservedKey($key) || preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $key) !== 1) continue;
@@ -1177,7 +1177,10 @@ class TerminalService {
         // exports AICLI_GUARD_HOOKS=1 for the agent hooks. The AICLI_ prefix is reserved: no env tier can set these.
         // #1009: the first start of a workspace that has a parent, on the host, is the trust point for its record: it gets its
         // helper mark and its plan from the store as they are now. A later start never adds or replaces a plan from the store.
-        if (SpawnService::hasParent($guardRecord)) GuardRecordStore::markHelper((string)$id, GuardRecordStore::planOf($guardRecord));
+        // HELPER_SECRET_GUARD.md I2, I3: a record that is made now has the secret scope. The names that the spawn asked for (when it
+        // ran in a view and could not write the record) are checked again against what the parent receives.
+        if (SpawnService::hasParent($guardRecord)) GuardRecordStore::markHelper((string)$id, GuardRecordStore::planOf($guardRecord), null, SpawnService::deferredSecretKeys($guardRecord));
+        elseif ((string)($guardRecord['createdVia'] ?? '') !== '') GuardRecordStore::markAgentCreated((string)$id);
         $guardOn = GuardPolicy::effectiveForLaunch($guardRecord);
         $env['AICLI_GUARD_SHELL'] = $guardOn['shell'] ? '1' : '0';
         $env['AICLI_GUARD_HOOKS'] = $guardOn['hooks'] ? '1' : '0';
@@ -1224,7 +1227,7 @@ class TerminalService {
                 $argsSource = ArgsService::getIdArgsPath((string)$id);
                 $argsJson = is_file($argsSource) ? (string)@file_get_contents($argsSource) : '';
                 if ($argsJson === '' || json_decode($argsJson, true) === null) $argsJson = '{"args":""}';
-                $envText = self::restrictedEnvText((string)$path, (string)$agentId, isset($runMeta['vaultKeys']) ? (array)$runMeta['vaultKeys'] : null);
+                $envText = self::restrictedEnvText((string)$path, (string)$agentId, isset($runMeta['vaultKeys']) ? (array)$runMeta['vaultKeys'] : null, (string)$id);
                 $privateFilesReady = RunUserService::writePrivateFile((string)$id, 'args.json', $argsJson)
                     && RunUserService::writePrivateFile((string)$id, 'env.sh', $envText);
             }
@@ -1271,7 +1274,7 @@ class TerminalService {
         // the hidden share view. Credential protection also uses a private mount view, even when share protection is off.
         // Restricted runs keep their own view. The plan is made here, and the command below is wrapped with the mount script (fail closed).
         $shfsPlan = null;
-        if (!$runUserView && $origin !== self::ORIGIN_BRIDGE_WARM && !empty($path) && ($guardOn['view'] || $guardOn['credentials'])) {
+        if (!$runUserView && $origin !== self::ORIGIN_BRIDGE_WARM && !empty($path) && ($guardOn['view'] || $guardOn['credentials'] || !empty($guardOn['helperSecrets']))) {
             $shfsPlan = ShfsView::planForRecord($guardRecord, (string)$path, null, ShfsView::credentialHomes($username));
             if ($guardOn['view']) {
                 $env['AICLI_GUARD_VIEW'] = '1';

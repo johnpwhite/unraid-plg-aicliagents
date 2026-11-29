@@ -14,8 +14,8 @@ class GuardPolicy
 {
     /** The protection names, in the order of the UI. */
     public const SHARE_NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewParentCheckout'];
-    public const SECRET_NAMES = ['secretMcp', 'secretSnapshot', 'secretSweep', 'credentials'];
-    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewParentCheckout', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials'];
+    public const SECRET_NAMES = ['secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets'];
+    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewParentCheckout', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets'];
 
     /** Protection name => the server key. `view` has two keys: see serverKey(). */
     public const SERVER_KEYS = [
@@ -29,6 +29,7 @@ class GuardPolicy
         'secretSnapshot' => 'secret_snapshot_redaction',
         'secretSweep' => 'secret_live_sweep',
         'credentials' => 'guard_hide_credentials_helpers',
+        'helperSecrets' => 'guard_helper_secrets',
     ];
     public const KEY_VIEW_HELPERS = 'guard_view_helpers';
     public const KEY_VIEW_PARENTS = 'guard_view_parents';
@@ -47,6 +48,7 @@ class GuardPolicy
         'secret_snapshot_redaction' => '1',
         'secret_live_sweep' => '1',
         'guard_hide_credentials_helpers' => '1',
+        'guard_helper_secrets' => '1',
     ];
 
     /** @return array<string,mixed> the plugin config (the ShfsView seam first, for tests) */
@@ -94,6 +96,9 @@ class GuardPolicy
         foreach (self::NAMES as $name) {
             $key = self::serverKey($name, $hasParent);
             // Credentials are a helper-workspace default. A person can still opt a top-level workspace in with its own override.
+            // Credentials are a helper-workspace default. Shared secrets are not tied to the kind: their server default applies to
+            // every workspace whose host-side record has the secret scope (a helper, or a workspace that an agent made;
+            // HELPER_SECRET_GUARD.md R1, R2, I2). The scope check is in effectiveProtections().
             if ($name === 'credentials' && !$hasParent) {
                 $out[$name] = false;
                 continue;
@@ -141,6 +146,9 @@ class GuardPolicy
         $out = [];
         foreach (self::NAMES as $name) {
             $value = isset($over[$name]) ? $over[$name] === 'on' : $defaults[$name];
+            // HELPER_SECRET_GUARD.md R2: the server default of helperSecrets applies only to a helper whose protection record
+            // has `secretScope: true` (a helper made from this version on). An older helper reads the default as Off.
+            if ($name === 'helperSecrets' && !isset($over[$name]) && empty($workspaceRecord['_guardSecretScope'])) $value = false;
             // The share-guard master switch controls only share protections. The
             // independent secret protections stay on when the share guard is off.
             if (!$value || (in_array($name, self::SHARE_NAMES, true) && !self::masterOn($config))) {

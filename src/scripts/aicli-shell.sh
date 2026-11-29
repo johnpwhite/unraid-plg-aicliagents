@@ -942,6 +942,10 @@ if ! tmux has-session -t "$SESSION" 2>/dev/null; then
     ( umask 077; : > "$RUN_SCRIPT" )
     chmod 600 "$RUN_SCRIPT"
     echo "#!/bin/bash" > "$RUN_SCRIPT"
+    # HELPER_SECRET_GUARD.md C3: this file will hold every secret of the session as `export NAME='value'` lines, and a hidden view
+    # of another workspace can read the folder it is in. bash holds the open file, so the script removes its own name first.
+    # Nothing reads the file again: tmux starts it once, and a hot reload runs effective-env-export.php, not this file.
+    printf 'rm -f -- "$0" 2>/dev/null || true\n' >> "$RUN_SCRIPT"
     printf 'export PLUGIN_SRC=%q\n' "$PLUGIN_SRC" >> "$RUN_SCRIPT"
     # #834: the quoted blocks below use ${MOUNT_ROOT} for the debug log, the crash records
     # and the close/closing/auto-reload sentinels. tmux does not pass this shell's

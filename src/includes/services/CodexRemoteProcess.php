@@ -885,7 +885,7 @@ final class CodexRemoteProcess {
             $home = self::pluginHome($user === '' ? 'root' : $user);
             // Match the terminal's effective environment without putting secrets in argv or logs.
             // proc_open receives this map as the child environment; the shell RUN_SCRIPT remains the TUI injector.
-            $launchEnv = EnvService::buildLaunchEnv($envPath, CodexRemoteService::AGENT_ID);
+            $launchEnv = EnvService::buildLaunchEnv($envPath, CodexRemoteService::AGENT_ID, null, $workspaceId);
             $env = array_merge(self::serverEnv($user), $launchEnv, $runtimeEnv);
             $env['HOME'] = $home;
             $env['CODEX_HOME'] = $home . '/.codex';

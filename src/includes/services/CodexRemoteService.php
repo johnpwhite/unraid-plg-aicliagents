@@ -366,7 +366,7 @@ final class CodexRemoteService {
     public static function workspaceProtected(array $ws): bool {
         try {
             $guard = GuardPolicy::effectiveForLaunch(array_merge($ws, ['id' => (string)($ws['id'] ?? '')]));
-            return !empty($guard['view']) || !empty($guard['credentials']);
+            return !empty($guard['view']) || !empty($guard['credentials']) || !empty($guard['helperSecrets']);
         } catch (\Throwable $e) {
             return true;
         }

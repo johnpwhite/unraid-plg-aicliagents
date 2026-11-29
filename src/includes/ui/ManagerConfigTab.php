@@ -26,7 +26,7 @@ $protectionKeys = [['guard_shell', '1'], ['guard_hooks', '1'], ['guard_view_help
 $protectionsGuardOn = (string)($config['shfs_guard'] ?? '1') === '1';
 $protectionsOn = 0;
 foreach ($protectionKeys as [$pk, $pd]) { if ($protectionsGuardOn && (string)($config[$pk] ?? $pd) === '1') $protectionsOn++; }
-$secretProtectionKeys = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers'];
+$secretProtectionKeys = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers', 'guard_helper_secrets'];
 $secretProtectionsOn = 0;
 foreach ($secretProtectionKeys as $sk) { if ((string)($config[$sk] ?? '1') === '1') $secretProtectionsOn++; }
 $secretSweepStatus = \AICliAgents\Services\SecretGuardService::sweepStatus();
@@ -517,6 +517,16 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['guard_hide_credentials_helpers'] ?? '1', "0", _('Off'))?>
                             </select>
                             <?=aicli_help_panel('guard-hide-credentials')?>
+                        </dd>
+                        <?php /* HELPER_SECRET_GUARD.md (#1106): a helper made from this version on gets no shared secret by default. */ ?>
+                        <dt>Keep shared secrets from helpers <?=aicli_help_btn('guard-helper-secrets', 'Keep shared secrets from helpers')?></dt>
+                        <dd>
+                            <select name="guard_helper_secrets" data-aicli-weaker="0" data-aicli-protection="Keep shared secrets from helpers" data-aicli-confirm-text="Turning this Off gives every new helper the shared secrets of the vault, for example the Forgejo token." aria-label="Keep shared secrets from helpers" data-testid="guard-helper-secrets" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_helper_secrets'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['guard_helper_secrets'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <div class="aicli-settings-help">A helper that an agent starts gets no shared secret from the vault, and no general variable that looks like a secret. The agent that starts it may pass the names of secrets it has itself. Applies to helpers made from this version on.</div>
+                            <?=aicli_help_panel('guard-helper-secrets')?>
                         </dd>
                         <?php /* SECRET_GUARD.md (#1017): these protections have their own workspace overrides and do not depend on the share guard master switch. */ ?>
                         <dt>Keep vault secrets out of agent shells <?=aicli_help_btn('secret-mcp-only', 'Keep vault secrets out of agent shells')?></dt>

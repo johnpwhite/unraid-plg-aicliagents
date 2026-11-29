@@ -119,6 +119,8 @@ class GuardEventService
         'secretSnapshot' => 'saved agent files redact secrets',
         'secretSweep' => 'live-home secret sweep',
         'credentials' => 'hide credentials from sub-agents',
+        'helperSecrets' => 'keep shared secrets from helpers',
+        'secretAllow' => 'shared secrets this helper may get',
         'relay_dm_mode' => 'direct-message handling',
     ];
 
@@ -150,6 +152,36 @@ class GuardEventService
             }
         } catch (\Throwable $e) {
             LogService::log('guard protection record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'GuardEventService');
+        }
+    }
+
+    /**
+     * HELPER_SECRET_GUARD.md R5: one Activity entry (and one ledger event) for the vault names that an agent gave to the helper
+     * that it started. The names only, never a value. Best effort.
+     * @param list<string> $names
+     */
+    public static function recordSecretGrant(string $callerId, string $callerName, string $helperId, string $helperName, array $names): void
+    {
+        try {
+            $names = array_values(array_unique(array_filter(array_map('strval', $names), static fn(string $n): bool => $n !== '')));
+            if ($helperId === '' || $names === []) return;
+            sort($names, SORT_STRING);
+            $title = 'Shared secrets given to a helper';
+            $detail = "'$callerName' gave the helper '$helperName' these vault secrets: " . implode(', ', $names) . '.';
+            if (class_exists(EventLedger::class)) {
+                EventLedger::append('guard.secret.granted', ['workspaceId' => $helperId], $title . ': ' . $helperName,
+                    ['workspaceId' => $helperId, 'by' => $callerId, 'names' => $names, 'count' => count($names)]);
+            }
+            if (class_exists(ActivityService::class)) {
+                $opId = 'guard_secret_grant_' . preg_replace('/[^A-Za-z0-9]/', '', $helperId) . '_' . bin2hex(random_bytes(3));
+                ActivityService::register($opId, 'admin', $title, ['meta' => [
+                    'tool' => 'helper_secret_grant', 'kind' => 'record', 'workspaceId' => $helperId,
+                    'by' => ['agentName' => $callerName, 'workspaceName' => $callerName],
+                ]]);
+                ActivityService::finish($opId, $detail);
+            }
+        } catch (\Throwable $e) {
+            LogService::log('secret grant record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'GuardEventService');
         }
     }
 

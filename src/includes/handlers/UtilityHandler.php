@@ -424,9 +424,13 @@ class UtilityHandler {
         if ($record === null) return ['status' => 'error', 'message' => 'Workspace not found'];
         // #1009: show what the launch trusts (the protection record), not the fields the workspace can edit itself.
         $trusted = \AICliAgents\Services\GuardPolicy::trustedView($record);
+        $guardRecord = \AICliAgents\Services\GuardRecordStore::trustedRecord($record);
         return [
             'status' => 'ok',
             'protections' => (object)$trusted['overrides'],
+            // HELPER_SECRET_GUARD.md R6: the names this helper may get from the vault (from the host-side record).
+            'secretAllow' => array_values((array)$guardRecord['_guardSecretAllow']),
+            'secretScope' => !empty($guardRecord['_guardSecretScope']),
             'defaults' => \AICliAgents\Services\GuardPolicy::serverDefaults($trusted['hasParent']),
             'masterOn' => \AICliAgents\Services\GuardPolicy::masterOn(),
             'secretMcpFallback' => \AICliAgents\Services\SecretGuardService::shellFallbackNotice((string)($record['agentId'] ?? '')),
@@ -455,6 +459,30 @@ class UtilityHandler {
         [$new, $err] = \AICliAgents\Services\GuardPolicy::validateOverrides($raw);
         if ($err !== null) return ['status' => 'error', 'message' => $err];
         if (self::workspaceRecordById($id) === null) return ['status' => 'error', 'message' => 'Workspace not found'];
+        // HELPER_SECRET_GUARD.md R6: the list of vault names a helper may get. Only this person's POST writes it. A missing field
+        // leaves the list as it is; an empty list clears it. A name that is not a valid vault key name refuses the whole save, before anything else is saved (M9).
+        $allowNew = null;
+        $allowBefore = array_values((array)\AICliAgents\Services\GuardRecordStore::trustedRecord((array)self::workspaceRecordById($id))['_guardSecretAllow']);
+        if (array_key_exists('secretAllow', $_POST)) {
+            $rawAllow = $_POST['secretAllow'];
+            if (is_string($rawAllow)) {
+                $decoded = json_decode($rawAllow, true);
+                $rawAllow = is_array($decoded) ? $decoded : (trim($rawAllow) === '' ? [] : preg_split('/[\s,]+/', trim($rawAllow)));
+            }
+            if (!is_array($rawAllow)) return ['status' => 'error', 'message' => 'The list of secrets must be a list of vault key names.'];
+            $allowNew = [];
+            foreach ($rawAllow as $n) {
+                $n = is_string($n) ? trim($n) : '';
+                if ($n === '') continue;
+                if (!\AICliAgents\Services\GuardRecordStore::validName($n)) return ['status' => 'error', 'message' => "'" . substr($n, 0, 60) . "' is not a valid vault key name (capital letters, digits and underscores)."];
+                $allowNew[$n] = true;
+            }
+            $allowNew = array_keys($allowNew);
+            sort($allowNew, SORT_STRING);
+            $sortedBefore = $allowBefore;
+            sort($sortedBefore, SORT_STRING);
+            if ($sortedBefore === $allowNew) $allowNew = null;
+        }
         // #1009: only a person lowers the helper mark of a workspace (this browser action; no agent tool reaches it).
         if (((string)($_POST['clearHelper'] ?? '')) === '1') {
             if (!\AICliAgents\Services\GuardRecordStore::clearHelper($id)) return ['status' => 'error', 'message' => 'Could not clear the helper mark of this workspace. Retry in a moment.'];
@@ -480,7 +508,7 @@ class UtilityHandler {
         $guardRec = \AICliAgents\Services\GuardRecordStore::read($id);
         $needsPlan = \AICliAgents\Services\SpawnService::hasParent(self::workspaceRecordById($id)) && ($guardRec === null || $guardRec["plan"] === null || $guardRec["plan"]["path"] === "");
         if ($needsPlan) $legacy = true;
-        if ($changed === [] && !$legacy && !$relayDmChanged) {
+        if ($changed === [] && !$legacy && !$relayDmChanged && $allowNew === null) {
             return ['status' => 'ok', 'protections' => (object)$new, 'relayDmMode' => $relayDmBefore, 'changed' => []];
         }
         if (!\AICliAgents\Services\ConfigService::setWorkspaceProtections($id, $new, $relayDmMode)) {
@@ -488,6 +516,14 @@ class UtilityHandler {
         }
         foreach ($changed as $name) {
             \AICliAgents\Services\GuardEventService::recordProtectionChange($id, $name, $before[$name] ?? 'default', $new[$name] ?? 'default');
+        }
+        if ($allowNew !== null) {
+            $helperNow = \AICliAgents\Services\SpawnService::hasParent(self::workspaceRecordById($id));
+            if (!\AICliAgents\Services\GuardRecordStore::setSecretAllow($id, $allowNew, $helperNow)) {
+                return ['status' => 'error', 'message' => 'Could not save the list of secrets for this workspace. Retry in a moment.'];
+            }
+            \AICliAgents\Services\GuardEventService::recordProtectionChange($id, 'secretAllow', $allowBefore === [] ? 'none' : implode(', ', $allowBefore), $allowNew === [] ? 'none' : implode(', ', $allowNew));
+            $changed[] = 'secretAllow';
         }
         if ($relayDmChanged) {
             \AICliAgents\Services\GuardEventService::recordProtectionChange($id, 'relay_dm_mode', $relayDmBefore, $relayDmMode);

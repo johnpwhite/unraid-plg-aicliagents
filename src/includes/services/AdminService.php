@@ -242,9 +242,10 @@ class AdminService {
             // one KEY => VALUE map — the exact set of vars a real launch would
             // export. We take array_keys() only; the values (several of which
             // ARE secret values by construction) never leave this scope.
+            // HELPER_SECRET_GUARD.md R9: $id makes it the same filter as the real launch.
             $envKeys = [];
             if ($path !== '' && $agentId !== '') {
-                try { $envKeys = array_values(array_keys(EnvService::buildEffectiveEnv($path, $agentId))); }
+                try { $envKeys = array_values(array_keys(EnvService::buildEffectiveEnv($path, $agentId, null, $id))); }
                 catch (\Throwable $e) { /* env is best-effort; never fail the whole lookup for it */ }
             }
             sort($envKeys, SORT_NATURAL | SORT_FLAG_CASE);
@@ -1313,7 +1314,9 @@ class AdminService {
             if ($voice !== null) $record['voice'] = $voice;
             // #937: a top-level workspace that a tool made records the workspace that made it. It is not a parent tie
             // (createdBy stays 'human'); the drawer, the close powers and the sub-agent caps never read this field.
-            if ($markCreator && !$asChild && $callerId !== '') $record['createdVia'] = $callerId;
+            // #1132: aicli_create_workspace records the creator too (not only aicli_create_and_start_workspace). A caller that runs in a
+            // view cannot write the guard folder; the first host-side start sees `createdVia` and writes the secret scope.
+            if (!$asChild && $callerId !== '') $record['createdVia'] = $callerId;
             $helperNow = false;
             $lockBusy = false;
             $ok = ConfigService::withWorkspacesLock(static function () use ($record, $callerIsHelper, &$helperNow): bool {
@@ -1326,6 +1329,10 @@ class AdminService {
             if (!$ok) {
                 return ['error' => $lockBusy ? 'The workspace list is busy with another save, so this change was not saved. Retry in a moment.' : (ConfigService::lastWorkspaceSaveMessage() ?? 'Could not save the new workspace.')];
             }
+            // HELPER_SECRET_GUARD.md I2: a top-level workspace that an AGENT made gets the same secret scope as a helper, with an
+            // empty list, so an agent cannot get the full vault for a new workspace. (An asChild workspace is a helper: its record
+            // is made with the scope when the workspace is saved.) Best effort on the host; a person's tool call is not affected.
+            if ($callerId !== '' && !$asChild) GuardRecordStore::markAgentCreated($id);
             if ($favourite !== null) {
                 \AICliAgents\Services\FavouritesService::touch($favouriteId);
             }

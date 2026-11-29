@@ -173,7 +173,7 @@
  *                                running workspace.
  *   spawn --agent=<id> (--path=<folder> | --repo=<repo> --branch=<name> [--base=<ref>] [--sparse=<dir,dir>])
  *         [--name=<text>] [--model=<m>] [--effort=<e>] [--title=<text>] [--unattended]
- *         [--no-auto-close] [--max-minutes=<1-1440>] [--host-paths=<path>[:ro|:rw],...] [--file=<task file>] [task words...]
+ *         [--no-auto-close] [--max-minutes=<1-1440>] [--host-paths=<path>[:ro|:rw],...] [--secret-keys=<NAME>,...] [--file=<task file>] [task words...]
  *                                CHANGES state (AGENT_SPAWN_WORKSPACE.md). Starts a
  *                                sub-agent workspace in ONE call: it makes the workspace,
  *                                builds the launch flags from --model, --effort and
@@ -494,7 +494,7 @@ const ADMIN_AGENT_USAGE = [
     'schedule-continue' => 'schedule-continue <workspaceId> <at-epoch> [none|daily|weekly] [reason] [message] -- CHANGES state; ADD a Continue at a wall-clock time (e.g. when the quota resets); prints its entryId',
     'list-scheduled-continues' => 'list-scheduled-continues [workspaceId] -- the scheduled Continues of one workspace, or of all',
     'clear-scheduled-continue' => 'clear-scheduled-continue <workspaceId> [entryId] -- CHANGES state; remove one scheduled Continue, or all of the workspace when no entryId is given',
-    'spawn' => 'spawn --agent=<id> (--path=<folder> | --repo=<repo> --branch=<name> [--base=<ref>] [--sparse=<dir,dir>]) [--name=<text>] [--model=<m>] [--effort=<e>] [--title=<text>] [--unattended] [--no-auto-close] [--max-minutes=<1-1440>] [--host-paths=<path>[:ro|:rw],...] [--file=<task file>] [task words...] -- CHANGES state; starts a sub-agent workspace; the task is --file, the words, or stdin',
+    'spawn' => 'spawn --agent=<id> (--path=<folder> | --repo=<repo> --branch=<name> [--base=<ref>] [--sparse=<dir,dir>]) [--name=<text>] [--model=<m>] [--effort=<e>] [--title=<text>] [--unattended] [--no-auto-close] [--max-minutes=<1-1440>] [--host-paths=<path>[:ro|:rw],...] [--secret-keys=<NAME>,...] [--file=<task file>] [task words...] -- CHANGES state; starts a sub-agent workspace; the task is --file, the words, or stdin',
     'create-and-start' => 'create-and-start --agent=<id> --path=<folder> [--name=<text>] [--favourite=<id>] [--file=<path>] [task words...] -- CHANGES state; creates AND starts a top-level workspace with an optional first task (task from the words, --file or stdin)',
     'start-workspace' => 'start-workspace <id> -- CHANGES state; starts a closed workspace that you created (or any, for a person)',
     'stop-workspace' => 'stop-workspace <id> -- CHANGES state; closes a workspace that you created; a sub-agent with autoClose also leaves the list and its merged, clean worktree is removed',
@@ -990,7 +990,7 @@ try {
         case 'spawn':
             // AGENT_SPAWN_WORKSPACE.md. The task is --file=<path>, or the words after the flags, or stdin.
             [$spf, $spw] = adminAgentSplitFlags(array_slice($argv, 2),
-                ['agent', 'name', 'path', 'repo', 'branch', 'base', 'sparse', 'model', 'effort', 'title', 'file', 'unattended', 'no-auto-close', 'max-minutes', 'host-paths']);
+                ['agent', 'name', 'path', 'repo', 'branch', 'base', 'sparse', 'model', 'effort', 'title', 'file', 'unattended', 'no-auto-close', 'max-minutes', 'host-paths', 'secret-keys']);
             // #896: --file, then the words, then stdin. Read stdin only with no words: an open pipe must not replace or block them.
             $spTask = ($spw !== [] && empty($spf['file'])) ? implode(' ', $spw) : adminAgentReadBody($spf['file'] ?? null);
             $spArgs = ['agentId' => (string)($spf['agent'] ?? ''), 'task' => (string)($spTask ?? '')];
@@ -1013,6 +1013,10 @@ try {
                     if (preg_match('/^(.*):(ro|rw)$/D', $hp, $hpm) === 1) { $hp = $hpm[1]; $hpMode = $hpm[2]; }
                     $spArgs['hostPaths'][] = ['path' => $hp, 'mode' => $hpMode];
                 }
+            }
+            // #1106: --secret-keys=NAME,NAME (vault key names the helper may get; names you receive yourself).
+            if (isset($spf['secret-keys']) && is_string($spf['secret-keys']) && $spf['secret-keys'] !== '') {
+                $spArgs['secretKeys'] = array_values(array_filter(array_map('trim', explode(',', $spf['secret-keys'])), static fn($n) => $n !== ''));
             }
             if (!empty($spf['unattended'])) $spArgs['unattended'] = true;
             if (!empty($spf['no-auto-close'])) $spArgs['autoClose'] = false;

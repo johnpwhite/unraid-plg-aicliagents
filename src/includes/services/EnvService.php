@@ -269,6 +269,9 @@ class EnvService {
 
     // ---------- Effective merge (the launch-time source of truth) ----------
 
+    /** HELPER_SECRET_GUARD.md: log the name of each dropped general variable. Only the launch export sets this (once for each launch). */
+    public static bool $logFilterDrops = false;
+
     /**
      * Build the effective env map for (path, agentId). Tier order — later
      * wins per key:
@@ -280,8 +283,13 @@ class EnvService {
      * Net: workspace beats agent across the board; within a scope, general
      * (more recent free-form edit) beats secret. Workspace path may be null
      * for agent-only contexts (e.g. install-time seed validation).
+     *
+     * HELPER_SECRET_GUARD.md R3: for a workspace with the protection `helperSecrets` on (a helper made from that version
+     * on, by default) tiers 2 and 3 pass only the names of its allow list, and tiers 4 and 5 drop every variable that looks
+     * like a secret and is not in the list. $workspaceId (the AICLI_SESSION_ID of the launch) picks the workspace record.
+     * The restricted-run list $vaultAllow still applies: both lists must allow a name.
      */
-    public static function buildEffectiveEnv(?string $path, string $agentId, ?array $vaultAllow = null): array {
+    public static function buildEffectiveEnv(?string $path, string $agentId, ?array $vaultAllow = null, ?string $workspaceId = null): array {
         $env = [];
 
         $registry = AgentRegistry::getRegistry();
@@ -301,10 +309,17 @@ class EnvService {
         $shellFallback = SecretGuardService::shellFallbackNotice($agentId);
         $shellVaultAllowed = !$mcpOnly || $shellFallback;
 
+        // HELPER_SECRET_GUARD.md R3: null = no filter; a list = the vault names this workspace may get.
+        $secretAllow = $agentId !== '' ? SecretGuardService::helperSecretFilter($path, $agentId, $workspaceId) : null;
+        // The vault values of both vault tiers, to find a general variable that holds a vault value (R4). Values shorter than six
+        // characters are not compared.
+        $secretKnown = $secretAllow !== null ? SecretGuardService::vaultValueSet($path, $agentId) : [];
+
         // Tier 2: agent secrets vault (global flat secrets.cfg). Preserve the
         // allow-list for restricted runs and fallback agents.
         if ($shellVaultAllowed) {
             foreach (SecretService::getAgentFacingSecrets($vaultAllow) as $k => $v) {
+                if ($secretAllow !== null && !in_array((string)$k, $secretAllow, true)) continue;
                 $env[$k] = $v;
             }
         }
@@ -314,6 +329,7 @@ class EnvService {
             if ($shellVaultAllowed) {
                 foreach (SecretService::getWorkspaceSecrets($path, $agentId) as $k => $v) {
                     if ($vaultAllow !== null && !in_array((string)$k, $vaultAllow, true)) continue;
+                    if ($secretAllow !== null && (SecretService::isInternalKey((string)$k) || !in_array((string)$k, $secretAllow, true))) continue;
                     $env[$k] = $v;
                 }
             }
@@ -321,12 +337,14 @@ class EnvService {
 
         // Tier 4: agent general
         foreach (self::getAgentEnvs($agentId) as $k => $v) {
+            if ($secretAllow !== null && self::dropSecretLooking((string)$k, (string)$v, $secretAllow, $secretKnown)) continue;
             $env[$k] = (string)$v;
         }
 
         // Tier 5: workspace general (delta over agent)
         if ($path !== null && $path !== '') {
             foreach (self::getWorkspaceEnvs($path, $agentId) as $k => $v) {
+                if ($secretAllow !== null && self::dropSecretLooking((string)$k, (string)$v, $secretAllow, $secretKnown)) continue;
                 $env[$k] = (string)$v;
             }
         }
@@ -344,13 +362,28 @@ class EnvService {
     }
 
     /**
+     * HELPER_SECRET_GUARD.md R3, R4: true when a general variable must be dropped for a workspace with the protection on. A
+     * variable that looks like a secret and is not in the allow list is dropped. The log holds the name only.
+     * @param list<string> $allow
+     * @param array<string,bool> $known vault values
+     */
+    private static function dropSecretLooking(string $k, string $v, array $allow, array $known): bool {
+        if (in_array($k, $allow, true)) return false;
+        if (!SecretGuardService::looksLikeSecretVar($k, $v, $known)) return false;
+        // The name is logged once for each launch: only the launch export (startup) turns this on. A reload, an env_keys
+        // call and every other reader drop the variable without a line.
+        if (self::$logFilterDrops) LogService::log("Launch env: dropped the variable '$k' for a helper (it looks like a secret; HELPER_SECRET_GUARD)", LogService::LOG_INFO, 'EnvService');
+        return true;
+    }
+
+    /**
      * The env an agent process gets at launch: the effective merge plus launch-only
      * additions that the Settings page must not show as inherited values.
      * OpenCode reads BOTH ~/.claude/skills and ~/.agents/skills; the addition makes it
      * list each skill at one path only (docs/specs/OPENCODE_SKILL_SINGLE_PATH.md).
      */
-    public static function buildLaunchEnv(?string $path, string $agentId, ?array $vaultAllow = null): array {
-        $env = self::buildEffectiveEnv($path, $agentId, $vaultAllow);
+    public static function buildLaunchEnv(?string $path, string $agentId, ?array $vaultAllow = null, ?string $workspaceId = null): array {
+        $env = self::buildEffectiveEnv($path, $agentId, $vaultAllow, $workspaceId);
         if ($agentId === 'opencode') {
             $env = array_merge($env, self::opencodeSkillScanEnv(dirname(ConfigService::getUserStatePath()), $env));
         }

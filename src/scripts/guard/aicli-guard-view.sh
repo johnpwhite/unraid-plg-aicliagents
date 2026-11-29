@@ -27,8 +27,8 @@
 # Not done here (spec R10, listed in the spec): a new PID space with its own /proc. The host tracks agent processes by their
 # host pid (ProcessManager, the stop and close paths), so a new PID space would break them.
 #
-# Usage: aicli-guard-view.sh [--cover=<root>]... [--bind=<ro|rw>|<source>|<target>]... [--hide=<folder>]... [--mask=<path>]...
-#        [--setpriv=<path> --drop-caps=<-cap,-cap,...>] [--stage-base=<folder>] -- <command...>
+# Usage: aicli-guard-view.sh [--cover=<root>]... [--bind=<ro|rw>|<source>|<target>]... [--hide=<folder>]... [--mask=<path>]... [--mask-soft=<path>]...
+#        [--setpriv=<path> --drop-caps=<-cap,-cap,...>] [--stage-base=<folder>] [--allow-no-cover] -- <command...>
 set -euo pipefail
 umask 022
 
@@ -36,10 +36,12 @@ covers=()
 binds=()
 hides=()
 masks=()
+soft_masks=()
 setpriv_bin=''
 drop_caps=''
 stage_base='/dev/shm'
 mask_stage=''
+allow_no_cover=0
 
 cleanup_mask_stage() {
     if [[ -n "$mask_stage" ]]; then rm -rf --one-file-system -- "$mask_stage" 2>/dev/null || true; fi
@@ -55,10 +57,12 @@ while (($#)); do
         --cover=*) covers+=("${1#--cover=}") ;;
         --bind=*) binds+=("${1#--bind=}") ;;
         --hide=*) hides+=("${1#--hide=}") ;;
-        --mask=*) masks+=("${1#--mask=}") ;;
+        --mask=*) masks+=("${1#--mask=}"); soft_masks+=(0) ;;
+        --mask-soft=*) masks+=("${1#--mask-soft=}"); soft_masks+=(1) ;;
         --setpriv=*) setpriv_bin=${1#--setpriv=} ;;
         --drop-caps=*) drop_caps=${1#--drop-caps=} ;;
         --stage-base=*) stage_base=${1#--stage-base=} ;;
+        --allow-no-cover) allow_no_cover=1 ;;
         --) shift; break ;;
         *) printf '[aicli-guard-view] invalid option: %s\n' "$1" >&2; exit 64 ;;
     esac
@@ -68,7 +72,8 @@ done
 for c in "${covers[@]}"; do safe_path "$c" || fail "a root to cover is not a safe path: $c"; done
 for h in "${hides[@]}"; do safe_path "$h" || fail "a folder to hide is not a safe path: $h"; done
 for m in "${masks[@]}"; do safe_path "$m" || fail "a credential path to mask is not a safe path: $m"; done
-if ((${#covers[@]} == 0)) && ((${#binds[@]} > 0)); then fail 'no guarded root to cover'; fi
+# --allow-no-cover: the share view is off, so the binds are only system folders and secret copies. Each target must exist (checked below).
+if ((${#covers[@]} == 0)) && ((${#binds[@]} > 0)) && ((allow_no_cover == 0)); then fail 'no guarded root to cover'; fi
 
 modes=(); sources=(); targets=(); types=()
 for entry in "${binds[@]}"; do
@@ -153,6 +158,10 @@ if ((${#masks[@]} > 0)); then
     chmod 0700 "$mask_stage"
     for i in "${!masks[@]}"; do
         m=${masks[$i]}
+        if [[ ! -e "$m" && "${soft_masks[$i]}" == 1 && ! -L "$m" ]]; then
+            # --mask-soft: a run script of another workspace can be removed between the plan and the mount. Skip it.
+            continue
+        fi
         if [[ ! -e "$m" ]]; then
             under_cover=0
             for c in "${covered[@]}"; do [[ "$m" == "$c"/* ]] && under_cover=1; done

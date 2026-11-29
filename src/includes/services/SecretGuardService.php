@@ -65,6 +65,129 @@ final class SecretGuardService
         return (bool)($defaults[$protection] ?? false);
     }
 
+    /**
+     * Words that make a general variable look like a secret (HELPER_SECRET_GUARD.md R4). A name is split into words at an
+     * underscore and at a lower-to-upper letter change, and a word matches as a whole word (a trailing S is allowed:
+     * TOKENS, CREDENTIALS). So GIT_AUTHOR_NAME (the word AUTHOR) does not match, and MY_AUTH_KEY (the word AUTH) does.
+     * A pair of words (API KEY, PRIVATE KEY) matches as one.
+     */
+    public const SECRET_WORDS = ['TOKEN', 'SECRET', 'PASSWORD', 'PASSWD', 'APIKEY', 'CREDENTIAL', 'AUTH', 'OAUTH'];
+    public const SECRET_WORD_PAIRS = [['API', 'KEY'], ['PRIVATE', 'KEY']];
+    /** A vault value shorter than this is not matched against a general variable (too many false hits). */
+    public const MIN_VAULT_MATCH_LEN = 6;
+
+    /**
+     * HELPER_SECRET_GUARD.md R3, R5: the vault key names that one workspace may get, or null when the protection `helperSecrets`
+     * does not apply to it. With a workspace id the record of THAT id decides (its protection record on the host, even when the
+     * store record is missing or edited); without an id, every record with the same path and agent is used. The strictest record
+     * wins: any record with the protection on filters, and the lists intersect. The list comes from the protection record on the
+     * host (`_guardSecretAllow`), never from the workspace store.
+     * @return list<string>|null
+     */
+    public static function helperSecretFilter(?string $path, string $agentId, ?string $workspaceId = null): ?array
+    {
+        $config = ConfigService::getConfig();
+        $records = null;
+        $sessions = (array)(ConfigService::getWorkspaces()['sessions'] ?? []);
+        if ($workspaceId !== null && $workspaceId !== '' && GuardRecordStore::path($workspaceId) !== '') {
+            foreach ($sessions as $workspace) {
+                if (is_array($workspace) && (string)($workspace['id'] ?? '') === $workspaceId) { $records = [$workspace]; break; }
+            }
+            // The store record is gone or renamed: the host-side protection record still decides.
+            if ($records === null && GuardRecordStore::read($workspaceId) !== null) {
+                $records = [['id' => $workspaceId, 'path' => (string)$path, 'agentId' => $agentId]];
+            }
+        }
+        if ($records === null) {
+            $records = [];
+            foreach ($sessions as $workspace) {
+                if (!is_array($workspace)) continue;
+                if ((string)($workspace['agentId'] ?? '') === $agentId && self::normalPath((string)($workspace['path'] ?? '')) === self::normalPath((string)$path)) $records[] = $workspace;
+            }
+        }
+        $allow = null;
+        foreach ($records as $workspace) {
+            $trusted = GuardRecordStore::trustedRecord($workspace);
+            $effective = GuardPolicy::effectiveForLaunch($workspace, $config);
+            if (empty($effective['helperSecrets'])) continue;
+            $list = array_values(array_filter((array)($trusted['_guardSecretAllow'] ?? []), 'is_string'));
+            $allow = $allow === null ? $list : array_values(array_intersect($allow, $list));
+        }
+        return $allow;
+    }
+
+    /** The words of a variable name: split at "_" and at a lower-to-upper letter change, upper case. @return list<string> */
+    public static function nameWords(string $name): array
+    {
+        $spaced = (string)preg_replace('/([a-z0-9])([A-Z])/', '$1_$2', $name);
+        $out = [];
+        foreach (explode('_', strtoupper($spaced)) as $w) if ($w !== '') $out[] = $w;
+        return $out;
+    }
+
+    /** Does the NAME alone look like a secret (R4)? */
+    public static function secretLookingName(string $name): bool
+    {
+        $words = self::nameWords($name);
+        foreach ($words as $i => $w) {
+            $base = (strlen($w) > 3 && substr($w, -1) === 'S') ? substr($w, 0, -1) : $w;
+            if (in_array($w, self::SECRET_WORDS, true) || in_array($base, self::SECRET_WORDS, true)) return true;
+            foreach (self::SECRET_WORD_PAIRS as [$a, $b]) {
+                if ($w === $a && isset($words[$i + 1]) && ($words[$i + 1] === $b || $words[$i + 1] === $b . 'S')) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * R4: does a general variable look like a secret? Its name holds a secret word (see SECRET_WORDS), its value has a token shape
+     * of redactText(), or its value equals a vault value of at least MIN_VAULT_MATCH_LEN characters.
+     * @param array<string,bool> $vaultValues value => true
+     */
+    public static function looksLikeSecretVar(string $name, string $value, array $vaultValues = []): bool
+    {
+        if (self::secretLookingName($name)) return true;
+        if ($value === '') return false;
+        if (strlen($value) >= self::MIN_VAULT_MATCH_LEN && isset($vaultValues[$value])) return true;
+        return self::redactText($value, [])['counts'] !== [];
+    }
+
+    /**
+     * The vault values (global vault and the workspace vault) that a general variable is compared with. Host side, full vault.
+     * Values shorter than MIN_VAULT_MATCH_LEN are left out.
+     * @return array<string,bool> value => true
+     */
+    public static function vaultValueSet(?string $path, string $agentId): array
+    {
+        $out = [];
+        $add = static function (array $map) use (&$out): void {
+            foreach ($map as $v) {
+                $v = (string)$v;
+                if (strlen($v) >= self::MIN_VAULT_MATCH_LEN) $out[$v] = true;
+            }
+        };
+        $add(SecretService::getAgentSecrets());
+        if ($path !== null && $path !== '' && $agentId !== '') $add(SecretService::getWorkspaceSecrets($path, $agentId));
+        return $out;
+    }
+
+    /**
+     * Drop the general variables that look like a secret and are not in the allow list.
+     * @param array<string,mixed> $map
+     * @param list<string> $allow
+     * @param array<string,bool> $known
+     * @return array<string,mixed>
+     */
+    public static function filterGeneralVars(array $map, array $allow, array $known): array
+    {
+        $out = [];
+        foreach ($map as $k => $v) {
+            if (!in_array((string)$k, $allow, true) && self::looksLikeSecretVar((string)$k, is_scalar($v) ? (string)$v : '', $known)) continue;
+            $out[$k] = $v;
+        }
+        return $out;
+    }
+
     /** A home is shared by several workspaces. Keep the strictest stored workspace policy for that home. */
     public static function enabledForHome(string $protection, string $user = ''): bool
     {
@@ -97,12 +220,91 @@ final class SecretGuardService
     }
 
     /**
-     * Redact token shapes and exact vault values. Return the safe text and counts by marker type.
+     * #1133: the key names whose VALUE is redacted when it is a non-empty string (case-insensitive, exact names only: `token_type`
+     * and `password_hint` are not keys of this list).
+     */
+    public const SECRET_FIELD_KEYS = ['client_secret', 'api_token', 'auth_token', 'access_token', 'refresh_token', 'private_key',
+        'api_key', 'apikey', 'password', 'passwd', 'secret', 'token', 'pass'];
+    public const SECRET_FIELD_MARKER = '[REDACTED:secret_field]';
+
+    /**
+     * #1133: does the secret-field rule apply to this file of a home (a path relative to the home)? Only to a chat store:
+     * a `.jsonl`, a log, a `.out` file, a Codex shell snapshot, and a `.json` under sessions, chats or conversations. Never to a
+     * file of CONFIG_MCP_PATHS and never to any other agent configuration or unknown file: their literal keys are live settings
+     * (an `apiKey` of OpenCode, an `api_key` of a Codex profile), and a restored home must still start the agent. SQLite stores are
+     * chat stores and use the rule in scrubSqlite().
+     */
+    public static function fieldRedactionApplies(string $relative): bool
+    {
+        $relative = ltrim(str_replace('\\', '/', $relative), '/');
+        if (in_array($relative, self::CONFIG_MCP_PATHS, true)) return false;
+        if (strpos($relative, '.codex/shell_snapshots/') === 0) return true;
+        $base = basename($relative);
+        if (substr($base, -6) === '.jsonl' || substr($base, -4) === '.out' || substr($base, -4) === '.log') return true;
+        return substr($relative, -5) === '.json' && preg_match('#/(?:sessions|chats|conversations)/#', '/' . $relative) === 1;
+    }
+
+    /** Values that are no secret: a placeholder, a variable reference, an earlier marker, or an empty word. */
+    private static function fieldValueIsPlaceholder(string $value): bool
+    {
+        $v = trim($value, " \t\"'");
+        if ($v === '') return true;
+        if (strncmp($v, '[REDACTED', 9) === 0 || strncmp($v, '{', 1) === 0 || strncmp($v, '${', 2) === 0 || $v[0] === '$' || $v[0] === '<' || $v[0] === '%') return true;
+        if (stripos($v, 'env:') === 0) return true;
+        return in_array(strtolower($v), ['null', 'none', 'true', 'false', '~'], true);
+    }
+
+    /**
+     * #1133: redact the value of a key such as password, api_key or refresh_token in a pasted config. Forms: JSON `"key": "value"`
+     * (also with single quotes), the same JSON inside a JSON string (`\"key\":\"value\"`, any number of backslashes), YAML
+     * `key: value` and INI or env `key=value`. A value that is a placeholder or a number or a boolean is kept. Returns the text and
+     * the number of values that were replaced.
+     * @return array{0:string,1:int}
+     */
+    public static function redactSecretFields(string $text): array
+    {
+        $count = 0;
+        $keys = implode('|', array_map(static fn(string $k): string => preg_quote($k, '~'), self::SECRET_FIELD_KEYS));
+        $marker = self::SECRET_FIELD_MARKER;
+        $apply = static function (string $pattern, callable $cb) use (&$text): void {
+            $out = preg_replace_callback($pattern, $cb, $text);
+            if (is_string($out)) $text = $out;
+        };
+        // JSON (or a Python dict) on one line: "key": "value" with escapes inside the value.
+        $apply('~(?<q>["\'])(?<k>' . $keys . ')\k<q>(?<sep>\s*:\s*)\k<q>(?<v>(?:(?!\k<q>)[^\\\\\n]|\\\\.)+)\k<q>~i',
+            static function (array $m) use (&$count, $marker): string {
+                if (self::fieldValueIsPlaceholder($m['v'])) return $m[0];
+                $count++;
+                return $m['q'] . $m['k'] . $m['q'] . $m['sep'] . $m['q'] . $marker . $m['q'];
+            });
+        // The same JSON inside a JSON string: \"key\":\"value\" (one or more backslashes before each quote).
+        $apply('~(?<pre>\\\\+")(?<k>' . $keys . ')(?<mid>\\\\+"\s*:\s*\\\\+")(?!\\\\+")(?<v>[^\n]+?)(?<post>\\\\+")~i',
+            static function (array $m) use (&$count, $marker): string {
+                if (self::fieldValueIsPlaceholder($m['v'])) return $m[0];
+                $count++;
+                return $m['pre'] . $m['k'] . $m['mid'] . $marker . $m['post'];
+            });
+        // YAML, INI and env lines: key: value, key = value (the value may be quoted).
+        $apply('~(?<pre>^|[\s,{(;])(?<k>' . $keys . ')(?<sep>[ \t]*[:=][ \t]*)(?<v>"[^"\n]+"|\'[^\'\n]+\'|[^\s"\',}\];#<{$\[%][^\s,}\];#]*)~im',
+            static function (array $m) use (&$count, $marker): string {
+                if (self::fieldValueIsPlaceholder($m['v'])) return $m[0];
+                $count++;
+                $q = ($m['v'][0] === '"' || $m['v'][0] === "'") ? $m['v'][0] : '';
+                return $m['pre'] . $m['k'] . $m['sep'] . $q . $marker . $q;
+            });
+        return [$text, $count];
+    }
+
+    /**
+     * Redact token shapes and exact vault values. Return the safe text and counts by marker type. With $fields true (a chat store:
+     * SQLite rows, sessions, .jsonl, logs, shell snapshots; see fieldRedactionApplies()) the value of a plain secret key such as
+     * password or api_key is redacted too (#1133). The default is false: an agent configuration file keeps its literal keys.
      * Exact secret values are treated as literal strings, never as regular expressions.
      * @return array{text:string,counts:array<string,int>}
      */
-    public static function redactText(string $text, ?array $knownSecrets = null): array
+    public static function redactText(string $text, ?array $knownSecrets = null, bool $fields = false): array
     {
+        /** @var array<string,int> $counts */
         $counts = [];
         $patterns = [
             'private_key' => '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\\z)/s',
@@ -122,6 +324,11 @@ final class SecretGuardService
             $n = 0;
             $text = (string)preg_replace($pattern, '[REDACTED:' . $type . ']', $text, -1, $n);
             if ($n > 0) $counts[$type] = ($counts[$type] ?? 0) + $n;
+        }
+        // #1133: the value of a key such as password, api_key or refresh_token in a pasted config (its own marker type).
+        if ($fields) {
+            [$text, $fieldCount] = self::redactSecretFields($text);
+            if ($fieldCount > 0) $counts['secret_field'] = ($counts['secret_field'] ?? 0) + $fieldCount;
         }
 
         $knownSecrets = $knownSecrets ?? self::knownSecrets();
@@ -240,7 +447,7 @@ final class SecretGuardService
             }
             $tmp = @tempnam(dirname($dest), '.secret-guard-');
             if ($tmp === false) return self::textStageFailure($user, $rel, 'stage_write_failed');
-            $result = self::redactTextFileToPath($file, $tmp, $known, $stat);
+            $result = self::redactTextFileToPath($file, $tmp, $known, $stat, self::fieldRedactionApplies($rel));
             if (empty($result['ok'])) {
                 @unlink($tmp);
                 return self::textStageFailure($user, $rel, self::deadlineExceeded() ? 'scrub_deadline_exceeded' : 'text_read_failed');
@@ -345,13 +552,13 @@ final class SecretGuardService
             }
             $sqliteCandidate = false;
             if (self::isTextArtifact($rel)) {
-                $result = self::scrubTextFile($file, $known, $stat);
+                $result = self::scrubTextFile($file, $known, $stat, self::fieldRedactionApplies($rel));
             } elseif (($sqliteCandidate = self::isSqliteCandidate($rel, $file))) {
                 $result = self::isSqlite($file)
                     ? self::scrubSqlite($file, $known)
                     : ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'sqlite_invalid'];
             } else {
-                $result = self::scrubTextFile($file, $known, $stat);
+                $result = self::scrubTextFile($file, $known, $stat, self::fieldRedactionApplies($rel));
             }
             if (!$result['ok']) {
                 $failure = (string)($result['error'] ?? ($sqliteCandidate ? 'sqlite_redaction_failed' : 'text_redaction_failed'));
@@ -605,11 +812,11 @@ final class SecretGuardService
     }
 
     /** @param array<string,string> $known @param array<string,int> $stat */
-    private static function scrubTextFile(string $file, array $known, array $stat): array
+    private static function scrubTextFile(string $file, array $known, array $stat, bool $fields = false): array
     {
         $tmp = @tempnam(dirname($file), '.secret-guard-');
         if ($tmp === false) return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'stage_write_failed'];
-        $result = self::redactTextFileToPath($file, $tmp, $known, $stat);
+        $result = self::redactTextFileToPath($file, $tmp, $known, $stat, $fields);
         if (empty($result['ok'])) {
             @unlink($tmp);
             return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => self::deadlineExceeded() ? 'scrub_deadline_exceeded' : 'text_read_failed'];
@@ -629,7 +836,7 @@ final class SecretGuardService
     }
 
     /** Stream one line at a time. A PEM block is held only until its end marker. */
-    private static function redactTextFileToPath(string $file, string $output, array $known, array $stat): array
+    private static function redactTextFileToPath(string $file, string $output, array $known, array $stat, bool $fields = false): array
     {
         $in = @fopen($file, 'rb');
         $out = @fopen($output, 'wb');
@@ -654,7 +861,7 @@ final class SecretGuardService
             if ($inPem) {
                 $pem .= $line;
                 if (preg_match('/-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/', $line) === 1) {
-                    $ok = self::writeRedactedChunk($out, $pem, $known, $counts, $changed);
+                    $ok = self::writeRedactedChunk($out, $pem, $known, $counts, $changed, $fields);
                     $pem = '';
                     $inPem = false;
                     if (!$ok) break;
@@ -667,10 +874,10 @@ final class SecretGuardService
                 $inPem = true;
                 continue;
             }
-            $ok = self::writeRedactedChunk($out, $line, $known, $counts, $changed);
+            $ok = self::writeRedactedChunk($out, $line, $known, $counts, $changed, $fields);
             if (!$ok) break;
         }
-        if ($ok && $inPem) $ok = self::writeRedactedChunk($out, $pem, $known, $counts, $changed);
+        if ($ok && $inPem) $ok = self::writeRedactedChunk($out, $pem, $known, $counts, $changed, $fields);
         if (self::deadlineExceeded()) $ok = false;
         if (!fflush($out)) $ok = false;
         fclose($in);
@@ -681,9 +888,9 @@ final class SecretGuardService
     }
 
     /** @param array<string,int> $counts */
-    private static function writeRedactedChunk($out, string $chunk, array $known, array &$counts, bool &$changed): bool
+    private static function writeRedactedChunk($out, string $chunk, array $known, array &$counts, bool &$changed, bool $fields = false): bool
     {
-        $redacted = self::redactText($chunk, $known);
+        $redacted = self::redactText($chunk, $known, $fields);
         if ($redacted['text'] !== $chunk) $changed = true;
         foreach ($redacted['counts'] as $type => $count) $counts[$type] = ($counts[$type] ?? 0) + $count;
         $length = strlen($redacted['text']);
@@ -817,7 +1024,7 @@ final class SecretGuardService
                         $rowResult->finalize();
                         if ($row === false || $row[0] === null || !in_array((string)($row[1] ?? ''), ['text', 'blob'], true)) continue;
                         $original = (string)$row[0];
-                        $redacted = self::redactText($original, $known);
+                        $redacted = self::redactText($original, $known, true); // a SQLite store is a chat store (#1133)
                         if ($redacted['text'] === $original) continue;
                         $write->bindValue(':value', $redacted['text'], (string)$row[1] === 'blob' ? SQLITE3_BLOB : SQLITE3_TEXT);
                         foreach ($keyColumns as $index => $_keyColumn) {
@@ -960,7 +1167,9 @@ final class SecretGuardService
             $terms[] = 'instr(CAST(' . $column . ' AS BLOB), CAST(' . $placeholder . ' AS BLOB)) > 0';
             $bindings[$placeholder] = $secret;
         }
-        $patterns = ['%github!_pat!_%', '%ghp!_%', '%gho!_%', '%ghu!_%', '%ghs!_%', '%ghr!_%', '%sk-ant-%', '%sk-%', '%xoxa-%', '%xoxb-%', '%xoxp-%', '%xoxr-%', '%AKIA________________%', '%glpat-%', '%-----BEGIN %PRIVATE KEY%-----%'];
+        $patterns = ['%github!_pat!_%', '%ghp!_%', '%gho!_%', '%ghu!_%', '%ghs!_%', '%ghr!_%', '%sk-ant-%', '%sk-%', '%xoxa-%', '%xoxb-%', '%xoxp-%', '%xoxr-%', '%AKIA________________%', '%glpat-%', '%-----BEGIN %PRIVATE KEY%-----%',
+            // #1133: a row that names a secret key (LIKE ignores the case of ASCII letters). Candidates only: redactText() decides.
+            '%pass%', '%secret%', '%token%', '%api!_key%', '%apikey%', '%private!_key%'];
         foreach ($patterns as $pattern) {
             $placeholder = ':pattern' . $index++;
             $terms[] = 'CAST(' . $column . ' AS TEXT) LIKE ' . $placeholder . " ESCAPE '!'";

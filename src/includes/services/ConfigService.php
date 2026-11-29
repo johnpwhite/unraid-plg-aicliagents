@@ -189,6 +189,8 @@ class ConfigService {
             'guard_view_parent_checkout'                    => '1',
             // SUBAGENT_CREDENTIAL_HIDING.md (#1032): hide inherited-home credentials in helper workspace views by default.
             'guard_hide_credentials_helpers'       => '1',
+            // HELPER_SECRET_GUARD.md (#1106): a new helper gets no shared secret unless its parent names it.
+            'guard_helper_secrets'                 => '1',
             // SECRET_GUARD.md (#1017): route vault values to MCP server entries, scrub durable snapshots,
             // and sweep live homes. All protections default on; only the Settings UI can change them.
             'secret_mcp_only'                      => '1',
@@ -728,7 +730,7 @@ class ConfigService {
         }
 
         // SECRET_GUARD.md (#1017): protections are binary, and a bad sweep interval keeps the safe default.
-        foreach (['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers'] as $secretGuardKey) {
+        foreach (['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers', 'guard_helper_secrets'] as $secretGuardKey) {
             if (array_key_exists($secretGuardKey, $newConfig)) {
                 $newConfig[$secretGuardKey] = ((string)$newConfig[$secretGuardKey] === '0') ? '0' : '1';
             }
@@ -2273,7 +2275,7 @@ class ConfigService {
             // Inside a view the guard folder is read-only and the write fails; the record then keeps its old kind.
             // This writer never lowers the helper mark (a person's promote does, in WorkspaceReparentService); a record
             // that moves under a new parent gets a mark and its plan inputs when it has none.
-            if (SpawnService::hasParent($next)) GuardRecordStore::markHelper($id, GuardRecordStore::planOf($next));
+            if (SpawnService::hasParent($next)) GuardRecordStore::markHelper($id, GuardRecordStore::planOf($next), false);
             // The retained Relay snapshot of a topic owner must not bring the old parent back after a close.
             if (self::getManagedWorkspace($id) !== null) self::rememberRelayManagedWorkspace($next);
             // A change of `createdBy` alone is not a field of the diff (it is volatile): the drawer still needs the event.

@@ -475,7 +475,261 @@ class ShfsView
             ? self::credentialMaskPaths($credentialHomes ?? self::credentialHomes((string)(ConfigService::getConfig()['user'] ?? 'root')))
             : ['paths' => [], 'errors' => []];
         $homes = $credentialHomes ?? self::credentialHomes((string)(ConfigService::getConfig()['user'] ?? 'root'));
-        return self::plan($folder, $extra, $hostPaths, $task, $ctx, null, $maskInfo['paths'], $shareView, $maskInfo['errors'], $parentRepo, self::helperKeyPaths($homes));
+        $plan = self::plan($folder, $extra, $hostPaths, $task, $ctx, null, $maskInfo['paths'], $shareView, $maskInfo['errors'], $parentRepo, self::helperKeyPaths($homes));
+        // HELPER_SECRET_GUARD.md R7, C1-C3, I1: filtered read-only copies of the vault, the workspace secret folder and the
+        // general variable files; the folder of the copies is hidden; other workspaces' run scripts are masked.
+        $plan['shareView'] = $shareView;
+        if (!empty($protections['helperSecrets'])) {
+            $plan = self::addSecretBinds($plan, (string)($record['id'] ?? ''), $folder, (string)($record['agentId'] ?? ''),
+                array_values(array_filter((array)($trusted['_guardSecretAllow'] ?? []), 'is_string')));
+        }
+        return $plan;
+    }
+
+    /**
+     * Vault keys that stay in the filtered vault copy of a view because a plugin tool INSIDE the view reads them (M5). Checked
+     * against the code: the Relay CLI signs a call to a linked box with the link key (RelayPeerStore::linkKey, the prefix
+     * AICLI_RELAY_PEER_, also with the suffix _OLD); `aicli_speak` runs in the view and reads the speech key
+     * (VoiceService::apiKey, TTS_API_KEY). Not kept: HUB_GIT_TOKEN (the agent-home sync runs on the host), STT_API_KEY (the
+     * browser handler transcribes on the host), AICLI_RELAY_PAIRING and the Relay HTTP tokens (the host server uses them).
+     */
+    public const VIEW_INTERNAL_KEYS = ['TTS_API_KEY'];
+    public const VIEW_INTERNAL_PREFIXES = ['AICLI_RELAY_PEER_'];
+
+    /** Does the filtered vault copy keep this plugin key? */
+    public static function viewKeepsInternalKey(string $key): bool
+    {
+        if (in_array($key, self::VIEW_INTERNAL_KEYS, true)) return true;
+        foreach (self::VIEW_INTERNAL_PREFIXES as $p) if (strpos($key, $p) === 0) return true;
+        return false;
+    }
+
+    /** The folder (in the view folder) that holds the filtered secret copies of one workspace before a start. '' for a bad id. */
+    public static function secretCopyDir(string $id): string
+    {
+        return preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) === 1 ? RunUserService::viewDir() . '/' . $id . '.secrets' : '';
+    }
+
+    /**
+     * R7: add the read-only binds of the filtered copies to a plan: the vault file, the workspace secret folder and the folder of
+     * the general variable files (I1). The binds are ALWAYS made (I4), also when the real file or folder is missing: the host
+     * makes an empty one before the view starts, so a file that appears later cannot show through. The plan also holds
+     * `secretCopies` (what to write before the view starts) and `hide`: the folder of the copies, which the view covers with an
+     * empty read-only tmpfs AFTER the sources are bound (C1, C2). Run scripts of other workspaces and the restricted-run
+     * private folder are masked (C3). A plan with a bad workspace id gets an error: the start fails closed.
+     * @param array<string,mixed> $plan
+     * @param list<string> $allow
+     * @return array<string,mixed>
+     */
+    public static function addSecretBinds(array $plan, string $id, string $folder, string $agentId, array $allow): array
+    {
+        $dir = self::secretCopyDir($id);
+        if ($dir === '' || self::badChars($dir)) {
+            $plan['errors'][] = 'the protection for shared secrets needs a valid workspace id';
+            return $plan;
+        }
+        $vault = SecretService::getAgentSecretsPath();
+        $wsDir = SecretService::getWorkspaceSecretsDir();
+        $envsDir = dirname(EnvService::getAgentEnvPath($agentId));
+        foreach ([$vault, $wsDir, $envsDir] as $target) {
+            if (self::badChars($target)) { $plan['errors'][] = 'a secret path is not safe to bind: ' . $target; return $plan; }
+        }
+        $plan['secretCopies'] = [
+            'id' => $id, 'dir' => $dir, 'allow' => $allow, 'vault' => $vault, 'folder' => $folder, 'agentId' => $agentId,
+            'wsFile' => SecretService::getWorkspaceSecretsPath($folder, $agentId), 'wsDir' => $wsDir, 'envsDir' => $envsDir,
+            'agentEnv' => EnvService::getAgentEnvPath($agentId), 'wsEnv' => EnvService::getWorkspaceEnvPath($folder, $agentId),
+            'agentSeed' => EnvService::getSeededSidecarPath($agentId),
+        ];
+        $item = static fn(string $path, string $rel): array => ['path' => $path, 'mode' => 'ro', 'source' => 'system', 'from' => $dir . '/' . $rel,
+            'origin' => 'secretCopy', 'copyRel' => $rel, 'apply' => true];
+        $plan['binds'][] = $item($vault, 'secrets.cfg');
+        $plan['binds'][] = $item($wsDir, 'secrets');
+        $plan['binds'][] = $item($envsDir, 'envs');
+        $viewDir = RunUserService::viewDir();
+        if (!self::badChars($viewDir)) $plan['hide'] = array_values(array_unique(array_merge((array)($plan['hide'] ?? []), [$viewDir])));
+        $soft = [];
+        foreach (self::otherRunScripts($id) as $p) $soft[] = $p;
+        $private = rtrim(SecretPaths::stateRoot(), '/') . '/run-private';
+        if (is_dir($private) && !is_link($private) && !self::badChars($private)) $soft[] = $private;
+        $plan['softMasks'] = array_values(array_unique(array_merge((array)($plan['softMasks'] ?? []), $soft)));
+        return $plan;
+    }
+
+    /**
+     * C3: the run scripts of the OTHER workspaces (`<state>/work/<user>/aicli-run-<id>.sh`). Each holds `export NAME='value'`
+     * lines for the whole session. The view masks every one but its own. A link is left out.
+     * @return list<string>
+     */
+    public static function otherRunScripts(string $ownId): array
+    {
+        $users = ['root'];
+        try {
+            $u = (string)(ConfigService::getConfig()['user'] ?? 'root');
+            if ($u !== '' && preg_match('/^[A-Za-z0-9._-]{1,32}$/D', $u) === 1) $users[] = $u;
+        } catch (\Throwable $e) { /* root only */ }
+        $out = [];
+        foreach (array_unique($users) as $user) {
+            $work = UtilityService::getWorkDir($user);
+            foreach (glob($work . '/aicli-run-*.sh') ?: [] as $f) {
+                if (basename($f) === 'aicli-run-' . $ownId . '.sh' || is_link($f) || !is_file($f) || self::badChars($f)) continue;
+                $out[] = $f;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The real targets of the binds must exist before the view starts, so a file that appears later cannot show through (I4).
+     * Host side. A missing file gets an empty private one; a missing folder is made. A link, or the wrong kind of entry, stops
+     * the start. Returns an error word or null.
+     * @param array<string,mixed> $copies
+     */
+    public static function prepareSecretTargets(array $copies): ?string
+    {
+        $vault = (string)($copies['vault'] ?? '');
+        if ($vault === '' || is_link($vault) || (file_exists($vault) && !is_file($vault))) return 'secret_target_vault';
+        if (!file_exists($vault)) {
+            $d = dirname($vault);
+            if (is_link($d) || (!is_dir($d) && !@mkdir($d, 0755, true) && !is_dir($d))) return 'secret_target_vault';
+            $h = @fopen($vault, 'xb');
+            if ($h === false && !is_file($vault)) return 'secret_target_vault';
+            if (is_resource($h)) { fclose($h); @chmod($vault, 0600); }
+        }
+        foreach (['wsDir' => 0700, 'envsDir' => 0755] as $key => $mode) {
+            $p = (string)($copies[$key] ?? '');
+            if ($p === '' || is_link($p) || (file_exists($p) && !is_dir($p))) return 'secret_target_folder';
+            if (!is_dir($p)) {
+                $parent = dirname($p);
+                if (is_link($parent) || (!is_dir($parent) && !@mkdir($parent, 0755, true) && !is_dir($parent))) return 'secret_target_folder';
+                if (!@mkdir($p, $mode) && !is_dir($p)) return 'secret_target_folder';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Remove a folder tree without ever following a link: a link is unlinked, a folder is emptied and removed. Returns true
+     * when nothing is left.
+     */
+    public static function removeTreeNoFollow(string $path): bool
+    {
+        if (is_link($path)) return @unlink($path);
+        if (!file_exists($path)) return true;
+        if (!is_dir($path)) return @unlink($path);
+        foreach (scandir($path) ?: [] as $name) {
+            if ($name === '.' || $name === '..') continue;
+            self::removeTreeNoFollow($path . '/' . $name);
+        }
+        return @rmdir($path);
+    }
+
+    /**
+     * R7, C1: write the filtered copies on the host, root only, into a FRESH folder with a random name that this call makes
+     * (mode 0700, owner and kind checked with lstat). Each file is created with `x` (O_EXCL), so a link that somebody planted can
+     * never be followed. Old folders of this workspace are removed first, without following a link. The vault copy holds the
+     * allowed names and the plugin keys that the tools in the view read (viewKeepsInternalKey; never HUB_GIT_TOKEN). The folder
+     * copy holds only the own file of the workspace, filtered. The variables folder holds only the own two files of the
+     * workspace (and the seed list of the agent), with every secret-looking variable removed, compared with the FULL vault (I1).
+     * @param array<string,mixed> $copies the `secretCopies` of a plan
+     * @return array{error:?string,dir:string,dropped:list<string>} the folder that holds the copies
+     */
+    public static function makeSecretCopies(array $copies): array
+    {
+        $fail = static fn(string $why): array => ['error' => $why, 'dir' => '', 'dropped' => []];
+        $id = (string)($copies['id'] ?? '');
+        $nominal = self::secretCopyDir($id);
+        if ($nominal === '' || self::badChars($nominal)) return $fail('secret_copy_dir');
+        $parent = dirname($nominal);
+        if (is_link($parent) || (!is_dir($parent) && !@mkdir($parent, 0700, true) && !is_dir($parent))) return $fail('secret_copy_dir');
+        self::removeSecretCopies($id);
+        $dir = $nominal . '.' . bin2hex(random_bytes(8));
+        if (!@mkdir($dir, 0700)) return $fail('secret_copy_dir');
+        $st = @lstat($dir);
+        if ($st === false || ($st['mode'] & 0170000) !== 0040000 || (int)$st["uid"] !== (function_exists("posix_geteuid") ? (int)posix_geteuid() : (int)getmyuid()) || ($st['mode'] & 0077) !== 0) {
+            self::removeTreeNoFollow($dir);
+            return $fail('secret_copy_dir');
+        }
+        $allow = array_values(array_filter((array)($copies['allow'] ?? []), 'is_string'));
+        $write = static function (string $file, string $body): bool {
+            $old = umask(0077);
+            try { $h = @fopen($file, 'xb'); } finally { umask($old); }
+            if ($h === false) return false;
+            $ok = fwrite($h, $body) === strlen($body);
+            fclose($h);
+            $s = @lstat($file);
+            if ($s === false || ($s['mode'] & 0170000) !== 0100000) return false;
+            @chmod($file, 0600);
+            return $ok;
+        };
+        $mk = static function (string $sub): bool { return @mkdir($sub, 0700) && !is_link($sub); };
+        $ini = static function (array $map) {
+            $text = ValidationService::buildIni($map);
+            return $text === false ? null : $text;
+        };
+
+        // The vault file.
+        $vaultCopy = [];
+        foreach (SecretService::getAgentSecrets() as $k => $v) {
+            $k = (string)$k;
+            if (SecretService::isInternalKey($k)) {
+                if (self::viewKeepsInternalKey($k)) $vaultCopy[$k] = (string)$v;
+            } elseif (in_array($k, $allow, true)) {
+                $vaultCopy[$k] = (string)$v;
+            }
+        }
+        $text = $ini($vaultCopy);
+        if ($text === null || !$write($dir . '/secrets.cfg', $text)) { self::removeTreeNoFollow($dir); return $fail('secret_copy_vault'); }
+
+        // The workspace secret folder: the own file only.
+        if (!$mk($dir . '/secrets')) { self::removeTreeNoFollow($dir); return $fail('secret_copy_folder'); }
+        $folder = (string)($copies['folder'] ?? '');
+        $agent = (string)($copies['agentId'] ?? '');
+        if ($folder !== '' && $agent !== '') {
+            $wsCopy = [];
+            foreach (SecretService::getWorkspaceSecrets($folder, $agent) as $k => $v) {
+                $k = (string)$k;
+                if (!SecretService::isInternalKey($k) && in_array($k, $allow, true)) $wsCopy[$k] = (string)$v;
+            }
+            $text = $ini($wsCopy);
+            if ($text === null || !$write($dir . '/secrets/' . basename((string)($copies['wsFile'] ?? 'ws.cfg')), $text)) {
+                self::removeTreeNoFollow($dir);
+                return $fail('secret_copy_folder');
+            }
+        }
+
+        // The general variable files of the workspace: filtered with the full vault values (computed here, on the host).
+        if (!$mk($dir . '/envs')) { self::removeTreeNoFollow($dir); return $fail('secret_copy_envs'); }
+        $known = SecretGuardService::vaultValueSet($folder !== '' ? $folder : null, $agent);
+        $dropped = [];
+        foreach (['agentEnv', 'wsEnv'] as $key) {
+            $src = (string)($copies[$key] ?? '');
+            if ($src === '' || !is_file($src) || is_link($src)) continue;
+            $map = json_decode((string)@file_get_contents($src), true);
+            if (!is_array($map)) $map = [];
+            $kept = SecretGuardService::filterGeneralVars($map, $allow, $known);
+            foreach (array_diff_key($map, $kept) as $k => $_) $dropped[] = (string)$k;
+            $json = json_encode((object)$kept, JSON_UNESCAPED_SLASHES);
+            if (!is_string($json) || !$write($dir . '/envs/' . basename($src), $json)) { self::removeTreeNoFollow($dir); return $fail('secret_copy_envs'); }
+        }
+        $seed = (string)($copies['agentSeed'] ?? '');
+        if ($seed !== '' && is_file($seed) && !is_link($seed)) {
+            $body = (string)@file_get_contents($seed);
+            if (!$write($dir . '/envs/' . basename($seed), $body)) { self::removeTreeNoFollow($dir); return $fail('secret_copy_envs'); }
+        }
+        return ['error' => null, 'dir' => $dir, 'dropped' => array_values(array_unique($dropped))];
+    }
+
+    /**
+     * Remove the secret copies of a workspace (a close and a new start): every `<id>.secrets*` entry of the view folder,
+     * without following a link. Best effort.
+     */
+    private static function removeSecretCopies(string $id): void
+    {
+        $nominal = self::secretCopyDir($id);
+        if ($nominal === '') return;
+        foreach (glob($nominal . '*') ?: [] as $entry) self::removeTreeNoFollow($entry);
+        // A planted link with the nominal name is not found by a glob when it is dangling.
+        if (is_link($nominal)) @unlink($nominal);
     }
 
     /**
@@ -503,6 +757,8 @@ class ShfsView
     public static function release(string $id): void
     {
         self::holdUnknownCron();
+        // HELPER_SECRET_GUARD.md R7: the filtered secret copies go when the view is released.
+        self::removeSecretCopies($id);
         $f = self::nsFile($id);
         if ($f === '' || (!file_exists($f) && !is_link($f))) return;
         if (!defined('AICLI_TEST_TMP')) {
@@ -581,7 +837,29 @@ class ShfsView
         $script = $activeSrc . '/scripts/guard/aicli-guard-view.sh';
         $ns = self::prepare($id, !empty($flags['helper']) ? ['plan' => $flags['plan'] ?? null] : null);
         if ($ns === '') return ['', 'namespace_file'];
+        // R7: the filtered secret copies are written after prepare() (which removes the old ones) and before the view starts.
+        // A copy that cannot be written stops the start (fail closed).
+        $secretDir = '';
+        if (!empty($plan['secretCopies'])) {
+            $targetFault = self::prepareSecretTargets((array)$plan['secretCopies']);
+            if ($targetFault !== null) return ['', $targetFault];
+            $made = self::makeSecretCopies((array)$plan['secretCopies']);
+            if ($made['error'] !== null) { self::removeSecretCopies($id); return ['', (string)$made['error']]; }
+            $secretDir = $made['dir'];
+            // The names of the dropped general variables are logged once for each launch (names only).
+            if ($made['dropped'] !== []) {
+                try { LogService::log('Launch env: dropped the variables ' . implode(', ', $made['dropped']) . " for helper $id (they look like secrets; HELPER_SECRET_GUARD)", LogService::LOG_INFO, 'ShfsView'); } catch (\Throwable $e) { /* best effort */ }
+            }
+            // The binds point at the folder that was just made (a random name), never at a path that somebody could have planted.
+            foreach ($plan['binds'] as &$pb) {
+                if (($pb['origin'] ?? '') === 'secretCopy') $pb['from'] = $secretDir . '/' . (string)$pb['copyRel'];
+            }
+            unset($pb);
+        }
         $args = '';
+        // A plan with no guarded root to cover (the share view is off) still binds the system folders and the secret copies.
+        // The flag is only for a plan that was made with the share view off (I7): a share view with no root still fails.
+        if (empty($plan['covers']) && array_key_exists('shareView', $plan) && !$plan['shareView']) $args .= ' --allow-no-cover';
         foreach ((array)$plan['covers'] as $c) $args .= ' --cover=' . escapeshellarg((string)$c);
         // #998: with "Drop admin powers" on, the system folders are bound read-only too (systemBinds()).
         // #1009: the plugin flash folder (read-only top, read-write data/ and the agent folders) is bound whenever the view
@@ -594,12 +872,22 @@ class ShfsView
         foreach ($hideSsh ? $hide : [] as $h) {
             if (!self::badChars($h)) $args .= ' --hide=' . escapeshellarg($h);
         }
+        // C1, C2: the folder of the secret copies is covered with an empty read-only tmpfs after the sources are bound. This
+        // does not depend on the ssh switch.
+        foreach ((array)($plan['hide'] ?? []) as $h) {
+            if (!self::badChars((string)$h)) $args .= ' --hide=' . escapeshellarg((string)$h);
+        }
+        // C3: other workspaces' run scripts and the restricted-run private folder. A path that is gone at mount time is skipped.
+        foreach ((array)($plan['softMasks'] ?? []) as $mask) {
+            if (!self::badChars((string)$mask)) $args .= ' --mask-soft=' . escapeshellarg((string)$mask);
+        }
         foreach ((array)($plan['masks'] ?? []) as $mask) {
             if (!self::badChars((string)$mask)) $args .= ' --mask=' . escapeshellarg((string)$mask);
         }
         // The agent must not remove a credential mask or bypass its mode-000 target, even when the person has
         // turned off the broader "Drop admin powers" protection for the share view.
-        $drop = $dropCaps ? self::DROP_CAPS : (!empty($plan['masks']) ? ['sys_admin', 'sys_ptrace', 'dac_override', 'dac_read_search'] : []);
+        // R8: the same four powers go for the secret copies.
+        $drop = $dropCaps ? self::DROP_CAPS : ((!empty($plan['masks']) || !empty($plan['secretCopies'])) ? ['sys_admin', 'sys_ptrace', 'dac_override', 'dac_read_search'] : []);
         if ($drop !== [] && $setpriv === '') return ['', 'tool_missing:setpriv'];
         $dropArg = implode(',', array_map(static fn(string $c): string => '-' . $c, $drop));
         $caps = $drop !== [] ? ' --setpriv=' . escapeshellarg($setpriv) . ' --drop-caps=' . escapeshellarg($dropArg) : '';
