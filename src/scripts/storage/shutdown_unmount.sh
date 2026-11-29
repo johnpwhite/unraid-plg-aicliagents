@@ -16,11 +16,25 @@ source "$(dirname "${BASH_SOURCE[0]}")/resolve_paths.sh" || { echo 'resolve_path
 # Step 8 (which does the same thing) is harmless. Mirrors stop-plugin.sh 8c/8d.
 
 # Free the individual squashfs loop mounts and detach the loop devices backing our
-# .sqsh files. $1 (optional) overrides the mount base — for tests only; production
-# always uses the real path.
+# .sqsh files. $1 is the mount base (the plugin's own <state root>/mnt). The stop hook
+# passes it explicitly; without $1 the function uses ${MOUNT_ROOT}/mnt.
+#
+# GitHub #44: the stop hook ran this in a `bash -c` child that did not get MOUNT_ROOT
+# (it was not exported), so the base became "/mnt" and the loop unmounted every
+# mount under /mnt (user shares, pools, disks), lazily when busy. The base must now
+# be "<absolute state folder>/mnt": an empty MOUNT_ROOT, "/mnt" itself, a relative
+# path or any path that does not end in "/mnt" unmounts nothing (the loop-device
+# detach below still runs).
 _reserve_unmount_squashfs_loops() {
-    local base="${1:-${MOUNT_ROOT}/mnt}"
-    if [ -d "$base" ]; then
+    local base="${1:-}"
+    if [ -z "$base" ] && [ -n "${MOUNT_ROOT:-}" ]; then base="${MOUNT_ROOT}/mnt"; fi
+    while [[ "$base" == */ ]]; do base="${base%/}"; done
+    case "$base" in
+        /mnt) base="" ;;
+        /?*/mnt) ;;
+        *) base="" ;;
+    esac
+    if [ -n "$base" ] && [ -d "$base" ]; then
         local mnt
         for mnt in "$base"/*; do
             mountpoint -q "$mnt" 2>/dev/null || continue

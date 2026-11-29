@@ -1,6 +1,8 @@
 #!/bin/bash
-source "$(dirname "${BASH_SOURCE[0]}")/../storage/resolve_paths.sh" || { echo 'resolve_paths.sh missing' >&2; exit 1; }
-source "$(dirname "${BASH_SOURCE[0]}")/../tmux-socket-safety.sh" || { echo 'tmux-socket-safety.sh missing' >&2; exit 1; }
+# Resolve a link first: through a link, BASH_SOURCE[0] is the link, not this file (GitHub #38).
+_STOP_PLUGIN_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+source "$_STOP_PLUGIN_DIR/../storage/resolve_paths.sh" || { echo 'resolve_paths.sh missing' >&2; exit 1; }
+source "$_STOP_PLUGIN_DIR/../tmux-socket-safety.sh" || { echo 'tmux-socket-safety.sh missing' >&2; exit 1; }
 # AICliAgents Graceful Stop Utility
 # Called by event/stopping when the array stops or server shuts down.
 #

@@ -1212,6 +1212,27 @@ _manifest_facts_dump() {
     ' 2>/dev/null || true
 }
 
+# _reconcile_missing_halt_cause_gone <entity> <persist_path> <layer records>
+# GitHub #36: true when the corrupt_layers halt of <entity> was written for a missing
+# layer and every layer of the manifest ("file<TAB>sha" lines) is a file on disk now.
+# Any other halt reason (a sha256 mismatch) or any layer still missing: false.
+_reconcile_missing_halt_cause_gone() {
+    local entity="$1" persist="$2" records="$3" hpath reason fname _sha n=0
+    hpath="$(_halt_path "$entity" "corrupt_layers")"
+    reason="$(head -n1 "$hpath" 2>/dev/null || true)"
+    case "$reason" in
+        "Expected layer "*) ;;
+        *) return 1 ;;
+    esac
+    [ -n "$persist" ] || return 1
+    while IFS=$'\t' read -r fname _sha; do
+        [ -n "$fname" ] || continue
+        [ -f "${persist%/}/$fname" ] || return 1
+        n=$((n + 1))
+    done <<< "$records"
+    [ "$n" -gt 0 ]
+}
+
 _op_reconcile() {
     local mpath
     mpath="$(manifest_path 2>/dev/null || echo "${PLUGIN_BASE}/layer_manifest.json")"
@@ -1276,6 +1297,20 @@ _op_reconcile() {
             persist_path="$(agent_persist_path 2>/dev/null)"
         fi
         [ -n "$persist_path" ] || continue
+
+        # GitHub #36: at boot the plg starts the supervisor before the array and
+        # pools are mounted. A persist path on a pool that is not mounted yet has
+        # no layer files, so the missing-layer check below wrote a durable
+        # corrupt_layers halt and a "Missing layer detected" notification for
+        # every layer, although nothing was lost (BootIntegrityService already
+        # calls this state "unavailable"). Wait for the mount instead; one
+        # deduped line (state change, then hourly) records the wait.
+        if declare -f aicli_persist_path_mounted >/dev/null 2>&1 \
+           && ! aicli_persist_path_mounted "$persist_path"; then
+            _reconcile_log_dedup info reconcile_waiting_for_mount "$entity" "persist_unmounted" \
+                "{\"entity\":\"$entity\",\"persist_path\":\"$persist_path\"}"
+            continue
+        fi
 
         # Race guard: hold the shared per-entity storage lock for this entity's
         # reconcile pass. A bake (commit_stack.sh) or consolidate
@@ -1356,10 +1391,23 @@ _op_reconcile() {
         # A corruption halt is durable until the user completes an explicit
         # verified repair. Do not repeatedly rewrite the marker, notify again,
         # and then claim reconcile_ok on later ticks.
+        # GitHub #36: a halt whose cause is gone has an exit. A missing-layer halt
+        # written before the pool was mounted (older code) or for a layer that was
+        # restored is cleared when every layer of the manifest is on disk again.
+        # The checks below then run as usual and halt again if anything is wrong.
+        # A sha256-mismatch halt is never cleared here: that one waits for a repair.
         if _halt_exists "$entity" "corrupt_layers"; then
-            _reconcile_log_dedup warn reconcile_halt_persisted "$entity" "halted:corrupt_layers" \
-                "{\"entity\":\"$entity\",\"reason\":\"corrupt_layers\"}"
-            continue
+            if [ "$_rc_same" = "1" ] \
+               && _reconcile_missing_halt_cause_gone "$entity" "$persist_path" "${_rc_layers[$entity]:-}"; then
+                rm -f "$(_halt_path "$entity" "corrupt_layers")" 2>/dev/null || true
+                log_info "Reconcile: $entity — all manifest layers are on disk again, corrupt_layers halt cleared"
+                lifecycle_log "info" "supervisor" "reconcile_halt_cleared" \
+                    "{\"entity\":\"$entity\",\"reason\":\"corrupt_layers\",\"cause\":\"missing_layer_restored\"}" 2>/dev/null || true
+            else
+                _reconcile_log_dedup warn reconcile_halt_persisted "$entity" "halted:corrupt_layers" \
+                    "{\"entity\":\"$entity\",\"reason\":\"corrupt_layers\"}"
+                continue
+            fi
         fi
 
         # Get expected layers and their hashes from the same manifest snapshot.
@@ -4052,6 +4100,39 @@ _policy_consolidate_home_is_idle() {
     ! _supervisor_overlay_busy "$mnt"
 }
 
+# _queue_pop_runnable: queue_pop_next, but a consolidate that cannot run is dropped
+# and the next entry is taken in the same tick (GitHub #35). _op_consolidate returns
+# at once for a home with the consolidate-disabled halt. A request left in the queue
+# for such a home (for example from before the halt) used up the tick, and the
+# entries behind it, such as a scheduled bake, waited one tick for each. A user
+# Consolidate (reason user_consolidate) is kept: it removes the halt. A tracked job
+# is kept too: the normal path records it in the ledger. At most 8 drops a tick.
+_queue_pop_runnable() {
+    local f t i o r j n=0
+    while [ "$n" -lt 8 ]; do
+        f="$(queue_pop_next 2>/dev/null || true)"
+        [ -n "$f" ] && [ -f "$f" ] || return 0
+        o="$(queue_read_field "$f" "op" 2>/dev/null || true)"
+        if [ "$o" = "consolidate" ]; then
+            t="$(queue_read_field "$f" "type" 2>/dev/null || true)"
+            i="$(queue_read_field "$f" "id" 2>/dev/null || true)"
+            r="$(queue_read_field "$f" "reason" 2>/dev/null || true)"
+            j="$(queue_read_field "$f" "job" 2>/dev/null || true)"
+            if [ "$r" != "user_consolidate" ] && [ -z "$j" ] && [ -n "$t" ] && [ -n "$i" ] \
+               && _halt_exists "$t/$i" "consolidate-disabled"; then
+                rm -f "$f" 2>/dev/null || true
+                lifecycle_log "info" "supervisor" "consolidate_request_dropped" \
+                    "{\"entity\":\"$t/$i\",\"reason\":\"consolidate_disabled\"}" 2>/dev/null || true
+                n=$((n + 1))
+                continue
+            fi
+        fi
+        printf '%s\n' "$f"
+        return 0
+    done
+    return 0
+}
+
 _check_consolidate_policy() {
     local mpath
     mpath="$(manifest_path 2>/dev/null || echo "${PLUGIN_BASE}/layer_manifest.json")"
@@ -4066,6 +4147,20 @@ _check_consolidate_policy() {
     local id persist json reason safe_id existing
     while IFS= read -r id; do
         [ -n "$id" ] || continue
+        # GitHub #35: two failed merges write the consolidate-disabled halt, and
+        # _op_consolidate then skips every policy request. Queueing one anyway
+        # made a loop: each tick queued a request, the pop removed it unrun, and
+        # the next tick queued it again. That wrote consolidate_policy_enqueued
+        # to the lifecycle log on the boot flash every tick, and because the pop
+        # takes one item per tick (lowest prefix first), the priority-99 schedule
+        # bake of the same home was never popped. A user Consolidate removes the
+        # halt and the policy queues again. One deduped line (state change, then
+        # hourly) records the skip.
+        if _halt_exists "home/$id" "consolidate-disabled"; then
+            _reconcile_log_dedup info consolidate_policy_skipped "home/$id" "consolidate_disabled" \
+                "{\"entity\":\"home/$id\",\"reason\":\"consolidate_disabled\"}"
+            continue
+        fi
         persist="$(home_persist_path "$id" 2>/dev/null || true)"
         [ -n "$persist" ] || continue
 
@@ -4410,6 +4505,9 @@ _check_force_reclaim_escalation() {
 
         local recommended=0 busy=0
         if [ -n "$persist" ] && _home_reclaim_recommended "$id" "$persist"; then recommended=1; fi
+        # GitHub #35: with merges disabled for this home nothing will run, so a "waiting"
+        # banner would never end. Stand down until a user Consolidate removes the halt.
+        if [ "$recommended" -eq 1 ] && _halt_exists "home/$id" "consolidate-disabled"; then recommended=0; fi
         if [ -n "$mnt" ] && _supervisor_overlay_busy "$mnt"; then busy=1; fi
 
         if [ "$recommended" -eq 1 ] && [ "$busy" -eq 1 ]; then
@@ -5163,7 +5261,7 @@ _work_tick() {
         backend_migration_active=1
     fi
     if [ "$backend_migration_active" -eq 0 ]; then
-        next_req="$(queue_pop_next 2>/dev/null || true)"
+        next_req="$(_queue_pop_runnable 2>/dev/null || true)"
     else
         next_req=""
     fi
