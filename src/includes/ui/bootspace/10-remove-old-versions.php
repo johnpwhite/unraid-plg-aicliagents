@@ -76,19 +76,23 @@
             }
             if (window.aicliBootSpace) window.aicliBootSpace.reopen = function () { run(agent); };
             var any = (r.items || []).length > 0;
-            swal({
+            var opts = {
                 title: agent === 'all' ? 'Remove old versions of all agents?' : 'Remove old versions of ' + agent + '?',
                 text: listHtml(r),
                 html: true,
                 type: any ? 'warning' : 'info',
                 showCancelButton: any,
-                confirmButtonText: 'Remove',
+                // #1138: with nothing to remove the one button is OK and closes the dialog. A
+                // "Remove" button with a loader and closeOnConfirm false spun for ever.
+                confirmButtonText: any ? 'Remove' : 'OK',
                 cancelButtonText: 'Cancel',
-                confirmButtonColor: '#b35900',
-                showLoaderOnConfirm: true,
-                closeOnConfirm: false
-            }, function (confirmed) {
-                if (!confirmed || !any) return;
+                showLoaderOnConfirm: any,
+                closeOnConfirm: !any
+            };
+            if (any) opts.confirmButtonColor = '#b35900';
+            swal(opts, function (confirmed) {
+                if (!any) { if (typeof swal.close === 'function') swal.close(); return; }
+                if (!confirmed) return;
                 // The removal is a supervisor job. The request returns at once; the Activity tray
                 // shows the steps and the result, and the job starts a fresh measurement when it ends.
                 aicliAjax('remove_old_versions', { agent: agent }, function (res) {
