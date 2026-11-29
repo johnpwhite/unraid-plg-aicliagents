@@ -114,6 +114,7 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 | **Hide ssh keys** | The same part | On | Off keeps the ssh keys visible in the hidden view. |
 | **Docker mount check** | The same part | On | Off lets `docker` mount any path in the hidden view. |
 | **Drop admin powers** | The same part | On | Off keeps the admin powers in the hidden view. |
+| **Allow git index reads** | The same part | On | Lets `git ls-files` and `git grep` run on a project folder on a share, because they read only the list of tracked files. Off makes the guard refuse them. `git ls-files --others` and `git grep --no-index` stay refused. Each workspace can have its own choice. An agent or a helper can only switch it Off, never On. |
 | **Protection settings…** | The row menu of a workspace | Each row: use the server default | Each row can be On or Off for that workspace, from its next start. |
 
 ### Give helpers a key to read
@@ -135,6 +136,7 @@ A helper cannot read `~/.claude/secrets`. To give helpers one key (for example t
 <details>
 <summary>Change history</summary>
 
+- **2026-11-30** — The setting **Allow git index reads** lets `git ls-files` and `git grep` through the guard by default. A helper cannot switch it On for itself. Specs `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, GitHub issue #46.
 - **2026-11-29** — New protection **Keep shared secrets from helpers** and the field **Secrets this helper may get**. A helper that an agent starts, and a workspace that an agent makes, gets no shared secret unless the agent names it. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issues #1106, #1129, #1132.
 - **2026-11-26** — In the hidden view, the plugin's own folder on the boot disk is read-only, except its data sub-folder. A helper can no longer add a new file there, and its next start ignores what it writes in its own record about its protections. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issue #1009.
 - **2026-11-25** — New setting **Keep the parent checkout read-only**: a helper cannot write to the checkout of its parent project. A helper can read keys that you put in the folder `~/.config/aicli/helper-keys/`; the folder is read-only for the helper, and `~/.claude/secrets` stays hidden. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issues #1074 and #1083.
