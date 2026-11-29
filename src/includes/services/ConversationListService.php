@@ -6,8 +6,10 @@
  *   (docs/specs/UX_SAFETY_AND_RECOVERY.md R3).
  * Dependencies: ClaudeSessionNameResolver (the folder key of Claude Code), PoolPathService (the pool form of a folder).
  * Constraints: Read-only. It never writes a file. It lists only the agents whose files it can read for one folder
- *   reliably: Claude Code (one file for each conversation in the folder of the project) and Codex CLI (one file for
- *   each conversation, the folder is in the first record). Every other agent gets supported=false, and the picker
+ *   reliably: Claude Code (one file for each conversation in the folder of the project), Codex CLI (one file for
+ *   each conversation, the folder is in the first record), Muse Code (one log for each session, the folder is in the
+ *   head of the log; a bounded head is read), Kimi Code (a row in its session index) and Grok Build (one folder for
+ *   each session, in a folder named for the workspace). Every other agent gets supported=false, and the picker
  *   shows nothing new for it. A sub-agent thread is never listed, because the agent cannot resume it.
  * </module_context>
  */
@@ -25,12 +27,24 @@ class ConversationListService
     /** Read at most this many lines of a file to find its first question. */
     private const TITLE_LINES = 120;
 
+    /** Muse: scan at most this many session logs, newest first. */
+    public const MUSE_SCAN_LIMIT = 400;
+
+    /** Muse: read at most this many bytes from the head of a session log (the log can be many MB). */
+    public const MUSE_HEAD_BYTES = 262144;
+
+    /** Muse: also read this many bytes from the end of a log, so a later rename wins. */
+    public const MUSE_TAIL_BYTES = 65536;
+
+    /** Kimi: read at most this many lines of the session index. */
+    private const KIMI_INDEX_LINES = 20000;
+
     private const UUID = '/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/D';
 
     /** Agents whose conversations this class can list for one folder. */
     public static function supports(string $agentId): bool
     {
-        return $agentId === 'claude-code' || $agentId === 'codex-cli';
+        return in_array($agentId, ['claude-code', 'codex-cli', 'muse-code', 'kimi-code', 'grok-build'], true);
     }
 
     /**
@@ -46,6 +60,9 @@ class ConversationListService
         if ($folders === [] || $limit < 1) return [];
         if ($agentId === 'claude-code') return self::claude($home, array_values(array_unique($folders)), $limit);
         if ($agentId === 'codex-cli') return self::codex($home, array_values(array_unique($folders)), $limit);
+        if ($agentId === 'muse-code') return self::muse($home, array_values(array_unique($folders)), $limit);
+        if ($agentId === 'kimi-code') return self::kimi($home, array_values(array_unique($folders)), $limit);
+        if ($agentId === 'grok-build') return self::grok($home, array_values(array_unique($folders)), $limit);
         return [];
     }
 
@@ -168,6 +185,190 @@ class ConversationListService
             }
         }
         return $out;
+    }
+
+
+    /**
+     * Muse Code: `<home>/.local/share/muse/sessions/YYYY/MM/DD/<uuid>/session.jsonl`. The folder is in `workspace_root`
+     * or `cwd` near the start of the log (the same match as TerminalService::museCodeResumeId). Only a bounded head of
+     * each log is read. A link is never followed.
+     *
+     * @return list<array{id:string,title:string,updated:int}>
+     */
+    private static function muse(string $home, array $folders, int $limit): array
+    {
+        $wanted = array_flip($folders);
+        $logs = [];
+        foreach (glob($home . '/.local/share/muse/sessions/[0-9]*/[0-9]*/[0-9]*/*/session.jsonl') ?: [] as $log) {
+            $dir = dirname($log);
+            if (is_link($log) || is_link($dir) || !is_file($log) || preg_match(self::UUID, basename($dir)) !== 1) continue;
+            $logs[$log] = (int)@filemtime($log);
+        }
+        arsort($logs);
+        $out = [];
+        $scanned = 0;
+        foreach ($logs as $log => $mtime) {
+            if (++$scanned > self::MUSE_SCAN_LIMIT || count($out) >= $limit) break;
+            $head = (string)@file_get_contents($log, false, null, 0, self::MUSE_HEAD_BYTES);
+            if ($head === '') continue;
+            $match = false;
+            if (preg_match_all('/"(?:workspace_root|cwd)\\\\*"\s*:\s*\\\\*"([^"\\\\]+)/', $head, $m)) {
+                foreach ($m[1] as $root) {
+                    if (isset($wanted[rtrim(str_replace('\\', '/', $root), '/')])) { $match = true; break; }
+                }
+            }
+            if (!$match) continue;
+            $out[] = ['id' => basename(dirname($log)), 'title' => self::museTitle($log, $head), 'updated' => $mtime];
+        }
+        return $out;
+    }
+
+    /**
+     * The name of a Muse session: the new_name of the LAST `session.name.changed` event in the bounded head or in the
+     * last 64 KiB of the log (a later rename wins). Without one, the first user message of the head, else "".
+     */
+    private static function museTitle(string $log, string $head): string
+    {
+        $name = self::museLastName($head, strlen($head) >= self::MUSE_HEAD_BYTES, false);
+        $size = (int)@filesize($log);
+        if ($size > self::MUSE_HEAD_BYTES) {
+            $from = max(0, $size - self::MUSE_TAIL_BYTES);
+            $fh = @fopen($log, 'rb');
+            if ($fh !== false) {
+                try {
+                    if (@fseek($fh, $from) === 0) {
+                        $later = self::museLastName((string)fread($fh, self::MUSE_TAIL_BYTES), false, $from > 0);
+                        if ($later !== '') $name = $later;
+                    }
+                } finally {
+                    fclose($fh);
+                }
+            }
+        }
+        if ($name !== '') return self::clip($name);
+        $lines = explode("\n", $head);
+        if (strlen($head) >= self::MUSE_HEAD_BYTES) array_pop($lines);
+        $n = 0;
+        foreach ($lines as $line) {
+            if (++$n > self::TITLE_LINES * 4) break;
+            if (stripos($line, 'user') === false) continue;
+            $row = json_decode($line, true);
+            if (!is_array($row)) continue;
+            $text = self::museUserText($row, 0);
+            if ($text !== '') return self::clip($text);
+        }
+        return '';
+    }
+
+    /** The last `session.name.changed` new_name in a block of log text. A cut last or first line is dropped. */
+    private static function museLastName(string $block, bool $lastCut, bool $firstCut): string
+    {
+        $lines = explode("\n", $block);
+        if ($firstCut) array_shift($lines);
+        if ($lastCut) array_pop($lines);
+        $name = '';
+        foreach ($lines as $line) {
+            if (strpos($line, 'session.name.changed') === false) continue;
+            $row = json_decode($line, true);
+            if (!is_array($row) || ($row['payload_type'] ?? '') !== 'session.name.changed') continue;
+            $p = $row['payload'] ?? null;
+            if (is_string($p) && isset($p[0]) && $p[0] === '{') $p = json_decode($p, true);
+            $new = is_array($p) && is_string($p['new_name'] ?? null) ? trim($p['new_name']) : '';
+            if ($new !== '') $name = $new;
+        }
+        return $name;
+    }
+
+    /** Find a user message in a decoded record. Muse nests records, some as JSON strings (`record_json`). */
+    private static function museUserText($node, int $depth): string
+    {
+        if ($depth > 8 || !is_array($node)) return '';
+        $role = (string)($node['role'] ?? $node['type'] ?? $node['kind'] ?? '');
+        if (in_array(strtolower($role), ['user', 'user_message', 'human'], true)) {
+            foreach (['content', 'text', 'message', 'prompt'] as $k) {
+                if (isset($node[$k])) {
+                    $t = self::textOf($node[$k]);
+                    if ($t !== '') return $t;
+                }
+            }
+        }
+        foreach ($node as $k => $v) {
+            if (is_string($v) && ($k === 'record_json' || $k === 'record') && isset($v[0]) && $v[0] === '{') {
+                $v = json_decode($v, true);
+            }
+            if (is_array($v)) {
+                $t = self::museUserText($v, $depth + 1);
+                if ($t !== '') return $t;
+            }
+        }
+        return '';
+    }
+
+    /**
+     * Kimi Code: one row for each session in `<home>/.kimi-code/session_index.jsonl` (`workDir`, `sessionId`, `updatedAt`).
+     * The title is the row's `title` or `name` when the row has one.
+     *
+     * @return list<array{id:string,title:string,updated:int}>
+     */
+    private static function kimi(string $home, array $folders, int $limit): array
+    {
+        $index = $home . '/.kimi-code/session_index.jsonl';
+        if (is_link($index) || !is_file($index)) return [];
+        $fh = @fopen($index, 'rb');
+        if ($fh === false) return [];
+        $rows = [];
+        try {
+            for ($i = 0; $i < self::KIMI_INDEX_LINES && ($line = fgets($fh, 65536)) !== false; $i++) {
+                $row = json_decode($line, true);
+                if (!is_array($row)) continue;
+                $dir = rtrim(str_replace('\\', '/', (string)($row['workDir'] ?? $row['work_dir'] ?? '')), '/');
+                $id = (string)($row['sessionId'] ?? $row['session_id'] ?? $row['id'] ?? '');
+                if (!in_array($dir, $folders, true) || preg_match('/^[A-Za-z0-9_-]{8,}$/D', $id) !== 1) continue;
+                $at = (int)($row['updatedAt'] ?? $row['updated_at'] ?? 0);
+                if ($at > 100000000000) $at = intdiv($at, 1000);
+                $title = is_string($row['title'] ?? null) ? $row['title'] : (is_string($row['name'] ?? null) ? $row['name'] : '');
+                if (!isset($rows[$id]) || $at >= $rows[$id]['updated']) $rows[$id] = ['id' => $id, 'title' => self::clip($title), 'updated' => $at];
+            }
+        } finally {
+            fclose($fh);
+        }
+        uasort($rows, static fn($a, $b) => $b['updated'] <=> $a['updated']);
+        return array_slice(array_values($rows), 0, $limit);
+    }
+
+    /**
+     * Grok Build: `<home>/.grok/sessions/<url-encoded folder>/<id>/`. The age is the newest of the folder and its
+     * marker files. The title is the `title` of `summary.json` when it has one (a bounded read).
+     *
+     * @return list<array{id:string,title:string,updated:int}>
+     */
+    private static function grok(string $home, array $folders, int $limit): array
+    {
+        $root = $home . '/.grok/sessions';
+        if (is_link($root) || !is_dir($root)) return [];
+        $rows = [];
+        foreach (glob($root . '/*', GLOB_ONLYDIR) ?: [] as $workspaceDir) {
+            if (is_link($workspaceDir)) continue;
+            $decoded = rtrim(str_replace('\\', '/', rawurldecode(basename($workspaceDir))), '/');
+            if (!in_array($decoded, $folders, true)) continue;
+            foreach (glob($workspaceDir . '/*', GLOB_ONLYDIR) ?: [] as $sessionDir) {
+                $id = basename($sessionDir);
+                if (is_link($sessionDir) || preg_match('/^[A-Za-z0-9_-]{8,}$/D', $id) !== 1) continue;
+                $mtime = (int)@filemtime($sessionDir);
+                foreach (['summary.json', 'updates.jsonl', 'chat_history.jsonl'] as $marker) {
+                    $mtime = max($mtime, (int)@filemtime("$sessionDir/$marker"));
+                }
+                $title = '';
+                $summary = "$sessionDir/summary.json";
+                if (!is_link($summary) && is_file($summary)) {
+                    $j = json_decode((string)@file_get_contents($summary, false, null, 0, 65536), true);
+                    if (is_array($j) && is_string($j['title'] ?? null)) $title = $j['title'];
+                }
+                if (!isset($rows[$id]) || $mtime >= $rows[$id]['updated']) $rows[$id] = ['id' => $id, 'title' => self::clip($title), 'updated' => $mtime];
+            }
+        }
+        uasort($rows, static fn($a, $b) => $b['updated'] <=> $a['updated']);
+        return array_slice(array_values($rows), 0, $limit);
     }
 
     /** The plain text of a message: a string, or a list of parts with a `text` field. A machine line (it starts with "<") is skipped. */

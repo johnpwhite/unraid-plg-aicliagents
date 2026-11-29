@@ -463,6 +463,7 @@ class ProcessManager {
         'scripts/agent-tmp.sh',     // AGENT_TEMP_FOLDER.md: runs while the run script is written
         'scripts/ensure-command-env.php', // AGENT_SPAWN_WORKSPACE.md R21: runs before each agent launch
         'scripts/codex-remote-ctl.php',   // CODEX_REMOTE_APP.md R38/R39: the run loop maps the policy and marks local or joined
+        'scripts/user/resume-id-discover.php', // #1127: the run loop asks it for the conversation id after each agent exit
     ];
 
     /**

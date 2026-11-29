@@ -2578,6 +2578,17 @@ while true; do
                 fi
             fi
         fi
+        # #1127: these agents print no resume id on exit, and only the plugin's PHP finder knows where their sessions
+        # are. Ask the same finder that the close and the start use, so Ctrl-C then Enter resumes the same conversation.
+        # A restricted run has its own home and no plugin config: it keeps the id it started with.
+        case "$AGENT_ID" in
+            muse-code|kimi-code|grok-build)
+                if [ "${AICLI_RESTRICTED_RUN:-}" != "1" ] && [ -f "$PLUGIN_SRC/scripts/user/resume-id-discover.php" ]; then
+                    _discovered_chat=$(timeout 10 php "$PLUGIN_SRC/scripts/user/resume-id-discover.php" \
+                        "$PLUGIN_SRC/includes/AICliAgentsManager.php" "$AGENT_ID" "${AICLI_WORKSPACE_PATH:-}" 2>/dev/null | head -1)
+                fi
+                ;;
+        esac
         if [ -n "$_discovered_chat" ] && [ "$_discovered_chat" != "$frozen_chat_id" ]; then
             log_aicli "INFO" 2 "Post-exit GUID sync: $frozen_chat_id -> $_discovered_chat"
             frozen_chat_id="$_discovered_chat"
