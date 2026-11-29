@@ -349,12 +349,15 @@ _backup_write_excludes_file() {
     done
 }
 
-# _backup_rsync_copy <src_home> <tree_dst> <prev_snapshot_dir_or_empty> <exclude_file>
-# Sets BK_RSYNC_FILES / BK_RSYNC_BYTES from rsync --stats. Returns rsync's exit
-# status (0 = ok).
+# _backup_rsync_copy <src_home> <tree_dst> <prev_snapshot_dir_or_empty> <exclude_file> [strict|warm]
+# Sets BK_RSYNC_FILES / BK_RSYNC_BYTES from rsync --stats, BK_RSYNC_RC to
+# rsync's exit status and BK_RSYNC_ERR to the last error line. Returns rsync's
+# exit status (0 = ok). In warm mode exit 24 ("some source files vanished")
+# returns 0: a running session deletes files while the copy runs, and the
+# warm verify that follows checks the copy (#1137).
 _backup_rsync_copy() {
-    local src="${1:-}" dst="${2:-}" prev="${3:-}" exclude_file="${4:-}"
-    BK_RSYNC_FILES=0; BK_RSYNC_BYTES=0
+    local src="${1:-}" dst="${2:-}" prev="${3:-}" exclude_file="${4:-}" mode="${5:-strict}"
+    BK_RSYNC_FILES=0; BK_RSYNC_BYTES=0; BK_RSYNC_RC=0; BK_RSYNC_ERR=""
     mkdir -p "$dst" 2>/dev/null || return 1
 
     local link_dest_arg=()
@@ -380,9 +383,16 @@ _backup_rsync_copy() {
     [ -n "$files" ] && BK_RSYNC_FILES="$files"
     [ -n "$bytes" ] && BK_RSYNC_BYTES="$bytes"
 
+    BK_RSYNC_RC=$rc
     if [ "$rc" -ne 0 ]; then
+        # The last rsync error line, for the debug log: the supervisor sends
+        # stderr to /dev/null, so the tail below alone was lost (#1137).
+        BK_RSYNC_ERR="$(printf '%s\n' "$out" | grep -E '^rsync( error)?:|vanished|failed' | tail -n 1 | cut -c1-300)"
         # Bash-native tail (no external `tail` dependency/dialect to worry about).
         printf '%s\n' "${out: -2000}" >&2
+        if [ "$rc" -eq 24 ] && [ "$mode" = "warm" ]; then
+            return 0
+        fi
     fi
     return "$rc"
 }
@@ -931,11 +941,13 @@ _backup_home_execute() {
     # live change, not a copy error (HOME_BACKUP.md 2026-09-29).
     local copy_start_epoch; copy_start_epoch="$(date +%s)"
 
-    if ! _backup_rsync_copy "$home_mnt" "$snap_dir/tree" "$prev_dir" "$excludes_file"; then
+    local copy_mode=strict
+    [ "$warm" -eq 1 ] && copy_mode=warm
+    if ! _backup_rsync_copy "$home_mnt" "$snap_dir/tree" "$prev_dir" "$excludes_file" "$copy_mode"; then
         rm -rf "$snap_dir" 2>/dev/null || true
         rm -f "$excludes_file" 2>/dev/null || true
-        lifecycle_log "error" "supervisor" "backup_rsync_failed" "{\"entity\":\"$entity\"}" 2>/dev/null || true
-        _backup_debug_log "ERROR" "Backup of $entity: the copy failed (rsync). The snapshot was removed."
+        lifecycle_log "error" "supervisor" "backup_rsync_failed" "{\"entity\":\"$entity\",\"rsync_rc\":${BK_RSYNC_RC:-0}}" 2>/dev/null || true
+        _backup_debug_log "ERROR" "Backup of $entity: the copy failed (rsync exit ${BK_RSYNC_RC:-?}${BK_RSYNC_ERR:+: $BK_RSYNC_ERR}). The snapshot was removed."
         _backup_ledger "storage.backup.failed" "$user" "home backup of $user failed: copy failed" \
             "$(printf '{"cause":"rsync_failed","job_id":"%s","reason":"the copy of the home failed"}' "$job_id")"
         if [ "$warm" -eq 0 ]; then
