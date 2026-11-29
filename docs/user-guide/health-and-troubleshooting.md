@@ -182,6 +182,20 @@ The bundle holds no password files and no environment files. It holds no screen 
 
 The check downloads a short public list that the developer keeps. It compares each entry with the last 500 cleaned log lines. It runs only when you press the button, and the plugin keeps the list for 24 hours. If you are offline, it uses the last copy. A match shows the title, a workaround, the log line that matched, a link to the forum thread and the version that fixes it.
 
+### The copy of the system log
+
+Unraid keeps its system log in RAM, so a reboot or a hard stop loses it. The plugin can keep a copy, so the cause of a lost session can still be found afterwards. When the system log has changed, the plugin writes the last 2 MB of it to `aicli-syslog-latest.txt`. After a reboot, that file becomes `aicli-syslog-previous-<time>.txt`, and the plugin keeps the newest 3.
+
+You choose where the copy goes. Open Settings, Configuration, General, Advanced.
+
+- **Copy of the system log** has four choices. **Automatic** is the default. It keeps no copy when Unraid already keeps the system log. That is the case when Unraid has its own syslog server, sends the log to another server, or mirrors it to the boot disk. Otherwise **Automatic** keeps the copy on the boot disk. **On the boot disk** always keeps the copy in `/boot/logs`. **In a folder on a pool** keeps it in the folder below. **No copy** keeps nothing. A line under the choice says what **Automatic** does now.
+- **Folder for the system log copy** is the folder on a pool, for example `/mnt/cache/system/aicli-logs`. Create the folder first. A user share, an array disk, and an unassigned or remote disk are refused. While the pool is not mounted, for example while the array is stopped, the plugin keeps no copy and writes nothing into RAM.
+- **Copy the system log every** is the time between two copies, from 60 to 86400 seconds. The default is 300 seconds.
+
+A busy server changes its log all the time, so a copy on a USB boot disk rewrites up to 2 MB at each copy. A pool or **No copy** avoids that wear. A change applies at the next copy, without a restart. Each change shows in the Activity tray. The files that are already in `/boot/logs` stay there until you remove them.
+
+An agent that has the plugin management tools may move the copy away from the boot disk, or make it less often. Only you can move it back to the boot disk, on the Settings page.
+
 ## The update banner and the reload after an update
 
 When you install a new plugin version, your open terminals keep running the old code until they reconnect. A page reload alone does not fix that. The plugin therefore does both steps in the right order.
@@ -208,6 +222,9 @@ A workspace that still shows an older version has a small orange dot on its agen
 | **Strict anonymize** (Support menu) | Hides share names, server name and home addresses in the bundle and the summaries. | Off | Turn on when you post in public. |
 | **Level**, **Context**, **Trace**, **Tail** (Debug tab) | Narrow the log. | All, All, empty, 500 | Narrow it to find one problem. |
 | **Let agents manage the plugin** (Settings, Configuration, Protections) | Lets agents read the log and the health. | Off | See [Plugin management tools for agents](agent-tools.md). |
+| **Copy of the system log** (Settings, Configuration, General, Advanced) | Where the plugin keeps its copy of the system log: automatic, the boot disk, a folder on a pool, or no copy. | Automatic | On an old USB stick, or when you keep the log elsewhere. See **The copy of the system log** above. |
+| **Folder for the system log copy** (same place) | The folder on a pool for the copy, for example `/mnt/cache/system/aicli-logs`. It must exist. A user share, an array disk, and an unassigned or remote disk are refused. | Empty | When you choose a folder on a pool. |
+| **Copy the system log every** (same place) | Seconds between two copies, from 60 to 86400. | 300 | To write the copy less often. |
 
 The background health check runs every 30 minutes. There is no setting for it on the page.
 

@@ -257,7 +257,8 @@ final class GuardRecordStore
             if ((string)($record['createdVia'] ?? '') !== '') $scope = true;
         }
         foreach ($store as $name => $value) {
-            if ($value === 'on') $over[$name] = 'on';
+            // #1009 + GitHub #46: a value from the store may only make a name stricter (On for a protection, Off for an allowance).
+            if ($value === GuardPolicy::stricterValue((string)$name)) $over[$name] = $value;
         }
         unset($record['guardExempt']);
         $record['protections'] = $over;
@@ -290,7 +291,7 @@ final class GuardRecordStore
             if ($id === '' || self::path($id) === '' || self::read($id) !== null) continue;
             if (!SpawnService::hasParent($w)) continue;
             $on = [];
-            foreach (GuardPolicy::overrides($w) as $name => $v) if ($v === 'on') $on[$name] = 'on';
+            foreach (GuardPolicy::overrides($w) as $name => $v) if ($v === GuardPolicy::stricterValue((string)$name)) $on[$name] = $v;
             if (self::write($id, true, $on, self::planOf($w))) $n++; else $failed = true;
         }
         if (!$failed) {

@@ -274,7 +274,22 @@ _p_git() {
         esac
     done
     case "$sub" in
-        grep|ls-files) _REC=1; _P=("$wt") ;;
+        grep|ls-files)
+            _REC=1; _P=("$wt")
+            # GitHub #46: with AICLI_GUARD_GIT_INDEX=1 (the setting guard_allow_git_index) a read of the git index passes.
+            # git ls-files reads the index and git grep reads the tracked files. Not so with the options that make git walk
+            # the tree: ls-files --others (-o), --directory, grep --no-index, --untracked.
+            if [ "${AICLI_GUARD_GIT_INDEX:-0}" = "1" ]; then
+                local _walk=0 _o
+                for _o in "${a[@]:$((i + 1))}"; do
+                    [ "$_o" = "--" ] && break
+                    case "$sub:$_o" in
+                        grep:--no-index|grep:--untracked|ls-files:--others|ls-files:--directory|ls-files:--no-empty-directory) _walk=1 ;;
+                        ls-files:-o*|ls-files:-[!-]*o*) _walk=1 ;;
+                    esac
+                done
+                [ "$_walk" -eq 0 ] && _REC=0
+            fi ;;
     esac
 }
 

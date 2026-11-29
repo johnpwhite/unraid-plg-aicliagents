@@ -199,6 +199,7 @@ _aicli_guard_setup() {
     # A guard of an outer session must not stay on, or leak its file, into a workspace that has none.
     printf 'unset AICLI_GUARD AICLI_GUARD_FILE\n' >> "$RUN_SCRIPT"
     printf 'unset AICLI_GUARD_HOOKS\n' >> "$RUN_SCRIPT"
+    printf 'unset AICLI_GUARD_GIT_INDEX\n' >> "$RUN_SCRIPT"
     # R18: the plugin decides each protection for this workspace at launch (GuardPolicy): AICLI_GUARD_SHELL and
     # AICLI_GUARD_HOOKS are 1 or 0. A launch without them (an older caller) keeps both on. AICLI_GUARD_EXEMPT=1 is the
     # old single exemption: both off. It is honoured for one more release.
@@ -209,6 +210,11 @@ _aicli_guard_setup() {
     if ! _aicli_guard_cfg_on; then
         log_aicli "DEBUG" 3 "Share-filesystem guard: switched off in the settings (shfs_guard)."
         return 0
+    fi
+    # GitHub #46: the allowance for git ls-files and git grep. The plugin decides it at launch (GuardPolicy gitIndex); a launch
+    # without AICLI_GUARD_GIT_INDEX keeps it off (the stricter value). Both the shell wrappers and the agent hooks read it.
+    if [ "${AICLI_GUARD_GIT_INDEX:-0}" = "1" ]; then
+        printf 'export AICLI_GUARD_GIT_INDEX=1\n' >> "$RUN_SCRIPT"
     fi
     # The agent hooks (layer 3) run only when this is exported. They do not depend on the shell guard below.
     if [ "$_hooks_on" -eq 1 ]; then

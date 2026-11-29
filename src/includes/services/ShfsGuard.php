@@ -98,6 +98,31 @@ class ShfsGuard
     public static ?array $folderSettingsForTests = null;
 
     /**
+     * GitHub #46: does the word start with a shell variable or a command substitution? The guard cannot know its value, so
+     * the word is not a path. A word that has a literal start (/mnt/user/$X) is still a path and is checked.
+     */
+    private static function isUnresolved(string $word): bool
+    {
+        return $word !== '' && ($word[0] === '$' || $word[0] === '`');
+    }
+
+    /**
+     * GitHub #46: put the value of a variable that an earlier segment of the same command set (S=/mnt/user/x; du $S) into a
+     * word. Only $NAME and ${NAME} of a known variable change. An unknown variable stays, so the word stays unresolved.
+     * @param array<string,string> $vars
+     */
+    private static function expandVars(string $word, array $vars): string
+    {
+        if ($vars === [] || strpos($word, '$') === false) {
+            return $word;
+        }
+        return (string)preg_replace_callback('/\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/', static function (array $m) use ($vars): string {
+            $name = $m[1] !== '' ? $m[1] : ($m[2] ?? '');
+            return array_key_exists($name, $vars) ? $vars[$name] : $m[0];
+        }, $word);
+    }
+
+    /**
      * Join a path to the current folder and clean it with string rules (., .., //). No file system call.
      */
     public static function normalizePath(string $path, string $cwd): string
@@ -277,7 +302,9 @@ class ShfsGuard
                 while ($i < $n && isset($argv[$i][0]) && $argv[$i][0] === '-') {
                     $t = $argv[$i];
                     if ($t === '-C') {
-                        $wd = self::normalizePath($argv[$i + 1] ?? '.', $wd);
+                        $c = $argv[$i + 1] ?? '.';
+                        // GitHub #46: an unresolved -C word makes the work tree unknown; it stays unresolved and is skipped.
+                        $wd = (self::isUnresolved($c) || self::isUnresolved($wd)) ? $c : self::normalizePath($c, $wd);
                         $i += 2;
                     } elseif ($t === '-c' || $t === '--git-dir' || $t === '--namespace') {
                         $i += 2;
@@ -295,7 +322,13 @@ class ShfsGuard
                 if ($sub !== 'grep' && $sub !== 'ls-files') {
                     return null;
                 }
-                $paths = [$tree !== null ? self::normalizePath($tree, $wd) : $wd];
+                // GitHub #46: the setting guard_allow_git_index (a person's choice, server default on, a workspace may override it).
+                // git ls-files reads the index. git grep reads the tracked files that the index names. Neither walks the folder. The
+                // two options that make git walk the tree (ls-files --others, grep --no-index or --untracked) stay refused.
+                if (!empty($ctx['gitIndex']) && self::gitReadsOnlyTheIndex($sub, array_slice($argv, $i + 1))) {
+                    return null;
+                }
+                $paths = [$tree !== null ? (self::isUnresolved($tree) ? $tree : self::normalizePath($tree, $wd)) : $wd];
                 break;
 
             default:
@@ -303,6 +336,35 @@ class ShfsGuard
         }
 
         return self::evaluate($paths ?? [], $allowAncestor, $cwd, $ctx, $cmd);
+    }
+
+    /**
+     * GitHub #46: does this git ls-files or git grep read the index only? The options after the verb decide. Pure.
+     * @param string[] $opts the words after the verb
+     */
+    public static function gitReadsOnlyTheIndex(string $sub, array $opts): bool
+    {
+        foreach ($opts as $o) {
+            if ($o === '--') {
+                break;
+            }
+            if ($o === '' || $o[0] !== '-') {
+                continue;
+            }
+            if ($sub === 'grep' && ($o === '--no-index' || $o === '--untracked')) {
+                return false;
+            }
+            if ($sub === 'ls-files') {
+                if ($o === '--others' || $o === '--directory' || $o === '--no-empty-directory') {
+                    return false;
+                }
+                // A short group such as -o, -oi or -mo: the letter o means --others.
+                if (strlen($o) > 1 && $o[1] !== '-' && strpos(substr($o, 1), 'o') !== false) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**
@@ -315,8 +377,9 @@ class ShfsGuard
         if ($depth > 4 || trim($shell) === '') {
             return null;
         }
+        $vars = [];
         foreach (self::splitShell($shell) as $segment) {
-            $r = self::checkSimple($segment, $cwd, $ctx, $depth);
+            $r = self::checkSimple($segment, $cwd, $ctx, $depth, $vars);
             if ($r !== null) {
                 return $r;
             }
@@ -486,6 +549,11 @@ class ShfsGuard
         }
         $rules = self::rules();
         foreach ($paths as $raw) {
+            // GitHub #46: an unresolved shell variable or substitution ($S, "$DIR", $(pwd)) is not a path. It must not be joined to
+            // the current folder. The shell guard (layer 2) sees the real value and decides then.
+            if (self::isUnresolved((string)$raw)) {
+                continue;
+            }
             $path = self::normalizePath($raw, $cwd);
             $hit = self::classify($path, $ctx);
             if ($hit !== null) {
@@ -732,7 +800,7 @@ class ShfsGuard
      * @param array<int,array{0:string,1:bool}> $tokens
      * @param array<string,mixed> $ctx
      */
-    private static function checkSimple(array $tokens, string &$cwd, array $ctx, int $depth): ?array
+    private static function checkSimple(array $tokens, string &$cwd, array $ctx, int $depth, array &$vars = []): ?array
     {
         // Drop redirections (an unquoted token that starts with a digit run and < or >).
         $t = [];
@@ -745,6 +813,18 @@ class ShfsGuard
                 continue;
             }
             $t[] = $text;
+        }
+        // GitHub #46: a segment of only NAME=value words (S=/mnt/user/x) sets a variable that a later segment may use.
+        $assignOnly = $t !== [];
+        foreach ($t as $w) {
+            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*=/', $w) !== 1) { $assignOnly = false; break; }
+        }
+        if ($assignOnly) {
+            foreach ($t as $w) {
+                [$name, $val] = explode('=', $w, 2);
+                $vars[$name] = self::expandVars($val, $vars);
+            }
+            return null;
         }
         $i = 0;
         $n = count($t);
@@ -804,11 +884,11 @@ class ShfsGuard
         if ($i >= $n) {
             return null;
         }
-        $argv = array_slice($t, $i);
+        $argv = array_map(static fn ($a) => self::expandVars((string)$a, $vars), array_slice($t, $i));
         $base = basename($argv[0]);
         if ($base === 'cd' || $base === 'pushd') {
             $d = $argv[1] ?? '';
-            if ($d !== '' && $d !== '-' && $d[0] !== '~' && $d[0] !== '$') {
+            if ($d !== '' && $d !== '-' && $d[0] !== '~' && !self::isUnresolved($d)) {
                 $cwd = self::normalizePath($d, $cwd);
             }
             return null;

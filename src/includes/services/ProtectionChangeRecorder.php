@@ -34,6 +34,7 @@ final class ProtectionChangeRecorder {
         'guard_view_parent_checkout'             => 'Share guard: parent checkout read-only',
         'guard_hide_credentials_helpers' => 'Hide credentials from sub-agents',
         'guard_helper_secrets'          => 'Keep shared secrets from helpers',
+        'guard_allow_git_index'         => 'Allow git index reads through the guard',
         // RELAY_NOTICE_WORDING.md (#1082): a direct message mode and custom typed notice.
         'relay_dm_mode'                 => 'Relay direct-message handling',
         'relay_dm_act_custom'           => 'Relay direct-message notice text',
@@ -106,6 +107,10 @@ final class ProtectionChangeRecorder {
         'run_stray_sweep'               => 'Stop run-user processes outside a view',
         'run_temp_root'                 => 'Folder for temporary run folders',
         'run_temp_keep_hours'           => 'Time a temporary run folder stays (hours)',
+        // SYSLOG_COPY_SETTINGS.md (GitHub #37): where the copy of the system log goes, and how often.
+        'syslog_keep_location'          => 'Copy of the system log',
+        'syslog_keep_path'              => 'Folder for the system log copy',
+        'syslog_keep_interval_s'        => 'Copy the system log every (seconds)',
         // Upload and backups.
         'upload_max_bytes'              => 'Upload size limit (bytes)',
         'backup_target'                 => 'Backup target',
@@ -192,6 +197,7 @@ final class ProtectionChangeRecorder {
         'notebook_change_notices' => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
         'transient_error_continue' => ['recommended' => 'Recommended agents', 'all' => 'All agents', 'off' => 'Off'],
         'backup_quiesce' => ['cold' => 'Cold (sessions close first)', 'warm' => 'Warm (live copy)'],
+        'syslog_keep_location' => ['auto' => 'Automatic', 'flash' => 'On the boot disk', 'pool' => 'In a folder on a pool', 'off' => 'No copy'],
     ];
 
     /** A key whose name looks like a secret never shows a value. */

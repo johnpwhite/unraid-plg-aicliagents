@@ -165,6 +165,31 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('log-level')?>
                         </dd>
 
+                        <?php /* SYSLOG_COPY_SETTINGS.md (GitHub #37): where the plugin keeps its copy of the system log, the folder for a pool, and how often. */ ?>
+                        <dt>Copy of the system log <?=aicli_help_btn('syslog-keep-location', 'Copy of the system log')?></dt>
+                        <dd>
+                            <select name="syslog_keep_location" aria-label="Copy of the system log" data-testid="syslog-keep-location" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['syslog_keep_location'] ?? 'auto', 'auto', _('Automatic (default)'))?>
+                                <?=mk_option($config['syslog_keep_location'] ?? 'auto', 'flash', _('On the boot disk'))?>
+                                <?=mk_option($config['syslog_keep_location'] ?? 'auto', 'pool', _('In a folder on a pool'))?>
+                                <?=mk_option($config['syslog_keep_location'] ?? 'auto', 'off', _('No copy'))?>
+                            </select>
+                            <div style="font-size:11px; opacity:0.75; margin-top:4px;" data-testid="syslog-keep-effective"><?=htmlspecialchars(\AICliAgents\Services\SyslogKeepPolicy::effectiveSentence($config), ENT_QUOTES, 'UTF-8')?></div>
+                            <?=aicli_help_panel('syslog-keep-location')?>
+                        </dd>
+
+                        <dt>Folder for the system log copy <?=aicli_help_btn('syslog-keep-path', 'Folder for the system log copy')?></dt>
+                        <dd>
+                            <input type="text" name="syslog_keep_path" aria-label="Folder for the system log copy" data-testid="syslog-keep-path" maxlength="200" placeholder="/mnt/cache/system/aicli-logs" spellcheck="false" value="<?=htmlspecialchars((string)($config['syslog_keep_path'] ?? ''), ENT_QUOTES, 'UTF-8')?>" style="width: 100%;" <?=$autoSave?>>
+                            <?=aicli_help_panel('syslog-keep-path')?>
+                        </dd>
+
+                        <dt>Copy the system log every <?=aicli_help_btn('syslog-keep-interval', 'Copy the system log every')?></dt>
+                        <dd>
+                            <div class="input-row"><input type="number" name="syslog_keep_interval_s" aria-label="Copy the system log every" data-testid="syslog-keep-interval" value="<?=htmlspecialchars((string)($config['syslog_keep_interval_s'] ?? '300'), ENT_QUOTES, 'UTF-8')?>" min="60" max="86400" style="width:6em;" <?=$autoSave?>><span style="opacity:0.75; font-size:11px;">seconds</span></div>
+                            <?=aicli_help_panel('syslog-keep-interval')?>
+                        </dd>
+
                         <dt>Check for new agent versions <?=aicli_help_btn('version-check-schedule', 'Check for new agent versions')?></dt>
                         <dd>
                             <select name="version_check_schedule" aria-label="Check for new agent versions" <?=$autoSave?>>
@@ -508,6 +533,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['guard_view_parent_checkout'] ?? '1', "0", _('Off'))?>
                             </select>
                             <?=aicli_help_panel('guard-view-parent-checkout')?>
+                        </dd>
+                        <?php /* SHFS_RECURSIVE_READ_GUARD.md (GitHub #46): an allowance, not a protection. On = git ls-files and git grep pass the guard. Turning it On is the looser choice, so it asks. */ ?>
+                        <dt>Allow git index reads <?=aicli_help_btn('guard-allow-git-index', 'Allow git index reads')?></dt>
+                        <dd>
+                            <select name="guard_allow_git_index" data-aicli-weaker="1" data-aicli-protection="Allow git index reads" aria-label="Allow git index reads" data-testid="guard-allow-git-index" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_allow_git_index'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['guard_allow_git_index'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('guard-allow-git-index')?>
                         </dd>
                         <?php /* SUBAGENT_CREDENTIAL_HIDING.md (#1032): independent of the share-view master switch. */ ?>
                         <dt>Hide credentials from sub-agents <?=aicli_help_btn('guard-hide-credentials', 'Hide credentials from sub-agents')?></dt>

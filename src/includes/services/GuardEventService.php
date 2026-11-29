@@ -115,6 +115,7 @@ class GuardEventService
         'viewDocker' => 'docker mount check',
         'viewCaps' => 'dropped admin powers',
         'viewParentCheckout' => 'read-only parent checkout',
+        'gitIndex' => 'git index reads through the guard',
         'secretMcp' => 'vault secrets stay out of agent shells',
         'secretSnapshot' => 'saved agent files redact secrets',
         'secretSweep' => 'live-home secret sweep',

@@ -196,6 +196,7 @@ class TerminalService {
         $guardOn = GuardPolicy::effectiveForLaunch($guardRecord);
         $env['AICLI_GUARD_SHELL'] = $guardOn['shell'] ? '1' : '0';
         $env['AICLI_GUARD_HOOKS'] = $guardOn['hooks'] ? '1' : '0';
+        $env['AICLI_GUARD_GIT_INDEX'] = !empty($guardOn['gitIndex']) ? '1' : '0';
         // No AICLI_GUARD_VIEW* keys: the server does not run in the hidden share view, and a key would claim a protection that
         // it does not have. A workspace with the view or credential protection in effect is not shared at all
         // (CodexRemoteService::workspaceProtected, review round 3, item 3).
@@ -1184,6 +1185,7 @@ class TerminalService {
         $guardOn = GuardPolicy::effectiveForLaunch($guardRecord);
         $env['AICLI_GUARD_SHELL'] = $guardOn['shell'] ? '1' : '0';
         $env['AICLI_GUARD_HOOKS'] = $guardOn['hooks'] ? '1' : '0';
+        $env['AICLI_GUARD_GIT_INDEX'] = !empty($guardOn['gitIndex']) ? '1' : '0';
 
         // Merge the full 5-tier effective env from EnvService — single source
         // of truth shared with aicli-shell.sh (which also re-reads it per loop

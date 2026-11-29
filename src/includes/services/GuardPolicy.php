@@ -15,7 +15,16 @@ class GuardPolicy
     /** The protection names, in the order of the UI. */
     public const SHARE_NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewParentCheckout'];
     public const SECRET_NAMES = ['secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets'];
-    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewParentCheckout', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets'];
+    /** GitHub #46: `gitIndex` is an ALLOWANCE (on lets git ls-files and git grep through the guard), not a protection. It follows the same rules: a server default, an override for each workspace, only a person loosens it. It is not a share protection, so the master switch does not change it. */
+    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewParentCheckout', 'gitIndex', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets'];
+    /** GitHub #46: the names whose On LOOSENS the guard (an allowance). Their stricter value is Off, so a value from a store that a workspace can edit may only switch them Off. */
+    public const ALLOWANCE_NAMES = ['gitIndex'];
+
+    /** The value that makes a name stricter: On for a protection, Off for an allowance. */
+    public static function stricterValue(string $name): string
+    {
+        return in_array($name, self::ALLOWANCE_NAMES, true) ? 'off' : 'on';
+    }
 
     /** Protection name => the server key. `view` has two keys: see serverKey(). */
     public const SERVER_KEYS = [
@@ -25,6 +34,7 @@ class GuardPolicy
         'viewDocker' => 'guard_view_docker',
         'viewCaps'   => 'guard_view_caps',
         'viewParentCheckout' => 'guard_view_parent_checkout',
+        'gitIndex'   => 'guard_allow_git_index',
         'secretMcp' => 'secret_mcp_only',
         'secretSnapshot' => 'secret_snapshot_redaction',
         'secretSweep' => 'secret_live_sweep',
@@ -44,6 +54,7 @@ class GuardPolicy
         'guard_view_docker'    => '1',
         'guard_view_caps'      => '1',
         'guard_view_parent_checkout'    => '1',
+        'guard_allow_git_index'         => '1',
         'secret_mcp_only' => '1',
         'secret_snapshot_redaction' => '1',
         'secret_live_sweep' => '1',

@@ -29,6 +29,16 @@ HTML,
     'log-level' => <<<'HTML'
 <p>How much the plugin writes to its log on the Debug Console. "Errors only" is the quietest. "Debug" helps when you report a problem and writes the most.</p>
 HTML,
+    'syslog-keep-location' => <<<'HTML'
+<p>Unraid keeps its system log in RAM, so a reboot or a hard stop loses it. The plugin can keep a copy of the last 2 MB, so you can find the cause of a lost session later. Automatic: Unraid may already keep the log. It does when it has a syslog server, sends the log to another server, or mirrors it to the boot disk. Then the plugin keeps no copy. If Unraid does not, the copy goes to the boot disk. On the boot disk: always a copy in /boot/logs. In a folder on a pool: a copy in the folder below. No copy: nothing is written. A copy on a USB boot disk wears it a little each time.</p>
+<p>The line under the choice says what Automatic does now. An agent may move the copy away from the boot disk or make it less often. Only a person can move it back to the boot disk.</p>
+HTML,
+    'syslog-keep-path' => <<<'HTML'
+<p>The folder for the copy when you choose "In a folder on a pool", for example /mnt/cache/system/aicli-logs. Create the folder first. A share (/mnt/user), an array disk, and an unassigned or remote disk are refused. While the pool is not mounted, the plugin keeps no copy and writes nothing to RAM.</p>
+HTML,
+    'syslog-keep-interval' => <<<'HTML'
+<p>The time between two copies, from 60 to 86400 seconds. The plugin copies only when the system log has changed. A longer time means fewer writes. The default is 300.</p>
+HTML,
     'bake-schedule' => <<<'HTML'
 <p>A home in compressed layers collects changes in memory. This is how often the plugin saves them to disk. "Save now" saves at once. This is not a backup: the backup is on the Storage tab, on the home card.</p>
 HTML,
@@ -210,6 +220,9 @@ HTML,
     'guard-view-parent-checkout' => <<<'HTML'
 <p>On: a helper workspace that works in a git worktree cannot write to the checkout of its parent project. The checkout is read-only in the hidden view. Two parts stay writable: the helper's own worktree folder and the .git folder of the repository, because git needs both to commit. Off: the helper can write to the whole parent checkout, also by mistake (for example through a path one level up). This applies only to a workspace with the hidden view. On by default.</p>
 <p>A workspace is still root, so this stops mistakes and not a determined agent.</p>
+HTML,
+    'guard-allow-git-index' => <<<'HTML'
+<p>On: the share guard lets two read-only git commands run on a work tree that sits on a share: <code>git ls-files</code> and <code>git grep</code>. They read the list of tracked files (the git index) and the files on that list. They do not walk the whole folder. Off: the guard refuses both on a share, as it refuses other walks. Two uses stay refused with this On: <code>git ls-files --others</code> and <code>git grep --no-index</code> or <code>--untracked</code>, because those walk the folder. One workspace can have its own choice in its menu, Protections. Only a person can turn this On again. On by default.</p>
 HTML,
     'guard-hide-credentials' => <<<'HTML'
 <p>On: a sub-agent's private view of the shared home hides the existing credentials. These are Git credentials, GitHub and Forgejo settings, SSH keys, Docker and cloud credentials, and the plugin's secrets folder. A task cannot ask for these paths to be shown. This works when the hidden share view is Off. Missing paths stay missing. If the plugin cannot hide an existing path, the sub-agent does not start. On by default for helper workspaces.</p>

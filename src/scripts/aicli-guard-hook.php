@@ -53,6 +53,8 @@ try {
     }
 
     $ctx = \AICliAgents\Services\ShfsGuard::hostContext();
+    // GitHub #46: the workspace's own choice (guard_allow_git_index), fixed at launch like the other protections.
+    $ctx['gitIndex'] = getenv('AICLI_GUARD_GIT_INDEX') === '1';
     $refusal = \AICliAgents\Services\ShfsGuard::checkTool($agent, $tool, $input, $cwd, $ctx);
     if ($refusal === null) {
         exit(0);

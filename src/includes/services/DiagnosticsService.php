@@ -50,6 +50,7 @@ class DiagnosticsService {
         'consolidate_max_layers',
         'boot_integrity_strict',
         'debug_log_format', 'debug_log_max_bytes', 'perf_trace',
+        'syslog_keep_location', 'syslog_keep_path', 'syslog_keep_interval_s',
         'version_check_schedule', 'graceful_close_timeout',
         'health_check_schedule',
     ];
