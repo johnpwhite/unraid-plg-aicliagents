@@ -41,6 +41,16 @@ final class SecretGuardService
     private static ?int $scrubStartedAt = null;
     private static ?int $scrubLimitSeconds = null;
     private static ?int $sweepRunStartedAt = null;
+    /** @var callable():array|null The workspace sessions (each with id and agentId), in place of ConfigService::getWorkspaces(). */
+    public static $workspacesProbeForTests = null;
+    /**
+     * #1136: the agent ids of the workspaces that run, found once for each live scrub. Without it each file under an agent
+     * folder read the workspace list and asked ProcessManager about every workspace (about 0.3 s on prod02), so a full
+     * rescan of a large home could not finish in its time limit.
+     * @var array<string,true>|null
+     */
+    private static ?array $runningAgentsMemo = null;
+    private static bool $runningAgentsMemoActive = false;
     private const INTERVAL_KEY = 'secret_sweep_interval_minutes';
     private const CONFIG_MCP_PATHS = [
         '.claude.json', '.gemini/settings.json', '.qwen/settings.json',
@@ -524,6 +534,9 @@ final class SecretGuardService
         // #1070: a detached copy (backup) can name the live home it was copied from,
         // so a hit also proves the live file was not changed since the live scan.
         $liveRoot = $detached ? self::liveRootForDetached() : null;
+        // #1136: one look at the running workspaces for this whole live scrub.
+        self::$runningAgentsMemo = null;
+        self::$runningAgentsMemoActive = !$detached;
         try {
         foreach ($candidates as $file) {
             $rel = substr($file, strlen($realRoot) + 1);
@@ -577,6 +590,8 @@ final class SecretGuardService
             }
         }
         } finally {
+            self::$runningAgentsMemoActive = false;
+            self::$runningAgentsMemo = null;
             if ($cacheFp !== null) {
                 // Keep earlier entries for candidates this run did not reach.
                 foreach ($candidates as $file) {
@@ -656,9 +671,14 @@ final class SecretGuardService
         return in_array('home (storage lock held)', $result['skipped'] ?? [], true);
     }
 
+    /**
+     * #1136: a sweep that reached its time limit also waits one interval. It saved the files it found clean, so the next
+     * run continues from there. Before, it started again at once and, on a large home, ran without end.
+     */
     private static function sweepCanAdvanceInterval(array $result): bool
     {
-        return !empty($result['ok']) && !self::storageLockBlockedSweep($result);
+        if (self::storageLockBlockedSweep($result)) return false;
+        return !empty($result['ok']) || ($result['error'] ?? '') === 'scrub_deadline_exceeded';
     }
 
     public static function normaliseInterval($value): int
@@ -1501,15 +1521,35 @@ final class SecretGuardService
     {
         if (self::$sqliteOwnerRunningProbeForTests !== null) return (self::$sqliteOwnerRunningProbeForTests)($relative);
         $agents = self::ownerAgentsForSqlite($relative);
-        foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $workspace) {
-            if (!is_array($workspace)) continue;
-            if ($agents !== null && !in_array((string)($workspace['agentId'] ?? ''), $agents, true)) continue;
-            $id = (string)($workspace['id'] ?? '');
-            if ($id !== '' && (self::$agentRunningProbeForTests !== null
-                    ? (self::$agentRunningProbeForTests)($id)
-                    : ProcessManager::isRunning($id))) return true;
-        }
+        $running = self::runningAgents();
+        if ($agents === null) return $running !== [];
+        foreach ($agents as $agent) if (isset($running[$agent])) return true;
         return false;
+    }
+
+    /**
+     * #1136: the agent ids of the running workspaces. A live scrub finds them once (scrubTree resets the memo); a call
+     * outside a scrub asks each time.
+     * @return array<string,true>
+     */
+    private static function runningAgents(): array
+    {
+        if (self::$runningAgentsMemo !== null) return self::$runningAgentsMemo;
+        $sessions = self::$workspacesProbeForTests !== null
+            ? (self::$workspacesProbeForTests)()
+            : (ConfigService::getWorkspaces()['sessions'] ?? []);
+        $running = [];
+        foreach ($sessions as $workspace) {
+            if (!is_array($workspace)) continue;
+            $agent = (string)($workspace['agentId'] ?? '');
+            $id = (string)($workspace['id'] ?? '');
+            if ($id === '' || isset($running[$agent])) continue;
+            if (self::$agentRunningProbeForTests !== null ? (self::$agentRunningProbeForTests)($id) : ProcessManager::isRunning($id)) {
+                $running[$agent] = true;
+            }
+        }
+        if (self::$runningAgentsMemoActive) self::$runningAgentsMemo = $running;
+        return $running;
     }
 
     /** @return list<string>|null */
