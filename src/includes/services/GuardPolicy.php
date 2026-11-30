@@ -13,10 +13,10 @@ namespace AICliAgents\Services;
 class GuardPolicy
 {
     /** The protection names, in the order of the UI. */
-    public const SHARE_NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewParentCheckout'];
+    public const SHARE_NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewPidns', 'viewParentCheckout'];
     public const SECRET_NAMES = ['secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets'];
     /** GitHub #46: `gitIndex` is an ALLOWANCE (on lets git ls-files and git grep through the guard), not a protection. It follows the same rules: a server default, an override for each workspace, only a person loosens it. It is not a share protection, so the master switch does not change it. */
-    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewParentCheckout', 'gitIndex', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets'];
+    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewPidns', 'viewParentCheckout', 'gitIndex', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets'];
     /** GitHub #46: the names whose On LOOSENS the guard (an allowance). Their stricter value is Off, so a value from a store that a workspace can edit may only switch them Off. */
     public const ALLOWANCE_NAMES = ['gitIndex'];
 
@@ -33,6 +33,7 @@ class GuardPolicy
         'viewSsh'    => 'guard_view_ssh',
         'viewDocker' => 'guard_view_docker',
         'viewCaps'   => 'guard_view_caps',
+        'viewPidns'  => 'guard_view_pidns',
         'viewParentCheckout' => 'guard_view_parent_checkout',
         'gitIndex'   => 'guard_allow_git_index',
         'secretMcp' => 'secret_mcp_only',
@@ -53,6 +54,7 @@ class GuardPolicy
         'guard_view_ssh'       => '1',
         'guard_view_docker'    => '1',
         'guard_view_caps'      => '1',
+        'guard_view_pidns'     => '1',
         'guard_view_parent_checkout'    => '1',
         'guard_allow_git_index'         => '1',
         'secret_mcp_only' => '1',

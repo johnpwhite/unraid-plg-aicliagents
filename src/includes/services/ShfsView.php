@@ -426,6 +426,20 @@ class ShfsView
     }
 
     /**
+     * #1143: the repository of a worktree folder from the shape of the folder: <repo>/.aicli/worktrees/<name> or
+     * <repo>/.claude/worktrees/<name> (a folder inside the worktree also counts), when <repo>/.git exists. '' otherwise.
+     */
+    public static function repoFromWorktreeFolder(string $folder): string
+    {
+        if ($folder === '' || self::badChars($folder)) return '';
+        if (preg_match('#^(/[^|]+?)/\.(?:aicli|claude)/worktrees/[^/]+(?:/.*)?$#D', $folder, $m) !== 1) return '';
+        $repo = rtrim(ShfsGuard::normalizePath($m[1], '/'), '/');
+        $exists = self::$existsForTests ?? static fn(string $p): bool => file_exists($p);
+        if ($repo === '' || self::badChars($repo) || !$exists($repo . '/.git')) return '';
+        return $repo;
+    }
+
+    /**
      * The plan of one workspace record at start time. The spawn tool keeps hostPaths and the task paths in spawn.view.
      * @param array<string,mixed> $record
      * @return array{covers:list<string>,binds:list<array<string,mixed>>,masks:list<string>,skipped:list<array{path:string,reason:string}>,errors:list<string>}
@@ -465,6 +479,10 @@ class ShfsView
                 $repo = $tp['repo'];
             }
         }
+        // #1143: a helper whose worktree was NOT made by the spawn tool (a person or another agent made it, also a sparse one) has no
+        // `spawn.worktree.repo`. Its parent checkout is then read from the shape of its folder, <repo>/.aicli/worktrees/<name>
+        // (or .claude/worktrees), when <repo>/.git exists. Without it the parent checkout would stay writable.
+        if ($repo === '') $repo = self::repoFromWorktreeFolder($folder);
         $extra = [];
         if ($repo !== '' && $repo[0] === '/') $extra[] = rtrim($repo, '/') . '/.git';
         $parentRepo = (!empty($protections['viewParentCheckout']) && $repo !== '' && $repo[0] === '/') ? $repo : '';
@@ -753,19 +771,93 @@ class ShfsView
         return preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) === 1 ? RunUserService::viewDir() . '/' . $id . '.gview' : '';
     }
 
-    /** Remove the mount-space file of a workspace (at a new start and at close). Best effort. */
+    /**
+     * #1130 (HELPER_SECRET_GUARD.md I5): the PID-namespace file of a workspace's view. The host-side `unshare --pid=<file>` binds
+     * the new PID namespace onto it, so the host can find the processes of the view by the inode of this file. It sits beside
+     * the mount-space file and follows the same rules (root only, made in prepare(), removed in release()).
+     */
+    public static function pidNsFile(string $id): string
+    {
+        return preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) === 1 ? RunUserService::viewDir() . '/' . $id . '.gpid' : '';
+    }
+
+    /** @var list<string>|null test seam: the ttyd sockets that exist (null: read /var/run) */
+    public static ?array $ttydSocketsForTests = null;
+
+    /**
+     * #1130: the web-terminal sockets of the OTHER workspaces that still sit directly at `/var/run/aicliterm-<id>.sock` (a ttyd
+     * process from before the socket folder; a link to the folder is not listed, the folder is covered instead).
+     * @return list<string>
+     */
+    public static function otherTtydSockets(string $id): array
+    {
+        $all = (defined('AICLI_TEST_TMP') && self::$ttydSocketsForTests !== null) ? self::$ttydSocketsForTests : (glob('/var/run/aicliterm-*.sock') ?: []);
+        $own = '/var/run/aicliterm-' . $id . '.sock';
+        $out = [];
+        foreach ($all as $s) {
+            if ($s !== $own && !is_link($s) && preg_match('#^/var/run/aicliterm-[A-Za-z0-9_-]{1,64}\.sock$#D', $s) === 1) $out[] = $s;
+        }
+        return $out;
+    }
+
+    /**
+     * #1130: true while the PID space of this workspace's view still has its init process (pid 1 of that space). A view whose
+     * space is alive must not be released or remade: its processes would read as gone.
+     */
+    public static function pidSpaceAlive(string $id): bool
+    {
+        $f = self::pidNsFile($id);
+        if ($f === '' || !is_file($f) || is_link($f)) return false;
+        return ProcessManager::hostPidInPidNamespace($f, 1, null, RunUserService::procRoot()) !== null;
+    }
+
+    /** @var callable|null test seam (PHPUnit only): fn(int $hostPid): void replaces the kill of pid 1 of a space. Without it a test never kills. */
+    public static $spaceKillerForTests = null;
+
+    /**
+     * #1130: end the PID space of a view: SIGKILL its pid 1 (the kernel then ends every process of the space) and wait until it is
+     * gone. Returns true when no space is left. Used when the space lives but its tmux session is gone, and before the pid file is
+     * removed (the file is never removed while the space is alive).
+     */
+    public static function endSpace(string $id, int $waitMs = 5000): bool
+    {
+        $f = self::pidNsFile($id);
+        if ($f === '' || !is_file($f)) return true;
+        $proc = RunUserService::procRoot();
+        $init = ProcessManager::hostPidInPidNamespace($f, 1, null, $proc);
+        if ($init === null) return true;
+        if (defined('AICLI_TEST_TMP')) {
+            if (!is_callable(self::$spaceKillerForTests)) return false;
+            (self::$spaceKillerForTests)($init);
+        } elseif (function_exists('posix_kill')) {
+            @posix_kill($init, defined('SIGKILL') ? SIGKILL : 9);
+        }
+        $until = microtime(true) + max(0, $waitMs) / 1000;
+        do {
+            ProcessManager::flushNsPidCache();
+            if (ProcessManager::hostPidInPidNamespace($f, 1, null, $proc) === null) return true;
+            usleep(defined('AICLI_TEST_TMP') ? 1000 : 100000);
+        } while (microtime(true) < $until);
+        return false;
+    }
+
+    /** Remove the mount-space file and the PID-namespace file of a workspace (at a new start and at close). Best effort. */
     public static function release(string $id): void
     {
         self::holdUnknownCron();
         // HELPER_SECRET_GUARD.md R7: the filtered secret copies go when the view is released.
         self::removeSecretCopies($id);
-        $f = self::nsFile($id);
-        if ($f === '' || (!file_exists($f) && !is_link($f))) return;
-        if (!defined('AICLI_TEST_TMP')) {
-            $proc = @proc_open(['/bin/umount', '--', $f], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-            if (is_resource($proc)) proc_close($proc);
+        // #1130: the pid file is never removed while its space is alive: the space is ended first, and if that fails the files stay.
+        $spaceEnded = self::endSpace($id);
+        foreach ([self::nsFile($id), self::pidNsFile($id)] as $f) {
+            if (!$spaceEnded) continue;
+            if ($f === '' || (!file_exists($f) && !is_link($f))) continue;
+            if (!defined('AICLI_TEST_TMP')) {
+                $proc = @proc_open(['/bin/umount', '--', $f], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+                if (is_resource($proc)) proc_close($proc);
+            }
+            if (is_file($f) && !is_link($f)) @unlink($f);
         }
-        if (is_file($f) && !is_link($f)) @unlink($f);
     }
 
     /** #1009: best effort, never throws. Under test it runs only when a test redirected the flash folder. */
@@ -793,8 +885,11 @@ class ShfsView
         } catch (\Throwable $e) { /* best effort */ }
     }
 
-    /** Make an empty root-only file for `unshare --mount=<file>`. Returns the file, or '' on a fault. */
-    public static function prepare(string $id, ?array $mark = null): string
+    /**
+     * Make an empty root-only file for `unshare --mount=<file>`. Returns the file, or '' on a fault.
+     * #1130: with $pidNs the empty root-only file for `unshare --pid=<file>` is made too (a fault returns '').
+     */
+    public static function prepare(string $id, ?array $mark = null, bool $pidNs = false): string
     {
         self::holdUnknownCron();
         self::migrateFlashData();
@@ -806,6 +901,8 @@ class ShfsView
         }
         $f = self::nsFile($id);
         if ($f === '') return '';
+        // #1130: never release or remake a view whose process space is alive (the caller must keep that view). Fail closed.
+        if (self::pidSpaceAlive($id)) return '';
         $dir = dirname($f);
         if (is_link($dir) || (!is_dir($dir) && !@mkdir($dir, 0700, true))) return '';
         self::release($id);
@@ -813,6 +910,14 @@ class ShfsView
         try { $h = @fopen($f, 'x'); } finally { umask($old); }
         if ($h === false) return '';
         fclose($h);
+        if ($pidNs) {
+            $p = self::pidNsFile($id);
+            if ($p === '') { self::release($id); return ''; }
+            $old = umask(0077);
+            try { $h = @fopen($p, 'x'); } finally { umask($old); }
+            if ($h === false) { self::release($id); return ''; }
+            fclose($h);
+        }
         return $f;
     }
 
@@ -821,7 +926,7 @@ class ShfsView
      * and the start fails closed.
      * @param array<string,mixed> $plan
      * @param list<string> $hide folders that get an empty tmpfs (ssh keys)
-     * @param array{ssh?:bool,caps?:bool} $flags R18: which protections of the view apply. ssh = hide the ssh keys, caps = drop
+     * @param array{ssh?:bool,caps?:bool,pidns?:bool} $flags #1130: pidns = a separate process list (off by default here; TerminalService passes the setting). R18: which protections of the view apply. ssh = hide the ssh keys, caps = drop
      *        the admin powers (setpriv) and keep the system folders read-only (#998, systemBinds()). Both default to on. The docker check is a launch switch of aicli-shell.sh, not of this script.
      * @return array{0:string,1:string}
      */
@@ -835,7 +940,9 @@ class ShfsView
         if ($unshare === '') return ['', 'tool_missing:unshare'];
         if ($dropCaps && $setpriv === '') return ['', 'tool_missing:setpriv'];
         $script = $activeSrc . '/scripts/guard/aicli-guard-view.sh';
-        $ns = self::prepare($id, !empty($flags['helper']) ? ['plan' => $flags['plan'] ?? null] : null);
+        // #1130: the separate process list. Off (the default of this method) = the command of before this fix, exactly.
+        $pidNs = !empty($flags['pidns']);
+        $ns = self::prepare($id, !empty($flags['helper']) ? ['plan' => $flags['plan'] ?? null] : null, $pidNs);
         if ($ns === '') return ['', 'namespace_file'];
         // R7: the filtered secret copies are written after prepare() (which removes the old ones) and before the view starts.
         // A copy that cannot be written stops the start (fail closed).
@@ -884,15 +991,57 @@ class ShfsView
         foreach ((array)($plan['masks'] ?? []) as $mask) {
             if (!self::badChars((string)$mask)) $args .= ' --mask=' . escapeshellarg((string)$mask);
         }
+        // #1130: a tmux server of another workspace runs `run-shell` as root, in its own process space or on the host. Its socket is
+        // a door out of this view, so the folder of all tmux sockets is covered with an empty read-only tmpfs and only the
+        // folder of this workspace is bound back. (An agent tool that needs the session of ANOTHER workspace cannot reach it
+        // from inside the view; see the spec.)
+        if ($pidNs) {
+            $tmuxRoot = ProcessManager::tmuxRoot();
+            $ownTmux = $tmuxRoot . '/s-' . $id;
+            if (!self::badChars($tmuxRoot) && is_dir($tmuxRoot) && !is_link($tmuxRoot)) {
+                if (!is_dir($ownTmux) && !is_link($ownTmux)) { $old = umask(0077); @mkdir($ownTmux, 0700); umask($old); }
+                if (is_dir($ownTmux) && !is_link($ownTmux)) {
+                    $args .= ' --cover=' . escapeshellarg($tmuxRoot) . ' --bind=' . escapeshellarg('rw|' . $ownTmux . '|' . $ownTmux);
+                }
+            }
+            // The web terminal (ttyd) socket of another workspace gives a shell in that workspace's session. The real sockets live
+            // in one plugin folder, and the whole folder is covered with an empty tmpfs: a view reaches no ttyd socket, also one that
+            // a workspace makes later. (The link `/var/run/aicliterm-<id>.sock` is left; its target is hidden.)
+            $ttydDir = ProcessManager::ttydSocketDir();
+            if (ProcessManager::ensureTtydSocketDir() && !self::badChars($ttydDir)) $args .= ' --cover=' . escapeshellarg($ttydDir);
+            // An older ttyd process (started before this release) still listens on `/var/run/aicliterm-<id>.sock` itself. Those
+            // real sockets are masked as before; they go away when that terminal restarts.
+            foreach (self::otherTtydSockets($id) as $sock) {
+                if (!self::badChars($sock)) $args .= ' --mask-soft=' . escapeshellarg($sock);
+            }
+        }
         // The agent must not remove a credential mask or bypass its mode-000 target, even when the person has
         // turned off the broader "Drop admin powers" protection for the share view.
         // R8: the same four powers go for the secret copies.
         $drop = $dropCaps ? self::DROP_CAPS : ((!empty($plan['masks']) || !empty($plan['secretCopies'])) ? ['sys_admin', 'sys_ptrace', 'dac_override', 'dac_read_search'] : []);
+        // #1130: with a separate process list the agent must not keep sys_admin (it could umount its own /proc and get the host
+        // list back) or sys_ptrace, whatever "Drop admin powers" says. This only makes the view stricter.
+        if ($pidNs) $drop = array_values(array_unique(array_merge($drop, ['sys_admin', 'sys_ptrace'])));
         if ($drop !== [] && $setpriv === '') return ['', 'tool_missing:setpriv'];
         $dropArg = implode(',', array_map(static fn(string $c): string => '-' . $c, $drop));
         $caps = $drop !== [] ? ' --setpriv=' . escapeshellarg($setpriv) . ' --drop-caps=' . escapeshellarg($dropArg) : '';
-        $cmd = escapeshellarg($unshare) . ' --mount=' . escapeshellarg($ns) . ' /bin/bash ' . escapeshellarg($script) . $args . $caps
-            . ' -- /bin/bash -c ' . escapeshellarg($ensureCmd);
+        if (!$pidNs) {
+            $cmd = escapeshellarg($unshare) . ' --mount=' . escapeshellarg($ns) . ' /bin/bash ' . escapeshellarg($script) . $args . $caps
+                . ' -- /bin/bash -c ' . escapeshellarg($ensureCmd);
+            return [$cmd, ''];
+        }
+        // #1130 (HELPER_SECRET_GUARD.md I5): ONE host-side unshare makes the mount space and the PID space, so the host sees
+        // both files. The guard script is PID 1 and ends with exec of the init script. aicli-view-start.sh waits for the exit
+        // code of the ensure command (the init script writes it to a fifo) and returns, because unshare itself waits for PID 1.
+        $pidFile = self::pidNsFile($id);
+        if ($pidFile === '') return ['', 'namespace_file'];
+        $start = $activeSrc . '/scripts/guard/aicli-view-start.sh';
+        $init = $activeSrc . '/scripts/guard/aicli-view-init.sh';
+        $deadline = max(5, (int)TerminalService::ENSURE_TIMEOUT_SECONDS - 10);
+        $cmd = '/bin/bash ' . escapeshellarg($start) . ' --deadline=' . $deadline . ' -- '
+            . escapeshellarg($unshare) . ' --mount=' . escapeshellarg($ns) . ' --pid=' . escapeshellarg($pidFile)
+            . ' --fork --kill-child --mount-proc=/proc /bin/bash ' . escapeshellarg($script) . $args . $caps
+            . ' --init=' . escapeshellarg($init) . ' -- /bin/bash -c ' . escapeshellarg($ensureCmd);
         return [$cmd, ''];
     }
 

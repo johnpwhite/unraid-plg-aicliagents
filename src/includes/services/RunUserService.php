@@ -2460,31 +2460,22 @@ final class RunUserService
         return null;
     }
 
-    /** Map a PID reported inside the workspace PID namespace to a host PID owned by the run user. */
+    /** The folder that stands for /proc (a test seam: pathsForTests['procRoot']). */
+    public static function procRoot(): string
+    {
+        return rtrim(self::path('procRoot', '/proc'), '/');
+    }
+
+    /**
+     * Map a PID reported inside the workspace PID namespace to a host PID owned by the run user. The scan itself is shared with
+     * the hidden view (ProcessManager::hostPidInPidNamespace, #1130); only the run user's processes count here.
+     */
     public static function hostPidForRunUserNamespacePid(string $workspaceId, int $namespacePid): ?int
     {
         if ($namespacePid < 1) return null;
-        $pidNs = self::pidNsFile($workspaceId);
-        $wantedNs = @stat($pidNs);
         $uid = self::runUid();
         if ($uid === null) return null;
-        if (!is_file($pidNs) || !is_array($wantedNs) || !isset($wantedNs['ino'])) return null;
-        $proc = self::path('procRoot', '/proc');
-        foreach (@scandir($proc) ?: [] as $name) {
-            if (!ctype_digit($name)) continue;
-            $status = @file_get_contents($proc . '/' . $name . '/status');
-            if (!is_string($status) || preg_match('/^State:\s+Z/m', $status) === 1) continue;
-            if (preg_match('/^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/m', $status, $u) !== 1
-                || array_map('intval', array_slice($u, 1, 4)) !== [$uid, $uid, $uid, $uid]) continue;
-            // The kernel separates the levels with a tab ("NSpid:\t4321\t17"); the last level is the PID inside the run's namespace.
-            if (preg_match('/^NSpid:[\t ]+([0-9][0-9\t ]*)$/m', $status, $ns) !== 1) continue;
-            $pids = preg_split('/\s+/', trim($ns[1])) ?: [];
-            if ((int)end($pids) !== $namespacePid) continue;
-            $processNs = @stat($proc . '/' . $name . '/ns/pid');
-            if (!is_array($processNs) || (int)$processNs['ino'] !== (int)$wantedNs['ino']) continue;
-            return (int)$name;
-        }
-        return null;
+        return ProcessManager::hostPidInPidNamespace(self::pidNsFile($workspaceId), $namespacePid, $uid, self::procRoot());
     }
 
     /** Direct children of a validated host PID that also belong to the run user. */

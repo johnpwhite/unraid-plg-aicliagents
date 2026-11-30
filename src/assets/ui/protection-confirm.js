@@ -10,7 +10,7 @@
     'use strict';
 
     var CARD = 'protections';
-    var PROTECTION_NAMES = ['guard_shell', 'guard_hooks', 'guard_view_helpers', 'guard_view_ssh', 'guard_view_docker', 'guard_view_caps', 'guard_view_parent_checkout'];
+    var PROTECTION_NAMES = ['guard_shell', 'guard_hooks', 'guard_view_helpers', 'guard_view_ssh', 'guard_view_docker', 'guard_view_caps', 'guard_view_pidns', 'guard_view_parent_checkout'];
     var SECRET_PROTECTION_NAMES = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers', 'guard_helper_secrets'];
 
     /** The value that the select had when the page loaded, or after the last accepted change. */

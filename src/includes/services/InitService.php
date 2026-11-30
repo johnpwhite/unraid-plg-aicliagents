@@ -267,6 +267,7 @@ class InitService {
                     @unlink($pidFile);
                     $id = str_replace(['unraid-aicliagents-', '.pid'], '', basename($pidFile));
                     @unlink("$runDir/aicliterm-$id.sock");
+                    @unlink(ProcessManager::ttydRealSocket($id));
                 }
             }
         }

@@ -31,6 +31,7 @@ final class ProtectionChangeRecorder {
         'guard_view_ssh'                => 'Share guard: ssh',
         'guard_view_docker'             => 'Share guard: docker',
         'guard_view_caps'               => 'Share guard: capabilities',
+        'guard_view_pidns'              => 'Share guard: separate process list',
         'guard_view_parent_checkout'             => 'Share guard: parent checkout read-only',
         'guard_hide_credentials_helpers' => 'Hide credentials from sub-agents',
         'guard_helper_secrets'          => 'Keep shared secrets from helpers',

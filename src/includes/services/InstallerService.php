@@ -774,7 +774,8 @@ class InstallerService {
                 [$sessionId, $owner] = \AICliAgents\Services\ProcessManager::parseAgentSessionName($name, $sock);
                 if ($owner !== $agentId) continue;
                 $sessions[$sock][$name] = true;
-                $panePid = (int)substr($line, $space + 1);
+                // #1130: the pane pid is a pid of the tmux server's PID space; the scan below reads host /proc.
+                $panePid = \AICliAgents\Services\ProcessManager::localPidForPane($sessionId, (int)substr($line, $space + 1)) ?? 0;
                 if ($panePid > 1) $ownRoots[$panePid] = true;
                 foreach ($ttydPids($sessionId) as $tp) if ($tp > 1) { $ownRoots[$tp] = true; $ttyds[$tp] = true; }
             }

@@ -193,6 +193,8 @@ class ConfigService {
             'guard_view_ssh'                       => '1',
             'guard_view_docker'                    => '1',
             'guard_view_caps'                      => '1',
+            // HELPER_SECRET_GUARD.md I5 (#1130): each hidden view has its own process list. A person turns it off.
+            'guard_view_pidns'                     => '1',
             'guard_view_parent_checkout'                    => '1',
             // GitHub #46: let git ls-files and git grep through the guard (they read the git index). On by default; a person turns it off.
             'guard_allow_git_index'                         => '1',

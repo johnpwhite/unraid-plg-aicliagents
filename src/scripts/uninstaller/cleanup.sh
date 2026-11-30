@@ -105,7 +105,7 @@ if [ -n "$(_matching_pids "$SUPERVISOR_PATTERN")" ]; then
 fi
 
 log_status "Removing residual runtime files..."
-rm -f "$RUN_DIR"/aicliterm-*.sock
+rm -f "$RUN_DIR"/aicliterm-*.sock "$RUN_DIR"/aicliterm/aicliterm-*.sock
 rm -f "$RUN_DIR"/unraid-aicliagents-*.pid
 rm -f "$RUN_DIR"/unraid-aicliagents-*.lock
 rm -f "$RUN_DIR"/unraid-aicliagents-*.chatid

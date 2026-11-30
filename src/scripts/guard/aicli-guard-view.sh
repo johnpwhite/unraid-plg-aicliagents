@@ -24,11 +24,14 @@
 # process is still root. It guards against mistakes and honest agents. The restricted run (a non-root user) is the one
 # real boundary.
 #
-# Not done here (spec R10, listed in the spec): a new PID space with its own /proc. The host tracks agent processes by their
-# host pid (ProcessManager, the stop and close paths), so a new PID space would break them.
+# Process space (HELPER_SECRET_GUARD.md I5, #1130): with --init=<script> this script is PID 1 of a new PID namespace (the host
+# started it with `unshare --mount=<file> --pid=<file> --fork --mount-proc=/proc`, through aicli-view-start.sh). Step 8 then
+# ends with `exec` of setpriv (the capability drop) and then of the init script, which keeps PID 1 with the same drop, runs the command as its child, reports the exit
+# code to the caller and stays as the reaper of the space. The process is then blind to every process outside its view.
+# The host translates the pids that tmux reports with ProcessManager::localPidForPane.
 #
 # Usage: aicli-guard-view.sh [--cover=<root>]... [--bind=<ro|rw>|<source>|<target>]... [--hide=<folder>]... [--mask=<path>]... [--mask-soft=<path>]...
-#        [--setpriv=<path> --drop-caps=<-cap,-cap,...>] [--stage-base=<folder>] [--allow-no-cover] -- <command...>
+#        [--setpriv=<path> --drop-caps=<-cap,-cap,...>] [--stage-base=<folder>] [--allow-no-cover] [--init=<script>] -- <command...>
 set -euo pipefail
 umask 022
 
@@ -42,6 +45,7 @@ drop_caps=''
 stage_base='/dev/shm'
 mask_stage=''
 allow_no_cover=0
+init_script=''
 
 cleanup_mask_stage() {
     if [[ -n "$mask_stage" ]]; then rm -rf --one-file-system -- "$mask_stage" 2>/dev/null || true; fi
@@ -63,12 +67,14 @@ while (($#)); do
         --drop-caps=*) drop_caps=${1#--drop-caps=} ;;
         --stage-base=*) stage_base=${1#--stage-base=} ;;
         --allow-no-cover) allow_no_cover=1 ;;
+        --init=*) init_script=${1#--init=} ;;
         --) shift; break ;;
         *) printf '[aicli-guard-view] invalid option: %s\n' "$1" >&2; exit 64 ;;
     esac
     shift
 done
 (($# > 0)) || fail 'the command to start is missing'
+if [[ -n "$init_script" ]]; then safe_path "$init_script" || fail "the init script is not a safe path: $init_script"; fi
 for c in "${covers[@]}"; do safe_path "$c" || fail "a root to cover is not a safe path: $c"; done
 for h in "${hides[@]}"; do safe_path "$h" || fail "a folder to hide is not a safe path: $h"; done
 for m in "${masks[@]}"; do safe_path "$m" || fail "a credential path to mask is not a safe path: $m"; done
@@ -173,14 +179,14 @@ if ((${#masks[@]} > 0)); then
         if [[ -d "$m" ]]; then
             mount -t tmpfs -o ro,mode=000,size=64k,nosuid,nodev,noexec tmpfs "$m" || fail "could not mask the credential folder: $m"
             mask_type='folder'
-        elif [[ -f "$m" ]]; then
+        elif [[ -f "$m" || -S "$m" ]]; then
             : > "$mask_stage/$i" || fail "could not make an empty credential mask for: $m"
             chmod 000 "$mask_stage/$i" || fail "could not make the credential mask unreadable: $m"
             mount --bind "$mask_stage/$i" "$m" || fail "could not mask the credential file: $m"
             mount -o remount,bind,ro -- "$m" || fail "could not make the credential mask read-only: $m"
             mask_type='file'
         else
-            fail "a credential path is not a regular file or folder: $m"
+            fail "a credential path is not a regular file, a socket or a folder: $m"
         fi
         masked+=("$m")
         mask_types+=("$mask_type")
@@ -228,9 +234,14 @@ done
 log "ready: covered=${#covered[@]} bound=${#targets[@]} hidden=${#hidden[@]} masked=${#masked[@]}"
 
 # ---- 8. Drop the capabilities, set no-new-privileges, start the command ----
+# With --init the init script is the program that setpriv starts, and the command is its child. So PID 1 of the new space (this
+# process keeps PID 1 through both exec calls) has the same capability drop and no-new-privileges as the command (#1130).
+if [[ -n "$init_script" ]]; then [[ -r "$init_script" ]] || fail 'the init script is missing'; fi
 if [[ -n "$setpriv_bin" ]]; then
     [[ -x "$setpriv_bin" ]] || fail 'setpriv is missing'
     [[ -n "$drop_caps" && "$drop_caps" =~ ^(-[a-z_]+)(,-[a-z_]+)*$ ]] || fail 'the capability list is not valid'
+    if [[ -n "$init_script" ]]; then exec "$setpriv_bin" --no-new-privs --bounding-set="$drop_caps" -- /bin/bash "$init_script" -- "$@"; fi
     exec "$setpriv_bin" --no-new-privs --bounding-set="$drop_caps" -- "$@"
 fi
+if [[ -n "$init_script" ]]; then exec /bin/bash "$init_script" -- "$@"; fi
 exec "$@"

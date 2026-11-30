@@ -31,8 +31,9 @@ Words used on this page:
 | **Agent tool guard** | The tools of the agent refuse the same reads. Claude Code, OpenCode and OpenCode 2 have this protection. | On |
 | **Hidden share view** | The workspace sees no shares and no network mounts, except the paths that it needs. | On for helper workspaces, Off for top-level workspaces |
 | **Hide ssh keys** | The hidden view has no ssh keys, so the agent cannot ssh to this server or to another host. Applies only when the hidden view is On. | On |
-| **Docker mount check** | The `docker` command refuses a mount of a share, `/` or `/mnt`. Applies only when the hidden view is On. | On |
+| **Docker mount check** | The `docker` command refuses a mount of a share, `/` or `/mnt`. It also refuses the Docker socket and the options that give a container the server's programs or more power. A program that talks to the Docker socket directly goes around this check. Applies only when the hidden view is On. | On |
 | **Drop admin powers** | The hidden view drops the admin powers that could undo it or reach past it: mounts, other processes, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It keeps the boot disk (`/boot`), the cron folders and the web folder of the server (`/usr/local/emhttp`) read-only. The plugin's own folder on the boot disk is read-only in every hidden view, with this setting On or Off, except its data folders. Applies only when the hidden view is On. | On |
+| **Separate process list** | The hidden view has its own list of running programs. The agent sees and stops only the programs of its own workspace. It cannot read the secrets in the environment of a program in another workspace, and it cannot stop a program of the server. It also cannot reach the terminal sessions of other workspaces. This stops a careless or honest agent. It is not a wall against a determined agent that is root in the view: older ways to reach the server as root stay open for now (the web server sockets, the disk device files, the Docker server), tracked in issue 1146 in the plugin tracker. Only a restricted run is a real boundary. The Docker mount check is not a boundary. Applies only when the hidden view is On. A change applies when the workspace starts again. | On |
 | **Keep the parent checkout read-only** | A helper that works in a git worktree cannot write to the checkout of its parent project. It can write to its own worktree folder and to the repository's `.git` folder, so it can still commit and push. Applies only when the hidden view is On. | On |
 | **Hide credentials from sub-agents** | The helper view hides existing Git, GitHub, Git-server, SSH, Docker and cloud credential paths in the shared home. This still works when the hidden share view is Off. If the plugin cannot hide a path, the helper does not start. | On for helpers |
 | **Keep shared secrets from helpers** | A helper that an agent starts gets no shared secret from the vault, and no general variable that looks like a secret. The agent that starts it may name secrets that it has itself, and only those pass. A workspace that an agent makes keeps this protection too. The dialog shows the field **Secrets this helper may get** under this row. | On |
@@ -50,10 +51,11 @@ Read this before you trust a helper with important data.
 - A workspace runs as root, the strongest user of the server. A helper workspace runs as root too.
 - These protections stop mistakes, and agents that follow the rules. They do not stop an agent that tries to get past them. The same is true for the rule that only you approve an item in the Activity tray: an agent tool cannot approve, but root can go around the tool.
 - The one real boundary is a restricted run (see [Run an agent from a script](script-runs.md)). It runs as a user without root.
-- Three ways stay open for a root agent, also in the hidden view:
+- Some ways stay open for a root agent, also in the hidden view:
   1. **It can change a file that the server runs later.** With **Drop admin powers** On, the boot disk, the cron folders and the web folder are read-only in the view. The plugin's own folder on the boot disk is read-only in every hidden view. The agent cannot add a new file to the plugin's folder, and a secret that it sets for itself is refused. It can still change the plugin's data files (a data sub-folder on the boot disk) and its own workspace record in the plugin's memory folder. The next start of the workspace ignores what the agent writes in its own record about its protections.
   2. **It can read a disk directly.** With **Drop admin powers** On, the view removes the power for direct disk reads and for new devices. This makes it much harder, but it is not a lock.
-  3. **It can stop programs and restart the server.** The view removes the restart power, but the agent can still send a signal to any program of the server.
+  3. **It can stop programs and restart the server.** With **Separate process list** On, the view shows only the programs of its own workspace, so it cannot stop a program of the server or another workspace. With that setting Off the agent can still send a signal to any program of the server.
+  4. **It can reach the server as root by older ways.** For now these stay open: the web server sockets, the disk device files, the Docker server, the sockets of other agents in the temporary folders, and the PHP session files. They are tracked in issue 1146 in the plugin tracker. The Docker mount check is a check of the docker command text, not a boundary.
 
 ## How to use it
 
@@ -114,6 +116,7 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 | **Hide ssh keys** | The same part | On | Off keeps the ssh keys visible in the hidden view. |
 | **Docker mount check** | The same part | On | Off lets `docker` mount any path in the hidden view. |
 | **Drop admin powers** | The same part | On | Off keeps the admin powers in the hidden view. |
+| **Separate process list** | The same part | On | Off lets the hidden view see and stop every program of the server. |
 | **Allow git index reads** | The same part | On | Lets `git ls-files` and `git grep` run on a project folder on a share, because they read only the list of tracked files. Off makes the guard refuse them. `git ls-files --others` and `git grep --no-index` stay refused. Each workspace can have its own choice. An agent or a helper can only switch it Off, never On. |
 | **Protection settings…** | The row menu of a workspace | Each row: use the server default | Each row can be On or Off for that workspace, from its next start. |
 
@@ -136,6 +139,8 @@ A helper cannot read `~/.claude/secrets`. To give helpers one key (for example t
 <details>
 <summary>Change history</summary>
 
+- **2026-11-30** — **Separate process list** also hides the terminal sessions of other workspaces and always drops the powers to mount and to trace programs. **Docker mount check** also refuses the Docker socket and the options that give a container the server's programs or more power. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1130.
+- **2026-11-30** — New protection **Separate process list**: the hidden view shows only the programs of its own workspace, so an agent in it cannot read the secrets of another workspace's programs or stop a program of the server. On by default. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1130.
 - **2026-11-30** — The setting **Allow git index reads** lets `git ls-files` and `git grep` through the guard by default. A helper cannot switch it On for itself. Specs `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, GitHub issue #46.
 - **2026-11-29** — New protection **Keep shared secrets from helpers** and the field **Secrets this helper may get**. A helper that an agent starts, and a workspace that an agent makes, gets no shared secret unless the agent names it. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issues #1106, #1129, #1132.
 - **2026-11-26** — In the hidden view, the plugin's own folder on the boot disk is read-only, except its data sub-folder. A helper can no longer add a new file there, and its next start ignores what it writes in its own record about its protections. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, issue #1009.

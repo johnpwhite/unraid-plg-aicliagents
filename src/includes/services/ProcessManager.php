@@ -149,6 +149,52 @@ class ProcessManager {
     public const PLUGIN_ROOT = '/usr/local/emhttp/plugins/unraid-aicliagents';
 
     /** Root holding every tmux server socket the plugin owns (the state root under test is the sandbox). */
+    /**
+     * #1130: the folder of the real ttyd sockets. A hidden view covers this whole folder with an empty tmpfs, so a view can reach
+     * no web-terminal socket, also one that a workspace makes later. The path `/var/run/aicliterm-<id>.sock` stays as a
+     * symbolic link to the real socket (nginx, the probes and an older ttyd process keep working).
+     */
+    public static function ttydSocketDir(): string
+    {
+        return (defined('AICLI_TEST_TMP') && self::$ttydSocketDirForTests !== null) ? self::$ttydSocketDirForTests : '/var/run/aicliterm';
+    }
+    /** @var string|null test seam (PHPUnit only) */
+    public static ?string $ttydSocketDirForTests = null;
+
+    /** The real socket of a session: <folder>/aicliterm-<id>.sock (the file name is the same as the link's, so every match on the name still works). */
+    public static function ttydRealSocket(string $id): string
+    {
+        $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
+        return self::ttydSocketDir() . '/aicliterm-' . $safe . '.sock';
+    }
+
+    /** Make the folder (root, mode 0755: nginx must reach the socket through the link). Returns true when it is a real folder. */
+    public static function ensureTtydSocketDir(): bool
+    {
+        $d = self::ttydSocketDir();
+        if (is_link($d)) return false;
+        if (!is_dir($d)) { $old = umask(0022); @mkdir($d, 0755, true); umask($old); }
+        return is_dir($d);
+    }
+
+    /** Prepare a start: remove an old socket and link, make the folder and the link `<link>` -> the real socket. */
+    public static function prepareTtydSocket(string $link, string $id): string
+    {
+        if (!self::ensureTtydSocketDir()) return $link;
+        $real = self::ttydRealSocket($id);
+        @unlink($real);
+        if (is_link($link) || file_exists($link)) @unlink($link);
+        return @symlink($real, $link) ? $real : $link;
+    }
+
+    /** Remove the socket of a session: the real file and the link. */
+    public static function removeTtydSocket(string $id): void
+    {
+        $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
+        @unlink(self::ttydRealSocket($safe));
+        @unlink("/var/run/aicliterm-{$safe}.sock");
+    }
+
     public static function tmuxRoot(): string { return SecretPaths::stateRoot() . '/tmux'; }
 
     /**
@@ -1238,7 +1284,7 @@ class ProcessManager {
             return true;
         }
 
-        return self::paneHasLiveAgent($sessName, $tmuxBin, RunUserService::isMarkedRestricted($safeId) ? $safeId : '', $sock);
+        return self::paneHasLiveAgent($sessName, $tmuxBin, $safeId, $sock);
     }
 
     /**
@@ -1290,25 +1336,207 @@ class ProcessManager {
             return false;
         }
 
-        $hostPid = $panePid;
-        if ($workspaceId !== '') {
-            $hostPid = RunUserService::hostPidForRunUserNamespacePid($workspaceId, $panePid) ?? 0;
-            if ($hostPid < 1) return false;
-        }
-
-        // Foreground command is not a bare shell -> an agent (or its bash -c
-        // wrapper mid-exec) is on the pane.
+        // The foreground command says what is on the pane without any pid: it is not a bare shell, so an agent (or its
+        // bash -c wrapper mid-exec) is there. #1130: the pid is needed only for the bare-shell case below.
         if ($paneCmd !== '' && !self::isBareShellCommand($paneCmd)) {
             return true;
         }
 
-        // Bare shell on the pane: alive only if it has a live child (the agent /
-        // its subtree). The parked run-loop blocked on `read` has none.
-        if ($hostPid > 0) {
-            if ($workspaceId !== '') return RunUserService::hostChildrenOfRunUserProcess($hostPid) !== [];
-            return self::childPidsOf($hostPid) !== [];   // #935: the 6.18 kernel has no children file
+        // Bare shell on the pane: alive only if it has a live child (the agent / its subtree). The parked run-loop blocked
+        // on `read` has none. A pane pid is a pid of the tmux server's PID space. Every caller names the workspace; when one
+        // does not, the workspace id comes from the session name. localPidForPane() never falls back to the raw pid.
+        if ($workspaceId === '') $workspaceId = self::parseAgentSessionName($sessName, $sock)[0];
+        if ($workspaceId === '') return false;
+        $restricted = RunUserService::isMarkedRestricted($workspaceId);
+        $hostPid = self::localPidForPane($workspaceId, $panePid) ?? 0;
+        if ($hostPid < 1) {
+            // A pid that cannot be translated is "cannot tell", not "gone": calling a live agent dead would relaunch it (#1130).
+            // A restricted run keeps its old answer (its namespace file is the only source and it is trusted).
+            return !$restricted;
         }
-        return false;
+        if ($restricted) return RunUserService::hostChildrenOfRunUserProcess($hostPid) !== [];
+        return self::childPidsOf($hostPid, RunUserService::procRoot()) !== [];   // #935: the 6.18 kernel has no children file
+    }
+
+    /**
+     * #1130 (HELPER_SECRET_GUARD.md I5): the ONE place that turns a pid that tmux reports (`pane_pid`, the server `pid`) into a
+     * pid that this caller may use with /proc or a signal. Every use of a tmux pid goes through here (a source guard pins it).
+     * A tmux server inside a private PID space reports pids of that space, and a small number such as 5 is a different process
+     * in each space, so a raw pid is never used on a guess.
+     *
+     *  - The caller runs INSIDE a view (its /proc/1 is the view init script): only the caller's own workspace
+     *    (AICLI_SESSION_ID) has pids that mean something here, and they are used as they are. Any other workspace gives null.
+     *  - A restricted run: the translation of RunUserService (the NSpid line of the process, the run user's namespace file).
+     *  - Otherwise the PID space is read from the tmux SERVER itself: its listening socket (/proc/net/unix) gives its host pid, and
+     *    /proc/<pid>/ns/pid its namespace. The same namespace as the host: the pid as it is. Another one: the host process whose
+     *    namespace inode is that one and whose last NSpid level is $panePid. The pid file of the view is only a hint, used when the
+     *    server cannot be found.
+     *  - No server found and no pid file: a workspace with a view (its mount-space file exists) gives null; any other keeps the pid.
+     * Null means "not found": the caller treats the process as gone or unknown. It never falls back to the raw pid of a view.
+     */
+    public static function localPidForPane(string $workspaceId, int $panePid): ?int {
+        if ($panePid < 1) return null;
+        $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $workspaceId);
+        if ($safe === '' || $safe !== $workspaceId) return null;
+        $proc = RunUserService::procRoot();
+        if (self::runsInsideView($proc)) {
+            $own = (string)(getenv('AICLI_SESSION_ID') ?: '');
+            return ($own !== '' && $own === $safe) ? $panePid : null;
+        }
+        if (RunUserService::isMarkedRestricted($safe)) return RunUserService::hostPidForRunUserNamespacePid($safe, $panePid);
+        $serverNs = self::tmuxServerPidNsInode($safe, $proc);
+        if ($serverNs !== null) {
+            $hostNs = @stat($proc . '/1/ns/pid');
+            if (is_array($hostNs) && (int)$hostNs['ino'] === $serverNs) return $panePid;
+            return self::hostPidInNamespaceInode($serverNs, $panePid, null, $proc);
+        }
+        // The server could not be found: the pid file of the view is a hint.
+        $viewPid = ShfsView::pidNsFile($safe);
+        if ($viewPid !== '' && is_file($viewPid) && !is_link($viewPid)) return self::hostPidInPidNamespace($viewPid, $panePid, null, $proc);
+        $viewMount = ShfsView::nsFile($safe);
+        if ($viewMount !== '' && (is_file($viewMount) || is_link($viewMount))) return null;
+        return $panePid;
+    }
+
+    /** @var callable|null test seam (PHPUnit only): fn(string $workspaceId): ?int, the PID-namespace inode of the tmux server */
+    public static $tmuxServerNsForTests = null;
+    /** @var array<string,array{t:float,ino:?int}> */
+    private static array $serverNsCache = [];
+
+    /**
+     * #1130: the PID-namespace inode of the tmux server of a workspace, read from the kernel and not from a file that the
+     * workspace can reach: the listening socket `<state>/tmux/s-<id>/tmux-<uid>/default` (/proc/net/unix) -> the process that
+     * holds that socket -> /proc/<pid>/ns/pid. Null when no server is found.
+     */
+    public static function tmuxServerPidNsInode(string $id, string $proc = '/proc'): ?int {
+        if (defined('AICLI_TEST_TMP') && is_callable(self::$tmuxServerNsForTests)) return (self::$tmuxServerNsForTests)($id);
+        $key = $proc . '|' . $id;
+        $ttl = defined('AICLI_TEST_TMP') ? (self::$nsPidCacheTtlForTests ?? 0.0) : self::NS_PID_CACHE_SECONDS;
+        $hit = self::$serverNsCache[$key] ?? null;
+        if ($hit !== null && microtime(true) - $hit['t'] <= $ttl) return $hit['ino'];
+        $ino = null;
+        foreach (glob(self::tmuxRoot() . '/s-' . $id . '/tmux-*/default') ?: [] as $sock) {
+            $inode = null;
+            foreach (@file($proc . '/net/unix', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+                // Num RefCount Protocol Flags Type St Inode Path
+                $f = preg_split('/\s+/', trim($line));
+                if (count($f) >= 8 && $f[7] === $sock && (hexdec($f[3]) & 0x10000) !== 0) { $inode = $f[6]; break; }
+            }
+            if ($inode === null) continue;
+            foreach (@scandir($proc) ?: [] as $pid) {
+                if (!ctype_digit($pid)) continue;
+                $comm = @file_get_contents($proc . '/' . $pid . '/comm');
+                if (!is_string($comm) || strncmp(trim($comm), 'tmux', 4) !== 0) continue;
+                foreach (@scandir($proc . '/' . $pid . '/fd') ?: [] as $fd) {
+                    if ($fd === '.' || $fd === '..') continue;
+                    if (@readlink($proc . '/' . $pid . '/fd/' . $fd) !== 'socket:[' . $inode . ']') continue;
+                    $st = @stat($proc . '/' . $pid . '/ns/pid');
+                    if (is_array($st)) { $ino = (int)$st['ino']; break 3; }
+                }
+            }
+        }
+        if (count(self::$serverNsCache) > 64) self::$serverNsCache = [];
+        self::$serverNsCache[$key] = ['t' => microtime(true), 'ino' => $ino];
+        return $ino;
+    }
+
+    /**
+     * #1130: is the workspace running, as far as THIS caller can tell? Inside a hidden view the caller sees only its own processes,
+     * so for any other workspace the answer is null ("unknown"), never false. A caller must treat null as "do not start it".
+     */
+    public static function isRunningFromHere(string $id): ?bool {
+        $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
+        if (self::runsInsideView(RunUserService::procRoot())) {
+            $own = '';
+            try { $own = CallerIdentity::attributedId(); } catch (\Throwable $e) { /* not known: not own */ }
+            if ($own === '' || $own !== $safe) return null;
+        }
+        return self::isRunning($safe);
+    }
+
+    /** True when this process runs inside the private process space of a hidden view: its PID 1 is the view init script. */
+    public static function runsInsideView(string $procRoot = '/proc'): bool {
+        $cmd = @file_get_contents($procRoot . '/1/cmdline');
+        return is_string($cmd) && strpos($cmd, 'aicli-view-init.sh') !== false;
+    }
+
+    /**
+     * The host pid of the live process that has the pid $namespacePid inside the PID namespace that $nsFile pins (the file
+     * that `unshare --pid=<file>` bound). See hostPidInNamespaceInode().
+     */
+    public static function hostPidInPidNamespace(string $nsFile, int $namespacePid, ?int $uid = null, string $procRoot = '/proc'): ?int {
+        if ($namespacePid < 1) return null;
+        $wantedNs = @stat($nsFile);
+        if (!is_file($nsFile) || !is_array($wantedNs) || !isset($wantedNs['ino'])) return null;
+        return self::hostPidInNamespaceInode((int)$wantedNs['ino'], $namespacePid, $uid, $procRoot);
+    }
+
+    /** @var array<string,array{t:float,map:array<int,int>}> #1130: namespace pid -> host pid, by namespace inode */
+    private static array $nsPidCache = [];
+    /** Test seams (PHPUnit only): the cache time, and how many scans of /proc were made. */
+    public static ?float $nsPidCacheTtlForTests = null;
+    public static int $nsPidScans = 0;
+    public static function flushNsPidCache(): void { self::$nsPidCache = []; self::$serverNsCache = []; }
+    /** Seconds that a namespace pid map is kept (the pids of a view change slowly; each answer is checked again). */
+    private const NS_PID_CACHE_SECONDS = 2.0;
+
+    /**
+     * The host pid of the live process that has the pid $namespacePid inside the PID namespace with the inode $wantedIno. The
+     * kernel lists one pid for each level in the `NSpid:` line (tab separated, the host first); the last level is the pid inside
+     * the namespace. A zombie is skipped. With $uid, only a process whose real, effective, saved and file-system user id is $uid
+     * counts (the restricted run). Null when none matches.
+     */
+    public static function hostPidInNamespaceInode(int $wantedIno, int $namespacePid, ?int $uid = null, string $procRoot = '/proc'): ?int {
+        if ($namespacePid < 1 || $wantedIno < 1) return null;
+        $stillThere = static function (int $pid) use ($procRoot, $wantedIno): bool {
+            $st = @stat($procRoot . '/' . $pid . '/ns/pid');
+            return is_array($st) && (int)$st['ino'] === $wantedIno;
+        };
+        if ($uid === null) {
+            // #1130: the pids of one namespace are read from /proc once for a short time, not once for each pane and poll.
+            $key = $procRoot . '|' . $wantedIno;
+            $ttl = defined('AICLI_TEST_TMP') ? (self::$nsPidCacheTtlForTests ?? 0.0) : self::NS_PID_CACHE_SECONDS;
+            $fresh = false;
+            for ($pass = 0; $pass < 2; $pass++) {
+                $hit = self::$nsPidCache[$key] ?? null;
+                if ($hit === null || microtime(true) - $hit['t'] > $ttl) {
+                    $map = [];
+                    self::$nsPidScans++;
+                    foreach (@scandir($procRoot) ?: [] as $name) {
+                        if (!ctype_digit($name)) continue;
+                        $status = @file_get_contents($procRoot . '/' . $name . '/status');
+                        if (!is_string($status) || preg_match('/^State:\s+Z/m', $status) === 1) continue;
+                        if (preg_match('/^NSpid:[\t ]+([0-9][0-9\t ]*)$/m', $status, $ns) !== 1) continue;
+                        $pids = preg_split('/\s+/', trim($ns[1])) ?: [];
+                        if (!$stillThere((int)$name)) continue;
+                        $map[(int)end($pids)] ??= (int)$name;
+                    }
+                    if (count(self::$nsPidCache) > 64) self::$nsPidCache = [];
+                    $hit = self::$nsPidCache[$key] = ['t' => microtime(true), 'map' => $map];
+                    $fresh = true;
+                }
+                $found = $hit['map'][$namespacePid] ?? null;
+                // A cached answer is checked again: the process must still be there AND still in this namespace (the pid may be reused).
+                if ($found !== null && $stillThere($found)) return $found;
+                // A miss, or a stale hit: read /proc once more, unless this pass just did.
+                if ($fresh) return null;
+                unset(self::$nsPidCache[$key]);
+            }
+            return null;
+        }
+        foreach (@scandir($procRoot) ?: [] as $name) {
+            if (!ctype_digit($name)) continue;
+            $status = @file_get_contents($procRoot . '/' . $name . '/status');
+            if (!is_string($status) || preg_match('/^State:\s+Z/m', $status) === 1) continue;
+            if (preg_match('/^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/m', $status, $u) !== 1
+                || array_map('intval', array_slice($u, 1, 4)) !== [$uid, $uid, $uid, $uid]) continue;
+            if (preg_match('/^NSpid:[\t ]+([0-9][0-9\t ]*)$/m', $status, $ns) !== 1) continue;
+            $pids = preg_split('/\s+/', trim($ns[1])) ?: [];
+            if ((int)end($pids) !== $namespacePid) continue;
+            if (!$stillThere((int)$name)) continue;
+            return (int)$name;
+        }
+        return null;
     }
 
     /**
@@ -1980,7 +2208,9 @@ class ProcessManager {
         // NULs read as spaces, the lowest pid wins, this process is skipped), with no shell and no pgrep.
         $snap = self::snapshotTtydCmdlines();
         if ($snap !== null) {
-            $re = '#ttyd.*' . preg_quote($sock, '#') . '#';
+            // #1130: ttyd listens in the socket folder, and an older ttyd at the old path: the file name is the same, so the match is
+            // on `/<file name>`, which both paths hold.
+            $re = '#ttyd.*/' . preg_quote(basename($sock), '#') . '(?:\\s|$)#';
             $me = getmypid();
             $best = null;
             foreach ($snap as $pid => $cmdline) {
@@ -1990,7 +2220,7 @@ class ProcessManager {
             return $best;
         }
         // nosemgrep: php.lang.security.exec-use.exec-use
-        $out = trim((string) @shell_exec('pgrep -f ' . escapeshellarg('ttyd.*' . $sock)));
+        $out = trim((string) @shell_exec('pgrep -f ' . escapeshellarg('ttyd.*/' . basename($sock))));
         if ($out === '') return null;
         foreach (explode("\n", $out) as $line) {
             $pid = (int) trim($line);
@@ -2017,7 +2247,7 @@ class ProcessManager {
      */
     private static function cleanupArtifacts(string $id): void {
         $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
-        @unlink("/var/run/aicliterm-{$safe}.sock");
+        self::removeTtydSocket($safe);
         @unlink("/var/run/unraid-aicliagents-{$safe}.pid");
         @unlink("/var/run/unraid-aicliagents-{$safe}.chatid");
         @unlink("/var/run/unraid-aicliagents-{$safe}.agentid");

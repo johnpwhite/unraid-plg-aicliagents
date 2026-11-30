@@ -917,8 +917,10 @@ if ! tmux has-session -t "$SESSION" 2>/dev/null; then
     # AGENT_RUN_ENTRY_POINT.md R17: a run as the run user lives in a private disk view that only the plugin's
     # ensure-session step builds. The browser attach runs OUTSIDE that view, so it must never start a session. It
     # refuses here, and the workspace is started again from the plugin, which builds the view first.
-    if [ "${AICLI_RESTRICTED_RUN:-}" = "1" ] && [ "$AICLI_ENSURE_ONLY" -eq 0 ]; then
-        log_aicli "ERROR" 1 "Restricted run $ID has no live session. The attach does not start one outside the private disk view."
+    # #1130: the same for a workspace in a hidden view (AICLI_GUARD_VIEW or AICLI_GUARD_VIEW_WORKSPACE): the browser attach runs
+    # on the host, so a session that it made would run OUTSIDE the view.
+    if { [ "${AICLI_RESTRICTED_RUN:-}" = "1" ] || [ "${AICLI_GUARD_VIEW:-}" = "1" ] || [ "${AICLI_GUARD_VIEW_WORKSPACE:-}" = "1" ]; } && [ "$AICLI_ENSURE_ONLY" -eq 0 ]; then
+        log_aicli "ERROR" 1 "Workspace $ID has no live session. The attach does not start one outside its private view."
         echo "This script run has no live session. Restart the workspace from the plugin."
         sleep 5
         exit 1
@@ -929,7 +931,11 @@ if ! tmux has-session -t "$SESSION" 2>/dev/null; then
     _OLD_SRV_PID_FILE="${TMUX_TMPDIR:-${MOUNT_ROOT}/tmux/s-$ID}/server.pid"
     if [ -r "$_OLD_SRV_PID_FILE" ]; then
         _OLD_SRV_PID="$(cat "$_OLD_SRV_PID_FILE" 2>/dev/null)"
-        if [ -n "$_OLD_SRV_PID" ] && ! kill -0 "$_OLD_SRV_PID" 2>/dev/null; then
+        # #1130: the server pid is a pid of the PID space that the server ran in (a hidden view has its own). The check is only
+        # valid from that same space, so a file from another space is not tested (no signal goes to a pid of another space).
+        _OLD_SRV_PIDNS="$(cat "${_OLD_SRV_PID_FILE%.pid}.pidns" 2>/dev/null)"
+        _MY_PIDNS="$(readlink /proc/self/ns/pid 2>/dev/null)"
+        if [ -n "$_OLD_SRV_PID" ] && [ "$_OLD_SRV_PIDNS" = "$_MY_PIDNS" ] && ! kill -0 "$_OLD_SRV_PID" 2>/dev/null; then
             log_aicli "WARN" 2 "The tmux server (pid $_OLD_SRV_PID) that held session $SESSION ended with no 'session closed' record. It was killed from outside or the box restarted. Last kernel kill lines: $(dmesg 2>/dev/null | grep -i -E 'killed process|out of memory' | tail -n 2 | tr '\n' ';')"
         fi
     fi
@@ -2680,6 +2686,8 @@ EOF
     # from an agent that simply exited.
     tmux set-hook -g session-closed "run-shell -b '$PLUGIN_SRC/scripts/tmux-session-closed.sh #{hook_session_name} $DEBUG_LOG'" 2>/dev/null
     tmux display-message -p '#{pid}' > "${TMUX_TMPDIR:-${MOUNT_ROOT}/tmux/s-$ID}/server.pid" 2>/dev/null
+    # #1130: the PID space of this server, so a reader in another space does not test the pid (see the check that reads it).
+    readlink /proc/self/ns/pid > "${TMUX_TMPDIR:-${MOUNT_ROOT}/tmux/s-$ID}/server.pidns" 2>/dev/null
     # RESPONSIVE_PRIORITY.md R5: a new tmux server starts at nice 0. When the setting is on,
     # raise it now. The script reads the setting itself and does nothing when it is off.
     if [ -f "$PLUGIN_SRC/scripts/priority.sh" ]; then

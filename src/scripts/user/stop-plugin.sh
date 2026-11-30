@@ -338,7 +338,7 @@ _stop_umount "$ZRAM_UPPER"
 
 # Clean runtime files
 rm -f "${MOUNT_ROOT}/.init_done"
-rm -f /var/run/aicliterm-*.sock
+rm -f /var/run/aicliterm-*.sock /var/run/aicliterm/aicliterm-*.sock
 rm -f /var/run/unraid-aicliagents-*.pid
 
 status "AICliAgents successfully stopped."

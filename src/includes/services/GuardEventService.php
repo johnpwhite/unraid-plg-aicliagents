@@ -114,6 +114,7 @@ class GuardEventService
         'viewSsh' => 'hidden ssh keys',
         'viewDocker' => 'docker mount check',
         'viewCaps' => 'dropped admin powers',
+        'viewPidns' => 'separate process list',
         'viewParentCheckout' => 'read-only parent checkout',
         'gitIndex' => 'git index reads through the guard',
         'secretMcp' => 'vault secrets stay out of agent shells',

@@ -581,7 +581,7 @@ fi
 # --- 5. Clear Runtime Locks & Temporary Scripts ---
 rm -f "${MOUNT_ROOT}/.init_done"
 rm -rf /var/run/aicli-sessions
-rm -f /var/run/aicliterm-*.sock
+rm -f /var/run/aicliterm-*.sock /var/run/aicliterm/aicliterm-*.sock
 
 # Legacy Btrfs/rsync code removed — only SquashFS architecture supported.
 # Migration from Btrfs to SquashFS is handled by migrate-btrfs-to-squashfs.sh.

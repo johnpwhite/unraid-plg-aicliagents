@@ -96,7 +96,7 @@ _classify() {
         emhttpd)
             echo up ;;
         ttyd)
-            if [[ "$P_CMD" =~ (^|[[:space:]])-i[[:space:]]/var/run/aicliterm-[A-Za-z0-9_-]+\.sock([[:space:]]|$) ]]; then echo up; fi ;;
+            if [[ "$P_CMD" =~ (^|[[:space:]])-i[[:space:]]/var/run/(aicliterm/)?aicliterm-[A-Za-z0-9_-]+\.sock([[:space:]]|$) ]]; then echo up; fi ;;
         "tmux: server")
             if [[ "$P_CMD" =~ [[:space:]]-s[[:space:]]aicli-[A-Za-z0-9_-]+ ]]; then echo up; fi ;;
         bash)

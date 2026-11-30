@@ -1130,10 +1130,44 @@ class AgentRelayService {
         $reason=(string)($result['reason'] ?? 'start_failed');
         return ['status'=>'error','started'=>false,'reason'=>$reason,'message'=>TerminalService::startFailureSentence($reason, UtilityService::trayAgentName($agentId))];
     }
+    /** The folder of the wake requests that a hidden view leaves for the host (#1130). */
+    public static function actorWakeDir(): string { return self::path('actor-wake'); }
+
+    /** @return array<string,mixed> a view asks the host to wake the actor of a topic */
+    private static function requestActorWake(string $topic, string $sid): array {
+        $safe = preg_replace('/[^A-Za-z0-9_-]/', '_', $topic);
+        $dir = self::actorWakeDir();
+        if (!is_dir($dir)) @mkdir($dir, 0700, true);
+        $ok = $safe !== '' && AtomicWriteService::writeJson($dir . '/' . $safe . '.json', ['topic' => $topic, 'actor' => $sid, 'at' => time()]);
+        return ['status' => $ok ? 'ok' : 'error', 'started' => false, 'queued' => $ok, 'by' => 'host',
+            'message' => $ok ? 'Queued. The server wakes the actor and delivers the message.' : 'The wake request could not be saved.'];
+    }
+
+    /**
+     * #1130: HOST ONLY (the supervisor tick). Handle the wake requests that a hidden view left: start or notify each actor with the
+     * normal path. A request older than ten minutes is dropped. Does nothing inside a view. Returns the number handled.
+     */
+    public static function processActorWakeRequests(): int {
+        if (ProcessManager::runsInsideView(RunUserService::procRoot())) return 0;
+        $n = 0;
+        foreach (glob(self::actorWakeDir() . '/*.json') ?: [] as $f) {
+            $e = self::readJson($f, []);
+            @unlink($f);
+            $topic = (string)($e['topic'] ?? '');
+            if ($topic === '' || time() - (int)($e['at'] ?? 0) > 600) continue;
+            $n++;
+            try { self::ensureActorReady($topic); } catch (\Throwable $x) { /* best effort */ }
+        }
+        return $n;
+    }
+
     /** Starts only a stopped selected actor; a live actor receives a fixed notice instead of a restart. */
     public static function ensureActorReady(string $topic): array {
         $sid=self::actorFor($topic); if ($sid==='') return ['status'=>'error','message'=>'This topic has no assigned actor.'];
         if (self::actorPaused($topic)) return ['status'=>'error','message'=>'This topic actor is paused by the administrator. Launch it from Relay settings when it is needed again.'];
+        // #1130: inside a hidden view the caller cannot see whether another workspace runs, and it must never start one. It leaves a
+        // wake request; the host (the supervisor tick) starts or notifies the actor.
+        if (ProcessManager::isRunningFromHere($sid) === null) return self::requestActorWake($topic, $sid);
         foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) if (($w['id'] ?? '')===$sid) {
             if (!ProcessManager::isRunning($sid)) {
                 $refused=self::actorStartRefusal(self::startActor($sid,(string)($w['path'] ?? ''),(string)($w['agentId'] ?? '')),(string)($w['agentId'] ?? ''));
@@ -2445,7 +2479,9 @@ class AgentRelayService {
         if ($sender==='' || $recipient==='') return ['status'=>'error','message'=>'Could not save private message.'];
         if (!self::storeDirect($message)) return ['status'=>'error','message'=>'Could not save private message.'];
         $senderName=(string)($message['sender_name'] ?? '');
-        $online = ProcessManager::isRunning($recipient);
+        $onlineHere = ProcessManager::isRunningFromHere($recipient);   // #1130: null inside a hidden view (cannot see the recipient)
+        $fromView = $onlineHere === null;
+        $online = $onlineHere === true;
         $queued = false;
         $agentId = '';
         foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
@@ -2472,9 +2508,10 @@ class AgentRelayService {
         // can finish and write its final state.
         $localState = $queued ? 'queued' : 'stored';
         self::setDirectLocalState($threadId, $id, $localState);
-        if ($queued) TmuxService::kickRelayDrain($agentId, $recipient);
+        // A hidden view cannot reach the recipient's session: the host (the supervisor drain) delivers the queued notice.
+        if ($queued && !$fromView) TmuxService::kickRelayDrain($agentId, $recipient);
 
-        return self::deliveryEnvelope($online, $id, $threadId, !$online && $queued);
+        return self::deliveryEnvelope($online, $id, $threadId, !$online && $queued && !$fromView, $fromView);
     }
 
     /** The canonical copy of one direct message, or null. */
@@ -2704,7 +2741,12 @@ class AgentRelayService {
     }
 
     /** The immediate acknowledgement after the message and any notice queue are durable. */
-    public static function deliveryEnvelope(bool $online, string $id, string $threadId, bool $willDeliverOnStart = false): array {
+    public static function deliveryEnvelope(bool $online, string $id, string $threadId, bool $willDeliverOnStart = false, bool $queuedForHost = false): array {
+        if ($queuedForHost) {
+            // #1130: sent from inside a hidden view. The sender cannot see the recipient, so it is neither online nor offline here.
+            return ['status'=>'queued','delivered'=>false,'recipient_online'=>null,'delivered_by'=>'host','id'=>$id,'thread_id'=>$threadId,
+                'message'=>'Saved and queued. The server delivers it when the recipient is ready. Do not send it again.'];
+        }
         $env = [
             'status'=>'queued',
             'delivered'=>false,

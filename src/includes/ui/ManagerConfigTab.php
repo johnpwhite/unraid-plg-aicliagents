@@ -22,7 +22,7 @@ $cardOnOff = static fn($v, string $default): string => (string)($v ?? $default) 
 $stGeneral = 'Tab shown: ' . ((string)($config['enable_tab'] ?? '1') === '0' ? 'No' : 'Yes')
     . ' · user ' . (string)($config['user'] ?? 'root') . ' · ' . (string)($config['root_path'] ?? '/mnt/user');
 // UX_SAFETY_AND_RECOVERY.md R5: the one-line status of the Protections card. The same text is built again in assets/ui/protection-confirm.js after a change.
-$protectionKeys = [['guard_shell', '1'], ['guard_hooks', '1'], ['guard_view_helpers', '1'], ['guard_view_ssh', '1'], ['guard_view_docker', '1'], ['guard_view_caps', '1'], ['guard_view_parent_checkout', '1']];
+$protectionKeys = [['guard_shell', '1'], ['guard_hooks', '1'], ['guard_view_helpers', '1'], ['guard_view_ssh', '1'], ['guard_view_docker', '1'], ['guard_view_caps', '1'], ['guard_view_pidns', '1'], ['guard_view_parent_checkout', '1']];
 $protectionsGuardOn = (string)($config['shfs_guard'] ?? '1') === '1';
 $protectionsOn = 0;
 foreach ($protectionKeys as [$pk, $pd]) { if ($protectionsGuardOn && (string)($config[$pk] ?? $pd) === '1') $protectionsOn++; }
@@ -524,6 +524,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['guard_view_caps'] ?? '1', "0", _('Off'))?>
                             </select>
                             <?=aicli_help_panel('guard-view-caps')?>
+                        </dd>
+
+                        <dt>Separate process list <?=aicli_help_btn('guard-view-pidns', 'Separate process list')?></dt>
+                        <dd>
+                            <select name="guard_view_pidns" data-aicli-weaker="0" data-aicli-protection="Separate process list" aria-label="Separate process list" data-testid="guard-view-pidns" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['guard_view_pidns'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['guard_view_pidns'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('guard-view-pidns')?>
                         </dd>
 
                         <dt>Keep the parent checkout read-only <?=aicli_help_btn('guard-view-parent-checkout', 'Keep the parent checkout read-only')?></dt>

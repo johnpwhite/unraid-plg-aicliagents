@@ -74,6 +74,11 @@ class TerminalService {
      * @return array{ok:bool,reason:string}
      */
     public static function startTerminal($id = 'default', $path = null, $chatId = null, $agentId = 'gemini-cli', string $origin = 'interactive', ?float $lockWaitSeconds = null): array {
+        // #1130: a start from inside a hidden view would run on the helper's own process list, and it cannot build a view. The host
+        // starts workspaces (the supervisor and the browser); a tool inside a view only asks.
+        if (ProcessManager::runsInsideView(RunUserService::procRoot())) {
+            return ['ok' => false, 'reason' => 'start_from_view'];
+        }
         // Every start path reaches this method, including manual workspace opens,
         // retries and auto-launch. Take the shared global lock before the per-
         // workspace lock so a storage migration can keep all sessions closed.
@@ -588,6 +593,7 @@ class TerminalService {
             case 'agent_uninstalling':  return 'This agent is being uninstalled. It cannot start now.';
             case 'host_shutdown':       return StorageMountService::HOST_SHUTDOWN_MESSAGE;
             case 'agent_unknown':       return 'This agent is not installed on this server.';
+            case 'start_from_view':     return 'A workspace cannot be started from inside a hidden view. The server starts it.';
             case 'no_terminal_server':  return 'The terminal server program is missing.';
             case 'runtime_unavailable': return 'A required terminal program is missing or cannot run. Check the Debug Console.';
             case 'agent_storage':       return "The storage for $agentName could not be mounted.";
@@ -1278,6 +1284,8 @@ class TerminalService {
         $shfsPlan = null;
         if (!$runUserView && $origin !== self::ORIGIN_BRIDGE_WARM && !empty($path) && ($guardOn['view'] || $guardOn['credentials'] || !empty($guardOn['helperSecrets']))) {
             $shfsPlan = ShfsView::planForRecord($guardRecord, (string)$path, null, ShfsView::credentialHomes($username));
+            // #1130: this workspace lives in a hidden view. An attach with no live session must never make one outside the view.
+            $env['AICLI_GUARD_VIEW_WORKSPACE'] = '1';
             if ($guardOn['view']) {
                 $env['AICLI_GUARD_VIEW'] = '1';
                 $env['AICLI_GUARD_VIEW_DOCKER'] = $guardOn['viewDocker'] ? '1' : '0';
@@ -1396,9 +1404,27 @@ class TerminalService {
             self::recordStartFailure($actId, $agentName, 'The private read-only disk view could not be prepared for this run.', self::START_RECOVERY, $startMeta);
             return ['ok' => false, 'reason' => 'run_user_view_invalid'];
         }
-        if ($shfsPlan !== null && $ensureCmd !== '') {
+        // #1130: a live session keeps its view. A start that finds the tmux session alive (the ttyd was gone, nothing else) must not
+        // release or remake the mount-space file or the PID-namespace file under a running view: the live agents would read as
+        // dead, and the pane pids could not be translated. The ensure step is a no-op on a live session, so it is skipped.
+        // The view is kept only while the tmux session REALLY exists. A space that lives with no session (the agent and tmux are
+        // gone, something else holds the space) is ended first: a start that skipped the ensure step on it would let the browser
+        // attach make a session on the host, outside the view.
+        $keepLiveView = false;
+        if ($shfsPlan !== null && $ensureCmd !== '' && $origin !== self::ORIGIN_BRIDGE_WARM) {
+            $keepLiveView = ProcessManager::findTmuxSessionForId((string)$id)[0] !== '';
+            if (!$keepLiveView && ShfsView::pidSpaceAlive((string)$id) && !ShfsView::endSpace((string)$id)) {
+                LogService::log("Start of $id refused: the old process space of its hidden view has no session and did not end.", LogService::LOG_ERROR, 'TerminalService');
+                self::recordStartFailure($actId, $agentName, 'The old private process list of this workspace did not end, so it was not started. Try again in a minute.', self::START_RECOVERY, $startMeta);
+                return ['ok' => false, 'reason' => 'shfs_view_failed', 'viewReason' => 'the old process space did not end'];
+            }
+        }
+        if ($keepLiveView) {
+            LogService::log("Start of $id found a live session or process space: the hidden view is kept as it is and no ensure step runs.", LogService::LOG_INFO, 'TerminalService');
+        }
+        if ($shfsPlan !== null && $ensureCmd !== '' && !$keepLiveView) {
             [$wrapped, $viewWhy] = ShfsView::wrapCommand($activeSrc, (string)$id, $ensureCmd, $shfsPlan,
-                ShfsView::sshHideFolders($username), ['ssh' => $guardOn['view'] && $guardOn['viewSsh'], 'caps' => $guardOn['view'] && $guardOn['viewCaps'],
+                ShfsView::sshHideFolders($username), ['ssh' => $guardOn['view'] && $guardOn['viewSsh'], 'caps' => $guardOn['view'] && $guardOn['viewCaps'], 'pidns' => !empty($guardOn['viewPidns']),
                     // #1009: a workspace with a parent that runs in a view is marked a helper on the host, with its plan inputs.
                     'helper' => SpawnService::hasParent($guardRecord), 'plan' => GuardRecordStore::planOf($guardRecord)]);
             if ($wrapped === '') {
@@ -1417,6 +1443,9 @@ class TerminalService {
             // session the caller found live under the workspace lock. It never
             // creates a session, so it can never launch an agent.
             LogService::log("Bridge warm-up for $id: tmux session is live — launching the terminal bridge only.", LogService::LOG_INFO, "TerminalService");
+        } elseif ($keepLiveView) {
+            // #1130: see above. The session is live in its own view; nothing is started or remade.
+            $ensureRc = 0;
         } else {
         LogService::log("Ensuring detached agent session (headless): $ensureCmd", LogService::LOG_DEBUG, "TerminalService");
         if (defined('AICLI_TEST_TMP') && is_callable(self::$ensureRunnerForTests)) {
@@ -1488,7 +1517,9 @@ class TerminalService {
                 return ['ok' => false, 'reason' => 'run_user_view_missing'];
             }
         }
-        $cmd = "$ttyd -i " . escapeshellarg($sock) . " -p 0 -W -d0 " . $inner;
+        // #1130: ttyd listens on a socket in the plugin folder (a hidden view covers that folder). The old path is a link to it.
+        $ttydListen = isset($testPaths['socket']) ? $sock : ProcessManager::prepareTtydSocket($sock, (string)$id);
+        $cmd = "$ttyd -i " . escapeshellarg($ttydListen) . " -p 0 -W -d0 " . $inner;
 
         LogService::log("Executing: $cmd", LogService::LOG_DEBUG, "TerminalService");
 

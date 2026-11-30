@@ -749,9 +749,8 @@ class AgentHandler {
             foreach (explode("\n", trim($paneOut)) as $panePidStr) {
                 $namespacePid = (int)$panePidStr;
                 if ($namespacePid <= 1) continue;
-                $panePid = $restricted
-                    ? (\AICliAgents\Services\RunUserService::hostPidForRunUserNamespacePid($safeId, $namespacePid) ?? 0)
-                    : $namespacePid;
+                // #1130: one translation for a restricted run, a view with its own process list and a plain workspace.
+                $panePid = \AICliAgents\Services\ProcessManager::localPidForPane($safeId, $namespacePid) ?? 0;
                 if ($panePid <= 1) continue;
                 if ($restricted && !\AICliAgents\Services\RunUserService::isRunUserHostPid($panePid)) continue;
                 $survivorPids[$panePid] = $restricted;

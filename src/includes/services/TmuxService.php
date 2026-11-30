@@ -1682,6 +1682,11 @@ class TmuxService {
             $parts = explode('|', trim((string)($r['out'] ?? '')));
             $pid = (int)($parts[0] ?? 0);
             if ($pid <= 0) { LogService::log("Enter did not take in $name and the pane process could not be read (#371).", LogService::LOG_WARN, "TmuxService"); return $out; }
+            // #1130: the pane pid is a pid of the tmux server's PID space. Translate it; null = the process is gone or not ours.
+            $workspaceId = ProcessManager::parseAgentSessionName($name, $sock)[0];
+            $localPid = $workspaceId === '' ? null : ProcessManager::localPidForPane($workspaceId, $pid);
+            if ($localPid === null) { LogService::log("Enter did not take in $name and its pane process is not visible from here (#371, #1130).", LogService::LOG_WARN, "TmuxService"); return $out; }
+            $pid = $localPid;
             $out['pid'] = $pid;
             $ps = is_callable(self::$processProbe)
                 ? (string)call_user_func(self::$processProbe, $pid)
@@ -2224,8 +2229,9 @@ class TmuxService {
         // Continue + relay paste delivery with "busy or mid-prompt". Thread the
         // resolved socket through, the same way tmuxSessionHasLiveAgent() does.
         $tmuxBin = $sock !== '' ? ProcessManager::tmuxPrefixForSocket($sock) : 'tmux';
-        $workspaceId = RunUserService::isMarkedRestricted($sessionId) ? $sessionId : '';
-        if ($tmuxBin === '' && $workspaceId === '') return [$name, $sock, 'no-live-agent'];
+        // #1130: the workspace id is always named, so the pane pid is translated for its PID space.
+        $workspaceId = $sessionId;
+        if ($tmuxBin === '' && !RunUserService::isMarkedRestricted($sessionId)) return [$name, $sock, 'no-live-agent'];
         if (!\AICliAgents\Services\ProcessManager::paneHasLiveAgent($name, $tmuxBin, $workspaceId, $sock)) {
             return [$name, $sock, 'no-live-agent'];
         }
@@ -3710,6 +3716,8 @@ class TmuxService {
      */
     public static function drainAllPendingRelay(): array {
         $drained = 0; $deferred = 0; $checked = 0;
+        // #1130: wake requests that a hidden view left for the host (host only; a no-op inside a view).
+        try { AgentRelayService::processActorWakeRequests(); } catch (\Throwable $e) { /* best-effort */ }
         // #791: a continue message that stayed unsent gets its Enter-only retries here too.
         foreach (array_merge(glob(self::relayPendingDir() . '/*.continue') ?: [], glob(self::relayPendingDir() . '/*.continue-held') ?: []) as $cf) {
             $p = explode('__', preg_replace('/\.json\.continue(-held)?$/D', '', basename($cf)), 2);

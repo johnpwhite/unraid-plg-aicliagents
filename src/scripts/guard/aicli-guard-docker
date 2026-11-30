@@ -4,6 +4,9 @@
 # `-v /mnt/user:/x` would read the share. This wrapper refuses a bind mount whose source is a guarded root, a folder under one,
 # or an ancestor of one (/ and /mnt). Every other call runs the real docker at once.
 #
+# It also refuses the Docker socket as a mount source and the options that give a container the host (#1130): --privileged, --cap-add,
+# --device, --security-opt, --pid=host, --userns=host, --ipc=host, --uts=host.
+#
 # It is a string check, like the shell guard: a program that talks to the Docker socket directly (curl --unix-socket, a Docker
 # library) bypasses it. The spec says so. Exit 126 with a plain text on stderr when it refuses.
 #
@@ -58,6 +61,8 @@ _bad_source() {
     _norm "$s"; s="$REPLY"
     [ "$s" = "/" ] && return 0
     [ "$s" = "/mnt" ] && return 0
+    # #1130: the Docker socket (and the folder that holds it) gives a container full control of the daemon.
+    case "$s" in */docker.sock|/var/run/docker|/var/run/docker/*|/run/docker|/run/docker/*) return 0 ;; esac
     for r in "${_roots[@]}"; do
         [ -n "$r" ] || continue
         case "$s" in "$r"|"$r"/*) return 0 ;; esac
@@ -72,6 +77,16 @@ _refuse() {
     exit 126
 }
 
+# _refuse_power <option> <args...>: a container option that gives the container the host's process list, its devices or more admin
+# powers than the view has (#1130). The container would then read /proc of the host (the environment of every workspace) or
+# break out of the view, so the wrapper refuses it.
+_refuse_power() {
+    local _opt="$1"
+    shift
+    printf "aicli guard: refused 'docker %s'. The option %s would give the container the host's processes, devices or admin powers, which this workspace does not have. Run the container without it, or ask a person.\n" "$*" "$_opt" >&2
+    exit 126
+}
+
 _args=("$@")
 _n=${#_args[@]}
 _i=0
@@ -79,6 +94,10 @@ while [ "$_i" -lt "$_n" ]; do
     a="${_args[$_i]}"
     v=""
     case "$a" in
+        --privileged|--privileged=true) _refuse_power "$a" "$@" ;;
+        --cap-add|--cap-add=*|--device|--device=*|--security-opt|--security-opt=*) _refuse_power "${a%%=*}" "$@" ;;
+        --pid=host|--userns=host|--ipc=host|--uts=host) _refuse_power "$a" "$@" ;;
+        --pid|--userns|--ipc|--uts) case "${_args[$((_i + 1))]:-}" in host) _refuse_power "$a host" "$@" ;; esac ;;
         -v|--volume|--mount) _i=$((_i + 1)); v="${_args[$_i]:-}" ;;
         --volume=*|--mount=*) v="${a#*=}" ;;
         -v=*) v="${a#-v=}" ;;

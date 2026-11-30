@@ -1919,6 +1919,16 @@ class SpawnService
     public static function closeProcess(string $id, string $agentId, string $path): array
     {
         if (self::$closeRunner !== null) return (self::$closeRunner)($id, $agentId, $path);
+        // #1130: inside a hidden view with its own process list, the close of ANOTHER workspace would find no session and
+        // report "already stopped" for a workspace that still runs. Say plainly that it cannot be seen from here.
+        $ownId = '';
+        if (ProcessManager::runsInsideView(RunUserService::procRoot())) {
+            try { $ownId = self::callerId(); } catch (\Throwable $e) { /* a refused identity is not this workspace */ }
+        }
+        if (ProcessManager::runsInsideView(RunUserService::procRoot()) && $ownId !== $id) {
+            return ['status' => 'error', 'reason' => 'not_visible_from_view',
+                'message' => 'This workspace cannot be seen or closed from inside a hidden view: the view has its own process list. Close it from the browser, or from a workspace that is not in a hidden view.'];
+        }
         if (!class_exists('\\AICliAgents\\Handlers\\TerminalHandler')) {
             require_once __DIR__ . '/../handlers/TerminalHandler.php';
         }
