@@ -758,9 +758,9 @@ Open the "..." menu of a workspace row to reach these. On a phone, the menu rows
 <details>
 <summary>Change history</summary>
 
+- **2026-12-01** — The help text and the row of **Hide credentials from sub-agents** name a limit: a program that rewrites a masked credential file removes the mask for running helpers. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1149.
 - **2026-11-30** — **Separate process list** also hides the terminal sessions of other workspaces and always drops the powers to mount and to trace programs. **Docker mount check** also refuses the Docker socket and the options that give a container the server's programs or more power. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1130.
 - **2026-11-30** — New setting **Separate process list** on the Protections card, with a choice for each workspace. Each hidden view gets its own list of running programs, so an agent in it cannot read the environment of, or stop, a program of another workspace or of the server. On by default. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1130.
-- **2026-12-01** — The help text and the row of **Hide credentials from sub-agents** name a limit: a program that rewrites a masked credential file removes the mask for running helpers. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1149.
 - **2026-11-30** — **Keep shared secrets from helpers** now states its limit: a vault placeholder in a Config Hub server reaches a helper through the shared settings file. Spec `docs/specs/HELPER_SECRET_GUARD.md`.
 - **2026-11-30** — A saved-layer problem offers **Check layers again**. It checks every saved layer and clears the halt only when all layers pass. No setting controls the action. Spec `docs/specs/STORAGE_HALT_OVERLAY.md`, issue #1131.
 - **2026-11-30** — **Remove secrets from saved agent files** also blanks the value of a plain secret key (password, api_key, token and similar) in a config that was pasted into a chat. Spec `docs/specs/SECRET_GUARD.md`, issue #1133.
