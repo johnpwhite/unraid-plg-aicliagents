@@ -1,0 +1,18 @@
+# gitleaks configuration for the public mirror secret scan (ci/storefront, history mode).
+# Default rules stay on. The allowlist below is narrow: it names two exact code lines in
+# CodexRemoteService.php that contain the PEM *header text* "-----BEGIN PRIVATE KEY-----" as
+# a format marker (toPkcs8Pem: one line checks a PEM, one line writes a new PEM header).
+# They hold no key material. Checked 1 Dec 2026 (store release 2026.11.30.02, commit 1548fc656).
+# The match is by exact line text only (no path rule: a path rule would allow the whole file).
+# Any other private-key finding, in any file, still blocks a public push (tested with a fake key).
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "PEM header markers in code, not keys (CodexRemoteService::toPkcs8Pem)"
+regexTarget = "line"
+regexes = [
+  '''if \(str_contains\(\$pem, '-----BEGIN PRIVATE KEY-----'\)\) return \$pem;''',
+  '''return "-----BEGIN PRIVATE KEY-----\\n" \. chunk_split\(base64_encode\(\$out\), 64, "\\n"\) \. "-----END PRIVATE KEY-----\\n";''',
+]
