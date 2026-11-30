@@ -1230,7 +1230,7 @@ try {
                 // #925: the run record says ok, skipped (nothing to do) or fail with the plain reason.
                 [$bhRecStatus, $bhRecSummary] = \AICliAgents\Services\BackupCronService::jobOutcome($result, $bhUser);
                 \AICliAgents\Services\JobRecordService::writeResult($bhRecStatus, $bhRecSummary);
-                // A skipped run (the home is halted or not mounted) is not a failure: the cron run exits 0.
+                // A skipped run (the home is not mounted) is not a failure: the cron run exits 0. A halted home is a failure (#1131).
                 $bhSkipped = ($bhRecStatus === 'skipped');
                 // The cron line sends stdout to /dev/null, so a failed scheduled
                 // run must leave its own record (#489).

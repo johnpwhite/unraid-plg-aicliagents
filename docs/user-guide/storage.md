@@ -679,13 +679,15 @@ Each card names the item (for example Home storage "root"), says what is wrong, 
 | The plugin saved these layers in one folder, but the storage setting now points to another folder, so it cannot find them | Someone changed the storage path without a move. | **Restore from** the folder. **Open Settings** may show. |
 | Some saved layers are missing from the storage folder | The record lists layers that are not on disk. | **Start fresh and abandon data** (homes) |
 | All saved layers are missing. The drive may be disconnected | The drive may be unplugged, or the array is stopped. | **Start fresh and abandon data** (homes) |
-| A saved layer failed its integrity check (the checksum does not match) | A layer file is damaged. | Often only the two buttons that every card has. **Override and start fresh** may show. |
+| A saved layer failed its integrity check (the checksum does not match) | A layer file is damaged. | **Check layers again** after you repair a saved layer. A start-up card also has **Retry integrity check**. **Override and start fresh** may show. |
 | The saved layers were written on a different server (the USB flash drive may have moved) | The flash drive belongs to another machine in the plugin's record. | **Confirm: this is the correct machine** |
 
-Every card also has **Retry integrity check** and **Dismiss for 24h**.
+Start-up cards also have **Retry integrity check** and **Dismiss for 24h**. A saved-layer problem has **Check layers again** and **Dismiss for 24h**.
 
 - **Retry integrity check** runs the check again. Use it after you plug a drive back in or start the array. If the problem is gone, the card disappears.
-- **Dismiss for 24h** hides the card on this device for 24 hours. The problem stays. Reload the page after 24 hours, or press retry, to see it again.
+- **Check layers again** checks every saved layer against its saved checksum. Use it after you repair or restore a layer. The check runs in the background, so a large layer does not time out. The Activity tray shows which layer the plugin checks now. A layer that is missing always keeps the halt. The page stops waiting after 30 minutes; the check goes on, and the Activity tray shows the result. The plugin clears the halt only when every layer passes. It records who ran the check, when it ran and what happened in the Activity tray. If a layer is missing, still damaged, changing or unreadable, the halt stays and the card says why. If storage is busy, wait for it to finish and try again.
+- A backup or a restore of a home is refused while a saved-layer problem or a changed storage folder halts that home, because the saved layers are not trusted. A scheduled backup that is refused for this reason shows as failed in the job report, so you see it. A stopped merge of layers does not stop a backup.
+- **Dismiss for 24h** hides the card on this device for 24 hours. The problem stays. Reload the page after 24 hours, or press **Check layers again** or **Retry integrity check** to run a check now.
 - **Restore from** moves the layer files from the folder it names into the active storage path and records them. Use it when the layers are intact. Expect: "Restored", and the plugin can mount the home.
 - **Confirm: this is the correct machine** tells the plugin that the flash drive is in the right server. Use it only when you know this is true.
 - **Start fresh and abandon data** and **Override and start fresh** let the plugin mount an empty home.
@@ -769,6 +771,7 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 <details>
 <summary>Change history</summary>
 
+- **2026-11-30** — A saved-layer problem offers **Check layers again**. The plugin checks every saved layer and clears the halt only when all layers pass. It records the person, time and result in the Activity tray. Spec `docs/specs/STORAGE_HALT_OVERLAY.md`, issue #1131.
 - **2026-11-30** — Stopping the array with the home on a pool ends the sessions and releases the home, and it no longer unmounts the user shares and pools. Boot waits for a pool that mounts late, and a home with merges switched off no longer fills the boot disk log. Spec `docs/specs/SHUTDOWN_BAKE.md`, issues #1128, GitHub #44 #43 #38 #36 #35.
 - **2026-11-25** — A fresh install keeps its storage in `/boot/aicliagents/persistence`, outside `/boot/config` (plain folders on an internal boot pool, compressed layers on a USB flash drive). A new place under `/boot/config` is refused. Storage that is still there gets a notice with a **Move** button and a Health warning. Spec `docs/specs/STORAGE_OUTSIDE_BOOT_CONFIG.md`, issue #1090.
 - **2026-11-20** — The **Boot disk space** card and Activity tray show measured fill rates, adjustable warning levels, and the confirmed **Archive…** and **Move old sessions…** actions. Spec `docs/specs/STORAGE_AGENT_TOOLS.md`, issue #1050.

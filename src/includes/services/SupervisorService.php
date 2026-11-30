@@ -1032,6 +1032,11 @@ class SupervisorService {
         return TempCleanupJobService::isOp($op);
     }
 
+    /** #1131: op haltretry (a person checks the saved layers again to clear a corrupt_layers halt). */
+    private static function isHaltRetryOp(string $op): bool {
+        return SupervisorHaltRetryService::isOp($op);
+    }
+
     /** BOOT_DISK_SPACE.md R6: ops historymove and historyback. */
     private static function isHistoryOp(string $op): bool {
         require_once __DIR__ . '/HistoryJobService.php';
@@ -1233,6 +1238,10 @@ class SupervisorService {
                             // AGENT_TEMP_FOLDER.md R5: say how much the clean-up freed.
                             $step = TempCleanupJobService::doneStep($jobId);
                             TempCleanupJobService::cleanup($jobId);
+                        } elseif (self::isHaltRetryOp($op)) {
+                            // #1131: the result sentence of the check (the halt is cleared when it says so).
+                            $step = SupervisorHaltRetryService::doneStep($jobId);
+                            SupervisorHaltRetryService::cleanup($jobId);
                         } elseif (self::isHistoryOp($op)) {
                             // BOOT_DISK_SPACE.md R6: say how many files moved and how many stayed.
                             $step = HistoryJobService::doneStep($jobId);
@@ -1266,6 +1275,12 @@ class SupervisorService {
                         // a real error points at the log, with its code at the end.
                         $backupReason = ((string)($job['op'] ?? '') === 'backup')
                             ? self::backupFailureReason((string)($job['entity'] ?? ''), $jobId) : '';
+                        // #1131: the state files of a layer check go away with the row, also when the job wrote no result.
+                        $haltReason = '';
+                        if (self::isHaltRetryOp((string)($job['op'] ?? ''))) {
+                            $haltReason = SupervisorHaltRetryService::failureReason($jobId);
+                            SupervisorHaltRetryService::cleanup($jobId);
+                        }
                         if ($defer !== '') {
                             require_once __DIR__ . '/TaskService.php';
                             // #577: a refused move to plain folders names the folder and the file in the way.
@@ -1280,6 +1295,9 @@ class SupervisorService {
                         } elseif (self::isCleanTmpOp((string)($job['op'] ?? '')) && ($tmpReason = TempCleanupJobService::failureReason($jobId)) !== '') {
                             $err = $tmpReason;
                             TempCleanupJobService::cleanup($jobId);
+                        } elseif ($haltReason !== '') {
+                            // #1131: the check wrote why the halt remains.
+                            $err = $haltReason;
                         } elseif (self::isHistoryOp((string)($job['op'] ?? '')) && ($historyReason = HistoryJobService::failureReason($jobId)) !== '') {
                             // BOOT_DISK_SPACE.md R6: the job wrote its reason ("The array is stopped...").
                             $err = $historyReason;
@@ -1322,6 +1340,10 @@ class SupervisorService {
                         // AGENT_TEMP_FOLDER.md R5: the step from the progress file of the job.
                         $step = TempCleanupJobService::runningStep($jobId);
                         $progress = TempCleanupJobService::runningProgress($jobId);
+                    } elseif (self::isHaltRetryOp($jobOp)) {
+                        // #1131: which layer the check is on.
+                        $step = SupervisorHaltRetryService::runningStep($jobId);
+                        $progress = SupervisorHaltRetryService::runningProgress($jobId);
                     } elseif (self::isHistoryOp($jobOp)) {
                         // BOOT_DISK_SPACE.md R6: counts from the progress file of the job.
                         $step = HistoryJobService::runningStep($jobOp, $jobId);
@@ -1651,8 +1673,60 @@ class SupervisorService {
      * @param string|null $kind    optional sub-kind, e.g. 'consolidate-disabled', 'corrupt_layers'
      */
     public static function isHalted(string $entity, ?string $kind = null): bool {
-        $path = self::haltPath($entity, $kind);
-        return file_exists($path);
+        if ($kind !== null && $kind !== '') {
+            return file_exists(self::haltPath($entity, $kind));
+        }
+        return self::anyHaltFor($entity);
+    }
+
+    /** The halt kinds that mean "the saved layers of this entity are not trusted". */
+    public const DATA_HALT_KINDS = ['corrupt_layers', 'path_drift'];
+
+    /**
+     * #1131: the kind of halt that must stop a backup or a restore of the entity, or null.
+     * Only corrupt_layers and path_drift count: a copy of untrusted layers is not a backup, and a restore
+     * on top of them hides the fault. consolidate-disabled (a stopped merge) and the other boot-integrity
+     * states do not stop either. The supervisor's halt files and the boot-integrity halt (HaltService) are both read.
+     */
+    public static function haltBlockingData(string $entity): ?string {
+        foreach (self::DATA_HALT_KINDS as $kind) {
+            if (file_exists(self::haltPath($entity, $kind))) return $kind;
+        }
+        if (strpos($entity, '/') !== false) {
+            [$type, $id] = explode('/', $entity, 2);
+            if (in_array($type, ['home', 'agent'], true) && $id !== '') {
+                $state = (string)(HaltService::getHalt($type, $id)['state'] ?? '');
+                if ($state === '' && HaltService::isHalted($type, $id)) {
+                    // A state-only halt file with no sidecar: the file holds the state word.
+                    $state = trim((string)@file_get_contents(HaltService::directory() . '/' . $type . '/' . $id));
+                }
+                if (in_array($state, self::DATA_HALT_KINDS, true)) return $state;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * #1131: no kind means "any halt for this entity". The supervisor script always writes
+     * <entity>:<kind>, so a check of the bare name alone found nothing. This looks for the bare
+     * name, every <entity>:<kind> file, and the boot-integrity halt of HaltService.
+     */
+    private static function anyHaltFor(string $entity): bool {
+        $safe = basename(self::haltPath($entity));
+        $dir = self::haltsDir();
+        foreach (@scandir($dir) ?: [] as $name) {
+            if ($name === '.' || $name === '..') continue;
+            if (($name === $safe || strpos($name, $safe . ':') === 0) && is_file($dir . '/' . $name)) {
+                return true;
+            }
+        }
+        if (strpos($entity, '/') !== false) {
+            [$type, $id] = explode('/', $entity, 2);
+            if (in_array($type, ['home', 'agent'], true) && $id !== '' && HaltService::isHalted($type, $id)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1736,7 +1810,8 @@ class SupervisorService {
      * Builds the halt file path for an entity (and optional kind).
      */
     private static function haltPath(string $entity, ?string $kind = null): string {
-        $safeEntity = str_replace(['/', ' '], ['__', '__'], $entity);
+        // Keep this name aligned with _halt_path() in aicli-supervisor.sh.
+        $safeEntity = str_replace(['/', ' '], ['_', '_'], $entity);
         $base = self::haltsDir() . '/' . $safeEntity;
         if ($kind !== null && $kind !== '') {
             return $base . ':' . $kind;

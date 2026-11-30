@@ -65,7 +65,9 @@ class StorageHandler {
             case 'preflight_upper_mode':        return self::preflightUpperMode();      // #456: writable-layer placement, read-only
             case 'restore_from_sibling':        return self::restoreFromSibling(); // mutating, but no Nchan — integrity-only
             case 'list_halts':                  return self::listHalts();           // read-only, no Nchan publish
+            case 'supervisor_halt_retry_status': return self::supervisorHaltRetryStatus(); // read-only poll of a queued layer check
             case 'clear_halt':                  return self::clearHalt();           // mutating, invalidates boot cache
+            case 'retry_supervisor_halt':       $result = self::retrySupervisorHalt(); break; // person-only, verifies before clearing
             case 'auto_heal_agent_install':     return self::autoHealAgentInstall(); // WP #916 — self-heal agent total_loss via reinstall
             case 'persist_agent':               $result = self::persistAgent($id); break;
             // Note: get_task_status outputs raw JSON and is dispatched directly
@@ -120,7 +122,7 @@ class StorageHandler {
     public static function blockedByBackendMigration(string $action): bool
     {
         $mutating = [
-            'restore_from_sibling', 'clear_halt', 'auto_heal_agent_install', 'persist_agent', 'persist_home',
+            'restore_from_sibling', 'clear_halt', 'retry_supervisor_halt', 'auto_heal_agent_install', 'persist_agent', 'persist_home',
             'consolidate_storage', 'convert_storage', 'remove_old_versions', 'clear_home_caches', 'convert_agents',
             'backup_home', 'set_home_backup_setting', 'restore_home', 'delete_backup_snapshot',
             'graduate_storage', 'repair_agent_storage', 'repair_home_storage', 'delete_home_storage',
@@ -134,7 +136,7 @@ class StorageHandler {
     public static function actions() {
         return ['get_storage_status', 'get_boot_integrity_status', 'get_supervisor_status', 'get_force_reclaim_state', 'get_task_status',
                 'storage_job_status', 'storage_jobs_active', 'enumerate_storage_targets', 'get_array_stop_impact', 'preflight_storage_backend', 'get_storage_kind_state', 'storage_backend_migration_status', 'storage_backend_migration_recovery', 'preflight_upper_mode', 'upper_mode_status',
-                'restore_from_sibling', 'list_halts', 'clear_halt', 'auto_heal_agent_install',
+                'restore_from_sibling', 'list_halts', 'supervisor_halt_retry_status', 'clear_halt', 'retry_supervisor_halt', 'auto_heal_agent_install',
                 'persist_agent', 'persist_home',
                 'consolidate_storage', 'convert_storage', 'agent_old_versions', 'agent_footprint', 'remove_old_versions', 'clear_home_caches', 'get_home_cache_status', 'agent_convert_estimate', 'convert_agents', 'get_home_sessions', 'graduate_targets', 'graduate_storage',
                 'repair_agent_storage', 'repair_home_storage', 'delete_home_storage', 'delete_home_confirm_token',
@@ -449,7 +451,45 @@ class StorageHandler {
      */
     private static function listHalts(): array {
         $halts = \AICliAgents\Services\HaltService::listAllHalts();
+        $byEntity = [];
+        foreach ($halts as $index => $halt) {
+            $byEntity[(string)($halt['type'] ?? '') . '/' . (string)($halt['id'] ?? '')] = $index;
+        }
+        foreach (\AICliAgents\Services\SupervisorHaltRetryService::listCorruptLayerHalts() as $supervisorHalt) {
+            $entity = (string)$supervisorHalt['type'] . '/' . (string)$supervisorHalt['id'];
+            if (isset($byEntity[$entity])) {
+                $index = $byEntity[$entity];
+                $halts[$index]['supervisor_kind'] = $supervisorHalt['supervisor_kind'];
+                $halts[$index]['supervisor_halted_at'] = $supervisorHalt['halted_at'];
+                $halts[$index]['supervisor_only'] = false;
+                continue;
+            }
+            $supervisorHalt['supervisor_only'] = true;
+            $halts[] = $supervisorHalt;
+        }
+        usort($halts, static function (array $a, array $b): int {
+            return [(string)($a['type'] ?? ''), (string)($a['id'] ?? '')]
+                <=> [(string)($b['type'] ?? ''), (string)($b['id'] ?? '')];
+        });
         return ['status' => 'ok', 'halts' => $halts];
+    }
+
+    /**
+     * Person-only "Check layers again" for the supervisor's saved-layer integrity halt (#1131).
+     * The request only queues the supervisor job (op haltretry): the hashing of the layers can take
+     * minutes and must not run under the 30 second web time limit. The halt is cleared by the job,
+     * and only when every layer passes.
+     */
+    private static function retrySupervisorHalt(): array {
+        $type = trim((string)($_REQUEST['type'] ?? ''));
+        $id = trim((string)($_REQUEST['id'] ?? ''));
+        // The duplicate check is inside queue(): it shares one lock with the enqueue, so two clicks queue one job.
+        return \AICliAgents\Services\SupervisorHaltRetryService::queue($type, $id);
+    }
+
+    /** Read-only state of a queued layer check: running, done or failed, with one plain sentence. */
+    private static function supervisorHaltRetryStatus(): array {
+        return \AICliAgents\Services\SupervisorHaltRetryService::statusFor(trim((string)($_REQUEST['job_id'] ?? '')));
     }
 
     /**
@@ -887,7 +927,9 @@ class StorageHandler {
 
         // R2 pre-flight — any failure ends the job before a session is touched.
         $entity = "home/$user";
-        if (\AICliAgents\Services\SupervisorService::isHalted($entity)) {
+        // Only a halt that means "the saved layers are not trusted" refuses a backup (corrupt_layers, path_drift).
+        // A stopped consolidate (consolidate-disabled) or a boot-integrity halt of another kind does not.
+        if (\AICliAgents\Services\SupervisorService::haltBlockingData($entity) !== null) {
             return ['status' => 'error', 'message' => "Home backup refused: $user's home is halted."];
         }
         if (($dup = self::duplicateJobRefusal('home', $user, 'backup', "A backup of $user's home")) !== null) return $dup;
@@ -1405,7 +1447,7 @@ class StorageHandler {
             return ['status' => 'error', 'message' => "Home restore refused: $user's home is not mounted."];
         }
         $entity = "home/$user";
-        if (\AICliAgents\Services\SupervisorService::isHalted($entity)) {
+        if (\AICliAgents\Services\SupervisorService::haltBlockingData($entity) !== null) {
             return ['status' => 'error', 'message' => "Home restore refused: $user's home is halted."];
         }
 

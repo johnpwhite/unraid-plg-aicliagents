@@ -546,6 +546,8 @@ The card **RAM disk** shows how full the RAM disk of Unraid is (if it fills up, 
 
 **Homes** shows one card for each home, titled **Home:** and the user name. The status line of a home reads, for example, "Plain folders on the boot disk · no saves needed" or "12 layers · 240 MB unsaved". A banner at the top of the tab shows a storage problem or a running merge. While a merge runs, storage actions pause. Workspaces of that home resume by themselves when it ends.
 
+The full-page **Storage Attention Needed** notice also appears when a start-up check finds a problem. A saved-layer problem can offer **Check layers again**. It checks every saved layer, and the plugin clears the halt only when each layer passes. This action has no setting. See [Home and agent storage](storage.md).
+
 When **Plain folders** is selected for homes, the persistence folder is on the boot drive, and a pool is mounted, the Storage tab shows an information note. It says that every write goes straight to the boot drive, names the folder and mounted pool paths, and points to **Where homes are stored**. It does not block writes.
 
 ### Boot disk space card: archive and remove
@@ -759,6 +761,7 @@ Open the "..." menu of a workspace row to reach these. On a phone, the menu rows
 - **2026-11-30** — **Separate process list** also hides the terminal sessions of other workspaces and always drops the powers to mount and to trace programs. **Docker mount check** also refuses the Docker socket and the options that give a container the server's programs or more power. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1130.
 - **2026-11-30** — New setting **Separate process list** on the Protections card, with a choice for each workspace. Each hidden view gets its own list of running programs, so an agent in it cannot read the environment of, or stop, a program of another workspace or of the server. On by default. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1130.
 - **2026-11-30** — **Keep shared secrets from helpers** now states its limit: a vault placeholder in a Config Hub server reaches a helper through the shared settings file. Spec `docs/specs/HELPER_SECRET_GUARD.md`.
+- **2026-11-30** — A saved-layer problem offers **Check layers again**. It checks every saved layer and clears the halt only when all layers pass. No setting controls the action. Spec `docs/specs/STORAGE_HALT_OVERLAY.md`, issue #1131.
 - **2026-11-30** — **Remove secrets from saved agent files** also blanks the value of a plain secret key (password, api_key, token and similar) in a config that was pasted into a chat. Spec `docs/specs/SECRET_GUARD.md`, issue #1133.
 - **2026-11-29** — New setting **Keep shared secrets from helpers** (Protections card) and the field **Secrets this helper may get** in **Protection settings…**. A helper that an agent starts gets no shared secret unless the agent names it. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issues #1106, #1129, #1132.
 - **2026-11-29** — New setting **Allow git index reads** on the Protections card, with a choice for each workspace. It lets `git ls-files` and `git grep` through the share guard. The guard no longer refuses a command that holds an unresolved shell variable such as `$S`. Spec `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, GitHub issue #46.

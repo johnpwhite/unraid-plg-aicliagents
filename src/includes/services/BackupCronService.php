@@ -167,8 +167,9 @@ class BackupCronService {
 
     /**
      * #925: the run record of a scheduled backup. Pure. A refusal that means "nothing to do"
-     * (the home is halted, or the home is not mounted; the two exact refusal texts) is "skipped". Any other error
-     * is "fail" with the plain reason. A good backup is "ok".
+     * (the home is not mounted; the exact refusal text) is "skipped". Any other error is "fail" with the
+     * plain reason, and that includes a halted home (#1131): a halt means the saved layers are not trusted,
+     * so the owner must see an alert, not a quiet skip. A good backup is "ok".
      *
      * @return array{0:string,1:string} [status, summary]
      */
@@ -177,9 +178,9 @@ class BackupCronService {
         if (($result['status'] ?? '') === 'ok') {
             return ['ok', $msg !== '' ? $msg : "Home backup of $user finished."];
         }
-        // Only the two exact pre-check refusals of StorageHandler::backupHome() mean "nothing to do".
-        // A missing target is a configuration fault, and a network share that is not mounted is a fault: both stay fail.
-        if (preg_match('/^Home backup refused: [A-Za-z0-9._-]+\'s home is (halted|not mounted)\.$/D', $msg)) {
+        // Only the exact "not mounted" pre-check refusal of StorageHandler::backupHome() means "nothing to do".
+        // A missing target is a configuration fault, a network share that is not mounted is a fault, and a halt is a fault: all stay fail.
+        if (preg_match('/^Home backup refused: [A-Za-z0-9._-]+\'s home is not mounted\.$/D', $msg)) {
             return ['skipped', $msg];
         }
         return ['fail', $msg !== '' ? $msg : "Home backup of $user failed."];

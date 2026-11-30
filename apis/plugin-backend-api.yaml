@@ -5,6 +5,8 @@ info:
   description: >-
     Browser actions for the background-job drawer. These actions require POST
     and the plugin's CSRF token. Agent tools use the MCP service instead.
+    The Storage action retry_supervisor_halt is a person-only POST action
+    with CSRF; it is not in this file, and no agent tool can call it.
 servers:
   - url: /
 paths:

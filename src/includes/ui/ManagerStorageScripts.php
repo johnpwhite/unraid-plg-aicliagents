@@ -1244,9 +1244,9 @@ function deleteHomeStorage(id) {
     // Never opens a modal from within another modal callback (no nested swal).
     $('#aicli-boot-integrity-banner').on('click', '.aicli-restore-btn', function() {
         var btn       = $(this);
-        var type      = btn.data('type');
-        var id        = btn.data('id');
-        var sibDir    = btn.data('sibling-dir') || 'sibling directory';
+        var type      = btn.attr('data-type');
+        var id        = btn.attr('data-id');
+        var sibDir    = btn.attr('data-sibling-dir') || 'sibling directory';
         var entity    = type + '/' + id;
         var token     = typeof csrf !== 'undefined' ? csrf : (window.csrf_token || '');
 
@@ -1477,6 +1477,19 @@ function deleteHomeStorage(id) {
         var btns   = '';
         var BTN    = 'aicli-btn-slim';                // base class — Unraid-themed via CSS below
 
+        // A supervisor halt has a separate marker from the boot-integrity halt.
+        // Give it only the verified retry and dismiss actions; the boot-integrity
+        // override buttons cannot clear or approve this marker.
+        if (halt.supervisor_only) {
+            btns += '<button type="button" class="' + BTN + ' aicli-halt-btn-neutral aicli-halt-retry-supervisor" ' +
+                'data-type="' + type + '" data-id="' + id + '">' +
+                '<i class="fa fa-refresh"></i> Check layers again</button> ';
+            btns += '<button type="button" class="' + BTN + ' aicli-halt-btn-neutral aicli-halt-dismiss" ' +
+                'data-type="' + type + '" data-id="' + id + '">' +
+                '<i class="fa fa-clock-o"></i> Dismiss for ' + DISMISS_HOURS + 'h</button>';
+            return btns;
+        }
+
         if (action === 'restore_from_sibling' || state === 'legacy_unmanaged' || state === 'path_drift') {
             var sibDir = '';
             var paths  = (halt.details && halt.details.sibling_dirs) ? halt.details.sibling_dirs : [];
@@ -1514,6 +1527,12 @@ function deleteHomeStorage(id) {
             btns += '<button type="button" class="' + BTN + ' aicli-halt-btn-neutral aicli-halt-override" ' +
                 'data-type="' + type + '" data-id="' + id + '">' +
                 '<i class="fa fa-unlock"></i> Override and start fresh' +
+                '</button> ';
+        }
+        if (halt.supervisor_kind === 'corrupt_layers') {
+            btns += '<button type="button" class="' + BTN + ' aicli-halt-btn-neutral aicli-halt-retry-supervisor" ' +
+                'data-type="' + type + '" data-id="' + id + '">' +
+                '<i class="fa fa-refresh"></i> Check layers again' +
                 '</button> ';
         }
         // WP #916: always-available non-destructive options. Retry re-runs
@@ -1797,6 +1816,101 @@ function deleteHomeStorage(id) {
         });
     }
 
+    // #1131: "Check layers again". The request only queues a supervisor job; the layer check runs
+    // there, never in the web request. The page polls the job and shows its one plain sentence.
+    // The halt is cleared by the job, and only when every saved layer passes.
+    function doRetrySupervisor(type, id) {
+        var token = getToken();
+        var $card = $('#aicli-halt-cards .aicli-halt-card[data-entity="' + type + '/' + id + '"]');
+        var $button = $card.find('.aicli-halt-retry-supervisor');
+        var LABEL = '<i class="fa fa-refresh"></i> Check layers again';
+        function reopen() {
+            $card.css('opacity', '1');
+            $button.prop('disabled', false).html(LABEL);
+        }
+        function keptMessage(text) {
+            reopen();
+            swal({ title: 'Storage halt remains', text: text || 'The plugin could not verify the saved layers. The halt remains.', type: 'info' });
+        }
+        function afterPass(message) {
+            $.ajax({
+                url: AJAX_BASE,
+                type: 'GET',
+                data: { action: 'list_halts', csrf_token: token, _t: Date.now() },
+                dataType: 'json'
+            }).done(function(data) {
+                var remaining = null;
+                $.each((data && data.halts) || [], function(i, h) {
+                    if (h.type === type && h.id === id) { remaining = h; return false; }
+                });
+                if (!remaining) {
+                    $card.remove();
+                } else if (!remaining.supervisor_kind) {
+                    $card.find('.aicli-halt-retry-supervisor').remove();
+                    $card.css('opacity', '1');
+                } else {
+                    reopen();
+                }
+            }).fail(function() {
+                reopen();
+            }).always(function() {
+                // Also when the follow-up list fails: the check passed, so no empty overlay may stay.
+                swal({ title: 'Storage check passed', text: message, type: 'success', timer: 3000, showConfirmButton: false });
+                dismissOverlayIfEmpty();
+            });
+        }
+        // One overall limit: the page never polls for ever. The check goes on in the supervisor; the tray shows it.
+        var POLL_LIMIT_MS = 30 * 60 * 1000;
+        var pollStarted = Date.now();
+        function pollTimedOut() {
+            return Date.now() - pollStarted > POLL_LIMIT_MS;
+        }
+        function poll(jobId, tries) {
+            $.ajax({
+                url: AJAX_BASE,
+                type: 'GET',
+                data: { action: 'supervisor_halt_retry_status', job_id: jobId, csrf_token: token, _t: Date.now() },
+                dataType: 'json',
+                timeout: 30000
+            }).done(function(r) {
+                var state = (r && r.state) || 'unknown';
+                if (state === 'done') { afterPass(r.message || 'All saved layers passed the integrity check.'); return; }
+                if (state === 'failed') { keptMessage(r.message); return; }
+                if (state === 'unknown' && tries > 5) { keptMessage('The plugin lost track of the check. Look in the Activity tray, then try again.'); return; }
+                if (pollTimedOut()) { keptMessage('The check is still running after 30 minutes. It goes on in the background. Look in the Activity tray, then press Check layers again when it ends.'); return; }
+                if (r && r.message) $button.text(r.message + '…');
+                setTimeout(function() { poll(jobId, tries + 1); }, 3000);
+            }).fail(function() {
+                if (pollTimedOut()) { keptMessage('The plugin could not read the state of the check. Look in the Activity tray.'); return; }
+                setTimeout(function() { poll(jobId, tries + 1); }, 5000);
+            });
+        }
+        $card.css('opacity', '0.5');
+        $button.prop('disabled', true).text('Starting the check…');
+        $.ajax({
+            url: AJAX_BASE,
+            type: 'POST',
+            data: { action: 'retry_supervisor_halt', type: type, id: id, csrf_token: token },
+            dataType: 'json',
+            timeout: 30000
+        }).done(function(r) {
+            if (r && r.status === 'not_halted') {
+                // The halt is gone already (another check, or a restart): take the card away.
+                $card.remove();
+                dismissOverlayIfEmpty();
+                return;
+            }
+            if (!r || r.status !== 'queued' || !r.job_id) {
+                keptMessage(r && r.message);
+                return;
+            }
+            $button.text('Checking layers…');
+            poll(r.job_id, 0);
+        }).fail(function() {
+            keptMessage('The plugin could not start the layer check. The halt remains. Try again.');
+        });
+    }
+
     // WP #916: hide the overlay for this entity for ~24h. Doesn't clear the
     // halt — the underlying state remains; we just stop blocking the page.
     function doDismiss(type, id) {
@@ -1849,30 +1963,34 @@ function deleteHomeStorage(id) {
     }
 
     function wireOverlayButtons() {
+        $(document).on('click', '#' + OVERLAY_ID + ' .aicli-halt-retry-supervisor', function() {
+            var btn = $(this);
+            doRetrySupervisor(btn.attr('data-type'), btn.attr('data-id'));
+        });
         $(document).on('click', '#' + OVERLAY_ID + ' .aicli-halt-restore', function() {
             var btn  = $(this);
-            doRestoreFromSibling(btn.data('type'), btn.data('id'), btn.data('sibling-dir') || 'sibling directory');
+            doRestoreFromSibling(btn.attr('data-type'), btn.attr('data-id'), btn.attr('data-sibling-dir') || 'sibling directory');
         });
         $(document).on('click', '#' + OVERLAY_ID + ' .aicli-halt-abandon', function() {
             var btn  = $(this);
-            doAbandon(btn.data('type'), btn.data('id'));
+            doAbandon(btn.attr('data-type'), btn.attr('data-id'));
         });
         $(document).on('click', '#' + OVERLAY_ID + ' .aicli-halt-confirm-host', function() {
             var btn  = $(this);
-            doConfirmHost(btn.data('type'), btn.data('id'));
+            doConfirmHost(btn.attr('data-type'), btn.attr('data-id'));
         });
         $(document).on('click', '#' + OVERLAY_ID + ' .aicli-halt-override', function() {
             var btn  = $(this);
-            doOverride(btn.data('type'), btn.data('id'));
+            doOverride(btn.attr('data-type'), btn.attr('data-id'));
         });
         // WP #916: always-available non-destructive actions.
         $(document).on('click', '#' + OVERLAY_ID + ' .aicli-halt-retry', function() {
             var btn = $(this);
-            doRetry(btn.data('type'), btn.data('id'));
+            doRetry(btn.attr('data-type'), btn.attr('data-id'));
         });
         $(document).on('click', '#' + OVERLAY_ID + ' .aicli-halt-dismiss', function() {
             var btn = $(this);
-            doDismiss(btn.data('type'), btn.data('id'));
+            doDismiss(btn.attr('data-type'), btn.attr('data-id'));
         });
     }
 

@@ -350,6 +350,41 @@ _halt_exists() {
     [ -f "$path" ]
 }
 
+# _entity_halt_blocks_op <entity> <op> — true when a halt of the entity must stop this op (#1147).
+# Halts are written as <entity>:<kind>, so a check of the bare name alone never sees a real halt.
+#   corrupt_layers, path_drift   the saved layers are not trusted: bake, consolidate, graduate, backup
+#                                and restore are skipped
+#   consolidate-disabled         stops only consolidate (two merges failed), nothing else
+#   a bare <entity> marker       an old-style halt: stops every op, as before
+_entity_halt_blocks_op() {
+    local entity="${1:-}" op="${2:-}"
+    _halt_exists "$entity" && return 0
+    case "$op" in
+        bake|consolidate|graduate|backup|restore)
+            _halt_exists "$entity" "corrupt_layers" && return 0
+            _halt_exists "$entity" "path_drift" && return 0
+            ;;
+    esac
+    if [ "$op" = "consolidate" ]; then
+        _halt_exists "$entity" "consolidate-disabled" && return 0
+    fi
+    return 1
+}
+
+# _halt_gate_blocks <entity> <op> <reason> — true when a queued op is skipped because of a halt.
+# A person's own click on consolidate or persist always runs. The reason user_halt_retry lets only the
+# op haltretry run (the layer check of a halted entity); it opens nothing else.
+_halt_gate_blocks() {
+    local entity="${1:-}" op="${2:-}" reason="${3:-}"
+    case "$reason" in
+        user_consolidate|user_persist) return 1 ;;
+    esac
+    if [ "$reason" = "user_halt_retry" ] && [ "$op" = "haltretry" ]; then
+        return 1
+    fi
+    _entity_halt_blocks_op "$entity" "$op"
+}
+
 # ---------------------------------------------------------------------------
 # Notification helper
 # Rate-limit: one notification per (entity, event) per boot.
@@ -2894,6 +2929,7 @@ _op_history() {
     [ "$op" = "removeold" ] && runner="${STORAGE_DIR:-}/remove-old-versions.php"
     [ "$op" = "cleantmp" ] && runner="${STORAGE_DIR:-}/clean-agent-tmp.php"   # AGENT_TEMP_FOLDER.md R5
     [ "$op" = "migratepath" ] && runner="${STORAGE_DIR:-}/migrate-paths.php"   # STORAGE_TARGET_PICKER.md, #652: the path move runs here, not in the web request
+    [ "$op" = "haltretry" ] && runner="${STORAGE_DIR:-}/halt-retry.php"   # #1131: the layer check for a halt runs here, not in the web request
     if [ -z "$id" ] || [ -z "$job_id" ] || [ ! -f "$runner" ] || ! command -v php >/dev/null 2>&1; then
         log_error "History job for $entity cannot run: missing id, job id, runner or php"
         _OP_EXIT=1
@@ -5298,12 +5334,9 @@ _work_tick() {
         if [ -n "$req_type" ] && [ -n "$req_id" ] && [ -n "$req_op" ]; then
             local entity="${req_type}/${req_id}"
 
-            # Check for entity halt before processing (skip if halted, unless user-clicked)
-            local is_user_click=0
-            [ "$req_reason" = "user_consolidate" ] && is_user_click=1
-            [ "$req_reason" = "user_persist" ] && is_user_click=1
-
-            if _halt_exists "$entity" 2>/dev/null && [ "$is_user_click" -eq 0 ]; then
+            # Check for entity halt before processing (skip if halted, unless user-clicked).
+            # #1147: the gate reads the real halt file names (<entity>:<kind>) and the kinds that block this op.
+            if _halt_gate_blocks "$entity" "$req_op" "$req_reason" 2>/dev/null; then
                 log_warn "Skipping $req_op for $entity (entity is halted)"
                 lifecycle_log "warn" "supervisor" "op_skipped_halted" \
                     "{\"entity\":\"$entity\",\"op\":\"$req_op\"}" 2>/dev/null || true
@@ -5361,6 +5394,10 @@ _work_tick() {
                         _op_backup_home "$req_type" "$req_id" "$req_reason" "$req_job"
                         ;;
                     historymove|historyback|removeold|cleantmp|migratepath)
+                        _op_history "$req_op" "$req_type" "$req_id" "$req_reason" "$req_job"
+                        ;;
+                    haltretry)
+                        # #1131: the layer check of a halted entity (a person pressed "Check layers again").
                         _op_history "$req_op" "$req_type" "$req_id" "$req_reason" "$req_job"
                         ;;
                     restore)

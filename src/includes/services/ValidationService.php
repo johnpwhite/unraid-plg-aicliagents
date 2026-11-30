@@ -76,7 +76,7 @@ class ValidationService {
         'get_storage_status', 'get_boot_integrity_status', 'get_supervisor_status', 'get_force_reclaim_state',
         'storage_job_status', 'storage_jobs_active', 'enumerate_storage_targets', 'get_array_stop_impact',
         'preflight_storage_backend', 'preflight_upper_mode', 'preflight_migrate', 'get_storage_kind_state',
-        'storage_backend_migration_status', 'upper_mode_status', 'list_halts', 'agent_old_versions', 'agent_footprint',
+        'storage_backend_migration_status', 'upper_mode_status', 'list_halts', 'supervisor_halt_retry_status', 'agent_old_versions', 'agent_footprint',
         'get_home_cache_status', 'agent_convert_estimate', 'get_home_sessions', 'graduate_targets', 'backup_status',
         'backup_validate_target', 'get_home_backup_settings', 'list_backups', 'restore_status',
         // Terminal and workspace state.
