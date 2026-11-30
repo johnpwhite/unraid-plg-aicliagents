@@ -538,6 +538,19 @@
     // entry not done'") and review D6: `pending_approval`, `failed`, `waiting` and
     // `relay_waiting` must not sit on the idle cadence. A pure function so the
     // smoke test can pin its name and behaviour by source text.
+    // #1141 (John, 2026-11-30): a row that waits for a person (an approval, a Relay message to deliver) is always
+    // on top of the list, the newest first. The other rows keep their order (newest start first). Stable.
+    function waitsForPerson(a) { return !!a && (a.status === 'pending_approval' || a.status === 'relay_waiting'); }
+    function orderForTray(list) {
+        var tagged = (list || []).map(function (a, i) { return { a: a, i: i, p: waitsForPerson(a) ? 0 : 1 }; });
+        tagged.sort(function (x, y) {
+            if (x.p !== y.p) return x.p - y.p;
+            if (x.p === 0) { var d = ((y.a.startedAt || 0) - (x.a.startedAt || 0)); if (d !== 0) return d; }
+            return x.i - y.i;
+        });
+        return tagged.map(function (t) { return t.a; });
+    }
+
     function _needsFastPoll(entries) {
         return entries.some(function (a) { return a.status !== 'done'; });
     }
@@ -1206,7 +1219,7 @@
                 if (all.length === 0) {
                     html += '<div class="empty">No activity now</div>';
                 } else {
-                    html += all.map(this._row, this).join('');
+                    html += orderForTray(all).map(this._row, this).join('');
                 }
                 // R8: the rows that finished in this page session and left the tray.
                 if (earlier.length > 0) {
@@ -1539,7 +1552,8 @@
     AicliActivityTray.rules = {
         stepText: stepText, pillWord: pillWord, greyLine: greyLine, actorLine: actorLine, ageText: ageText,
         isRecord: isRecord, showsCancel: showsCancel, statementText: statementText, cardOf: cardOf, threeWay: threeWay,
-        focusKeyOf: focusKeyOf, focusSelectorOf: focusSelectorOf, historyRemember: historyRemember, historyEarlier: historyEarlier, announcementFor: announcementFor
+        focusKeyOf: focusKeyOf, focusSelectorOf: focusSelectorOf, historyRemember: historyRemember, historyEarlier: historyEarlier, announcementFor: announcementFor,
+        waitsForPerson: waitsForPerson, orderForTray: orderForTray
     };
 
     if (!customElements.get('aicli-activity-tray')) {
