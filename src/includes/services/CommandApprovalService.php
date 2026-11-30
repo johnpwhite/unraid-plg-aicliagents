@@ -37,6 +37,8 @@ class CommandApprovalService
 
     /** @var callable|null fn(): int. Replaces time(). */
     public static $now = null;
+    /** @var callable|null fn(string $fromId, string $toId, string $text): mixed. Replaces the Relay message to the caller (tests). */
+    public static $callerNotifier = null;
 
     private static function now(): int
     {
@@ -503,6 +505,47 @@ class CommandApprovalService
         } catch (\Throwable $e) {
             // Best effort.
         }
+        self::notifyCaller($outcome, $targetId, $name, $callerId, $line, $extra);
+    }
+
+    /**
+     * R11 (#1140, John 2026-11-30): when a PERSON answers a command request (Allow once, Always allow, Block), or the
+     * request expires, or an allowed command cannot be typed, the caller gets one Relay message at once. Its pane wakes
+     * and it can continue without polling the event ledger. The immediate answers of the tool call itself (a rule match,
+     * the first "pending_approval") send nothing: the caller already has them. Best effort; the ledger row is the record.
+     *
+     * @param array<string,mixed> $extra
+     */
+    private static function notifyCaller(string $outcome, string $targetId, string $name, string $callerId, string $line, array $extra): void
+    {
+        if ($callerId === '' || $targetId === '') return;
+        if ($outcome === 'typed' && !isset($extra['mode'])) return;      // a rule match: the tool call answered "delivered"
+        if ($outcome === 'failed' && !empty($extra['viaRule'])) return;  // a rule match: the tool call answered the error
+        $cmd = '"' . self::excerpt($line) . '"';
+        switch ($outcome) {
+            case 'typed':
+                $text = (($extra['mode'] ?? '') === 'always'
+                    ? "The person allowed your command $cmd for sub-agent '$name' and saved Always allow for it. "
+                    : "The person allowed your command $cmd for sub-agent '$name' once. ")
+                    . 'It is typed into its pane now. You can continue; read its screen to see the result.';
+                break;
+            case 'blocked':
+                $text = "The person blocked your command $cmd for sub-agent '$name'. Nothing was typed. Do not send it again; continue another way or ask the person.";
+                break;
+            case 'expired':
+                $text = "Nobody answered your command $cmd for sub-agent '$name' in " . intdiv(self::EXPIRE_SECONDS, 60) . ' minutes. It expired and nothing was typed.';
+                break;
+            case 'failed':
+                $why = trim((string)($extra['reason'] ?? ''));
+                $text = "The person allowed your command $cmd for sub-agent '$name', but it was not typed" . ($why !== '' ? ': ' . rtrim($why, '.') : '') . '.';
+                break;
+            default:
+                return;
+        }
+        try {
+            if (self::$callerNotifier !== null) (self::$callerNotifier)($targetId, $callerId, $text);
+            else AgentRelayService::directMessage($targetId, $callerId, $text);
+        } catch (\Throwable $e) { /* the event is the record */ }
     }
 
     /** Redacted, length-capped text for the ledger. Fails closed: a broken redaction gives ''. */
