@@ -3,6 +3,56 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.11.30.02" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.11.30.02
+
+**New**
+
+- **Feat: new agent Muse Code,** Meta's terminal coding agent for the Muse Spark model, in the Agent Store. It gets your shared MCP servers, skills and instructions from the Config Hub.
+- **Feat: the ChatGPT app on your phone can connect to Codex on this server,** list your conversations and join one that is open in a running workspace (turn on Codex sharing for that workspace). The phone can never loosen a workspace's sandbox or approval settings.
+- **Feat: agents can run a command in the background** and get a notice in their own pane when it ends, when a chosen line appears, or when the output goes quiet.
+- **Feat: agents can read the storage settings and the space each workspace uses,** and can propose storage changes; each change waits for your approval.
+- **Feat: an agent acts on a direct message from another workspace when the request fits its own work and rules,** and refuses anything that weakens a protection or touches secrets. A setting switches back to "information only".
+- **Feat: when you answer an agent's request to type a command into its helper, the agent hears your answer at once and continues.**
+- **Improve: in the Activity tray, the rows that wait for you (an approval, a message to deliver) are always on top.**
+
+**Safety and secrets**
+
+- **Feat: the secret guard keeps tokens and passwords out of saved homes, backups and the Notebook,** blanks passwords and keys in pasted config files, and can sweep a live home on a schedule.
+- **Feat: helper workspaces can no longer read the Git, SSH, Docker and cloud credentials of the shared home** (on by default; only you can turn it off).
+- **Feat: a helper that an agent starts gets the server's shared secrets only when that agent names them,** and a helper cannot loosen its own protections. The protection now also holds after the vault is saved.
+- **Feat: each helper's private view has its own process list,** so a helper cannot see or signal programs outside its view, or read the environment of another workspace's programs. A new protection, "Separate process list", is on by default; only you can turn it off.
+- **Fix: helpers can no longer write into their parent project or the plugin's files on the boot flash.**
+- **Note:** a helper runs as root. These protections stop a careless or honest agent; they are not a wall against a determined one. Do not put a vault placeholder in a Config Hub server while protected helpers run, and restart a protected helper after a git login with stored credentials. Fixes for both are planned.
+
+**Storage and backups**
+
+- **Fix: stopping the array no longer unmounts the user shares and pools,** and an agent home on a pool is released and comes back cleanly.
+- **Fix: a fresh install keeps its agent and home storage outside /boot/config,** so a reboot no longer waits for the Unraid API. Older installs get a notice with a Move button.
+- **Feat: a storage halt has a "Check layers again" button.** The check runs in the background; the halt clears only when every saved layer checks out.
+- **Fix: storage jobs no longer run on an agent or home whose saved layers are damaged,** and a scheduled backup that is refused for that reason reports a failure instead of "skipped".
+- **Fix: a backup taken while sessions run no longer fails when a session deletes a file,** and a failed backup says why. Backups and saves get their own time limit (a setting).
+- **Feat: the boot drive warns you when it will fill within 12 hours,** the dashboard card shows how fast it fills, and the warning levels are settings.
+- **Feat: new settings choose where and how often the syslog copy is kept.**
+- **Fix: with nothing to remove, "Remove old versions" shows one OK button that closes the dialog.**
+
+**Agents and workspaces**
+
+- **Fix: Codex workspaces reconnect to their shared server by themselves after a plugin update,** and can use the Relay and the admin tools again.
+- **Fix: Ctrl-C then Enter resumes the same Muse Code, Kimi Code or Grok Build conversation,** and New Workspace offers their earlier conversations.
+- **Fix: a workspace that was idle when it was closed no longer gets an automatic continue when it starts again.** Muse Code continues by itself after a usage limit resets.
+- **Fix: Relay messages are queued and delivered in the background,** so a send returns at once; held notices reach their workspace, or you are told once.
+- **Fix: an agent install that cannot be saved now says so** instead of looking installed and then vanishing.
+- **Feat: a setting keeps automatic updates of script-installed agents off.**
+- **Fix: a new workspace never resumes a deleted workspace's conversation,** and a stopped helper leaves the drawer.
+
+**Screen and phone**
+
+- **Fix: the Agent Store hides "Update all" when no agent has a newer version.**
+- **Fix: on a phone, Change agent sits beside the chosen agent in New Workspace, the new-workspace window shows the New folder box, and the Activity tray lines up its status pills.**
+- **Fix: on a phone held sideways, the drawer and Notebook tabs no longer crash the page.** Tapping a file path on an iPhone opens the file. The file viewer has a Print button.
+- **Fix: the workspace row menu groups its actions under clear titles,** and notices no longer take the keyboard focus from the terminal.
+- **Security: the Markdown sanitiser (DOMPurify) is updated to 3.4.17,** which closes two sanitiser bypasses.
+
 ## 2026.11.14.02
 
 **Safety**
