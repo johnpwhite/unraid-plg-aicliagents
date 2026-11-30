@@ -172,6 +172,9 @@
         display: inline-flex !important; align-items: center; justify-content: center; gap: 5px;
         flex-shrink: 0 !important; margin: 0 !important;
     }
+    /* #1139: the display rule above is !important, so it beat the hidden attribute and "Update all (0)" showed
+       with nothing to update. A hidden slim button stays hidden. */
+    .aicli-btn-slim[hidden] { display: none !important; }
 
     .stat-icon-btn {
         color: var(--text-color, #888); font-size: 12px; cursor: pointer; transition: all 0.2s;
