@@ -110,7 +110,7 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 | **Shell guard** | The same part | On | Off turns off the shell wrapper for workspaces that have no own choice. |
 | **Agent tool guard** | The same part | On | Off turns off the agent hooks for workspaces that have no own choice. |
 | **Keep the parent checkout read-only** | The same part | On | Off lets a helper write to the whole checkout of its parent project. |
-| **Hide credentials from sub-agents** | The same part | On for helpers | Off lets helpers read existing credentials in the shared home. It works when the hidden share view is off. |
+| **Hide credentials from sub-agents** | The same part | On for helpers | Off lets helpers read existing credentials in the shared home. It works when the hidden share view is off. A program that rewrites a masked credential file, for example git after a login with the stored-credential helper, removes the mask for helpers that are already running; restart the helper after such a login. A fix is planned. |
 | **Hidden share view for helper workspaces** | The same part | On | Off lets helpers see the shares. |
 | **Hidden share view for top-level workspaces** | The same part | Off | On hides the shares from top-level workspaces. |
 | **Hide ssh keys** | The same part | On | Off keeps the ssh keys visible in the hidden view. |

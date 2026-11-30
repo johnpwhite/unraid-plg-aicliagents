@@ -337,14 +337,7 @@ class RedactionService {
     /** parse_ini_file with the same key-shape gate SecretService applies. */
     private static function readIniSafe(string $file): array {
         if ($file === '' || !is_file($file)) return [];
-        $parsed = @parse_ini_file($file);
-        if (!is_array($parsed)) return [];
-        $out = [];
-        foreach ($parsed as $k => $v) {
-            if (preg_match('/^[A-Z][A-Z0-9_]{1,127}$/D', (string)$k)) {
-                $out[$k] = (string)$v;
-            }
-        }
-        return $out;
+        // #1148: the vault is written in place; SecretService reads it under a shared lock and applies the same key gate.
+        return SecretService::readIniFile($file);
     }
 }

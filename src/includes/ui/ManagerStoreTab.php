@@ -16,7 +16,8 @@ require_once __DIR__ . '/StoreCardParts.php'; // AGENT_STORE_CARD_HEADER.md: the
 require_once __DIR__ . '/SettingsCard.php'; // aicli_card_open and aicli_help_btn: the agent cards use the shared header (Phase 7).
 
 $vaultFile = \AICliAgents\Services\SecretPaths::flashRoot() . '/secrets.cfg';
-$vault = file_exists($vaultFile) ? @parse_ini_file($vaultFile) : [];
+// #1148: the vault is written in place, so it is read through the secret store (shared lock), never with parse_ini_file.
+$vault = file_exists($vaultFile) ? \AICliAgents\Services\SecretService::readIniFile($vaultFile) : [];
 $versionCache = \AICliAgents\Services\VersionCheckService::getCachedResults();
 
 // AGENT_STORE_CARD_HEADER.md R14: the two figures of the card foot (what Remove old versions frees and what

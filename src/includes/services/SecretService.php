@@ -305,6 +305,38 @@ class SecretService {
         return self::readIniStrict($file) ?? [];
     }
 
+    /** @var float seconds a reader waits for the shared lock of the vault before it reads without it (test seam) */
+    public static float $readLockWaitSeconds = 2.0;
+
+    /**
+     * #1148: read the key map of a secret file with the same key-shape gate as getAgentSecrets(). Every code path that reads
+     * the vault (the redaction service, the Agent Store card) goes through here, because the vault is written in place:
+     * the reader takes a SHARED lock, so it never reads a file that the writer holds half-way. [] when the file is missing
+     * or damaged.
+     * @return array<string,string>
+     */
+    public static function readIniFile(string $file): array {
+        return self::readIni($file);
+    }
+
+    /**
+     * parse_ini_file for the vault, under a shared lock (never a blocking one: poll until a deadline, then read anyway).
+     * Another file is parsed as before: it is replaced by a rename, so a reader never sees it half-written.
+     * @return array<string,mixed>|false
+     */
+    private static function parseIniShared(string $file) {
+        if ($file !== self::getAgentSecretsPath()) return @parse_ini_file($file);
+        $fh = @fopen($file, 'rb');
+        if ($fh === false) return @parse_ini_file($file);
+        $deadline = microtime(true) + self::$readLockWaitSeconds;
+        $locked = false;
+        while (!($locked = @flock($fh, LOCK_SH | LOCK_NB)) && microtime(true) < $deadline) usleep(10000);
+        $text = (string)stream_get_contents($fh);
+        if ($locked) @flock($fh, LOCK_UN);
+        fclose($fh);
+        return @parse_ini_string($text);
+    }
+
     /**
      * Like readIni, but null when the file EXISTS and cannot be parsed (a damaged
      * or hand-edited vault). [] still means "no file" or "no keys". The writer uses
@@ -312,7 +344,15 @@ class SecretService {
      */
     private static function readIniStrict(string $file): ?array {
         if (!file_exists($file)) return [];
-        $parsed = @parse_ini_file($file);
+        $parsed = self::parseIniShared($file);
+        // #1148: the vault is written in place, so a reader can still meet a file that is not whole (the writer holds an
+        // exclusive lock and pads a shorter text, but a reader that gave up the lock wait reads anyway). Read again a few
+        // times before the file counts as damaged (a damaged vault costs about 60 ms more).
+        for ($try = 0; !is_array($parsed) && $try < 3 && $file === self::getAgentSecretsPath(); $try++) {
+            usleep(20000);
+            clearstatcache(true, $file);
+            $parsed = self::parseIniShared($file);
+        }
         if (!is_array($parsed)) return null;
         $out = [];
         foreach ($parsed as $k => $v) {
@@ -381,7 +421,12 @@ class SecretService {
         }
 
         // 0600 from the first byte: the temp file is never group- or world-readable.
-        $ok = \AICliAgents\Services\AtomicWriteService::write($file, $content, 0600);
+        // #1148: the vault file is bound as a single file over the view of a protected helper. A rename onto it would remove
+        // that bind in the helper's mount space, so the vault is written in place (same inode). The workspace secret files
+        // sit in a folder that the view binds as a folder; a rename inside the real folder does not touch that bind.
+        $ok = ($file === self::getAgentSecretsPath())
+            ? \AICliAgents\Services\AtomicWriteService::writeInPlace($file, $content, 0600)
+            : \AICliAgents\Services\AtomicWriteService::write($file, $content, 0600);
         if ($ok) {
             $problem = self::modeProblem($file);
             if ($problem !== null && !self::$modeWarned) {

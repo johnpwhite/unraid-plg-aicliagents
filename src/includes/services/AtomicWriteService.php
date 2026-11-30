@@ -171,6 +171,121 @@ class AtomicWriteService {
         return true;
     }
 
+
+    /** @var int|null test seam: fail the write after this many bytes, as a full disk does (honoured in test mode only) */
+    public static ?int $failAfterBytesForTests = null;
+    /** @var bool test seam: skip the final cut, to read the file in its in-between state (honoured in test mode only) */
+    public static bool $skipCutForTests = false;
+
+    /**
+     * #1148: write a file IN PLACE, on the same inode. Use it ONLY for a file that a protected helper's view binds over as a
+     * single file (the vault, `secrets.cfg`). A rename onto such a file removes the bind in every other mount space
+     * (Linux 3.18 and later), so the helper would see the real file again. write() above renames; this method never does.
+     *
+     * Order of the steps, so that no state of the file is wrong and a full disk cannot damage it:
+     *   1. Take an exclusive lock on the file (readers of the vault take a shared lock, SecretService::readIniFile).
+     *   2. Keep the old text in memory.
+     *   3. Size the file to the longer of the old and the new length BEFORE any byte changes. A full disk fails here, and the
+     *      old text is still whole. (On the boot flash, a grown file is reserved at once.)
+     *   4. Write the new text, padded to the old length with spaces when it is shorter. So the file reads as the NEW map in
+     *      every state: no old tail stays behind a shorter text, and a value that was removed does not come back.
+     *   5. Cut the file to the new length and flush.
+     * When a step 3 or 4 fails, the old text is written back and the old length is restored. The result is false.
+     * The caller holds the secret-store lock. A link at the path or in the folder is refused (the view's bind follows a
+     * link; the preparation of the view refuses one too). Mode 0600 from the first byte.
+     */
+    public static function writeInPlace(string $path, string $content, int $mode = 0600): bool {
+        self::$lastFailure = null;
+        $dir = dirname($path);
+        if (is_link($path) || is_link($dir)) return self::fail('link', $path, 'a link in the path of an in-place write');
+        if (!is_dir($dir)) {
+            [$made, $warning] = self::captureWarning(static fn() => mkdir($dir, 0700, true));
+            if (!$made && !is_dir($dir)) return self::fail('mkdir', $path, $warning);
+        }
+        $oldUmask = umask(0077);
+        [$fh, $warning] = self::captureWarning(static fn() => fopen($path, 'c+b'));
+        umask($oldUmask);
+        if ($fh === false) return self::fail('fopen', $path, $warning);
+        // The handle must be a regular file, and the same file as the path (no swap between the check and the open).
+        $byHandle = @fstat($fh);
+        $byPath = @lstat($path);
+        if (!is_array($byHandle) || !is_array($byPath) || ($byHandle['mode'] & 0170000) !== 0100000
+            || $byHandle['ino'] !== $byPath['ino'] || $byHandle['dev'] !== $byPath['dev']) {
+            fclose($fh);
+            return self::fail('kind', $path, 'the path is not the regular file that was opened');
+        }
+        // 1. The exclusive lock, never a blocking one: poll until a deadline.
+        $deadline = microtime(true) + 5.0;
+        while (!@flock($fh, LOCK_EX | LOCK_NB)) {
+            if (microtime(true) >= $deadline) { fclose($fh); return self::fail('lock', $path, 'the file stayed locked'); }
+            usleep(10000);
+        }
+        @chmod($path, $mode);
+        stream_set_write_buffer($fh, 0);
+
+        // 2. The old text.
+        $oldLen = (int)$byHandle['size'];
+        $old = '';
+        if ($oldLen > 0) {
+            rewind($fh);
+            $old = (string)stream_get_contents($fh, $oldLen);
+            if (strlen($old) !== $oldLen) { fclose($fh); return self::fail('read', $path, 'the old text could not be read'); }
+        }
+        $newLen = strlen($content);
+        $keep = max($oldLen, $newLen);
+
+        $restore = static function () use ($fh, $old, $oldLen): void {
+            if ($oldLen > 0) { @rewind($fh); @fwrite($fh, $old); }
+            @ftruncate($fh, $oldLen);
+            @fflush($fh);
+        };
+
+        // 3. Size first. A full disk fails here and nothing was changed.
+        if ($keep > $oldLen) {
+            [$grown, $warning] = self::captureWarning(static fn() => ftruncate($fh, $keep));
+            if (!$grown) { $restore(); fclose($fh); return self::fail('grow', $path, $warning); }
+        }
+
+        // 4. The new text, padded to the old length with spaces. Whitespace lines are blank lines in the INI format.
+        $padded = $newLen < $oldLen ? str_pad($content, $oldLen, ' ') : $content;
+        $total = strlen($padded);
+        rewind($fh);
+        $done = 0;
+        $limit = (SecretPaths::testMode() && self::$failAfterBytesForTests !== null) ? self::$failAfterBytesForTests : null;
+        while ($done < $total) {
+            if ($limit !== null && $done >= $limit) { $n = false; $warning = 'test: no space left on device'; }
+            else {
+                $chunk = substr($padded, $done, $limit !== null ? max(1, $limit - $done) : null);
+                [$n, $warning] = self::captureWarning(static fn() => fwrite($fh, $chunk));
+            }
+            if ($n === false || $n === 0) {
+                $restore();
+                fclose($fh);
+                return self::fail('fwrite', $path, (string)$warning);
+            }
+            $done += $n;
+        }
+
+        // 5. Cut to the new length, flush.
+        if ($total > $newLen && !(SecretPaths::testMode() && self::$skipCutForTests)) {
+            [$cut, $warning] = self::captureWarning(static fn() => ftruncate($fh, $newLen));
+            if (!$cut) {
+                $restore();
+                fclose($fh);
+                return self::fail('ftruncate', $path, $warning);
+            }
+        }
+        [$flushed, $warning] = self::captureWarning(static fn() => fflush($fh));
+        if (!$flushed) {
+            fclose($fh);
+            return self::fail('fflush', $path, $warning);
+        }
+        if (function_exists('fsync')) @fsync($fh);
+        fclose($fh);
+        if (strncmp($path, '/boot/', 6) === 0) self::syncFilesystem($path);
+        return true;
+    }
+
     /**
      * Flush the OS page cache for the filesystem containing $path (falls back to
      * a global sync). Uses proc_open array form — no shell, no injection surface.
