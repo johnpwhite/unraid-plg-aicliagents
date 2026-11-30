@@ -231,7 +231,7 @@ HTML,
 HTML,
     'guard-hide-credentials' => <<<'HTML'
 <p>On: a sub-agent's private view of the shared home hides the existing credentials. These are Git credentials, GitHub and Forgejo settings, SSH keys, Docker and cloud credentials, and the plugin's secrets folder. A task cannot ask for these paths to be shown. This works when the hidden share view is Off. Missing paths stay missing. If the plugin cannot hide an existing path, the sub-agent does not start. On by default for helper workspaces.</p>
-<p>Limit: a program that rewrites a masked credential file, for example git after a login with the stored-credential helper, removes the mask for helpers that are already running. Restart the helper after such a login. A fix is planned.</p>
+<p>Limit: a program that rewrites a masked credential file removes the mask for helpers that are already running. Git does this after a login with the stored-credential helper. Restart the helper after such a login. A fix is planned.</p>
 HTML,
     'guard-helper-secrets' => <<<'HTML'
 <p>On: a helper workspace that an agent starts gets no shared secret from the vault. It also gets no general variable whose name or value looks like a secret (for example a name with TOKEN, PASSWORD or API_KEY). The agent that starts the helper may name the vault secrets that the helper needs. It may name only secrets that it has itself, and each grant is written to the Activity log. Inside the helper's private view, the vault file and the secrets folder show only the allowed names. Off: a new helper gets the same secrets as every other workspace. On by default for helpers made from this version on. An older helper keeps its secrets until a person turns this On for it in its Protection settings.</p>
