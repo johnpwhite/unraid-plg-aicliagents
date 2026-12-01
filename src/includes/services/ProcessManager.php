@@ -195,6 +195,33 @@ class ProcessManager {
         @unlink("/var/run/aicliterm-{$safe}.sock");
     }
 
+    /**
+     * #1177: remove EVERY run file of a session: the socket (the link, also a dangling one, and the real file), the pid file
+     * and the chat, agent, workdir and user id files. One list, used by each close path, so none leaves a file behind.
+     */
+    public static function removeSessionRunFiles(string $id): void
+    {
+        $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
+        if ($safe === '') return;
+        self::removeTtydSocket($safe);
+        foreach (['pid', 'chatid', 'agentid', 'workdir', 'user'] as $ext) {
+            @unlink("/var/run/unraid-aicliagents-{$safe}.{$ext}");
+        }
+    }
+
+    /**
+     * #1177: true when a process accepts connections on this unix socket. A socket FILE proves nothing: a ttyd that was
+     * killed leaves it behind. A connect to a local unix socket answers at once (a refused or missing one fails in
+     * microseconds), so it is cheap enough for the drawer's 5 s poll.
+     */
+    public static function isSocketListening(string $sock): bool
+    {
+        $c = @stream_socket_client("unix://$sock", $errno, $errstr, 0.25);
+        if ($c === false) return false;
+        @fclose($c);
+        return true;
+    }
+
     public static function tmuxRoot(): string { return SecretPaths::stateRoot() . '/tmux'; }
 
     /**
@@ -1696,19 +1723,13 @@ class ProcessManager {
         usleep(500000); // 0.5s
 
         // 3. Artifact Cleanup
-        if (file_exists($sock)) {
-            @unlink($sock);
-        }
-        if (file_exists($pidFile)) {
-            @unlink($pidFile);
-        }
         // UPGRADE_ACTIVATION_WITHOUT_CLOSED_SET.md §Event: remember which agent this
         // session ran BEFORE the runfile goes, so the close can nudge a pending
         // layer activation for it (below) instead of waiting out the retry backoff.
         $closedAgentId = trim((string)@file_get_contents("/var/run/unraid-aicliagents-$id.agentid"));
-        @unlink("/var/run/unraid-aicliagents-$id.chatid");
-        @unlink("/var/run/unraid-aicliagents-$id.agentid");
-        @unlink("/var/run/unraid-aicliagents-$id.user");
+        // #1177: one helper removes the socket link (a dangling one too: file_exists() follows the link and missed it),
+        // the real socket, the pid file and every id file.
+        self::removeSessionRunFiles((string)$id);
 
         if ($killTmux) {
             // Non-root audit: iterate per-uid tmux sockets so non-root
@@ -2246,12 +2267,6 @@ class ProcessManager {
      * ttyd is already dead so stopTerminal would have nothing to kill.
      */
     private static function cleanupArtifacts(string $id): void {
-        $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
-        self::removeTtydSocket($safe);
-        @unlink("/var/run/unraid-aicliagents-{$safe}.pid");
-        @unlink("/var/run/unraid-aicliagents-{$safe}.chatid");
-        @unlink("/var/run/unraid-aicliagents-{$safe}.agentid");
-        @unlink("/var/run/unraid-aicliagents-{$safe}.workdir");
-        @unlink("/var/run/unraid-aicliagents-{$safe}.user");
+        self::removeSessionRunFiles($id);
     }
 }

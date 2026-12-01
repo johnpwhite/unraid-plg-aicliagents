@@ -2516,6 +2516,15 @@ class TerminalService {
             if (!preg_match('/aicliterm-(.*)\.sock$/', $sock, $m)) continue;
             $id = $m[1];
 
+            // #1177: a socket FILE is not a live session. A closed workspace can leave its socket behind, and
+            // each one showed in the drawer as an "untracked" workspace. Only a socket that accepts a
+            // connection is live. A dead one is removed (with its id files) once it is old enough that no
+            // start can be using it, and only when no close or launch holds the session.
+            if (!ProcessManager::isSocketListening($sock)) {
+                self::removeDeadSocketIfSafe($id, $sock);
+                continue;
+            }
+
             $agentFile   = UtilityService::getAgentIdPath($id);
             $workdirFile = UtilityService::getWorkDirFilePath($id);
             $chatFile    = UtilityService::getChatIdPath($id);
@@ -2531,6 +2540,30 @@ class TerminalService {
             ];
         }
         return $out;
+    }
+
+    /** Age in seconds before a dead socket may be removed (same grace as the orphan sweep). */
+    private const DEAD_SOCKET_GRACE = 30;
+
+    /**
+     * #1177: remove the socket and the id files of a session whose socket has no listener.
+     * Skips a young socket (a start makes the link before ttyd listens), a session that is closing,
+     * and a session whose launch lock is held. Never blocks.
+     */
+    private static function removeDeadSocketIfSafe(string $id, string $sock): void
+    {
+        $st = @lstat($sock);   // lstat: a dangling link has no target to stat
+        $mtime = is_array($st) ? (int)$st['mtime'] : 0;
+        if ($mtime <= 0 || (time() - $mtime) < self::DEAD_SOCKET_GRACE) return;
+        if (self::isClosing($id)) return;
+        if (!SessionLaunchLock::acquire($id, 0.0)) return;
+        try {
+            if (ProcessManager::isSocketListening($sock)) return;   // came alive while we took the lock
+            LogService::log("#1177: removing stale terminal socket of closed session $id", LogService::LOG_INFO, 'TerminalService');
+            ProcessManager::removeSessionRunFiles($id);
+        } finally {
+            SessionLaunchLock::release($id);
+        }
     }
 
     /**
