@@ -3,12 +3,13 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.01.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
-## 2026.11.30.02
+## 2026.12.01.01
 
 **New**
 
 - **Feat: new agent Muse Code,** Meta's terminal coding agent for the Muse Spark model, in the Agent Store. It gets your shared MCP servers, skills and instructions from the Config Hub.
 - **Feat: the ChatGPT app on your phone can connect to Codex on this server,** list your conversations and join one that is open in a running workspace (turn on Codex sharing for that workspace). The phone can never loosen a workspace's sandbox or approval settings.
+- **Feat: the phone and the Unraid terminal share one Codex conversation and stay in step.** A new workspace with no messages shows on the phone as an empty chat, messages sent from the phone appear in the terminal, long conversations open quickly, and the shell works by default in a shared Codex workspace (a permission choice you made yourself is kept).
 - **Feat: agents can run a command in the background** and get a notice in their own pane when it ends, when a chosen line appears, or when the output goes quiet.
 - **Feat: agents can read the storage settings and the space each workspace uses,** and can propose storage changes; each change waits for your approval.
 - **Feat: an agent acts on a direct message from another workspace when the request fits its own work and rules,** and refuses anything that weakens a protection or touches secrets. A setting switches back to "information only".
