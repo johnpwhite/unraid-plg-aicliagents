@@ -967,6 +967,9 @@ class ConfigService {
             }
         }
 
+        // #1180: a config file that this save creates already has the new defaults. It gets the marker of the one-time
+        // spawn limit migration, so the next read does not write the file again.
+        $freshConfigFile = !file_exists(self::configPath());
         $config = self::getConfig();
         $oldAgentPath = StoragePathResolver::agentPersistPathFromConfig($config);
         $newAgentPath = $newConfig['agent_storage_path'] ?? $oldAgentPath;
@@ -999,6 +1002,7 @@ class ConfigService {
 
         $configBefore = $config;
         $config = array_merge($config, $newConfig);
+        if ($freshConfigFile) $config[self::SPAWN_CAP_MIGRATION_MARKER] = '1';
 
         if (!self::writeConfigFile($config)) {
             LogService::log("Error saving configuration to " . self::configPath(), LogService::LOG_ERROR, "ConfigService");
