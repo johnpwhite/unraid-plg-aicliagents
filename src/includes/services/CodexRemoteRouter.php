@@ -17,6 +17,10 @@ final class CodexRemoteRouter {
         'thread/attachment/list',
         'thread/start', 'thread/resume', 'turn/start', 'turn/steer', 'turn/interrupt',
         'thread/queue/add', 'thread/queue/list', 'thread/queue/start',
+        // #1178: the queue of follow-ups that wait for a running turn (Codex 0.172 common.rs, ThreadQueue*): edit, remove, reorder.
+        'thread/queue/update', 'thread/queue/delete', 'thread/queue/reorder',
+        // #1178: the app marks a thread read while its agent works (Codex 0.172 ThreadReadStateUpdateParams).
+        'thread/readState/update',
     ];
     /**
      * #1105: start-up reads that the ChatGPT app (Codex 0.172 protocol) sends before it asks for the list. The router answers
@@ -60,7 +64,7 @@ final class CodexRemoteRouter {
     public const SERVER_REQUESTS = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'];
     private const THREAD_REQUESTS = [
         'thread/read', 'thread/turns/list', 'thread/items/list', 'thread/attachment/list', 'thread/resume', 'turn/start', 'turn/steer', 'turn/interrupt',
-        'thread/queue/add', 'thread/queue/list', 'thread/queue/start',
+        'thread/queue/add', 'thread/queue/list', 'thread/queue/start', 'thread/queue/update', 'thread/queue/delete', 'thread/queue/reorder', 'thread/readState/update',
     ];
     /** The only methods that the history server may still answer: the handshake and the account and model reads. They name no thread, folder or policy. */
     public const HISTORY_METHODS = ['initialize', 'account/read', 'account/rateLimits/read', 'model/list', 'collaborationMode/list'];
@@ -91,6 +95,10 @@ final class CodexRemoteRouter {
         'thread/queue/add' => ['threadId', 'input', 'clientUserMessageId', 'responsesapiClientMetadata'],
         'thread/queue/list' => ['threadId', 'cursor', 'limit'],
         'thread/queue/start' => ['threadId', 'queuedSubmissionId'],
+        'thread/queue/update' => ['threadId', 'queuedSubmissionId', 'input', 'responsesapiClientMetadata'],
+        'thread/queue/delete' => ['threadId', 'queuedSubmissionId'],
+        'thread/queue/reorder' => ['threadId', 'queuedSubmissionIds'],
+        'thread/readState/update' => ['threadId', 'operation', 'expectedRevision'],
     ];
     private const POLICY_FIELDS = ['approvalPolicy', 'approval_policy', 'approvalsReviewer', 'approvals_reviewer', 'sandbox', 'sandboxPolicy', 'sandbox_policy',
         'permissions', 'runtimeWorkspaceRoots', 'runtime_workspace_roots', 'selectedCapabilityRoots', 'selected_capability_roots',
@@ -2180,7 +2188,7 @@ final class CodexRemoteRouter {
             self::logPeer($peer, $method, self::safeId($clientId), 'deny_history');
             return;
         }
-        if ($backendKey !== 'history' && in_array($method, ['thread/resume', 'turn/start', 'turn/steer', 'thread/queue/add', 'thread/queue/start'], true)) {
+        if ($backendKey !== 'history' && in_array($method, ['thread/resume', 'turn/start', 'turn/steer', 'thread/queue/add', 'thread/queue/start', 'thread/queue/update', 'thread/queue/delete', 'thread/queue/reorder'], true)) {
             // Round 7: a second Codex terminal on the folder (shared or local, protected, blocked or sharing off) is a second writer
             // of the same thread files. Only the owner's own terminal may be there, so the phone's write is refused.
             $dest = self::eligibleWorkspaceDestinations()[$backendKey] ?? null;
@@ -2280,7 +2288,7 @@ final class CodexRemoteRouter {
                     || !CodexRemoteService::conversationCwdAllowed($cwd, $mode)
                     || !self::threadCwdMatches($lookup['message'], $cwd)) {
                     self::queueClientError($p, $lookup['client_id'], -32001, 'This conversation is not available.');
-                    self::logPeer($p, 'thread/read', self::safeId($lookup['client_id']), 'deny_thread');
+                    self::logPeer($p, 'thread/read', self::safeId($lookup['client_id']), 'deny_thread', $threadId);
                     return;
                 }
                 $p['thread_cwds'][$threadId] = $cwd;
@@ -2402,7 +2410,7 @@ final class CodexRemoteRouter {
                     || ($p['thread_cwds'][$threadId] ?? null) !== $cwd
                     || ($p['thread_owners'][$threadId] ?? null) !== $backendKey) {
                     self::queueClientError($p, $pending['client_id'], -32001, 'This conversation is not available.');
-                    self::logPeer($p, $method, self::safeId($pending['client_id']), 'deny_thread');
+                    self::logPeer($p, $method, self::safeId($pending['client_id']), 'deny_thread', (string)$threadId);
                     return;
                 }
             }
@@ -2648,13 +2656,13 @@ final class CodexRemoteRouter {
                 || $cwd === null || !CodexRemoteService::conversationCwdAllowed($cwd, $mode) || !self::workspaceRouteAvailable($owner)
                 || !self::cwdIsOwnerFolder($cwd, $owner)) {
                 self::queueClientError($p, $lookupRequest['client_id'], -32001, 'This conversation is not available.');
-                self::logPeer($p, 'thread/read', self::safeId($lookupRequest['client_id']), 'deny_thread');
+                self::logPeer($p, 'thread/read', self::safeId($lookupRequest['client_id']), 'deny_thread', $threadId);
                 return;
             }
             $request = $lookupRequest['message'];
             if (!self::threadCwdMatches($request, $cwd)) {
                 self::queueClientError($p, $lookupRequest['client_id'], -32001, 'This conversation is not available.');
-                self::logPeer($p, 'thread/read', self::safeId($lookupRequest['client_id']), 'deny_thread');
+                self::logPeer($p, 'thread/read', self::safeId($lookupRequest['client_id']), 'deny_thread', $threadId);
                 return;
             }
             $p['thread_cwds'][$threadId] = $cwd;
@@ -2956,7 +2964,10 @@ final class CodexRemoteRouter {
 
     private static function formatLogLine(string $connection, string $method, string $requestIdHash, string $outcome, string $threadId = '', string $clientProtocol = 'unknown', string $firstBytesClass = 'binary', int $firstBytesLength = 0, array $clientMetadata = []): string {
         $allowedMethods = array_merge(self::CLIENT_REQUESTS, array_keys(self::LOCAL_EMPTY_ANSWERS), self::CLIENT_NOTIFICATIONS, self::SERVER_NOTIFICATIONS, self::SERVER_REQUESTS);
-        if (!in_array($method, $allowedMethods, true)) $method = '';
+        // #1178: a refused method is logged by name when the name is words and slashes only (at most 64 characters), so a refusal can be traced.
+        if (!in_array($method, $allowedMethods, true)) {
+            $method = ($outcome === 'deny_method' && strlen($method) <= 64 && preg_match('/^[A-Za-z]+(\/[A-Za-z]+)*$/D', $method) === 1) ? $method : '';
+        }
         $clientMetadata = array_merge(self::emptyClientMessageMetadata(), $clientMetadata);
         return 'codex-remote-router connection=' . preg_replace('/[^A-F0-9-]/', '', $connection) . ' method=' . preg_replace('/[^A-Za-z0-9\/-]/', '', $method)
             . ' id_hash=' . preg_replace('/[^a-f0-9]/', '', $requestIdHash) . ' thread=' . preg_replace('/[^A-Za-z0-9:_-]/', '', substr($threadId, 0, 128))
