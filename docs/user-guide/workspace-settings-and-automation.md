@@ -112,6 +112,18 @@ Use the Agent Store when many workspaces share a value.
 
 See [Agent Store](agent-store.md) for the rest of the card.
 
+### The time zone of agents
+
+Every agent and every command of an agent runs in one time zone. You choose it in the card **General**, in the row **Time zone for agents**.
+
+1. Open the tab **Settings** and find the card **General**.
+2. Open the list **Time zone for agents**. The first entry is **Use the Unraid time zone (default)**. It also shows the zone that Unraid uses now.
+3. Keep that entry to follow Unraid. Or choose a zone name, for example **Europe/Paris**.
+4. Expect the setting to save at once. A running agent keeps its zone until it starts again. A new agent, a restarted agent and a new helper workspace use the new zone.
+5. To give one workspace another zone, set the variable `TZ` in the **Variables** of that workspace (see above). That value wins over the row. A `TZ` variable in the variables of the agent kind wins over the row too, and the variable of the workspace wins over both.
+
+Check it: open a terminal in a workspace and type `date`. The time must match the zone.
+
 ### The Config / assets tree and the file viewer
 
 **Config / assets** shows the files that steer one agent in one workspace. You can open and edit each file.
@@ -435,6 +447,7 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
+- **2026-12-01** — New row **Time zone for agents** in the card **General**: every agent and every command of an agent gets the time zone of Unraid or the zone you choose. A `TZ` variable of a workspace wins. Spec `docs/specs/AGENT_TIMEZONE.md`.
 - **2026-11-16** — A schedule from an agent shows "set by an agent", is allowed only for its own workspace and its sub-agents, and types a tag that names the agent. Spec `docs/specs/AGENT_CHANGE_SCOPE.md`, issue #992.
 - **2026-11-02** — Two saves of secrets at the same time can no longer lose a key. A save that cannot run says the secret store is busy and keeps the old secrets. A secrets file that cannot be read is kept as a copy next to it, and the save goes on with a note. Spec `docs/specs/SECRET_VAULT_LOCK.md`, issue #890.
 - **2026-10-24** — The secrets folder in the picker lists its files, and a tap opens one. On a phone, the **Reveal** button shows its whole word. An empty value gets a clear message. Spec `docs/specs/FILE_VIEWER_SECRET_DROP.md`, issue #764.

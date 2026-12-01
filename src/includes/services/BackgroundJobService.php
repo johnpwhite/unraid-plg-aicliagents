@@ -712,7 +712,7 @@ final class BackgroundJobService
             return self::finishFailed($job, 'working_folder_unavailable');
         }
         $pipes = [];
-        $proc = @proc_open($argv, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd, null, ['bypass_shell' => true]);
+        $proc = @proc_open($argv, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd, self::workerEnv($cwd, (string)($job['ownerAgentId'] ?? '')), ['bypass_shell' => true]);
         if (!is_resource($proc)) {
             if (is_resource($ciLock)) BackgroundJobStore::unlock($ciLock);
             return self::finishFailed($job, 'command_start_failed');
@@ -895,6 +895,19 @@ final class BackgroundJobService
     }
 
     /** @return list<string>|null */
+    /**
+     * AGENT_TIMEZONE.md: the environment of a job command. It is the environment of the runner plus TZ, so the command
+     * shows the same time as the agent. A TZ variable of the owner workspace or agent wins over the setting.
+     * @return array<string,string>
+     */
+    public static function workerEnv(?string $ownerPath, string $ownerAgentId): array
+    {
+        $env = [];
+        foreach (getenv() as $k => $v) if (is_string($v)) $env[(string)$k] = $v;
+        $env['TZ'] = TimezoneService::effectiveFor($ownerPath, $ownerAgentId);
+        return $env;
+    }
+
     private static function workerArgv(array $job, array $launch): ?array
     {
         if (($job['kind'] ?? '') === 'ci') {

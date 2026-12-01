@@ -383,7 +383,8 @@ class EnvService {
      * list each skill at one path only (docs/specs/OPENCODE_SKILL_SINGLE_PATH.md).
      */
     public static function buildLaunchEnv(?string $path, string $agentId, ?array $vaultAllow = null, ?string $workspaceId = null): array {
-        $env = self::buildEffectiveEnv($path, $agentId, $vaultAllow, $workspaceId);
+        // AGENT_TIMEZONE.md: TZ is the lowest tier, so a TZ variable of the agent or the workspace wins over the setting.
+        $env = array_merge(TimezoneService::launchEnv(), self::buildEffectiveEnv($path, $agentId, $vaultAllow, $workspaceId));
         if ($agentId === 'opencode') {
             $env = array_merge($env, self::opencodeSkillScanEnv(dirname(ConfigService::getUserStatePath()), $env));
         }

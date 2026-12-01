@@ -9,6 +9,7 @@ This directory contains the core business logic of the AICliAgents plugin, decom
 | `LogService.php` | Handles centralized plugin logging (rotation, trace tags, JSONL option — #1370). | Supports syslog & debug log. Only dep: TraceContext. |
 | `TraceContext.php` | Per-request trace-correlation id (R-06 #1370): AJAX → PHP → shell → queue join key. | < 60 lines. Dependency-free, static only. |
 | `ConfigService.php` | Persists plugin settings to Flash. | < 150 lines. Handles Nginx proxy generation. |
+| `TimezoneService.php` | The TZ value for every agent launch (docs/specs/AGENT_TIMEZONE.md): the setting `agent_timezone`, the Unraid zone, the workspace TZ override. | Static only. Reads files, writes none. |
 | `ProcessManager.php` | Manages tmux sessions and agent PIDs. | < 150 lines. Handles clean termination. |
 | `TerminalGenerationService.php` | Identifies the current per-session ttyd generation for browser reconnect recovery. | Read-only; PID plus `/proc` start time prevents PID-reuse collisions. |
 | `InitService.php` | Scaffolds directories and plugin state. | < 100 lines. Runs on every boot/install. |

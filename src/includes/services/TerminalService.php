@@ -197,6 +197,8 @@ class TerminalService {
             'AICLI_ADMIN_COMMAND' => '/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/admin-agent.php',
             'AICLI_FOLDER_SHARED' => $folderShared ? '1' : '0',
             'NODE_PATH' => AgentRegistry::agentPath($agentId) . '/node_modules',
+            // AGENT_TIMEZONE.md
+            'TZ' => TimezoneService::effectiveFor($path !== '' ? $path : null, $agentId),
         ];
         $guardOn = GuardPolicy::effectiveForLaunch($guardRecord);
         $env['AICLI_GUARD_SHELL'] = $guardOn['shell'] ? '1' : '0';
@@ -1175,7 +1177,10 @@ class TerminalService {
             'AICLI_CODEX_REMOTE_POLICY' => '',
             // SIDE_BY_SIDE_AGENT_INSTALLS.md Phase 1: route through the resolver
             // instead of the literal AGENT_BASE path.
-            'NODE_PATH'         => AgentRegistry::agentPath($agentId) . "/node_modules"
+            'NODE_PATH'         => AgentRegistry::agentPath($agentId) . "/node_modules",
+            // AGENT_TIMEZONE.md: the tmux server and the shell get the zone too. The workspace TZ variable wins (EnvService
+            // adds it again at the agent start and at each relaunch).
+            'TZ'                => TimezoneService::effectiveFor($path ? (string)$path : null, (string)$agentId),
         ];
         // SHFS_RECURSIVE_READ_GUARD.md R13 (#972): a workspace that a person exempted gets no shell wrappers and no hook
         // (aicli-shell.sh does not export AICLI_GUARD for it). One line only; the AICLI_ prefix is reserved, so no env tier can set it.

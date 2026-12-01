@@ -126,6 +126,20 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('root-path')?>
                         </dd>
 
+                        <?php /* AGENT_TIMEZONE.md: the setting agent_timezone. */
+                        $tzNow = \AICliAgents\Services\TimezoneService::unraidZone();
+                        $tzCfg = \AICliAgents\Services\TimezoneService::configured(); ?>
+                        <dt>Time zone for agents <?=aicli_help_btn('agent-timezone', 'Time zone for agents')?></dt>
+                        <dd>
+                            <select name="agent_timezone" aria-label="Time zone for agents" data-testid="agent-timezone" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($tzCfg, 'unraid', sprintf(_('Use the Unraid time zone (default) - now %s'), $tzNow))?>
+                                <?php foreach (\AICliAgents\Services\TimezoneService::zones() as $tzName): ?>
+                                    <?=mk_option($tzCfg, $tzName, $tzName)?>
+                                <?php endforeach; ?>
+                            </select>
+                            <?=aicli_help_panel('agent-timezone')?>
+                        </dd>
+
                         <!-- WORKSPACE_UPLOAD_MULTI_CHUNKED.md R3: the setting is stored in bytes
                              (upload_max_bytes) but shown and edited here in MB. The visible field
                              has no name attribute, so the form never submits it directly; onchange

@@ -109,6 +109,8 @@ final class CodexRemoteProcess {
             'CODEX_HOME' => self::codexHome($user),
             'PATH' => '/usr/local/emhttp/plugins/unraid-aicliagents/bin:/usr/local/bin:/usr/bin:/bin',
             'LANG' => 'en_US.utf8',
+            // AGENT_TIMEZONE.md: the history server, the router and the probes share one zone.
+            'TZ' => TimezoneService::effective(),
         ];
     }
 

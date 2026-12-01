@@ -442,6 +442,8 @@ class ConfigService {
             'home_cache_location'                   => 'ram',
             'home_cache_path'                       => '',
             'home_cache_ram_mb'                     => '1024',
+            // AGENT_TIMEZONE.md: 'unraid' follows the Unraid time zone at each launch; or one IANA zone name.
+            'agent_timezone'                        => 'unraid',
         ];
         // FEATURE_SWITCHES.md (#1010): one on/off switch for each non-core feature. A feature that is on today has default 1.
         $defaults = array_merge($defaults, ['hub_git_enabled' => '0'], FeatureSwitches::newDefaults());
@@ -937,6 +939,9 @@ class ConfigService {
             $newConfig['keep_previous_version'] = ((string)$newConfig['keep_previous_version'] === '0') ? '0' : '1';
         }
 
+        if (array_key_exists('agent_timezone', $newConfig)) {
+            $newConfig['agent_timezone'] = TimezoneService::normalise((string)$newConfig['agent_timezone']);
+        }
         if (isset($newConfig['relay_notice_style'])) {
             $st = (string)$newConfig['relay_notice_style'];
             $newConfig['relay_notice_style'] = in_array($st, \AICliAgents\Services\RelayNoticeWording::STYLES, true) ? $st : 'short';

@@ -113,6 +113,8 @@ final class ProtectionChangeRecorder {
         'syslog_keep_path'              => 'Folder for the system log copy',
         'syslog_keep_interval_s'        => 'Copy the system log every (seconds)',
         // Upload and backups.
+        // AGENT_TIMEZONE.md: the zone that every agent process gets as TZ.
+        'agent_timezone'                => 'Time zone for agents',
         'upload_max_bytes'              => 'Upload size limit (bytes)',
         'backup_target'                 => 'Backup target',
         'backup_quiesce'                => 'Backup mode',
