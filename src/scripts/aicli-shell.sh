@@ -1498,6 +1498,34 @@ _aicli_codex_remote_socket_ready() {
     [[ "$1" =~ ^/[A-Za-z0-9._/-]+/workspace-[a-f0-9]{24}\.sock$ ]] && [ -S "$1" ]
 }
 
+# #1175: ask the plugin to restart the shared server with the policy of the new arguments (CodexRemoteService::applyWorkspacePolicy).
+# Its messages go to the terminal. Returns 0 when the server runs with the new pair (joined or restarted). Otherwise it sets
+# codex_remote_hold with a plain message and returns 1: no Codex starts, because a second writer would lock the thread.
+_aicli_codex_remote_apply_policy() {
+    local _ctl="${PLUGIN_SRC:-}/scripts/codex-remote-ctl.php" _state _rc
+    codex_remote_hold=""
+    [ -f "$_ctl" ] && [ -n "${AICLI_SESSION_ID:-}" ] || { codex_remote_hold="The shared Codex session could not be checked."; return 1; }
+    _state=$(php "$_ctl" workspace-policy-apply "$AICLI_SESSION_ID" 120)
+    _rc=$?
+    case "$_state" in
+        joined*|restarted*) [ "$_rc" -eq 0 ] && return 0 ;;
+    esac
+    case "$_state" in
+        not_shared*|unmapped_stopped*)
+            # The shared server let go of its threads: this terminal runs local with its own arguments.
+            log_aicli "WARN" 1 "Codex Remote: the arguments cannot be mapped; the shared server was stopped and the terminal runs local"
+            _aicli_codex_remote_mark workspace-policy-blocked
+            return 1 ;;
+    esac
+    case "$_state" in
+        busy*)   codex_remote_hold="A turn is still running in the shared Codex session, so the new settings were not applied." ;;
+        failed*|unmapped*) codex_remote_hold="The shared Codex session did not restart with the new settings. No second Codex was started." ;;
+        *)       codex_remote_hold="The shared Codex session could not be checked." ;;
+    esac
+    log_aicli "ERROR" 1 "Codex Remote: policy restart ended with '$_state'; no Codex started (rc=$_rc)"
+    return 1
+}
+
 # Decide how one launch iteration starts Codex. Sets launch_effective_args, launch_plugin_args, launch_resume_cmd,
 # launch_resume_latest and codex_remote_active. Remote needs all of: a managed socket that exists, arguments that map to a
 # policy, and that policy equal to the one the server started with. Otherwise the launch keeps the original arguments.
@@ -1507,6 +1535,8 @@ _aicli_codex_remote_decide() {
     launch_plugin_args="$frozen_plugin_args"
     launch_resume_cmd="$frozen_resume_cmd"
     launch_resume_latest="$frozen_resume_latest"
+    launch_fresh_effective_args="$frozen_effective_args"
+    launch_fresh_plugin_args="$frozen_plugin_args"
     codex_remote_active=0
     [ "$AGENT_ID" = "codex-cli" ] && [ -n "$frozen_codex_remote_socket" ] || return 0
     if [ "${codex_remote_forced_local:-0}" = "1" ]; then
@@ -1521,12 +1551,19 @@ _aicli_codex_remote_decide() {
     if ! _policy=$(_aicli_codex_remote_policy "$frozen_effective_args" "$frozen_plugin_args"); then
         log_aicli "WARN" 1 "Codex Remote: the arguments cannot be mapped to a server policy; starting local Codex with its own arguments"
         _aicli_codex_remote_mark workspace-policy-blocked
+        # #1175: a shared server that still holds the threads is stopped first (after its running turn), or the local Codex finds them locked.
+        _aicli_codex_remote_apply_policy
         return 0
     fi
     if [ "$_policy" != "$frozen_codex_remote_policy" ]; then
-        log_aicli "WARN" 1 "Codex Remote: the arguments now map to policy '$_policy' but the shared server runs '$frozen_codex_remote_policy'; starting local Codex until the workspace restarts"
-        _aicli_codex_remote_mark workspace-policy-blocked
-        return 0
+        # #1175: the saved arguments changed the sandbox or the approval. The shared server is stopped (after the running turn)
+        # and started again with the new pair, so the terminal and the phone stay on ONE server. A local Codex here would find
+        # the thread locked by the old server ("open in another app"), and the phone would lose the conversation.
+        log_aicli "INFO" 1 "Codex Remote: the arguments now map to policy '$_policy' but the shared server runs '$frozen_codex_remote_policy'; restarting the shared server"
+        if ! _aicli_codex_remote_apply_policy; then
+            return 0
+        fi
+        frozen_codex_remote_policy="$_policy"
     fi
     _e=$(_aicli_codex_remote_args "$frozen_effective_args") || { _aicli_codex_remote_mark workspace-policy-blocked; return 0; }
     _p=$(_aicli_codex_remote_args "$frozen_plugin_args") || { _aicli_codex_remote_mark workspace-policy-blocked; return 0; }
@@ -1536,6 +1573,12 @@ _aicli_codex_remote_decide() {
     launch_plugin_args="$_p"
     launch_resume_cmd="$_r"
     launch_resume_latest="$_l"
+    # #1174: a NEW remote thread takes its sandbox and approval from this terminal (Codex 0.172 settings owner is the client for
+    # a remote start, thread_start_params_with_reviewer in tui/src/app_server_session.rs). Without them it asks for the Codex
+    # default, workspace-write, and every command fails on Unraid (bwrap pivot_root). A fresh start keeps the permission options
+    # of the normal start (the plugin default and any explicit choice); only a resume must omit them.
+    launch_fresh_effective_args="${frozen_effective_args:+$frozen_effective_args }--remote $(printf '%q' "unix://$frozen_codex_remote_socket")"
+    launch_fresh_plugin_args="$frozen_plugin_args"
     codex_remote_active=1
     _aicli_codex_remote_mark workspace-joined
     log_aicli "INFO" 2 "Codex terminal is using its shared workspace app-server (policy $_policy)"
@@ -2395,7 +2438,19 @@ while true; do
     last_launch_duration=0
     last_launch_rc=1
     # Codex Remote: remote client with filtered arguments, or local with the original ones (see _aicli_codex_remote_decide).
+    codex_remote_hold=""
     _aicli_codex_remote_decide
+    if [ -n "${codex_remote_hold:-}" ]; then
+        # #1175: do not start a second writer for a thread that the shared server holds. Say why, then try again.
+        printf '\n%s\n' "$codex_remote_hold" >&2
+        if [ -r /dev/tty ]; then
+            printf 'Press Enter to try again.\n' > /dev/tty
+            read -r _ignored < /dev/tty || sleep 10
+        else
+            sleep 10
+        fi
+        continue
+    fi
     if [ "$AGENT_ID" == "terminal" ]; then
         /bin/bash
         status="ok"
@@ -2476,7 +2531,7 @@ while true; do
         # Append plugin_args (e.g. codex sandbox overrides) AFTER user workspace
         # args so codex's last-`-c`-wins makes the plugin value override any
         # user workspace arg. These are plugin-injected and not user-editable.
-        FRESH_CMD=$(_build_fresh_cmd "$frozen_binary" "$launch_effective_args" "$launch_plugin_args")
+        FRESH_CMD=$(_build_fresh_cmd "$frozen_binary" "$launch_fresh_effective_args" "$launch_fresh_plugin_args")
         # Helper workspace: the first prompt goes in once, on the first fresh launch only.
         FRESH_CMD="$FRESH_CMD$(_aicli_task_prompt_suffix)"
         log_aicli "INFO" 2 "Attempting Fresh Launch: $FRESH_CMD"

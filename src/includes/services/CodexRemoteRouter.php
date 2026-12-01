@@ -365,6 +365,38 @@ final class CodexRemoteRouter {
         return json_encode($normalize($a)) === json_encode($normalize($b));
     }
 
+    /**
+     * #1173/#1175: why a phone's collaborationMode is not the owning server's mode for that thread, or null when it is allowed.
+     * The wire shape of Codex 0.171/0.172 is `{mode, settings:{model, reasoning_effort, developer_instructions}}` (protocol
+     * `config_types.rs`; the camelCase spellings are read too). The phone does not echo the server's effective mode byte for byte:
+     * it sends `developer_instructions: null`, which means "the built-in instructions of the mode", and the server stores that
+     * text (`normalize_collaboration_mode` in turn_processor.rs). So the rule is:
+     *  - the mode kind must be the owner's (a change from default to plan is refused);
+     *  - the instructions must be null (the built-in text of that same mode) or exactly the owner's text, never other text;
+     *  - model and reasoning effort are plain scalars (turn/start lets the phone choose both anyway);
+     *  - no other key is accepted.
+     * @param mixed $known the owner's mode, as its resume result carried it
+     * @param mixed $requested the phone's mode
+     */
+    public static function collaborationModeDifference($known, $requested): ?string {
+        if (!is_array($known) || !is_array($requested)) return 'unknown';
+        $pick = static function (array $settings, string $snake, string $camel) {
+            return array_key_exists($snake, $settings) ? $settings[$snake] : ($settings[$camel] ?? null);
+        };
+        if (array_diff(array_keys($requested), ['mode', 'settings']) !== [] || !is_string($requested['mode'] ?? null) || !is_array($requested['settings'] ?? null)) return 'shape';
+        $settings = $requested['settings'];
+        if (array_diff(array_keys($settings), ['model', 'reasoning_effort', 'reasoningEffort', 'developer_instructions', 'developerInstructions']) !== []) return 'shape';
+        if (($known['mode'] ?? null) !== $requested['mode']) return 'mode';
+        $knownSettings = is_array($known['settings'] ?? null) ? $known['settings'] : [];
+        $instructions = $pick($settings, 'developer_instructions', 'developerInstructions');
+        if ($instructions !== null && $instructions !== $pick($knownSettings, 'developer_instructions', 'developerInstructions')) return 'instructions';
+        $model = $settings['model'] ?? null;
+        if ($model !== null && !is_string($model)) return 'shape';
+        $effort = $pick($settings, 'reasoning_effort', 'reasoningEffort');
+        if ($effort !== null && !is_string($effort)) return 'shape';
+        return null;
+    }
+
     /** Read the cwd from a thread lifecycle event when Codex includes the thread record. */
     public static function eventThreadCwd(array $message): ?string {
         $params = is_array($message['params'] ?? null) ? $message['params'] : [];
@@ -645,6 +677,8 @@ final class CodexRemoteRouter {
 
     /** Start the router daemon. The process manager starts and stops this process. */
     public static function run(string $user): void {
+        // #1176: the router asks "is this terminal running" for every request; reuse the answer for one second.
+        CodexRemoteService::$runningCacheSeconds = 1.0;
         $dir = CodexRemoteProcess::ensureControlDir();
         $controlPath = $dir . '/router-control.sock';
         foreach ((array)glob(CodexRemoteProcess::ensurePhoneSocketDir() . '/phone-*.sock') as $staleSocket) @unlink($staleSocket);
@@ -1030,8 +1064,43 @@ final class CodexRemoteRouter {
     }
 
     /** @return array<string,array<string,mixed>> currently running, enabled workspace socket destinations */
+    /** @var array<string,array<string,string>>|null the last answer of eligibleWorkspaceDestinations() and the time that it was made */
+    private static ?array $eligibleCache = null;
+    private static float $eligibleCacheAt = 0.0;
+    /** How long one answer of eligibleWorkspaceDestinations() is reused (seconds). */
+    public const ELIGIBLE_CACHE_SECONDS = 1.0;
+    /** @var (callable():float)|null test seam: the clock of the cache */
+    public static $eligibleClockForTests = null;
+    /** @var int how many times the full computation ran (tests count it) */
+    public static int $eligibleComputeCount = 0;
+
+    /**
+     * #1176 (investigation of 1 Dec 2026): every request and every owner answer asks which workspaces are eligible, and the full
+     * computation costs about 0.13 s on prod02 (it asks the process manager about every shared workspace). A phone that opens a
+     * conversation sends 40 or more requests at once, so the single router loop spent more than its 10 second lookup deadline on
+     * that question, and thread/list timed out (deny_lookup_timeout); the owners' late answers were then dropped. One answer is now
+     * reused for one second. A workspace that stops or changes its policy is seen within that second, and a revoked route still
+     * closes at the next loop pass after it.
+     * @return array<string,array<string,string>>
+     */
     private static function eligibleWorkspaceDestinations(): array {
         if (self::$workspaceDestinationsForTests !== null) return self::$workspaceDestinationsForTests;
+        $now = self::$eligibleClockForTests !== null ? (self::$eligibleClockForTests)() : microtime(true);
+        if (self::$eligibleCache !== null && $now >= self::$eligibleCacheAt && $now - self::$eligibleCacheAt < self::ELIGIBLE_CACHE_SECONDS) {
+            return self::$eligibleCache;
+        }
+        self::$eligibleComputeCount++;
+        self::$eligibleCache = self::computeEligibleWorkspaceDestinations();
+        self::$eligibleCacheAt = $now;
+        return self::$eligibleCache;
+    }
+
+    /** Forget the reused answer (a test, or a change that must show at once). */
+    public static function forgetEligibleCache(): void {
+        self::$eligibleCache = null;
+    }
+
+    private static function computeEligibleWorkspaceDestinations(): array {
         $out = [];
         foreach (CodexRemoteService::sharedRunningWorkspaces() as $workspace) {
             $id = (string)($workspace['id'] ?? '');
@@ -1628,11 +1697,15 @@ final class CodexRemoteRouter {
         if ($method === 'turn/start' && is_array($message['params'] ?? null) && array_key_exists('collaborationMode', $message['params'])) {
             $modeThreadId = (string)($message['params']['threadId'] ?? '');
             $knownMode = $p['thread_modes'][$modeThreadId] ?? null;
-            if ($knownMode === null || !self::sameCollaborationMode($knownMode, $message['params']['collaborationMode'])) {
+            $difference = self::collaborationModeDifference($knownMode, $message['params']['collaborationMode']);
+            if ($difference !== null) {
                 self::queueClientError($p, $clientRequestId, -32602, 'The requested policy or thread source is not allowed.');
-                self::logPeer($p, $method, self::safeId($clientRequestId), 'deny_collaboration_mode', $modeThreadId);
+                // The reason is a fixed word (unknown, shape, mode, instructions); no value is logged.
+                self::logPeer($p, $method, self::safeId($clientRequestId), 'deny_collaboration_mode_' . $difference, $modeThreadId);
                 return;
             }
+            // The owner's own mode goes on, so the server keeps its stored mode and its built-in instructions.
+            $message['params']['collaborationMode'] = $knownMode;
         }
         if (self::hasUnknownParams($message, $method)) {
             self::queueClientError($p, $clientRequestId, -32602, 'The request holds a field that is not allowed.');
@@ -2032,7 +2105,9 @@ final class CodexRemoteRouter {
         }
         $lookupId = self::newBackendId($peers[$id]);
         $peers[$id]['route_discovery'][$lookupId] = ['kind' => 'list', 'client_id' => $message['id'], 'method' => (string)$message['method'],
-            'remaining' => count($targets), 'rows' => [], 'limit' => max(0, (int)($params['limit'] ?? 0)), 'deadline' => self::lookupDeadline($peers[$id])];
+            'remaining' => count($targets), 'rows' => [], 'limit' => max(0, (int)($params['limit'] ?? 0)), 'deadline' => self::lookupDeadline($peers[$id]),
+            // #1173: Codex lists only threads with a first message; a workspace whose only thread is not saved is added from its loaded threads.
+            'unsaved' => (string)$message['method'] === 'thread/list' && ($params['archived'] ?? false) !== true && (string)($params['searchTerm'] ?? '') === ''];
         $configured = [];
         foreach (CodexRemoteService::codexWorkspaces() as $w) $configured[(string)($w['id'] ?? '')] = (string)($w['path'] ?? '');
         unset($params['cursor']);
@@ -2098,7 +2173,7 @@ final class CodexRemoteRouter {
             'result' => ['data' => $ids, 'nextCursor' => null, 'backwardsCursor' => null]]);
     }
 
-    private static function forwardClientRequest(array &$peer, array $message, string $method, ?string $threadId, string $backendKey = 'history'): void {
+    private static function forwardClientRequest(array &$peer, array $message, string $method, ?string $threadId, string $backendKey = 'history', array $pendingExtra = []): void {
         $clientId = $message['id'];
         if ($backendKey === 'history' && !in_array($method, self::HISTORY_METHODS, true)) {
             self::queueClientError($peer, $clientId, -32601, 'Method not found.');
@@ -2138,7 +2213,8 @@ final class CodexRemoteRouter {
         $backendId = self::newBackendId($peer);
         $message['id'] = $backendId;
         $peer['pending'][self::idKey($backendId)] = ['client_id' => $clientId, 'method' => $method, 'thread_id' => $threadId, 'backend_key' => $backendKey,
-            'requested_cwd' => (string)($message['params']['cwd'] ?? '')];
+            'requested_cwd' => (string)($message['params']['cwd'] ?? '')]
+            + ($method === 'thread/resume' && is_array($message['params'] ?? null) ? ['orig_params' => $message['params']] : []) + $pendingExtra;
         self::queueBackend($peer, $backendKey, json_encode($message, JSON_UNESCAPED_SLASHES) . "\n");
         self::logPeer($peer, $method, self::safeId($clientId), 'forward', $threadId ?? '');
     }
@@ -2233,7 +2309,65 @@ final class CodexRemoteRouter {
                 $modeThreadId = (string)($message['result']['thread']['id'] ?? $threadId ?? '');
                 if ($modeThreadId !== '') $p['thread_modes'][$modeThreadId] = $message['result']['collaborationMode'];
             }
-            if (array_key_exists('error', $message)) {
+            $check = $pending['empty_check'] ?? null;
+            if (is_array($check)) {
+                // #1173: the verification read of a thread whose list read said "not supported yet". Only a thread without a first
+                // user message and without turns gives the phone an empty chat; anything else gives it the owner's own error.
+                $thread = $message['result']['thread'] ?? null;
+                $ownerOk = $threadId !== null && (($p['thread_owners'][$threadId] ?? null) === $backendKey)
+                    && self::approvalResponseAllowed($threadId, $p['thread_cwds'], CodexRemoteService::conversationMode(), [CodexRemoteService::class, 'conversationCwdAllowed']);
+                $empty = $ownerOk && !array_key_exists('error', $message) && is_array($thread) && (string)($thread['id'] ?? '') === $threadId
+                    && ($thread['preview'] ?? null) === '' && ($thread['turns'] ?? []) === [];
+                $orig = (string)$check['method'];
+                if (!$empty) {
+                    self::logPeer($p, $orig, self::safeId($pending['client_id']), 'check_not_empty_' . ($ownerOk ? (array_key_exists('error', $message) ? 'read_error' : 'has_message') : 'owner'), $threadId ?? '');
+                    self::queueClientMessage($p, ['jsonrpc' => '2.0', 'id' => $pending['client_id'], 'error' => $check['error']]);
+                    return;
+                }
+                self::logPeer($p, $orig, self::safeId($pending['client_id']), 'check_empty_new_thread', $threadId ?? '');
+                if ($orig === 'thread/resume') {
+                    // A paginated thread that is not saved yet cannot list its turns, so a resume that excludes the turns fails. A resume that
+                    // includes them saves the thread first (Codex persists it), and for a thread without turns it costs nothing.
+                    $params = is_array($check['params'] ?? null) ? $check['params'] : ['threadId' => $threadId];
+                    $params['excludeTurns'] = false;
+                    unset($params['initialTurnsPage']);
+                    self::forwardClientRequest($p, ['jsonrpc' => '2.0', 'id' => $pending['client_id'], 'method' => 'thread/resume', 'params' => $params],
+                        'thread/resume', $threadId, $backendKey, ['full_resume_retry' => true]);
+                    return;
+                }
+                if ($orig !== 'thread/read') {
+                    self::queueClientMessage($p, ['jsonrpc' => '2.0', 'id' => $pending['client_id'], 'result' => self::emptyConversationAnswer($orig)]);
+                    self::logPeer($p, $orig, self::safeId($pending['client_id']), 'answer_empty_new_thread', $threadId);
+                    return;
+                }
+                // thread/read: the read without turns is the answer (its turns are empty); it goes through the normal checks below.
+            } elseif (array_key_exists('error', $message)) {
+                // #1173: the owner's error, as a fixed word (code and a message that holds only words), so the log shows what a phone saw.
+                self::logPeer($p, $method, self::safeId($pending['client_id']), 'owner_error_' . self::errorWord($message['error']), $threadId ?? '');
+                // #1173: a new conversation has no saved file until its first message. Answer the phone's reads of it as an empty chat.
+                if ($threadId !== null && is_array($message['error']) && self::isNoRolloutError($method, $message['error'], $threadId)) {
+                    if ($method === 'thread/read') {
+                        if (empty($pending['no_rollout_retry'])) {
+                            // The read without turns works for a new thread and holds no turns, so the phone gets the thread itself.
+                            self::forwardClientRequest($p, ['jsonrpc' => '2.0', 'id' => $pending['client_id'], 'method' => 'thread/read',
+                                'params' => ['threadId' => $threadId, 'includeTurns' => false]], 'thread/read', $threadId, $backendKey, ['no_rollout_retry' => true]);
+                            return;
+                        }
+                    } else {
+                        self::queueClientMessage($p, ['jsonrpc' => '2.0', 'id' => $pending['client_id'], 'result' => self::emptyConversationAnswer($method)]);
+                        self::logPeer($p, $method, self::safeId($pending['client_id']), 'answer_empty_new_thread', $threadId);
+                        return;
+                    }
+                }
+                // #1173: Codex 0.172 answers -32601 "... is not supported yet" for a paginated thread that is not saved yet (its first
+                // message is missing). The text names no thread, so the router first checks that the thread has no first message.
+                if ($threadId !== null && is_array($message['error']) && empty($pending['full_resume_retry']) && self::isNotSavedYetError($method, $message['error'], $threadId)) {
+                    self::logPeer($p, $method, self::safeId($pending['client_id']), 'check_not_saved_yet', $threadId);
+                    self::forwardClientRequest($p, ['jsonrpc' => '2.0', 'id' => $pending['client_id'], 'method' => 'thread/read',
+                        'params' => ['threadId' => $threadId, 'includeTurns' => false]], 'thread/read', $threadId, $backendKey,
+                        ['empty_check' => ['method' => $method, 'error' => $message['error'], 'params' => $pending['orig_params'] ?? null]]);
+                    return;
+                }
                 self::queueClientMessage($p, $message);
                 return;
             }
@@ -2385,9 +2519,57 @@ final class CodexRemoteRouter {
                         $p['route_discovery'][$lookupId]['rows'][$threadId] = $row;
                     }
                 }
+                if (!empty($p['route_discovery'][$lookupId]['unsaved']) && !array_key_exists('error', $message) && $dest !== null) {
+                    $requestId = self::newBackendId($p);
+                    $p['lookup_requests'][self::idKey($requestId)] = ['kind' => 'list_loaded', 'lookup_id' => $lookupId, 'backend_key' => $workspaceId];
+                    self::queueBackend($p, $workspaceId, json_encode(['jsonrpc' => '2.0', 'id' => $requestId, 'method' => 'thread/loaded/list', 'params' => new \stdClass()], JSON_UNESCAPED_SLASHES) . "\n");
+                    $p['route_discovery'][$lookupId]['remaining']++;
+                }
                 $p['route_discovery'][$lookupId]['remaining']--;
                 self::finishListDiscovery($id, $lookupId, $peers);
             }
+            return;
+        }
+        if ($kind === 'list_loaded') {
+            // The loaded threads of one workspace server: each one that the saved list did not hold is read without turns.
+            if (!isset($p['route_discovery'][$lookupId])) return;
+            $ids = [];
+            $result = $message['result'] ?? null;
+            if (!array_key_exists('error', $message) && is_array($result) && is_array($result['data'] ?? null)) {
+                $room = self::LOOKUP_CAP - (count((array)($p['route_discovery'] ?? [])) + count((array)($p['internal'] ?? [])) + count((array)($p['lookup_requests'] ?? [])));
+                foreach (self::loadedThreadIds($message) as $threadId) {
+                    if (isset($p['route_discovery'][$lookupId]['rows'][$threadId]) || count($ids) >= max(0, $room)) continue;
+                    $ids[] = $threadId;
+                }
+            }
+            $p['route_discovery'][$lookupId]['remaining'] += count($ids) - 1;
+            foreach ($ids as $threadId) {
+                $requestId = self::newBackendId($p);
+                $p['lookup_requests'][self::idKey($requestId)] = ['kind' => 'list_loaded_item', 'lookup_id' => $lookupId,
+                    'backend_key' => (string)$lookupRequest['backend_key'], 'thread_id' => $threadId];
+                self::queueBackend($p, (string)$lookupRequest['backend_key'], json_encode(['jsonrpc' => '2.0', 'id' => $requestId,
+                    'method' => 'thread/read', 'params' => ['threadId' => $threadId, 'includeTurns' => false]], JSON_UNESCAPED_SLASHES) . "\n");
+            }
+            self::finishListDiscovery($id, $lookupId, $peers);
+            return;
+        }
+        if ($kind === 'list_loaded_item') {
+            if (!isset($p['route_discovery'][$lookupId])) return;
+            $threadId = (string)$lookupRequest['thread_id'];
+            $thread = $message['result']['thread'] ?? null;
+            $dest = self::eligibleWorkspaceDestinations()[(string)$lookupRequest['backend_key']] ?? null;
+            $cwd = is_array($thread) ? (string)($thread['cwd'] ?? '') : '';
+            // Only a thread without a first message and without turns (that is why the saved list lacks it), in this server's own
+            // folder, while the folder is allowed. Anything else stays out of the list, as before.
+            if (!array_key_exists('error', $message) && $dest !== null && is_array($thread) && (string)($thread['id'] ?? '') === $threadId
+                && ($thread['preview'] ?? null) === '' && ($thread['turns'] ?? []) === [] && $cwd !== ''
+                && CodexRemoteService::canonicalWorkspaceCwd($cwd) === (string)$dest['cwd']
+                && CodexRemoteService::conversationCwdAllowed($cwd, CodexRemoteService::conversationMode())) {
+                $p['thread_cwds'][$threadId] = $cwd;
+                $p['route_discovery'][$lookupId]['rows'][$threadId] = $thread;
+            }
+            $p['route_discovery'][$lookupId]['remaining']--;
+            self::finishListDiscovery($id, $lookupId, $peers);
             return;
         }
         if ($kind === 'owner_scan') {
@@ -2514,6 +2696,70 @@ final class CodexRemoteRouter {
     }
 
     /** Queue a JSON message using the phone protocol selected for this peer. */
+    /**
+     * #1173: does this owner error say "the thread exists but has no saved conversation yet"? Codex 0.171 and 0.172
+     * (app-server request_processors/thread_processor.rs) answer a read of a new thread with a JSON-RPC invalid-request
+     * error (-32600) whose text is one of two fixed forms; thread/attachment/list answers invalid-params (-32602) with
+     * "thread not found: <id>". The match is exact for the thread that the phone asked about. Any other error is a real one.
+     * @param array<string,mixed> $error
+     */
+    public static function isNoRolloutError(string $method, array $error, string $threadId): bool {
+        $code = $error['code'] ?? null;
+        $text = $error['message'] ?? null;
+        if (!is_int($code) || !is_string($text) || $threadId === '') return false;
+        $id = strtolower($threadId);
+        $text = strtolower($text);
+        $noRollout = 'no rollout found for thread id ' . $id;
+        $notMaterialized = 'thread ' . $id . ' is not materialized yet; ';
+        switch ($method) {
+            case 'thread/read':
+                return $code === -32600 && $text === $notMaterialized . 'includeturns is unavailable before first user message';
+            case 'thread/turns/list':
+                return $code === -32600 && ($text === $noRollout || $text === $notMaterialized . 'thread/turns/list is unavailable before first user message');
+            case 'thread/items/list':
+                return $code === -32600 && $text === $noRollout;
+            case 'thread/attachment/list':
+                return $code === -32602 && $text === 'thread not found: ' . $id;
+        }
+        return false;
+    }
+
+    /**
+     * #1173: the owner's "not saved yet" answer for a paginated thread that has no first message (captured on prod02 with Codex 0.172.0):
+     * JSON-RPC -32601 with the thread store's own text. It names no thread, so the caller must check the thread before it
+     * trusts it (a read without turns shows an empty preview and no turns).
+     * @param array<string,mixed> $error
+     */
+    /** A fixed word for an owner error: its code and its words (no ids, no paths, no numbers), or "other" when it holds anything else. */
+    public static function errorWord($error): string {
+        if (!is_array($error)) return 'none';
+        $code = is_int($error['code'] ?? null) ? (string)$error['code'] : 'x';
+        $text = is_string($error['message'] ?? null) ? preg_replace('/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i', 'ID', $error['message']) : '';
+        if ($text === '' || preg_match('/^[A-Za-z_\/ ;.\-]{1,90}$/D', $text) !== 1) return str_replace('-', 'm', $code) . '_other';
+        return str_replace('-', 'm', $code) . '_' . trim(preg_replace('/[^a-z]+/', '_', strtolower($text)), '_');
+    }
+
+    public static function isNotSavedYetError(string $method, array $error, ?string $threadId = null): bool {
+        if (!is_string($error['message'] ?? null)) return false;
+        $text = $error['message'];
+        // Shape A (a thread that is loaded but has no saved file): a resume says "no rollout found" for exactly this thread.
+        if (($error['code'] ?? null) === -32600) {
+            return $method === 'thread/resume' && $threadId !== null && $threadId !== '' && strtolower($text) === 'no rollout found for thread id ' . strtolower($threadId);
+        }
+        if (($error['code'] ?? null) !== -32601) return false;
+        return match ($method) {
+            'thread/read', 'thread/turns/list', 'thread/resume' => $text === 'list_turns is not supported yet',
+            'thread/items/list' => $text === 'thread/items/list is not supported yet',
+            default => false,
+        };
+    }
+
+    /** #1173: the success answer for a list read of a conversation without turns. thread/read is answered by a read without turns instead. */
+    public static function emptyConversationAnswer(string $method): array {
+        if ($method === 'thread/attachment/list') return ['data' => [], 'nextCursor' => null];
+        return ['data' => [], 'nextCursor' => null, 'backwardsCursor' => null];
+    }
+
     /** The empty answer of a start-up read (#1105). An empty map is a JSON object, not an array. */
     public static function localEmptyAnswer(string $method): array {
         $answer = self::LOCAL_EMPTY_ANSWERS[$method] ?? [];

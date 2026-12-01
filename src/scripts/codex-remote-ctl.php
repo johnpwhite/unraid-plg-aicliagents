@@ -99,6 +99,16 @@ switch ($cmd) {
         $workspaceId = (string)($argv[2] ?? '');
         exit(CodexRemoteProcess::markWorkspacePolicyBlocked($workspaceId) ? 0 : 1);
 
+    case 'workspace-policy-apply':
+        // workspace-policy-apply <id> [max wait seconds]: #1175. The terminal relaunch found a changed sandbox or approval.
+        // The messages for the person go to stderr (the terminal); stdout holds one line, the state (see
+        // CodexRemoteService::applyWorkspacePolicy). Exit 0 for joined or restarted; 3 for any other state.
+        $workspaceId = (string)($argv[2] ?? '');
+        $wait = max(0.0, min(600.0, (float)($argv[3] ?? 120)));
+        $r = CodexRemoteService::applyWorkspacePolicy($workspaceId, $wait, static function (string $m): void { fwrite(STDERR, $m . "\n"); });
+        if ($r['message'] !== '') fwrite(STDERR, $r['message'] . "\n");
+        echo $r['state'] . ' ' . $r['policy'] . "\n";
+        exit(in_array($r['state'], ['joined', 'restarted'], true) ? 0 : 3);
     case 'workspace-joined':
         $workspaceId = (string)($argv[2] ?? '');
         exit(CodexRemoteProcess::markWorkspaceJoined($workspaceId) ? 0 : 1);
@@ -115,6 +125,6 @@ switch ($cmd) {
         exit(0);
 
     default:
-        fwrite(STDERR, "usage: codex-remote-ctl.php classify|env|ensure|register <marker> <fingerprint>|stop <array-stop|upgrade>|selfcheck|workspace-local <id>|workspace-joined <id>|policy <args> <plugin args>|unblock\n");
+        fwrite(STDERR, "usage: codex-remote-ctl.php classify|env|ensure|register <marker> <fingerprint>|stop <array-stop|upgrade>|selfcheck|workspace-local <id>|workspace-joined <id>|workspace-policy-apply <id> [wait]|policy <args> <plugin args>|unblock\n");
         exit(2);
 }

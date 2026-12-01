@@ -382,6 +382,34 @@ final class CodexRemoteService {
         return $value === 'on' ? true : ($value === 'off' ? false : $shareDefault);
     }
 
+    /** How long the answer "does this workspace's terminal run" is reused (seconds). 0 asks every time; the phone router sets one second (#1176). */
+    public static float $runningCacheSeconds = 0.0;
+    /** @var (callable(string):bool)|null test seam: replaces ProcessManager::isRunning in workspaceRunning() */
+    public static $workspaceRunningProbeForTests = null;
+    /** @var (callable():float)|null test seam: the clock of the cache */
+    public static $runningClockForTests = null;
+    /** @var array<string,array{0:float,1:bool}> */
+    private static array $runningCache = [];
+
+    /**
+     * #1176: does the terminal of this workspace run? ProcessManager::isRunning asks tmux and costs about 60 ms per workspace, and the
+     * phone router asked it for every workspace on every request and every owner answer (0.13 s per question on prod02, so a phone
+     * that opens a conversation kept the one router loop busy for more than its 10 second lookup deadline). With a cache time the
+     * answer is reused for that long.
+     */
+    public static function workspaceRunning(string $id): bool {
+        $now = self::$runningClockForTests !== null ? (self::$runningClockForTests)() : microtime(true);
+        $seconds = self::$runningCacheSeconds;
+        $hit = self::$runningCache[$id] ?? null;
+        if ($seconds > 0.0 && $hit !== null && $now >= $hit[0] && $now - $hit[0] < $seconds) return $hit[1];
+        $running = self::$workspaceRunningProbeForTests !== null ? (bool)(self::$workspaceRunningProbeForTests)($id) : (bool)ProcessManager::isRunning($id);
+        self::$runningCache[$id] = [$now, $running];
+        return $running;
+    }
+
+    public static function forgetRunningCache(): void {
+        self::$runningCache = [];
+    }
     /** Running and sharing workspaces are the only destinations for new live phone threads. */
     public static function sharedRunningWorkspaces(?callable $runningCheck = null): array {
         $out = [];
@@ -391,7 +419,7 @@ final class CodexRemoteService {
             $id = (string)($workspace['id'] ?? '');
             if ($id === '' || !self::workspaceShareEnabled($workspace, $overrides, $default)) continue;
             try {
-                $running = $runningCheck !== null ? (bool)$runningCheck($id) : ProcessManager::isRunning($id);
+                $running = $runningCheck !== null ? (bool)$runningCheck($id) : self::workspaceRunning($id);
             } catch (\Throwable $e) { $running = false; }
             if ($running) $out[] = $workspace;
         }
@@ -601,7 +629,7 @@ final class CodexRemoteService {
             if ($mode === 'shown' && !self::workspaceVisible($workspace, $overrides, $showDefault)) continue;
             if ($mode === 'running') {
                 try {
-                    $running = $runningCheck !== null ? (bool)$runningCheck($id) : ProcessManager::isRunning($id);
+                    $running = $runningCheck !== null ? (bool)$runningCheck($id) : self::workspaceRunning($id);
                     if (!$running) continue;
                 } catch (\Throwable $e) {
                     continue;
@@ -635,6 +663,82 @@ final class CodexRemoteService {
         return $p['ok'] ? ['sandbox' => $p['sandbox'], 'approval' => $p['approval']] : null;
     }
 
+    /**
+     * #1175: a terminal relaunch finds that the sandbox and approval of the workspace's saved arguments are no longer the pair
+     * that the shared server runs with. The server is stopped and started again with the new pair, so the terminal and the phone
+     * stay on ONE server and the terminal never starts a second writer for a thread that the old server still holds. A turn
+     * that runs is never cut off: the call waits for it (bounded) and says so through $say.
+     *
+     * States: joined (nothing to change), restarted (the server runs with the new pair), not_shared (sharing is off for this
+     * workspace), busy (a turn still ran when the wait ended: the old server was not touched), failed (the restart failed: say
+     * so, start no second writer), unmapped_stopped (the arguments cannot be mapped, so the shared server was stopped and the
+     * terminal may run local with its own arguments), unmapped (as before, but the stop did not finish: do not start a writer).
+     * $io replaces the collaborators in tests: workspace, running, blocked, serverUp, active, ensure, joined, stop, sleep, now.
+     * @param array<string,callable> $io
+     * @return array{state:string,message:string,policy:string}
+     */
+    public static function applyWorkspacePolicy(string $id, float $maxWaitSeconds = 120.0, ?callable $say = null, array $io = []): array {
+        $say ??= static function (string $message): void {};
+        $out = static fn(string $state, string $message = '', ?array $policy = null): array => ['state' => $state, 'message' => $message,
+            'policy' => $policy === null ? '' : $policy['sandbox'] . '/' . $policy['approval']];
+        $workspace = isset($io['workspace']) ? $io['workspace']($id) : null;
+        if (!isset($io['workspace'])) {
+            foreach (self::codexWorkspaces() as $w) if ((string)($w['id'] ?? '') === $id) { $workspace = $w; break; }
+            if (!is_array($workspace) || !self::enabled() || !self::workspaceShareEnabled($workspace)) return $out('not_shared');
+        } elseif (!is_array($workspace)) {
+            return $out('not_shared');
+        }
+        $policy = self::workspaceMappedPolicy($workspace);
+        $running = isset($io['running']) ? $io['running']($id) : CodexRemoteProcess::workspacePolicy($id);
+        $blocked = isset($io['blocked']) ? (bool)$io['blocked']($id) : CodexRemoteProcess::workspacePolicyBlocked($id);
+        if ($policy !== null && $running === $policy && !$blocked) return $out('joined', '', $policy);
+        $serverUp = isset($io['serverUp']) ? (bool)$io['serverUp']($id) : !empty(CodexRemoteProcess::workspaceStatus($id)['running']);
+        $now = $io['now'] ?? static fn(): float => microtime(true);
+        $sleep = $io['sleep'] ?? static function (float $seconds): void { usleep((int)($seconds * 1000000)); };
+        if ($serverUp) {
+            // A thread that runs, waits for an approval or waits for an answer must not be cut off by a restart.
+            $deadline = $now() + max(0.0, $maxWaitSeconds);
+            $told = false;
+            while (true) {
+                $active = isset($io['active']) ? $io['active']($id) : CodexRemoteProcess::workspaceTurnActive($id);
+                if ($active === false) break;
+                if ($now() >= $deadline) {
+                    return $out('busy', 'A turn is still running in the shared Codex session, so its settings were not changed. Finish or stop the turn, then restart this workspace.', $policy);
+                }
+                if (!$told) {
+                    $say('The sandbox or approval setting changed. A turn is still running, so the shared Codex session restarts when it ends (waiting up to ' . (int)$maxWaitSeconds . ' seconds).');
+                    $told = true;
+                }
+                $sleep(2.0);
+            }
+        }
+        if ($policy === null) {
+            // The arguments cannot be mapped: sharing cannot follow them. The terminal runs local, so the old server must let go
+            // of its threads first, or the local Codex finds them locked.
+            if (!$serverUp) return $out('unmapped_stopped');
+            $stopped = isset($io['stop']) ? $io['stop']($id) : CodexRemoteProcess::stopWorkspace($id);
+            return !empty($stopped['ok']) ? $out('unmapped_stopped')
+                : $out('unmapped', 'The shared Codex session did not stop, so no second Codex was started. Restart this workspace again.');
+        }
+        if (isset($io['ensure'])) {
+            $result = $io['ensure']($id, $policy);
+        } else {
+            $path = (string)($workspace['path'] ?? '');
+            $agent = (array)(AgentRegistry::getRegistry()[self::AGENT_ID] ?? []);
+            $primary = (string)($agent['binary'] ?? '');
+            $fallback = (string)($agent['binary_fallback'] ?? '');
+            $binary = ($primary !== '' && is_file($primary)) ? $primary : ($fallback !== '' && is_file($fallback) ? $fallback : $primary);
+            $user = (string)(ConfigService::getConfig()['user'] ?? 'root');
+            $serverEnv = TerminalService::codexServerEnv($id, $user, $path, $binary, $workspace);
+            $result = CodexRemoteProcess::ensureWorkspace($id, $binary, $user, (string)$serverEnv['AICLI_CWD'], $serverEnv, $path, $policy);
+        }
+        if (empty($result['ok'])) {
+            return $out('failed', 'The shared Codex session could not restart with the new settings (' . (string)($result['message'] ?? 'unknown reason')
+                . '). No second Codex was started. Restart this workspace again.', $policy);
+        }
+        $joined = isset($io['joined']) ? (bool)$io['joined']($id) : CodexRemoteProcess::markWorkspaceJoined($id);
+        return $out('restarted', $joined ? '' : 'The shared Codex session runs with the new settings.', $policy);
+    }
     /**
      * Use the same launch path for workspace identity and Codex thread CWD comparisons. When the folder exists, the real path
      * is used, so a symlink alias of a workspace folder is the same folder (review round 5).

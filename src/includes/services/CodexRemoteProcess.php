@@ -1003,6 +1003,76 @@ final class CodexRemoteProcess {
         return true;
     }
 
+    /** @var (callable(string):?bool)|null test seam: fn(workspaceId): true when a turn runs, false when idle, null when unknown */
+    public static $workspaceTurnActiveForTests = null;
+
+    /**
+     * #1175: does a turn run on the shared server of this workspace? The probe opens its own connection, lists the loaded
+     * threads and reads each one's status without turns. It subscribes to nothing and starts nothing.
+     * True: some thread is active (a turn, an approval or an input request is open). False: every loaded thread is idle or
+     * not loaded. Null: it could not be told (no server, no answer in time, an unexpected answer): the caller treats that as busy.
+     */
+    public static function workspaceTurnActive(string $workspaceId, float $timeoutSeconds = 4.0): ?bool {
+        if (self::$workspaceTurnActiveForTests !== null) return (self::$workspaceTurnActiveForTests)($workspaceId);
+        try { $socket = self::workspaceSocket($workspaceId); } catch (\Throwable) { return null; }
+        if (!self::isWorkspaceSocketEndpoint($socket)) return null;
+        $deadline = microtime(true) + max(0.5, $timeoutSeconds);
+        $errno = 0; $error = '';
+        $client = @stream_socket_client('unix://' . $socket, $errno, $error, 1.0, STREAM_CLIENT_CONNECT);
+        if (!is_resource($client)) return null;
+        try {
+            stream_set_blocking($client, false);
+            $key = base64_encode(random_bytes(16));
+            if (@fwrite($client, CodexRemoteRouter::websocketUpgradeRequest($key)) === false) return null;
+            $buffer = '';
+            while (!str_contains($buffer, "\r\n\r\n")) {
+                if (microtime(true) > $deadline || strlen($buffer) > 16384) return null;
+                $chunk = @fread($client, 4096);
+                if (is_string($chunk) && $chunk !== '') $buffer .= $chunk; else usleep(20000);
+            }
+            $split = strpos($buffer, "\r\n\r\n") + 4;
+            $headers = substr($buffer, 0, $split);
+            $buffer = substr($buffer, $split);
+            if (!CodexRemoteRouter::websocketUpgradeAccepted($headers, $key)) return null;
+            $fragment = ''; $fragmentOpcode = 0; $nextId = 1;
+            $send = static function (array $message) use ($client): bool {
+                $frame = CodexRemoteRouter::websocketClientFrame((string)json_encode($message, JSON_UNESCAPED_SLASHES), 1);
+                return $frame !== '' && @fwrite($client, $frame) !== false;
+            };
+            $call = static function (string $method, array $params) use (&$buffer, &$fragment, &$fragmentOpcode, &$nextId, $client, $deadline, $send): ?array {
+                $id = 'aicli-idle-' . $nextId++;
+                if (!$send(['jsonrpc' => '2.0', 'id' => $id, 'method' => $method, 'params' => $params === [] ? new \stdClass() : $params])) return null;
+                while (microtime(true) < $deadline) {
+                    $messages = CodexRemoteRouter::decodeWebSocketServerFrames($buffer, $fragment, $fragmentOpcode, 1048576);
+                    if ($messages === null) return null;
+                    foreach ($messages as $m) {
+                        $d = json_decode($m['payload'], true);
+                        if (is_array($d) && ($d['id'] ?? null) === $id) return array_key_exists('error', $d) ? null : (array)($d['result'] ?? []);
+                    }
+                    $chunk = @fread($client, 65536);
+                    if (is_string($chunk) && $chunk !== '') $buffer .= $chunk; else usleep(20000);
+                }
+                return null;
+            };
+            if ($call('initialize', ['clientInfo' => ['name' => 'aicli-policy-probe', 'title' => null, 'version' => '1']]) === null) return null;
+            $send(['jsonrpc' => '2.0', 'method' => 'initialized']);
+            $loaded = $call('thread/loaded/list', []);
+            if ($loaded === null || !is_array($loaded['data'] ?? null)) return null;
+            foreach ($loaded['data'] as $threadId) {
+                if (!is_string($threadId) || $threadId === '') return null;
+                $read = $call('thread/read', ['threadId' => $threadId, 'includeTurns' => false]);
+                $type = is_array($read) ? ($read['thread']['status']['type'] ?? null) : null;
+                if (!is_string($type)) return null;
+                if ($type === 'active') return true;
+            }
+            return false;
+        } catch (\Throwable) {
+            return null;
+        } finally {
+            @fclose($client);
+        }
+    }
+
     private static function writeWorkspaceRecord(string $workspaceId, array $record): void {
         AtomicWriteService::writeJson(self::workspacePidfile($workspaceId), $record);
         @chmod(self::workspacePidfile($workspaceId), 0600);
