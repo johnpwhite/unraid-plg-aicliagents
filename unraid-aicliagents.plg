@@ -3,6 +3,19 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.02.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.02.01
+
+**Security**
+
+- **Fix: the plugin's admin settings tool no longer shows secret values, such as API keys, to agents.** A setting that holds a secret is reported by name only, with "set" or "not set". If you stored an API key in the plugin settings, replace it with a new key.
+- **Feat: Config Hub secrets stay out of the agents' shared settings files.** A Config Hub server that needs a secret starts through the plugin, which gives it the secret at start (setting "Keep Config Hub secrets out of shared agent files", on by default).
+
+**Fixes**
+
+- **Fix: a busy server no longer makes a running workspace look closed.** In 2026.12.01.02, a workspace whose terminal answered slowly under heavy load could lose its terminal link, and then could not be opened or started again. The terminal now stays reachable; a terminal link is removed only when it is certainly dead.
+- **Fix: a sub-agent workspace that reported its task is closed even when its screen stays busy,** and it no longer counts toward the sub-agent limit. The drawer shows "reported, waiting to close". A new setting sets the longest wait ("Close a reported sub-agent at the latest after", 15 minutes by default).
+- **Fix: a browser tab that was open for a long time can no longer erase the report or the close mark of a sub-agent.**
+
 ## 2026.12.01.02
 
 **New**
