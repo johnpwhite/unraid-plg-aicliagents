@@ -76,7 +76,7 @@ class EventBus {
                 // these are every $event a publisher sends today.
                 'workspace.created', 'workspace.updated', 'workspace.removed',
                 'workspace.started', 'workspace.stopped', 'workspace.bridge',
-                'workspace.exited',
+                'workspace.exited', 'workspace.socket_removed',
             ],
         ],
         'storage.status' => [

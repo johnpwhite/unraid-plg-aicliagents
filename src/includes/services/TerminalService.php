@@ -2525,10 +2525,13 @@ class TerminalService {
             // each one showed in the drawer as an "untracked" workspace. Only a socket that accepts a
             // connection is live. A dead one is removed (with its id files) once it is old enough that no
             // start can be using it, and only when no close or launch holds the session.
-            if (!ProcessManager::isSocketListening($sock)) {
+            // #1194: only a definite "no listener" (ECONNREFUSED, ENOENT) may lead to a removal. A timeout or EAGAIN
+            // under load is "unknown": the session is kept and listed, because it may be live and busy.
+            if (ProcessManager::socketState($sock) === 'none') {
                 self::removeDeadSocketIfSafe($id, $sock);
                 continue;
             }
+            self::clearDeadSocketSighting($id);
 
             $agentFile   = UtilityService::getAgentIdPath($id);
             $workdirFile = UtilityService::getWorkDirFilePath($id);
@@ -2544,16 +2547,46 @@ class TerminalService {
                 'started_at' => @filemtime($sock) ?: 0,
             ];
         }
+        self::pruneDeadSocketSightings();
         return $out;
+    }
+
+    /** #1194: drop the first-sighting markers of sessions whose socket link is gone. */
+    private static function pruneDeadSocketSightings(): void
+    {
+        $dir = dirname(self::deadSocketSeenFile('x'));
+        foreach (glob($dir . '/*') ?: [] as $m) {
+            $id = basename($m);
+            if (!file_exists("/var/run/aicliterm-$id.sock") && !is_link("/var/run/aicliterm-$id.sock")) @unlink($m);
+        }
     }
 
     /** Age in seconds before a dead socket may be removed (same grace as the orphan sweep). */
     private const DEAD_SOCKET_GRACE = 30;
 
+    /** #1194: seconds between the first and the second "no listener" sighting before a removal. */
+    private const DEAD_SOCKET_RECHECK = 5;
+
+    /** #1194: a first-sighting marker older than this is stale (a close or an early return left it): it is a new first sighting. */
+    private const DEAD_SOCKET_MARKER_MAX_AGE = 60;
+
+    private static function deadSocketSeenFile(string $id): string
+    {
+        return ProcessManager::deadSocketSeenFile($id);
+    }
+
+    private static function clearDeadSocketSighting(string $id): void
+    {
+        $f = self::deadSocketSeenFile($id);
+        if (is_file($f)) @unlink($f);
+    }
+
     /**
-     * #1177: remove the socket and the id files of a session whose socket has no listener.
-     * Skips a young socket (a start makes the link before ttyd listens), a session that is closing,
-     * and a session whose launch lock is held. Never blocks.
+     * #1177, tightened by #1194: remove the socket and the id files of a session whose socket has no listener.
+     * A removal needs ALL of: an old socket (a start makes the link before ttyd listens), no close in progress,
+     * the launch lock free, the connect refused (never a timeout), no live ttyd pid, no tmux session of the id,
+     * and a second "no listener" sighting at least DEAD_SOCKET_RECHECK seconds after the first (the poll never
+     * sleeps: a marker file carries the first sighting). Never blocks.
      */
     private static function removeDeadSocketIfSafe(string $id, string $sock): void
     {
@@ -2563,9 +2596,22 @@ class TerminalService {
         if (self::isClosing($id)) return;
         if (!SessionLaunchLock::acquire($id, 0.0)) return;
         try {
-            if (ProcessManager::isSocketListening($sock)) return;   // came alive while we took the lock
-            LogService::log("#1177: removing stale terminal socket of closed session $id", LogService::LOG_INFO, 'TerminalService');
+            if (ProcessManager::socketState($sock) !== 'none') { self::clearDeadSocketSighting($id); return; }   // came alive, or busy
+            if (ProcessManager::ttydPidAlive($id)) { self::clearDeadSocketSighting($id); return; }
+            if (ProcessManager::tmuxSessionExists($id)) { self::clearDeadSocketSighting($id); return; }
+            $seenFile = self::deadSocketSeenFile($id);
+            $seen = is_file($seenFile) ? (int)trim((string)@file_get_contents($seenFile)) : 0;
+            $now = time();
+            if ($seen <= 0 || $seen > $now || ($now - $seen) > self::DEAD_SOCKET_MARKER_MAX_AGE) {
+                @mkdir(dirname($seenFile), 0700, true);
+                @file_put_contents($seenFile, (string)$now);   // first sighting: only a mark
+                return;
+            }
+            if (($now - $seen) < self::DEAD_SOCKET_RECHECK) return;
+            $reason = 'connect refused, no ttyd process, no tmux session, seen twice ' . ($now - $seen) . ' s apart';
             ProcessManager::removeSessionRunFiles($id);
+            @unlink($seenFile);
+            ProcessManager::recordSocketRemoved($id, $reason);
         } finally {
             SessionLaunchLock::release($id);
         }

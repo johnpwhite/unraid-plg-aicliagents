@@ -207,19 +207,135 @@ class ProcessManager {
         foreach (['pid', 'chatid', 'agentid', 'workdir', 'user'] as $ext) {
             @unlink("/var/run/unraid-aicliagents-{$safe}.{$ext}");
         }
+        @unlink(self::deadSocketSeenFile($safe));
+    }
+
+    /** @var (callable(string):array{0:bool,1:int})|null #1194 test seam (PHPUnit only): fn($sock): [connected, errno]. */
+    public static $socketProbeForTests = null;
+    /** @var (callable(string):bool)|null #1194 test seam (PHPUnit only): does a tmux session of this id exist. */
+    public static $tmuxSessionExistsForTests = null;
+
+    /**
+     * #1194: one connect to a unix socket. Returns [connected, errno]. The errno is what the kernel said:
+     * 111 (ECONNREFUSED) and 2 (ENOENT) are the only answers that mean "no process listens".
+     *
+     * @return array{0:bool,1:int}
+     */
+    public static function probeSocket(string $sock): array
+    {
+        if (defined('AICLI_TEST_TMP') && is_callable(self::$socketProbeForTests)) {
+            $r = call_user_func(self::$socketProbeForTests, $sock);
+            return [(bool)($r[0] ?? false), (int)($r[1] ?? 0)];
+        }
+        $errno = 0;
+        $c = @stream_socket_client("unix://$sock", $errno, $errstr, 0.25);
+        if ($c === false) return [false, (int)$errno];
+        @fclose($c);
+        return [true, 0];
+    }
+
+    /**
+     * #1194: pure rule. 'listening' = it connected. 'none' = ECONNREFUSED or ENOENT, a definite "no listener".
+     * 'unknown' = anything else (a timeout, EAGAIN when ttyd's backlog is full, no errno): the session may be
+     * live and busy, so the caller must keep everything.
+     */
+    public static function classifySocketProbe(bool $connected, int $errno): string
+    {
+        if ($connected) return 'listening';
+        return ($errno === 111 || $errno === 2) ? 'none' : 'unknown';
+    }
+
+    /** #1194: 'listening' | 'none' | 'unknown' for one unix socket. */
+    public static function socketState(string $sock): string
+    {
+        [$ok, $errno] = self::probeSocket($sock);
+        return self::classifySocketProbe($ok, $errno);
     }
 
     /**
      * #1177: true when a process accepts connections on this unix socket. A socket FILE proves nothing: a ttyd that was
      * killed leaves it behind. A connect to a local unix socket answers at once (a refused or missing one fails in
-     * microseconds), so it is cheap enough for the drawer's 5 s poll.
+     * microseconds), so it is cheap enough for the drawer's 5 s poll. #1194: false for "no listener" AND for "unknown".
      */
     public static function isSocketListening(string $sock): bool
     {
-        $c = @stream_socket_client("unix://$sock", $errno, $errstr, 0.25);
-        if ($c === false) return false;
-        @fclose($c);
-        return true;
+        return self::socketState($sock) === 'listening';
+    }
+
+    /** #1194: true when the pid in the session's pid file is a live process. A missing or bad file is "not alive". */
+    public static function ttydPidAlive(string $id): bool
+    {
+        $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
+        $raw = $safe === '' ? '' : trim((string)@file_get_contents("/var/run/unraid-aicliagents-{$safe}.pid"));
+        if ($raw === '' || !ctype_digit($raw)) return false;
+        $pid = (int)$raw;
+        return $pid > 0 && file_exists("/proc/$pid");
+    }
+
+    /** #1194: true when a tmux session of this workspace id may exist: found OR unknown. Only a definite "none" is false. */
+    public static function tmuxSessionExists(string $id): bool
+    {
+        return self::tmuxSessionState($id) !== 'none';
+    }
+
+    /**
+     * #1194: three-state tmux lookup for the stale-socket removal. 'found' = a session of the id exists.
+     * 'none' = every socket of the id is definitely dead (connect refused or missing) or its server has no such session.
+     * 'unknown' = a probe failed with another errno (a timeout under load) or tmux gave no answer: the caller keeps everything.
+     * Cheap: only the id's own per-session servers (root and restricted) and the old shared servers, 2 s deadline, and
+     * no tmux command at all when the id's own server still listens.
+     */
+    public static function tmuxSessionState(string $id, ?string $root = null): string
+    {
+        $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
+        if ($safe === '') return 'none';
+        if ($root === null && defined('AICLI_TEST_TMP') && is_callable(self::$tmuxSessionExistsForTests)) {
+            $r = call_user_func(self::$tmuxSessionExistsForTests, $safe);
+            return is_string($r) ? $r : ($r ? 'found' : 'none');
+        }
+        $root = rtrim($root ?? self::tmuxRoot(), '/');
+        $own = [];
+        foreach ([$root, self::restrictedTmuxRoot($root)] as $r) {
+            if ($r === '') continue;
+            foreach (glob($r . '/s-' . $safe . '/tmux-*/default') ?: [] as $s) $own[] = $s;
+        }
+        $shared = glob($root . '/tmux-*/default') ?: [];
+        $unknown = false;
+        foreach ($own as $sock) {
+            $st = self::socketState($sock);
+            if ($st === 'listening') return 'found';   // its own server still runs: keep, no tmux command
+            if ($st === 'unknown') $unknown = true;
+        }
+        foreach ($shared as $sock) {
+            $st = self::socketState($sock);
+            if ($st === 'none') continue;
+            if ($st === 'unknown') { $unknown = true; continue; }
+            $raw = self::runTmuxForSocket($sock, ['list-sessions', '-F', '#S'], 2);
+            if (!is_string($raw)) { $unknown = true; continue; }
+            foreach (explode("\n", trim($raw)) as $name) {
+                $name = trim($name, "' \t\r\n");
+                if ($name !== '' && preg_match('/^aicli-agent-[A-Za-z0-9_-]+-' . preg_quote($safe, '/') . '$/D', $name) === 1) return 'found';
+            }
+        }
+        return $unknown ? 'unknown' : 'none';
+    }
+
+    /** #1194: the file that holds the time of the first "no listener" sighting of a session. */
+    public static function deadSocketSeenFile(string $id): string
+    {
+        return SecretPaths::stateRoot() . '/dead-socket-seen/' . preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
+    }
+
+    /**
+     * #1194: record that the poll removed the socket and id files of a session. WARN in the log and one
+     * workspace.socket_removed event, so a wrong removal always leaves a trace.
+     */
+    public static function recordSocketRemoved(string $id, string $reason): void
+    {
+        LogService::log("#1194: removed the socket and id files of session $id: $reason", LogService::LOG_WARN, 'ProcessManager');
+        if (class_exists('\\AICliAgents\\Services\\NchanService')) {
+            EventBus::publish('workspace', [], ['event' => 'socket_removed', 'id' => $id, 'reason' => $reason]);
+        }
     }
 
     public static function tmuxRoot(): string { return SecretPaths::stateRoot() . '/tmux'; }
