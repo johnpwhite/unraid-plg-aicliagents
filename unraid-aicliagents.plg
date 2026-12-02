@@ -3,6 +3,18 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.01.02" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.01.02
+
+**New**
+
+- **Feat: a new setting "Time zone for agents"** (Settings &gt; General) sets the time zone of every agent and every command it runs. By default it follows the Unraid time zone, so agents no longer show UTC times.
+
+**Fixes**
+
+- **Fix: the workspace drawer no longer lists closed workspaces as "untracked".** Old terminal connections that no workspace uses are removed.
+- **Fix: follow-up messages that you send from the ChatGPT phone app while Codex works can be edited, removed and reordered,** and the phone marks the conversation as read.
+- **Fix: a settings file that a save creates is no longer written again on the next read.**
+
 ## 2026.12.01.01
 
 **New**
