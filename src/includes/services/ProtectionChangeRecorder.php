@@ -35,6 +35,7 @@ final class ProtectionChangeRecorder {
         'guard_view_parent_checkout'             => 'Share guard: parent checkout read-only',
         'guard_hide_credentials_helpers' => 'Hide credentials from sub-agents',
         'guard_helper_secrets'          => 'Keep shared secrets from helpers',
+        'hub_secret_launcher'           => 'Keep Config Hub secrets out of shared agent files',
         'guard_allow_git_index'         => 'Allow git index reads through the guard',
         // RELAY_NOTICE_WORDING.md (#1082): a direct message mode and custom typed notice.
         'relay_dm_mode'                 => 'Relay direct-message handling',
@@ -289,7 +290,7 @@ final class ProtectionChangeRecorder {
             'secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'secret_sweep_interval_minutes',
             'secret_sweep_limit_seconds', 'secret_snapshot_limit_seconds',
             // #1032: a switch about credentials, not a credential. It showed "(hidden)" in the Activity tray.
-            'guard_hide_credentials_helpers', 'guard_helper_secrets',
+            'guard_hide_credentials_helpers', 'guard_helper_secrets', 'hub_secret_launcher',
         ], true);
         if (!$secretGuardSetting && $key !== 'notebook_allow_prod_secrets' && preg_match(self::SECRET_NAME, $key) === 1) return '(hidden)';
         if (isset(self::WORDS[$key][$value])) return self::WORDS[$key][$value];
@@ -299,7 +300,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|auto_update_script_agents|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|hub_secret_launcher|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|auto_update_script_agents|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */

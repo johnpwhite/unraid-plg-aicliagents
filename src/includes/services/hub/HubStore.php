@@ -25,6 +25,7 @@ namespace AICliAgents\Services\Hub;
 use AICliAgents\Services\AtomicWriteService;
 use AICliAgents\Services\ConfigService;
 use AICliAgents\Services\LogService;
+use AICliAgents\Services\SecretPaths;
 
 class HubStore {
 
@@ -69,6 +70,39 @@ class HubStore {
     }
 
     public static function mcpFile(): string          { return self::baseDir() . '/mcp.json'; }
+
+    /**
+     * #1126: the server list as the launcher reads it (docs/specs/HUB_SECRET_LAUNCHER.md section 3). It runs in the view of an
+     * agent, so it must not call ConfigService::getUserStatePath(): that checks mounts and can try to mount the home. It makes
+     * no mount and writes nothing (the config is read without ConfigService::getConfig(), which can write it). The path seams count only
+     * when the constant AICLI_TEST_TMP is defined (McpLaunchService::seamsAllowed()), never from the environment.
+     */
+    public static function mcpFileForLaunch(): string {
+        $seams = McpLaunchService::seamsAllowed();
+        if ($seams) {
+            $env = getenv('AICLI_HUB_STATE_DIR');
+            if ($env !== false && $env !== '') return rtrim($env, '/') . '/mcp.json';
+        }
+        $user = 'root';
+        $cfgUser = (string)(McpLaunchService::readConfig()['user'] ?? 'root');
+        if (preg_match('/^[a-z_][a-z0-9_-]{0,31}$/iD', $cfgUser) === 1) $user = $cfgUser;
+        $root = $seams ? SecretPaths::stateRoot() : SecretPaths::LIVE_STATE_ROOT;
+        return $root . '/work/' . $user . '/home/.aicli/hub/mcp.json';
+    }
+
+    /**
+     * #1126: read the server list for the launcher. Read only: a damaged file gives a reason and no `.corrupt` copy is made.
+     * @return array{servers:?array<string,array>,problem:?string}
+     */
+    public static function readMcpForLaunch(): array {
+        $file = self::mcpFileForLaunch();
+        if (!is_file($file)) return ['servers' => null, 'problem' => 'the Config Hub server list cannot be read'];
+        $data = json_decode((string)@file_get_contents($file), true);
+        if (!is_array($data) || !isset($data['servers']) || !is_array($data['servers'])) {
+            return ['servers' => null, 'problem' => 'the Config Hub server list cannot be read'];
+        }
+        return ['servers' => $data['servers'], 'problem' => null];
+    }
     public static function stateFile(): string        { return self::baseDir() . '/state.json'; }
     public static function instructionsFile(): string { return self::baseDir() . '/instructions/global.md'; }
     public static function skillsDir(): string        { return self::baseDir() . '/skills'; }
@@ -857,6 +891,9 @@ class HubStore {
     public static function saveLedger(array $state): bool {
         return self::updateState(static function (array $fresh) use ($state): array {
             $fresh['projections'] = is_array($state['projections'] ?? null) ? $state['projections'] : [];
+            // #1126: the mark of the secret migration (HubProjector::migrateResolvedSecretEntries) travels with the ledger.
+            $mark = (string)($state['secretLauncherMigrated'] ?? '');
+            if ($mark === '') unset($fresh['secretLauncherMigrated']); else $fresh['secretLauncherMigrated'] = $mark;
             return $fresh;
         });
     }
@@ -898,6 +935,9 @@ class HubStore {
         foreach (self::TARGET_FIELDS as $field) {
             $payload[$field] = is_array($state[$field] ?? null) ? array_values(array_map('strval', $state[$field])) : [];
         }
+        // #1126: the mark of the secret migration (a short hash, no secret).
+        $mark = (string)($state['secretLauncherMigrated'] ?? '');
+        if (preg_match('/^[0-9a-f]{16}$/D', $mark) === 1) $payload['secretLauncherMigrated'] = $mark;
         $ok = AtomicWriteService::writeJson(self::stateFile(), $payload);
         if (!$ok) LogService::log('FAILED to write state.json (projection ledger)', LogService::LOG_ERROR, 'HubStore');
         return $ok;

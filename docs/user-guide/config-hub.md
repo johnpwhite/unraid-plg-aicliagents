@@ -345,6 +345,7 @@ The status line turns red and reads "Backup is NOT saving", followed by the reas
 | **Enable for agents** (on a server) | The agents that receive this MCP server. | None | Tick the agents that need the server. |
 | **Project to agents** (instructions) | The agents that receive the global instructions. | None | Tick the agents that should follow the shared text. |
 | **Project skills to**, **Project commands to** | The agents that receive skills and commands. | None | Tick the agents that have the surface. |
+| **Keep Config Hub secrets out of shared agent files** (Settings, Protections card) | A server that uses a secret from **Secrets** starts through the plugin, so the secret is not written into the settings file of the agent. | On | Turn it off only when an agent cannot start servers through the plugin. Off writes the secret into the settings file, where every workspace that shares the home can read it. |
 | **Enable config backup** | Turns on the git history. | Off | Turn it on when you want to look back or restore. |
 | Auto-commit | A commit about 30 seconds after a change. | On, once the backup is enabled | Use **Commit now** when you want a version at once. |
 | **Remote URL** and **Access token** | The git server for **Push**. | Empty | Set them when you want an offsite copy. |
@@ -363,6 +364,11 @@ The Config Hub keeps its store in the agent home, in a folder that is part of th
 | **Config drift detected**. | Someone edited a managed file. | Choose **Adopt**, **Overwrite** or **Release** for each key. |
 | **Adopt** says it cannot work. | The file is a managed block. | Use **Overwrite** or **Release**. |
 | "The MCP server list (mcp.json) cannot be read" or "The Config Hub state (state.json) cannot be read". | The file is damaged, for example by a merge conflict. The Config Hub changed nothing and kept a copy next to the file, named with `.corrupt-` and a time. | Repair the file, or delete it to start with an empty list. Then press **Apply to agents**. |
+| The row of a server shows an entry that runs the plugin, and **Adopt** says "This entry starts the server through the plugin". | The server uses a secret, so the file holds a call of the plugin and no secret. | Change the server in the Config Hub. Use **Overwrite** to put the plugin entry back. |
+| A server with a secret does not start and the log line starts with "aicli-mcp-launch" and says "this server changed after the plugin wrote this agent file". | Someone changed the server in the shared files after the plugin wrote the agent file. | Press **Apply to agents** in the Config Hub, then start the server again. |
+| A remote server with a secret does not start and the line says "a secret would be sent over plain http". | The address starts with http://. The plugin never sends a secret over plain http, except to the machine itself. | Change the address to https:// in the Config Hub. |
+| After the switch to the plugin, a row says "This entry still holds a secret value in a shared file" or asks you to check the file. | An older version wrote the secret into the settings file or into a backup of it. A secret that you changed in **Secrets** since then cannot be found by the plugin. | Overwrite the entry, then look for an old secret in the file and in its backups (for example the backup files of Claude Code in its folder), and change the secret at its source if you find one. |
+| A server with a secret does not get the secret. | The agent runs as a user other than root, or the helper did not get the secret, or the secret is not in **Secrets**. | Run the agent as root, give the helper the secret name, or add the secret. The line in the agent log starting with "aicli-mcp-launch" names the key, never the value. |
 | "Projection failed". | A file could not be read or written. | Read the message. Fix the file, or choose **Overwrite**. |
 | The skill is refused with "SKILL.md required". | A skill must have a main file. | Add the file `SKILL.md`. |
 | "git is not installed on this server". | The History card needs git. | Install git with NerdTools. |
@@ -382,6 +388,8 @@ The Config Hub keeps its store in the agent home, in a folder that is part of th
 <details>
 <summary>Change history</summary>
 
+- **2026-12-02** — A secret is not sent over plain http, a server that changed in the shared files after the plugin wrote the agent file asks for **Apply to agents**, and the plugin removes an old secret from the backup copies of agent settings files. Spec `docs/specs/HUB_SECRET_LAUNCHER.md`, issue #1126.
+- **2026-12-02** — A server that uses a secret from **Secrets** starts through the plugin. The settings file of the agent no longer holds the secret. A restore from the History card no longer puts a secret back into a file. Spec `docs/specs/HUB_SECRET_LAUNCHER.md`, issue #1126.
 - **2026-11-25** — New row **Muse Code**. It has its own settings file, so its MCP servers are separate from the other agents. It reads the shared skills folder. It receives no global instructions and no commands. Spec `docs/specs/MUSE_CODE_AGENT.md`.
 - **2026-11-22** — The **Protections** card sets separate time limits for live sweeps and saved-home checks. Spec `docs/specs/SECRET_GUARD.md`, issue #1068.
 - **2026-11-18** — A vault value goes only to its selected MCP server when **Keep vault secrets out of agent shells** is On. Home saves, backups and timed live-home sweeps remove token patterns and exact vault values. Spec `docs/specs/SECRET_GUARD.md`, issue #1017.

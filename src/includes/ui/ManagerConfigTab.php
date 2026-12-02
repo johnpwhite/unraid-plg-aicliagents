@@ -26,7 +26,7 @@ $protectionKeys = [['guard_shell', '1'], ['guard_hooks', '1'], ['guard_view_help
 $protectionsGuardOn = (string)($config['shfs_guard'] ?? '1') === '1';
 $protectionsOn = 0;
 foreach ($protectionKeys as [$pk, $pd]) { if ($protectionsGuardOn && (string)($config[$pk] ?? $pd) === '1') $protectionsOn++; }
-$secretProtectionKeys = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers', 'guard_helper_secrets'];
+$secretProtectionKeys = ['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers', 'guard_helper_secrets', 'hub_secret_launcher'];
 $secretProtectionsOn = 0;
 foreach ($secretProtectionKeys as $sk) { if ((string)($config[$sk] ?? '1') === '1') $secretProtectionsOn++; }
 $secretSweepStatus = \AICliAgents\Services\SecretGuardService::sweepStatus();
@@ -584,6 +584,16 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <div class="aicli-settings-help">A helper that an agent starts gets no shared secret from the vault, and no general variable that looks like a secret. The agent that starts it may pass the names of secrets it has itself. Applies to helpers made from this version on.</div>
                             <?=aicli_help_panel('guard-helper-secrets')?>
+                        </dd>
+                        <?php /* HUB_SECRET_LAUNCHER.md (#1126): a server setting only. A person changes it here; no agent tool can. */ ?>
+                        <dt>Keep Config Hub secrets out of shared agent files <?=aicli_help_btn('hub-secret-launcher', 'Keep Config Hub secrets out of shared agent files')?></dt>
+                        <dd>
+                            <select name="hub_secret_launcher" data-aicli-weaker="0" data-aicli-protection="Keep Config Hub secrets out of shared agent files" data-aicli-confirm-text="Turning this Off writes the secret values of Config Hub servers into the settings files of the agents. Every workspace that shares the home, including a helper, can read them." aria-label="Keep Config Hub secrets out of shared agent files" data-testid="hub-secret-launcher" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['hub_secret_launcher'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['hub_secret_launcher'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <div class="aicli-settings-help">A Config Hub server that uses a secret from Secrets starts through the plugin. The secret is not written into the settings file of the agent, so a helper that shares the home cannot read it.</div>
+                            <?=aicli_help_panel('hub-secret-launcher')?>
                         </dd>
                         <?php /* SECRET_GUARD.md (#1017): these protections have their own workspace overrides and do not depend on the share guard master switch. */ ?>
                         <dt>Keep vault secrets out of agent shells <?=aicli_help_btn('secret-mcp-only', 'Keep vault secrets out of agent shells')?></dt>

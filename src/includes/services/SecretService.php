@@ -320,6 +320,14 @@ class SecretService {
     }
 
     /**
+     * #1126: like readIniFile(), but null when the file exists and cannot be parsed. The launcher uses the difference to say "damaged".
+     * @return array<string,string>|null
+     */
+    public static function readIniFileOrNull(string $file): ?array {
+        return self::readIniStrict($file);
+    }
+
+    /**
      * parse_ini_file for the vault, under a shared lock (never a blocking one: poll until a deadline, then read anyway).
      * Another file is parsed as before: it is replaced by a rename, so a reader never sees it half-written.
      * @return array<string,mixed>|false

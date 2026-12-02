@@ -260,7 +260,7 @@ class GitHomeService {
             '-c', 'credential.helper=',
             '-c', 'protocol.ext.allow=never',
             '-c', "$f.clean=$cmd clean",
-            '-c', "$f.smudge=$cmd smudge",
+            '-c', "$f.smudge=cat", // #1126: a checkout never resolves {KEY}
             '-c', "$f.required=true",
             '-c', "$c.clean=$cmd clean",
             '-c', "$c.smudge=cat",
@@ -501,7 +501,8 @@ class GitHomeService {
      *  - clean:  resolved secret VALUE -> {KEY}. Longest values first so a value that is a
      *            substring of another isn't partially clobbered; empty / <6-char values are
      *            skipped (a tiny "secret" would cause coincidental false-positive replaces).
-     *  - smudge: {KEY} -> resolved secret value.
+     *  - smudge: {KEY} -> resolved secret value. NOT used by git any more (#1126): the git filter smudges with `cat`, so a restore
+     *            never writes a vault value into a shared file. The mode stays as a pure function.
      * Only vault-shaped keys ([A-Z][A-Z0-9_]+) are considered.
      * @param array<string,mixed> $secrets KEY => value
      */
@@ -548,9 +549,9 @@ class GitHomeService {
     }
 
     /**
-     * Managed .gitattributes: route every per-agent MCP file (which HubProjector resolves
-     * {SECRET} placeholders into) through the clean/smudge filter, so the COMMITTED blob is
-     * sanitized while the working tree stays resolved. DERIVED from the MCP projector
+     * Managed .gitattributes: route every per-agent MCP file through the clean filter, so the COMMITTED blob is
+     * sanitized even if a person typed a secret into it. A server with a vault placeholder holds a launcher entry
+     * since #1126, so the working tree holds no resolved value; the smudge side is `cat`. DERIVED from the MCP projector
      * registry (minus the OAuth-excluded ~/.claude.json) so it can't drift.
      */
     public static function generateGitAttributes(): string {
@@ -564,8 +565,8 @@ class GitHomeService {
         sort($paths);
         $lines = [
             self::GI_FENCE_OPEN,
-            '# Sanitize resolved secrets out of the COMMITTED per-agent MCP files (the working',
-            '# tree stays resolved). Filter defined in .git/config (filter.' . self::SECRET_FILTER . '.*).',
+            '# Sanitize secrets out of the COMMITTED per-agent MCP files (a checkout never resolves a placeholder).',
+            '# Filter defined in .git/config (filter.' . self::SECRET_FILTER . '.*).',
         ];
         foreach ($paths as $rel) $lines[] = $rel . ' filter=' . self::SECRET_FILTER;
         $lines[] = '# The canonical MCP store: clean only, so a vault value that reached it is committed as {KEY}.';
@@ -600,7 +601,7 @@ class GitHomeService {
     private static function configureSecretFilter(): void {
         $cmd = escapeshellarg(\AICliAgents\Services\UtilityService::cliPhpBinary()) . ' ' . escapeshellarg(self::filterScriptPath());
         self::git(['config', 'filter.' . self::SECRET_FILTER . '.clean',  $cmd . ' clean']);
-        self::git(['config', 'filter.' . self::SECRET_FILTER . '.smudge', $cmd . ' smudge']);
+        self::git(['config', 'filter.' . self::SECRET_FILTER . '.smudge', 'cat']); // #1126: a checkout never resolves {KEY}
         self::git(['config', 'filter.' . self::SECRET_FILTER . '.required', 'true']);
         self::git(['config', 'filter.' . self::SECRET_FILTER_CLEAN_ONLY . '.clean',  $cmd . ' clean']);
         self::git(['config', 'filter.' . self::SECRET_FILTER_CLEAN_ONLY . '.smudge', 'cat']);

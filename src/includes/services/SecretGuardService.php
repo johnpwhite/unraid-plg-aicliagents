@@ -61,6 +61,77 @@ final class SecretGuardService
         '.config/muse/settings.json',
     ];
 
+    /** The ends that make a file a copy of a config file ("settings.json.bak", ".claude.json.backup.1700000000000", "config.toml.orig"). */
+    private const CONFIG_COPY_SUFFIX_RE = '/^(?:bak|backup[^\/]*|orig|old|save|saved|corrupted[^\/]*|\d{6,})$/iD';
+
+    /**
+     * #1126 M1: is this path (relative to the home) an agent's own copy of a config file of CONFIG_MCP_PATHS? Claude Code keeps
+     * `~/.claude.json.backup`, `~/.claude.json.corrupted.<time>` and `~/.claude/backups/.claude.json.backup.<time>`; other agents leave
+     * `.bak`, `.orig` and like files next to the file. A resolved vault value that the Config Hub wrote earlier can sit in such a copy.
+     * Only the name is looked at; nothing is read.
+     */
+    public static function isConfigCopy(string $relative): bool
+    {
+        $relative = ltrim(str_replace('\\', '/', $relative), '/');
+        if (preg_match('#^\.claude/backups/[^/]*\.claude\.json[^/]*$#D', $relative) === 1) return true;
+        $dir = dirname($relative);
+        $base = basename($relative);
+        foreach (self::CONFIG_MCP_PATHS as $path) {
+            if (dirname($path) !== $dir) continue;
+            $name = basename($path);
+            if (strlen($base) <= strlen($name) + 1 || strncmp($base, $name . '.', strlen($name) + 1) !== 0) continue;
+            if (preg_match(self::CONFIG_COPY_SUFFIX_RE, substr($base, strlen($name) + 1)) === 1) return true;
+        }
+        return false;
+    }
+
+    /**
+     * #1126 M1: the copies of config files that exist in a home, as paths relative to it. Looks at the folders of CONFIG_MCP_PATHS and
+     * `.claude/backups` one level deep. No link is followed.
+     * @return list<string>
+     */
+    public static function configCopyFiles(string $root): array
+    {
+        $root = rtrim($root, '/');
+        $dirs = ['.claude/backups' => true];
+        foreach (self::CONFIG_MCP_PATHS as $path) $dirs[dirname($path)] = true;
+        $out = [];
+        foreach (array_keys($dirs) as $dir) {
+            $abs = $dir === '.' ? $root : $root . '/' . $dir;
+            if (!is_dir($abs) || is_link($abs)) continue;
+            foreach (@scandir($abs) ?: [] as $entry) {
+                if ($entry === '.' || $entry === '..') continue;
+                $relative = $dir === '.' ? $entry : $dir . '/' . $entry;
+                if (!self::isConfigCopy($relative)) continue;
+                $file = $root . '/' . $relative;
+                if (is_file($file) && !is_link($file)) $out[$relative] = true;
+            }
+        }
+        return array_keys($out);
+    }
+
+    /**
+     * #1126 M1: scrub the copies of config files in a home: the exact vault values and the token patterns, like the live sweep. The
+     * Config Hub migration calls it, because it rewrites only the live files. It does not look at the sweep switch: it removes what an
+     * older version of the plugin wrote. A copy with an old, since changed value is not found (the vault holds only the current values).
+     * @return array{ok:bool,changed:list<string>,failed:list<string>}
+     */
+    public static function scrubConfigCopies(string $root): array
+    {
+        $known = self::knownSecrets();
+        $changed = [];
+        $failed = [];
+        foreach (self::configCopyFiles($root) as $relative) {
+            $file = rtrim($root, '/') . '/' . $relative;
+            $stat = self::fileStat($file);
+            if ($stat === false) { $failed[] = $relative; continue; }
+            $r = self::scrubTextFile($file, $known, $stat, false);
+            if (empty($r['ok'])) $failed[] = $relative;
+            elseif (!empty($r['changed'])) $changed[] = $relative;
+        }
+        return ['ok' => $failed === [], 'changed' => $changed, 'failed' => $failed];
+    }
+
     /** Find the protection policy for one workspace path. Unknown workspaces use the server default. */
     public static function enabledForPath(string $protection, ?string $path, string $agentId): bool
     {
@@ -247,7 +318,7 @@ final class SecretGuardService
     public static function fieldRedactionApplies(string $relative): bool
     {
         $relative = ltrim(str_replace('\\', '/', $relative), '/');
-        if (in_array($relative, self::CONFIG_MCP_PATHS, true)) return false;
+        if (in_array($relative, self::CONFIG_MCP_PATHS, true) || self::isConfigCopy($relative)) return false;
         if (strpos($relative, '.codex/shell_snapshots/') === 0) return true;
         $base = basename($relative);
         if (substr($base, -6) === '.jsonl' || substr($base, -4) === '.out' || substr($base, -4) === '.log') return true;
@@ -772,6 +843,10 @@ final class SecretGuardService
             $path = $root . '/' . $relative;
             if (is_file($path) && !is_link($path) && !isset($seen[$path])) $out[] = $path;
         }
+        foreach (self::configCopyFiles($root) as $relative) { // #1126 M1
+            $path = $root . '/' . $relative;
+            if (!isset($seen[$path])) { $seen[$path] = true; $out[] = $path; }
+        }
         return $out;
     }
 
@@ -782,7 +857,7 @@ final class SecretGuardService
 
     private static function isTextArtifact(string $relative): bool
     {
-        if (in_array($relative, self::CONFIG_MCP_PATHS, true)) return true;
+        if (in_array($relative, self::CONFIG_MCP_PATHS, true) || self::isConfigCopy($relative)) return true;
         if (strpos($relative, '.codex/shell_snapshots/') === 0) return true;
         if (strpos($relative, '.local/share/opencode2-xdg/data/opencode/shell/') === 0 && substr($relative, -4) === '.out') return true;
         $base = basename($relative);

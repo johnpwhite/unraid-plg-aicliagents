@@ -240,6 +240,11 @@ HTML,
 <p>On: a helper workspace that an agent starts gets no shared secret from the vault. It also gets no general variable whose name or value looks like a secret (for example a name with TOKEN, PASSWORD or API_KEY). The agent that starts the helper may name the vault secrets that the helper needs. It may name only secrets that it has itself, and each grant is written to the Activity log. Inside the helper's private view, the vault file and the secrets folder show only the allowed names. Off: a new helper gets the same secrets as every other workspace. On by default for helpers made from this version on. An older helper keeps its secrets until a person turns this On for it in its Protection settings.</p>
 <p>A helper is still root, so this stops an honest agent from holding a token it was not given. It does not stop a determined one. Only a restricted run is a real boundary.</p>
 HTML,
+    'hub-secret-launcher' => <<<'HTML'
+<p>On: a Config Hub server that uses a secret from Secrets starts through the plugin. The settings file of the agent holds no secret value. The plugin reads the secret when the server starts and gives it only to that server. A remote server that needs a secret header also runs through the plugin, which passes its messages on. A helper that shares the home cannot read the secret from the file.</p>
+<p>Off: the secret is written into the settings file, as in older versions. Every workspace that shares the home can read it. A server without a secret is not affected by this setting.</p>
+<p>A server that runs as a user other than root does not get the secret, because only root can read the vault.</p>
+HTML,
     'screen-read' => <<<'HTML'
 <p>Whether an agent in one workspace may read the screen of another workspace. Off stops it for every workspace. One workspace can have its own choice in its menu, Agent rights and limits.</p>
 HTML,

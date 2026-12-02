@@ -202,6 +202,9 @@ class ConfigService {
             'guard_hide_credentials_helpers'       => '1',
             // HELPER_SECRET_GUARD.md (#1106): a new helper gets no shared secret unless its parent names it.
             'guard_helper_secrets'                 => '1',
+            // HUB_SECRET_LAUNCHER.md (#1126): a Config Hub server that uses a vault secret starts through the plugin launcher, so the
+            // secret is not written into the shared agent files. A person turns it off on Settings only.
+            'hub_secret_launcher'                  => '1',
             // SECRET_GUARD.md (#1017): route vault values to MCP server entries, scrub durable snapshots,
             // and sweep live homes. All protections default on; only the Settings UI can change them.
             'secret_mcp_only'                      => '1',
@@ -762,7 +765,7 @@ class ConfigService {
         }
 
         // SECRET_GUARD.md (#1017): protections are binary, and a bad sweep interval keeps the safe default.
-        foreach (['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers', 'guard_helper_secrets'] as $secretGuardKey) {
+        foreach (['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers', 'guard_helper_secrets', 'hub_secret_launcher'] as $secretGuardKey) {
             if (array_key_exists($secretGuardKey, $newConfig)) {
                 $newConfig[$secretGuardKey] = ((string)$newConfig[$secretGuardKey] === '0') ? '0' : '1';
             }
@@ -983,6 +986,7 @@ class ConfigService {
         $oldHealthSchedule  = $config['health_check_schedule'] ?? '*/30 * * * *';
         $oldAdminTools      = (string)($config['admin_tools_enabled'] ?? '0');
         $oldShfsGuard       = (string)($config['shfs_guard'] ?? '1');
+        $oldHubLauncher     = (string)($config['hub_secret_launcher'] ?? '1');
         $oldVoiceEnabled    = (string)($config['voice_enabled'] ?? '0');
         $oldNotebookEnabled = (string)($config['notebook_enabled'] ?? '1');
         $oldResponsive      = (string)($config['responsive_priority'] ?? '0');
@@ -1091,7 +1095,9 @@ class ConfigService {
 
         // FEATURE_SWITCHES.md (#1010): the Relay switch and the Config Hub switch change what the Hub writes into each agent,
         // so a real change projects again at once (on: the entries come back; off: the plugin withdraws them from the agent files).
-        if ($featureMoved('relay_enabled') || $featureMoved('hub_enabled')) {
+        // HUB_SECRET_LAUNCHER.md (#1126): the launcher setting changes what the Hub writes for a server with a secret.
+        $hubLauncherMoved = (string)($config['hub_secret_launcher'] ?? '1') !== $oldHubLauncher;
+        if ($featureMoved('relay_enabled') || $featureMoved('hub_enabled') || $hubLauncherMoved) {
             try {
                 \AICliAgents\Services\Hub\HubProjector::projectAll();
             } catch (\Throwable $e) {

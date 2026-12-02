@@ -29,6 +29,7 @@ use AICliAgents\Services\AgentRegistry;
 use AICliAgents\Services\ConfigService;
 use AICliAgents\Services\FeatureSwitches;
 use AICliAgents\Services\LogService;
+use AICliAgents\Services\SecretGuardService;
 use AICliAgents\Services\SecretService;
 use AICliAgents\Services\StorageMountService;
 
@@ -795,6 +796,11 @@ class HubProjector {
         $driftAll = [];
         $writtenAgents = [];
 
+        // #1126 (spec 7.1): the secret migration (old resolved entries, copies of config files) runs once for each set of launcher servers.
+        // A run for a few agents (a launch) migrates its own files but does not set the mark.
+        $launchSig = $restrictedRunUser ? '' : self::launcherSignature($servers);
+        $migrate = $launchSig !== '' && (string)($state['secretLauncherMigrated'] ?? '') !== $launchSig;
+
         // Migration: strip the pre-rules-dir Claude CLAUDE.md fences before projecting.
         if (in_array('claude-code', $targets, true) && self::cleanupLegacyClaudeFences($home, $state)) {
             $writtenAgents[] = 'claude-code';
@@ -810,13 +816,15 @@ class HubProjector {
                 ];
                 continue;
             }
-            $requestedServers = self::enabledServersFor($servers, $agentId, $restrictedRunUser ? $vaultAllow : null);
+            $requestedServers = self::enabledServersFor($servers, $agentId, $restrictedRunUser ? $vaultAllow : null, $restrictedRunUser ? true : null);
             $agentServers = $requestedServers;
             if ($restrictedRunUser) {
                 unset($agentServers['aicli-admin'], $agentServers['aicli-relay']);
             }
+            if (!$restrictedRunUser) self::migrateResolvedSecretEntries($projector, $home, $servers, $agentId, $state, $migrate);
             $desired = $projector->desired($agentServers);
             $r = self::reconcileVendor($projector, $home, $desired, $state, true);
+            if (!$restrictedRunUser) $r['drift'] = self::annotateSecretDrift($r['drift'], $projector, $home, $servers, $agentId);
             $results[$projector->ledgerKey()] = ['agentId' => $agentId, 'written' => $r['written'],
                                                 'removed' => $r['removed'], 'drift' => $r['drift']];
             foreach ($r['drift'] as $d) $driftAll[] = $d;
@@ -935,6 +943,20 @@ class HubProjector {
             if (!in_array($id, $writtenAgents, true)) $writtenAgents[] = $id;
         }
 
+        if (!$restrictedRunUser) {
+            $markOk = true;
+            if ($migrate) {
+                // M1: the agents' own copies of their config files (backups) hold the old resolved value too.
+                $copies = SecretGuardService::scrubConfigCopies($home);
+                $markOk = $copies['ok'];
+                if ($copies['changed'] !== []) {
+                    LogService::log('hub project: scrubbed a vault value from ' . count($copies['changed']) . ' backup copy(ies) of agent config files', LogService::LOG_INFO, 'HubProjector');
+                }
+                if (!$markOk) LogService::log('hub project: could not scrub ' . count($copies['failed']) . ' backup copy(ies) of agent config files; the migration runs again next time', LogService::LOG_WARN, 'HubProjector');
+            }
+            if ($launchSig === '') $state['secretLauncherMigrated'] = '';
+            elseif ($migrate && $markOk && $targetAgentIds === null) $state['secretLauncherMigrated'] = $launchSig;
+        }
         if (self::$beforeLedgerSave !== null) (self::$beforeLedgerSave)();
         if ($restrictedRunUser) HubStore::saveLedgerFile($state, $runUserLedger);
         else HubStore::saveLedger($state);
@@ -1433,6 +1455,9 @@ class HubProjector {
                     HubStore::saveLedger($state);
                     self::untargetAgent($mcp, $projector->agentId(), $serverName);
                     return ['status' => 'ok', 'mode' => 'adopt', 'adopted' => 'deletion'];
+                }
+                if (self::isLauncherValue($theirs, $serverName)) {
+                    return ['status' => 'error', 'message' => 'This entry starts the server through the plugin launcher. Edit the server in the Config Hub.'];
                 }
                 $canonical = self::canonicalFromVendor($theirs, $mcp['servers'][$serverName] ?? null, $projector->agentId());
                 if ($canonical !== null && !empty($mcp['servers'][$serverName]['disabled'])) $canonical['disabled'] = true;
@@ -1969,12 +1994,194 @@ class HubProjector {
         return ['written' => $written, 'removed' => $removed, 'drift' => $drift];
     }
 
-    /** Servers enabled for an agent, env and header {KEY} placeholders resolved for projection. */
-    private static function enabledServersFor(array $servers, string $agentId, ?array $vaultAllow = null): array {
+    /** The plugin launcher that starts a server whose definition holds a vault placeholder (#1126). */
+    public const LAUNCHER = '/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/mcp-launch.php';
+
+    /**
+     * #1126: is the launcher on? The server setting "Keep Config Hub secrets out of shared agent files"
+     * (hub_secret_launcher, On by default). Off writes resolved values into the shared files, as older versions did.
+     * @phpstan-impure
+     */
+    public static function launcherWanted(): bool {
+        $cfg = class_exists('\AICliAgents\Services\ConfigService') ? \AICliAgents\Services\ConfigService::getConfig() : [];
+        return (string)($cfg['hub_secret_launcher'] ?? '1') !== '0';
+    }
+
+    /**
+     * The vault keys that a server definition names in env, headers or url. Internal keys never resolve, so they are left out.
+     * @return list<string>
+     */
+    public static function placeholderKeys(array $def): array {
+        $values = [];
+        foreach (['env', 'headers'] as $map) {
+            if (!empty($def[$map]) && is_array($def[$map])) foreach ($def[$map] as $v) $values[] = (string)$v;
+        }
+        if (!empty($def['url']) && is_string($def['url'])) $values[] = $def['url'];
+        $keys = [];
+        foreach ($values as $v) {
+            if (preg_match_all('/\{([A-Z][A-Z0-9_]{1,127})\}/', $v, $m)) {
+                foreach ($m[1] as $k) if (!SecretService::isInternalKey($k)) $keys[$k] = true;
+            }
+        }
+        return array_map('strval', array_keys($keys));
+    }
+
+    /** #1126: true when the definition holds a vault placeholder that the launcher must resolve. */
+    public static function needsLauncher(array $def): bool {
+        return self::placeholderKeys($def) !== [];
+    }
+
+    /** First 8 hex of the hash of the placeholder-form definition. Not secret. It changes the agent entry when the definition changes. */
+    public static function defRev(array $def): string {
+        $canon = [];
+        foreach (['transport', 'command', 'args', 'env', 'url', 'headers'] as $k) {
+            if (array_key_exists($k, $def)) $canon[$k] = $def[$k];
+        }
+        $sort = static function ($v) use (&$sort) {
+            if (!is_array($v)) return $v;
+            if ($v !== [] && array_keys($v) !== range(0, count($v) - 1)) ksort($v);
+            return array_map($sort, $v);
+        };
+        return substr(hash('sha256', (string)json_encode($sort($canon), JSON_UNESCAPED_SLASHES)), 0, 8);
+    }
+
+    /** #1126: the entry that a vendor file gets instead of a definition with a placeholder. It holds no value. */
+    public static function launcherDef(string $name, string $agentId, array $def): array {
+        return ['transport' => 'stdio', 'command' => 'php',
+                'args' => [self::LAUNCHER, '--server=' . $name, '--agent=' . $agentId, '--rev=' . self::defRev($def)]]
+            + array_intersect_key($def, ['enabledFor' => 1, 'disabled' => 1]);
+    }
+
+    /** True when the agent has at least one enabled server that the launcher now starts. */
+    private static function hasLauncherServer(array $servers, string $agentId): bool {
+        if (!self::launcherWanted()) return false;
+        foreach (self::enabledServersFor($servers, $agentId, null, true) as $name => $_) {
+            if (isset($servers[$name]) && self::needsLauncher($servers[$name])) return true;
+        }
+        return false;
+    }
+
+    /** The mark of one set of launcher servers: '' when there is none (or the setting is Off). It changes when a server joins, leaves or changes. */
+    private static function launcherSignature(array $servers): string {
+        if (!self::launcherWanted()) return '';
+        $parts = [];
+        foreach ($servers as $name => $def) {
+            if (!empty($def['disabled']) || empty($def['enabledFor']) || !self::needsLauncher($def)) continue;
+            $parts[] = $name . ':' . self::defRev($def);
+        }
+        if ($parts === []) return '';
+        sort($parts);
+        return substr(sha1(implode('|', $parts)), 0, 16);
+    }
+
+    /**
+     * #1126 (7.1 a): an old vendor entry that still holds a resolved value, or the placeholder form that a git restore put
+     * back, is the plugin's own old write. Mark it as ours, so the next write moves it to the launcher entry and no drift row
+     * appears. A value that a person edited stays as it is (annotateSecretDrift gives it a reason). Cheap and safe to repeat.
+     * @phpstan-impure
+     */
+    private static function migrateResolvedSecretEntries(VendorProjector $projector, string $home, array $servers, string $agentId, array &$state, bool $withVault = true): void {
+        if (!self::hasLauncherServer($servers, $agentId)) return;
+        $abs = $projector->absPath($home);
+        $ours = $projector->desired(self::enabledServersFor($servers, $agentId, null, false));
+        $cur = $projector->current($abs, array_keys($ours));
+        $old = null;
+        $plain = null;
+        $file = $projector->ledgerKey();
+        foreach ($ours as $key => $want) {
+            if (!array_key_exists($key, $cur)) continue;
+            $curHash = VendorProjector::valueHash($cur[$key]);
+            if ($curHash === VendorProjector::valueHash($want)) continue;
+            // The vault is read only for the first projection of a set of launcher servers ($withVault). The placeholder form needs no vault.
+            if ($withVault) $old ??= $projector->desired(self::enabledServersFor($servers, $agentId, null, true));
+            $plain ??= $projector->desired(array_filter($servers, static fn($d) => empty($d['disabled']) && in_array($agentId, $d['enabledFor'] ?? [], true)));
+            $isOld = isset($old[$key]) && $curHash === VendorProjector::valueHash($old[$key]);
+            $isPlain = isset($plain[$key]) && $curHash === VendorProjector::valueHash($plain[$key]);
+            if (!$isOld && !$isPlain) continue;
+            $entry = $state['projections'][$file] ?? [];
+            $entry['lastProjectedHash'][$key] = $curHash;
+            $entry['managedKeys'] = array_values(array_unique(array_merge($entry['managedKeys'] ?? [], [$key])));
+            $state['projections'][$file] = $entry;
+        }
+    }
+
+    /**
+     * #1126 (7.1 b): a drift row for an entry that still holds a vault value says so, in plain words. The file stays as it is.
+     * The row itself never carries the value (driftRec redacts it).
+     * @param array<int,array> $drift
+     * @return array<int,array>
+     * @phpstan-impure
+     */
+    private static function annotateSecretDrift(array $drift, VendorProjector $projector, string $home, array $servers, string $agentId): array {
+        if ($drift === [] || !self::hasLauncherServer($servers, $agentId)) return $drift;
+        $values = array_map('strval', array_keys(SecretGuardService::vaultValueSet(null, '')));
+        $abs = $projector->absPath($home);
+        foreach ($drift as $i => $rec) {
+            if (!in_array($rec['kind'] ?? '', ['modified', 'unmanaged_conflict'], true) || isset($rec['reason'])) continue;
+            // Only an entry of a server that the launcher starts: another server's entry is the person's own.
+            if ($projector instanceof JsonMcpProjector) {
+                $name = $projector->serverNameFromKey((string)$rec['key']);
+                if ($name === null || !isset($servers[$name]) || !self::needsLauncher($servers[$name])) continue;
+            }
+            $cur = $projector->current($abs, [(string)$rec['key']])[(string)$rec['key']] ?? null;
+            // Compare DECODED strings (not JSON text): a value with a quote, a backslash or a non-ASCII letter is JSON-escaped in the text.
+            if (self::holdsVaultValue($cur, $values)) {
+                $drift[$i]['reason'] = 'This entry still holds a secret value in a shared file. Overwrite it to move the server to the plugin launcher. '
+                    . 'A secret that was changed in Secrets since is not found here, so check the file for an old value.';
+                LogService::log('hub project: ' . $rec['file'] . ' ' . $rec['key'] . ' still holds a vault value', LogService::LOG_WARN, 'HubProjector');
+            } elseif (strpos((string)json_encode($cur, JSON_UNESCAPED_SLASHES), self::LAUNCHER) === false) {
+                // The old value may be one that is not in the vault any more (a key changed in Secrets): it cannot be found.
+                $drift[$i]['reason'] = 'The Config Hub now starts a server with a secret through the plugin launcher, but this entry is not in that form. '
+                    . 'If a secret was changed in Secrets since this entry was written, an old value may still be in the file: check the file, then overwrite it to move the server to the plugin launcher.';
+            }
+        }
+        return $drift;
+    }
+
+    /**
+     * Does a vendor value (a map, a list or the text of a fenced block) hold one of the vault values in any string?
+     * @param mixed $value
+     * @param list<string> $vaultValues
+     */
+    private static function holdsVaultValue($value, array $vaultValues): bool {
+        if (is_array($value)) {
+            foreach ($value as $k => $v) {
+                if (self::holdsVaultValue($v, $vaultValues) || (is_string($k) && self::holdsVaultValue($k, $vaultValues))) return true;
+            }
+            return false;
+        }
+        if (!is_string($value) || $value === '') return false;
+        foreach ($vaultValues as $secret) {
+            if ($secret === '') continue;
+            if (strpos($value, $secret) !== false) return true;
+            // The text of a fenced block (TOML, YAML) holds the value in its escaped form.
+            foreach (GitHomeService::escapedForms($secret) as $form) if (strpos($value, $form) !== false) return true;
+        }
+        return false;
+    }
+
+
+    /** True when a vendor value is a launcher entry for this server. */
+    private static function isLauncherValue($value, string $serverName): bool {
+        $text = (string)json_encode($value, JSON_UNESCAPED_SLASHES);
+        return strpos($text, self::LAUNCHER) !== false && strpos($text, '--server=' . $serverName) !== false;
+    }
+
+    /**
+     * Servers enabled for an agent. A server with a vault placeholder becomes a launcher entry (#1126), so no vault value
+     * reaches a shared file. $resolve = true (a restricted run) resolves the placeholders instead. $resolve = null follows
+     * the setting: Off resolves them, as older versions did.
+     */
+    private static function enabledServersFor(array $servers, string $agentId, ?array $vaultAllow = null, ?bool $resolve = null): array {
+        $resolve = $resolve ?? !self::launcherWanted();
         $out = [];
         foreach ($servers as $name => $def) {
             if (!empty($def['disabled'])) continue; // switched off for every agent
             if (!in_array($agentId, $def['enabledFor'] ?? [], true)) continue;
+            if (!$resolve && self::needsLauncher($def)) {
+                $out[$name] = self::launcherDef((string)$name, $agentId, $def);
+                continue;
+            }
             if (!empty($def['env']) && is_array($def['env'])) {
                 $def['env'] = self::resolvePlaceholders($def['env'], $vaultAllow);
             }
