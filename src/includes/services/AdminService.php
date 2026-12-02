@@ -553,13 +553,56 @@ class AdminService {
         foreach ($config as $key => $value) {
             $key = (string)$key;
             $entry = $meta[$key] ?? ['group' => 'other', 'description' => 'A plugin setting with no admin description yet.'];
-            $groups[$entry['group']][] = [
-                'key'         => $key,
-                'value'       => is_scalar($value) || $value === null ? $value : json_encode($value),
-                'description' => $entry['description'],
-            ];
+            $groups[$entry['group']][] = ['key' => $key]
+                + self::redactSettingValue($key, is_scalar($value) || $value === null ? $value : json_encode($value))
+                + ['description' => $entry['description']];
         }
         return ['groups' => $groups];
+    }
+
+    /** Key names that hold a secret (#1196). Matched case-insensitively. */
+    private const SECRET_NAME_PATTERN = '/(api_?key|key$|key\d|token|secret|passw(or)?d|pass$|credential|auth|bearer|cookie|private)/i';
+
+    /**
+     * Known non-secret switches whose names match the secret pattern. They keep their value only
+     * when it is a bool, an int or a short enum word (#1196).
+     */
+    private const SECRET_NAMED_SWITCHES = [
+        'guard_helper_secrets', 'guard_hide_credentials_helpers', 'hub_secret_launcher',
+        'notebook_allow_prod_secrets', 'secret_live_sweep', 'secret_mcp_only',
+        'secret_snapshot_limit_seconds', 'secret_snapshot_redaction',
+        'secret_sweep_interval_minutes', 'secret_sweep_limit_seconds',
+    ];
+
+    /**
+     * The one place that decides what an agent may see of a config value (#1196).
+     * Returns the field 'value', plus 'redacted' and 'set' when the value is hidden.
+     * A key whose name looks secret gets no value. Any other string passes through the
+     * redaction service. If redaction fails, the string is hidden (fail closed).
+     *
+     * @param callable|null $knownSecretsLoader test seam; returns the known-secret map
+     * @return array<string,mixed>
+     */
+    public static function redactSettingValue(string $key, $value, ?callable $knownSecretsLoader = null): array {
+        $set = $value !== null && $value !== '' && $value !== false;
+        $hide = ['value' => null, 'redacted' => true, 'set' => $set];
+        $secretName = (bool)preg_match(self::SECRET_NAME_PATTERN, $key);
+        $isSwitch = in_array(strtolower($key), self::SECRET_NAMED_SWITCHES, true);
+        if (!is_string($value)) {
+            return (!$secretName || $isSwitch || $value === null) ? ['value' => $value] : $hide;
+        }
+        if ($secretName) {
+            if ($isSwitch && preg_match('/^(0|1|on|off|yes|no|true|false|\d{1,9})$/iD', $value)) return ['value' => $value];
+            return $hide;
+        }
+        if ($value === '') return ['value' => $value];
+        try {
+            require_once __DIR__ . '/RedactionService.php';
+            $known = $knownSecretsLoader !== null ? $knownSecretsLoader() : RedactionService::loadKnownSecrets();
+            return ['value' => RedactionService::redact($value, $known)];
+        } catch (\Throwable $e) {
+            return $hide;
+        }
     }
 
     /**
