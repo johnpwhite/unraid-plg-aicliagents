@@ -238,6 +238,7 @@ class ConfigService {
             'spawn_max_total'                      => '16',
             'spawn_max_per_agent'                  => '8',
             'spawn_close_wait_minutes'             => '10',
+            'spawn_close_force_minutes'            => '15',
             'spawn_allow_unattended'               => '0',
             // AGENT_BACKGROUND_JOBS.md (#1076): durable jobs inherit the calling workspace's process controls.
             // Only a person changes these values; agents may choose lower limits for an individual job.
@@ -791,7 +792,7 @@ class ConfigService {
                 $newConfig[$moveKey] = (string)($moveOk ? (int)$moveRaw : $moveDefault);
             }
         }
-        foreach (['spawn_max_children' => [1, 10, 8], 'spawn_max_total' => [1, 20, 16], 'spawn_max_per_agent' => [1, 10, 8], 'spawn_close_wait_minutes' => [1, 120, 10]] as $spawnCap => [$capMin, $capMax, $capDefault]) {
+        foreach (['spawn_max_children' => [1, 10, 8], 'spawn_max_total' => [1, 20, 16], 'spawn_max_per_agent' => [1, 10, 8], 'spawn_close_wait_minutes' => [1, 120, 10], 'spawn_close_force_minutes' => [1, 120, 15]] as $spawnCap => [$capMin, $capMax, $capDefault]) {
             if (array_key_exists($spawnCap, $newConfig)) {
                 $capRaw = $newConfig[$spawnCap];
                 $capOk = is_scalar($capRaw) && preg_match('/^\d{1,3}$/D', (string)$capRaw) === 1
@@ -2275,6 +2276,35 @@ class ConfigService {
         return self::setWorkspaceProtections($id, $over);
     }
 
+    /** True only while saveWorkspacesFromBrowser() saves. See mergeWorkspaceSnapshot(). */
+    private static bool $browserSave = false;
+
+    /**
+     * #1187: the save of the workspace list that comes from a browser tab (the `save_workspaces` action). The browser never
+     * owns the server-written blocks `spawn` and `move`: a tab that loaded the list before the server wrote a report or a
+     * close mark must not put its old copy back. The merge keeps those blocks as they are on disk now. The merge runs under
+     * the workspaces lock, so the stored copy is the current one.
+     *
+     * @param array<string,mixed> $data
+     * @param list<string> $removedIds
+     */
+    public static function saveWorkspacesFromBrowser($data, array $removedIds = []) {
+        $busy = false;
+        $ok = self::withWorkspacesLock(static function () use ($data, $removedIds) {
+            self::$browserSave = true;
+            try {
+                return self::saveWorkspaces($data, $removedIds);
+            } finally {
+                self::$browserSave = false;
+            }
+        }, $busy);
+        if ($busy) {
+            self::$lastWorkspaceSaveMessage = 'The workspace list is busy with another save, so this change was not saved. Retry in a moment.';
+            return false;
+        }
+        return $ok;
+    }
+
     /** True only while updateParentTie() saves. See mergeWorkspaceSnapshot(). */
     private static bool $parentTieWriter = false;
 
@@ -2687,6 +2717,13 @@ class ConfigService {
                         }
                     }
                     if (!array_key_exists('runAs', $session) && array_key_exists('runAs', $prior)) $session['runAs'] = $prior['runAs'];
+                    // #1187: a save from a browser keeps the whole `spawn` block and the `move` block as they are on disk now.
+                    if (self::$browserSave) {
+                        foreach (['spawn', 'move'] as $serverBlock) {
+                            if (array_key_exists($serverBlock, $prior)) $session[$serverBlock] = $prior[$serverBlock];
+                            else unset($session[$serverBlock]);
+                        }
+                    }
                 } else {
                     // The writer sends the whole record: a key it leaves out is removed, but runAs is not part of the tie.
                     if (!array_key_exists('runAs', $session) && array_key_exists('runAs', $prior)) $session['runAs'] = $prior['runAs'];

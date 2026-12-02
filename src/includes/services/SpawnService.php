@@ -56,6 +56,9 @@ class SpawnService
     public const PANE_WAIT_SECONDS = 30;
     /** A reported sub-agent or script run closes only after this many seconds, so its last reply can finish. */
     public const CLOSE_AFTER_REPORT_SECONDS = 5;
+
+    /** #1185: a reported auto-close sub-agent with no close_pending mark is closed after this many seconds; a wait longer than this is said once on the ledger. */
+    public const CLOSE_GRACE_NO_MARK_SECONDS = 120;
     /** The longest per-spawn time limit, in minutes (one day). */
     public const MAX_MINUTES_LIMIT = 1440;
 
@@ -67,6 +70,8 @@ class SpawnService
         'spawn_max_per_agent' => '8',
         'spawn_allow_unattended' => '0',
         'spawn_close_wait_minutes' => '10',
+        // #1185: the hard limit. A reported sub-agent that is still open after this many minutes is closed anyway.
+        'spawn_close_force_minutes' => '15',
         // SETTINGS_2026_11.md S3, S11: time limit (0 = none), what happens at the limit, allowed agent kinds ('' = all), nested sub-agents.
         'spawn_max_minutes' => '0',
         'spawn_on_timeout' => 'notify',
@@ -107,6 +112,10 @@ class SpawnService
     public static $startRunner = null;
     /** @var callable|null fn(string $id, string $agentId, string $path): array. Replaces the graceful close. */
     public static $closeRunner = null;
+    /** @var callable|null fn(string $id): void. #1185: replaces the stop of what still runs under a force-closed sub-agent (descendants, ttyd, tmux). */
+    public static $forceStopper = null;
+    /** @var callable|null fn(string $id): void. #1185: replaces BackgroundJobService::workspaceClosed() in a forced close. */
+    public static $jobsClosedNotifier = null;
     /** @var callable|null fn(string $agentId, string $id): array{ready:bool,reason:string}. Replaces the pane gate. */
     public static $paneGate = null;
     /** @var callable|null fn(string $agentId, string $id): string. Replaces the pane capture. */
@@ -207,6 +216,17 @@ class SpawnService
     public static function closeWaitSeconds(): int
     {
         return self::cap('spawn_close_wait_minutes') * 60;
+    }
+
+    /**
+     * #1185: the hard limit, in seconds. A reported auto-close sub-agent that is still open this long after its report is
+     * closed anyway, also when its pane looks busy or a close failed. The server setting is `spawn_close_force_minutes`
+     * (1 to 120, default 15).
+     */
+    public static function forceCloseSeconds(): int
+    {
+        // The hard limit never undercuts the close wait setting (#984): the longer of the two applies.
+        return max(self::cap('spawn_close_force_minutes'), self::cap('spawn_close_wait_minutes')) * 60;
     }
 
     /** The workspace id of the caller, checked against the process tree (CallerIdentity, #991). '' means a person's shell or a remote client. */
@@ -447,10 +467,16 @@ class SpawnService
      */
     private static function updateRecord(string $id, callable $change): bool
     {
-        $record = self::findRecord($id);
-        if ($record === null) return false;
-        $record = $change($record);
-        return ConfigService::saveWorkspaces(['sessions' => [$record]], []);
+        // #1185: the read, the change and the write run under the workspace list lock (it is re-entrant), so a restart that
+        // wrote its record a moment ago is never written over with an older copy.
+        $busy = false;
+        $saved = ConfigService::withWorkspacesLock(static function () use ($id, $change): bool {
+            $record = self::findRecord($id);
+            if ($record === null) return false;
+            $record = $change($record);
+            return ConfigService::saveWorkspaces(['sessions' => [$record]], []);
+        }, $busy);
+        return !$busy && $saved === true;
     }
 
     /** The sub-agent marks of a new record: who started it, for what, and how it ends. @return array<string,mixed> */
@@ -495,6 +521,7 @@ class SpawnService
             'overdueAt' => $s['overdue_at'] ?? null,
             'state' => $withLiveState ? self::state($record) : (string)($s['state'] ?? ''),
             'report' => $report,
+            'closeWait' => is_array($s['close_wait'] ?? null) ? (string)($s['close_wait']['reason'] ?? '') : '',
         ];
         $wt = $s['worktree'] ?? null;
         if (is_array($wt)) $view['worktree'] = ['path' => (string)($wt['path'] ?? ''), 'branch' => (string)($wt['branch'] ?? '')];
@@ -567,6 +594,9 @@ class SpawnService
             if (!is_array($w) || !self::isHelper($w)) continue;
             $wid = (string)($w['id'] ?? '');
             if ($wid === '' || !ProcessManager::isRunning($wid)) continue;
+            // #1185: a sub-agent that reported and closes by itself is on the close path. While it waits it uses no slot of any
+            // limit. One without auto-close may get more work, so it keeps counting.
+            if ((string)($w['spawn']['state'] ?? '') === 'reported_done' && !empty($w['spawn']['auto_close'])) continue;
             $parentOf = (string)($w['spawn']['parent'] ?? $w['createdBy'] ?? '');
             if ($parentOf === $parentId) $mine++;
             // A workspace that a person moved under a parent is not a sub-agent that this tool started: it does not use the
@@ -1860,7 +1890,7 @@ class SpawnService
                 // A restarted sub-agent is not "done" any more, and the sweep must not close it again at once.
                 self::updateRecord($id, static function (array $rec): array {
                     $rec['spawn']['state'] = 'starting';
-                    unset($rec['spawn']['close_pending']);
+                    unset($rec['spawn']['close_pending'], $rec['spawn']['close_wait']);
                     return $rec;
                 });
             }
@@ -2134,7 +2164,7 @@ class SpawnService
      *
      * @return array<string,mixed>
      */
-    public static function closeHelper(string $id, bool $notify, bool $anyKind = false): array
+    public static function closeHelper(string $id, bool $notify, bool $anyKind = false, bool $force = false): array
     {
         $record = self::findRecord($id);
         if ($record === null) return ['error' => "No workspace with id '$id' was found. It may be closed already."];
@@ -2154,7 +2184,16 @@ class SpawnService
         AutoLaunchSuppression::suppress($id);
         if (ProcessManager::isRunning($id)) {
             $closed = self::closeProcess($id, $agentId, $path);
-            if (($closed['status'] ?? '') !== 'ok') {
+            // #1185: a busy close (a start, close or restart holds the launch lock) and a close from inside a hidden view are
+            // never forced: the next sweep tries again.
+            $unforceable = ($closed['status'] ?? '') === 'busy'
+                || in_array((string)($closed['reason'] ?? ''), ['launch_in_progress', 'not_visible_from_view'], true);
+            if (($closed['status'] ?? '') !== 'ok' && $force && !$unforceable && self::stillReportedForForce($id, $spawn)) {
+                // #1185: the hard limit. A close that keeps failing must not keep a finished sub-agent open for ever: stop what
+                // still runs under its session, then go on with the removal.
+                error_log('aicli-spawn: workspace ' . $id . ' forced closed after a failed close: ' . (string)($closed['message'] ?? ''));
+                self::forceStop($id);
+            } elseif (($closed['status'] ?? '') !== 'ok') {
                 ConfigService::clearWorkspaceDeleting($id);
                 self::undoOwnMark($id, $wasSuppressed);
                 return ['error' => (string)($closed['message'] ?? "Workspace '$name' could not be closed.")];
@@ -2207,6 +2246,35 @@ class SpawnService
             if ($notify) self::notify("$noun closed: " . $name, $detail, $id);
         }
         return $result;
+    }
+
+    /** #1185: is this still the same finished report that the sweep read? A restart or a new report says no. @param array<string,mixed> $spawn */
+    private static function stillReportedForForce(string $id, array $spawn): bool
+    {
+        $now = self::findRecord($id);
+        $s = is_array($now['spawn'] ?? null) ? $now['spawn'] : [];
+        return (string)($s['state'] ?? '') === 'reported_done'
+            && (int)($s['report']['at'] ?? -1) === (int)($spawn['report']['at'] ?? -2);
+    }
+
+    /**
+     * #1185: what the normal close does after the graceful close: stop what runs under the session (child processes, ttyd, the
+     * tmux socket, run files) and end its background jobs. Best effort; the caller removes the record.
+     */
+    private static function forceStop(string $id): void
+    {
+        try {
+            if (self::$forceStopper !== null) {
+                (self::$forceStopper)($id);
+            } else {
+                ProcessManager::terminateSessionDescendants($id);
+                ProcessManager::stopTerminal($id, true, 'stop');
+            }
+        } catch (\Throwable $e) { /* best effort */ }
+        try {
+            if (self::$jobsClosedNotifier !== null) (self::$jobsClosedNotifier)($id);
+            else BackgroundJobService::workspaceClosed($id);
+        } catch (\Throwable $e) { /* best effort */ }
     }
 
     /**
@@ -2642,22 +2710,51 @@ class SpawnService
         $waiting = 0;
         try {
             foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $w) {
-                if (!is_array($w) || !self::isHelper($w) || empty($w['spawn']['close_pending'])) continue;
+                if (!is_array($w) || !self::isHelper($w)) continue;
+                $pending = !empty($w['spawn']['close_pending']);
+                // #1185: a reported sub-agent with auto-close but no close_pending mark (the report call ended before the mark
+                // was written) is closed too, after a grace time. The report is saved, so nothing is lost.
+                $unmarked = !$pending && (string)($w['spawn']['state'] ?? '') === 'reported_done'
+                    && !empty($w['spawn']['auto_close']) && is_array($w['spawn']['report'] ?? null);
+                if (!$pending && !$unmarked) continue;
                 $isRun = (string)($w['spawn']['run']['runId'] ?? '') !== '';
                 if ($runsOnly !== null && $isRun !== $runsOnly) continue;
                 $id = (string)($w['id'] ?? '');
                 if ($id === '') continue;
                 $reportedAt = (int)($w['spawn']['report']['at'] ?? 0);
-                if (self::now() - $reportedAt < self::CLOSE_AFTER_REPORT_SECONDS) { $waiting++; continue; }
+                $age = self::now() - $reportedAt;
+                if ($age < ($pending ? self::CLOSE_AFTER_REPORT_SECONDS : self::CLOSE_GRACE_NO_MARK_SECONDS)) { $waiting++; continue; }
+                $forced = $age >= self::forceCloseSeconds();
+                $reason = '';
                 if (ProcessManager::isRunning($id) && !self::gate((string)($w['agentId'] ?? ''), $id)['ready']
                     && !self::idleForAutoClose((string)($w['agentId'] ?? ''), $id)) {
                     // #984: a pane that stays busy (a background shell, a spinner) must not keep a reported sub-agent open
                     // for ever. After the maximum wait the close goes on. It is the same graceful close.
-                    if (self::now() - $reportedAt < self::closeWaitSeconds()) { $waiting++; continue; }
+                    if ($age < self::closeWaitSeconds() && !$forced) {
+                        self::noteCloseWait($w, 'pane busy', $age);
+                        $waiting++;
+                        continue;
+                    }
+                    $reason = 'pane busy';
                     error_log('aicli-spawn: workspace ' . $id . ' closed after report, pane still busy');
                 }
                 $r = self::closeHelper($id, true);
-                if (isset($r['error'])) { $waiting++; continue; }
+                if (isset($r['error'])) {
+                    $reason = 'close error: ' . (string)$r['error'];
+                    if (!$forced) {
+                        self::noteCloseWait($w, $reason, $age);
+                        $waiting++;
+                        continue;
+                    }
+                    // #1185: the hard limit. Close anyway.
+                    $r = self::closeHelper($id, true, false, true);
+                    if (isset($r['error'])) { self::noteCloseWait($w, 'close error: ' . (string)$r['error'], $age); $waiting++; continue; }
+                }
+                if ($forced && $reason !== '') {
+                    self::emit('workspace.autoclose_forced', ['workspaceId' => $id, 'agentId' => (string)($w['agentId'] ?? '')],
+                        "Sub-agent '" . (string)($w['name'] ?? $id) . "' closed at the hard limit",
+                        ['parent' => (string)($w['spawn']['parent'] ?? ''), 'reason' => $reason, 'minutesSinceReport' => intdiv($age, 60)]);
+                }
                 $closed[] = $id;
             }
             if ($runsOnly !== true) {
@@ -2667,6 +2764,40 @@ class SpawnService
             // Advisory: the next tick tries again.
         }
         return ['closed' => $closed, 'waiting' => $waiting];
+    }
+
+    /**
+     * #1185: remember why a reported sub-agent still waits to close. After more than two minutes, write the reason into the
+     * record (the drawer shows it) and emit `workspace.autoclose_waiting` once for each sub-agent. Never throws.
+     *
+     * @param array<string,mixed> $w
+     */
+    private static function noteCloseWait(array $w, string $reason, int $age): void
+    {
+        try {
+            if ($age <= self::CLOSE_GRACE_NO_MARK_SECONDS) return;
+            $id = (string)($w['id'] ?? '');
+            $seen = is_array($w['spawn']['close_wait'] ?? null) ? $w['spawn']['close_wait'] : [];
+            if (empty($w['spawn']['close_pending'])) $reason .= '; no close mark';
+            $reason = self::safeText($reason, 200);
+            if ((string)($seen['reason'] ?? '') === $reason) return;
+            $at = self::now();
+            $wrote = false;
+            // The check of the state is inside the locked read-change-write: a sub-agent that was restarted meanwhile is left alone.
+            $saved = self::updateRecord($id, static function (array $rec) use ($reason, $at, &$wrote): array {
+                if ((string)($rec['spawn']['state'] ?? '') !== 'reported_done') return $rec;
+                $rec['spawn']['close_wait'] = ['reason' => $reason, 'since' => (int)($rec['spawn']['close_wait']['since'] ?? $at)];
+                $wrote = true;
+                return $rec;
+            });
+            // The event follows a note that is really saved. A save that fails says nothing, so a failing save cannot repeat it on every sweep.
+            if (!$saved || !$wrote) return;
+            self::emit('workspace.autoclose_waiting', ['workspaceId' => $id, 'agentId' => (string)($w['agentId'] ?? '')],
+                "Sub-agent '" . (string)($w['name'] ?? $id) . "' reported and waits to close",
+                ['parent' => (string)($w['spawn']['parent'] ?? ''), 'reason' => $reason, 'minutesSinceReport' => intdiv($age, 60)]);
+        } catch (\Throwable $e) {
+            // Advisory.
+        }
     }
 
     /**

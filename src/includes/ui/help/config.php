@@ -305,6 +305,9 @@ HTML,
     'spawn-close-wait' => <<<'HTML'
 <p>After a sub-agent reports its result, the plugin closes it when its screen is idle. Some sub-agents keep a busy screen, for example when a background shell runs. This is the longest wait, in minutes, before the plugin closes the sub-agent anyway. The close is the normal graceful close. The default is 10. The range is 1 to 120. A background shell that OpenCode 2 lists in its footer does not count as busy, so the sub-agent closes at once.</p>
 HTML,
+    'spawn-close-force' => <<<'HTML'
+<p>The hard limit for a sub-agent that has reported its result. When it is still open this many minutes after its report, the plugin closes it anyway. This holds even when its screen looks busy or a close failed. The limit is never shorter than the setting "Close a reported sub-agent after". A sub-agent with no close mark is closed after 2 minutes at the earliest, so a limit below 2 minutes cannot act sooner for it. A close that is busy because you start or restart the workspace is not forced. The event list shows the reason (workspace.autoclose_forced).</p>
+HTML,
     'spawn-unattended' => <<<'HTML'
 <p>Lets a sub-agent run without asking you for permission, for example Codex without its sandbox. This works only in a worktree that the plugin made. Off by default, because it lowers the protection of the agent.</p>
 HTML,

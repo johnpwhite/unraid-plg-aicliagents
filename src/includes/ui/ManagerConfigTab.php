@@ -1995,6 +1995,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('spawn-close-wait')?>
                         </dd>
 
+                        <dt>Close a reported sub-agent at the latest after <?=aicli_help_btn('spawn-close-force', 'Close a reported sub-agent at the latest after')?></dt>
+                        <dd>
+                            <div class="input-row">
+                                <input type="number" name="spawn_close_force_minutes" aria-label="Close a reported sub-agent at the latest after" data-testid="spawn-close-force" value="<?=htmlspecialchars((string)($config['spawn_close_force_minutes'] ?? '15'), ENT_QUOTES, 'UTF-8')?>" min="1" max="120" style="width: 60px !important; flex-shrink: 0;" <?=$autoSave?>>
+                                <span style="opacity:0.75; font-size:11px;">minutes after its report, whatever its screen shows</span>
+                            </div>
+                            <?=aicli_help_panel('spawn-close-force')?>
+                        </dd>
+
                         <dt>Let sub-agents run without asking <?=aicli_help_btn('spawn-unattended', 'Let sub-agents run without asking')?></dt>
                         <dd>
                             <select name="spawn_allow_unattended" aria-label="Let sub-agents run without asking" data-testid="spawn-allow-unattended" style="width: 100%;" <?=$autoSave?>>

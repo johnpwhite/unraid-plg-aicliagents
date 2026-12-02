@@ -62,6 +62,7 @@ final class ProtectionChangeRecorder {
         'spawn_max_total'               => 'Sub-agent limit for the server',
         'spawn_max_per_agent'           => 'Sub-agent limit for each agent kind',
         'spawn_close_wait_minutes'      => 'Wait before a sub-agent workspace closes (minutes)',
+        'spawn_close_force_minutes'     => 'Hard limit before a reported sub-agent workspace is closed (minutes)',
         'spawn_allow_unattended'        => 'Unattended launch of sub-agents',
         // AGENT_BACKGROUND_JOBS.md (#1076).
         'background_jobs_enabled'                => 'Background jobs',

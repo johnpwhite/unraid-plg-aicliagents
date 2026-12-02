@@ -380,6 +380,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-12-02** — A sub-agent that has reported its result but is not closed yet shows "reported, waiting to close" in the drawer, with the reason. The plugin closes it after 2 minutes at the latest when it has no close mark, and after the hard limit in **Settings** otherwise. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #1185.
 - **2026-11-30** — **Choose conversation…** also lists the earlier conversations of a folder for Muse Code, Kimi Code and Grok Build, and Ctrl-C then Enter in the pane of these agents resumes the same conversation. Spec `docs/specs/RESUME_IDENTITY_PER_WORKSPACE.md`, issues #1127, #1134.
 - **2026-11-30** — **Protection settings…** shows **Keep shared secrets from helpers** with the field **Secrets this helper may get**. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1106.
 - **2026-11-27** — On a phone, **Change agent** sits in the same row as the chosen agent in **New workspace**. Issue #1104.

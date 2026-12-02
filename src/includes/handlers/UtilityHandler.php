@@ -363,7 +363,7 @@ class UtilityHandler {
             // AGENT_SPAWN_WORKSPACE.md (gap 5): read the helper records among the closed workspaces BEFORE the save
             // removes them, so a helper that a person closed gets the same clean-up as an autoClose helper.
             $closedHelpers = is_array($removedIds) ? \AICliAgents\Services\SpawnService::helperRecordsAmong($removedIds) : [];
-            if (!aicli_save_workspaces($data, is_array($removedIds) ? $removedIds : [])) {
+            if (!\AICliAgents\Services\ConfigService::saveWorkspacesFromBrowser($data, is_array($removedIds) ? $removedIds : [])) {
                 return ['status' => 'error', 'message' => \AICliAgents\Services\ConfigService::lastWorkspaceSaveMessage() ?? 'Could not save workspace state'];
             }
             // The browser saves the list while the close is still under way, so the clean-up is queued and runs when the
