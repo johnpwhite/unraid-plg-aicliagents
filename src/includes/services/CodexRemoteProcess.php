@@ -434,7 +434,12 @@ final class CodexRemoteProcess {
         $parent = dirname($path);
         clearstatcache(true, $parent);
         $parentStat = @lstat($parent);
-        if (!is_array($parentStat)) return false;
+        // A missing parent folder (ChatGPT Remote never ran, #1192) holds no socket. A parent that exists but is a
+        // link or an odd type stays unprovable. lstat fails with ENOENT for a missing entry; any other failure is unknown.
+        if (!is_array($parentStat)) {
+            clearstatcache(true, $parent);
+            return !file_exists($parent) && !is_link($parent) && self::workspacePathDefinitelyAbsent($parent);
+        }
         if (!isset($parentStat['mode']) || (($parentStat['mode'] & 0170000) !== 0040000) || is_link($parent)) return false;
         $entries = @scandir($parent);
         return is_array($entries) && !in_array(basename($path), $entries, true);

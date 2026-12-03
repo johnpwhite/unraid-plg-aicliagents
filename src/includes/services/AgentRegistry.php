@@ -880,6 +880,9 @@ class AgentRegistry {
                 // Without this, a downgrade or a pinned version never takes
                 // effect for a user whose managed HOME ever ran a newer copilot.
                 'default_envs' => ['COPILOT_AUTO_UPDATE' => 'false'],
+                // #1188: Copilot unpacks each version into one folder here (300 to 380 MB) and never removes the old
+                // ones. The plugin removes the folders of versions that are not installed (HomeCacheService).
+                'version_cache_dirs' => ['.cache/copilot/pkg/linux-x64'],
             ],
             'codex-cli' => [
                 'id' => 'codex-cli',
@@ -1456,7 +1459,7 @@ class AgentRegistry {
      * Optional $probedMtime (unix timestamp) is stored as 'probed_mtime' to
      * support mtime-throttled self-heal (maybeRefreshVersion).
      */
-    public static function saveVersion($agentId, $version, ?int $probedMtime = null) {
+    public static function saveVersion($agentId, $version, ?int $probedMtime = null, bool $sweepHomeCaches = false) {
         self::mutateVersions(function (array &$versions) use ($agentId, $version, $probedMtime): void {
             $existing = $versions[$agentId] ?? null;
 
@@ -1480,6 +1483,11 @@ class AgentRegistry {
                 $versions[$agentId] = $entry;
             }
         });
+        // #1188: only an install, upgrade or restore path asks for this (the version self-heal during a page render does not).
+        if ($sweepHomeCaches && is_string($version) && preg_match('/^\d+\.\d+\.\d+/', $version) === 1) {
+            $agent = self::getDefaultAgents()[$agentId] ?? null;
+            if (is_array($agent) && !empty($agent['version_cache_dirs'])) HomeCacheService::sweepAfterInstall((string)$agentId);
+        }
     }
 
     /**

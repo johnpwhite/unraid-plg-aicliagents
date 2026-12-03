@@ -7,6 +7,7 @@
 #                                      exit 3 (status busy) while a process uses the home
 #   home-cache.sh reapply              apply the current settings to every mounted plain home
 #   home-cache.sh repoint-ram          array stop: move pool cache binds to RAM
+#   home-cache.sh sweep <user>        remove old agent version cache folders of one home; write the cache-full notice (#1188)
 #
 # Test seams: AICLI_HOME_CACHE_BASE, AICLI_PERSIST_PATH (replaces the home storage path).
 
@@ -38,6 +39,9 @@ case "${1:-}" in
         home_cache_reapply_all; echo '{"status":"ok"}' ;;
     repoint-ram)
         home_cache_repoint_ram_all; echo '{"status":"ok"}' ;;
+    sweep)
+        _hc_user_ok "${2:-}" || { echo '{"status":"error","message":"invalid user"}'; exit 64; }
+        AICLI_HC_SWEEP_FG=1 _hc_version_sweep "$2"; echo '{"status":"ok"}' ;;
     *)
-        echo "usage: home-cache.sh <status|clear> <user> | reapply | repoint-ram" >&2; exit 64 ;;
+        echo "usage: home-cache.sh <status|clear> <user> | reapply | repoint-ram | sweep <user>" >&2; exit 64 ;;
 esac

@@ -457,6 +457,10 @@ Three fields in the **Configuration** tab control this:
 
 When the pool is not mounted, for example while the array is stopped, the caches use RAM. When you stop the array, the plugin moves the caches from the pool to RAM first. If a program still has a file open in a cache at that moment, Unraid waits for it to close, as for any other open file on the pool; the plugin log names the program. When the array starts again, the caches go back to the pool the next time the home starts.
 
+**Old agent versions in the cache.** Some agents, for example GitHub Copilot, unpack each new version into its own folder in the cache (300 to 380 MB each) and never remove the old ones. After a few updates this can fill the memory cache, and the agent then stops with "no space left on device" when it starts. The plugin removes the folders of the versions that are not installed. It does this after an install or an update, and when a home starts. It keeps a version folder while a program still uses it, also when other workspaces of the same home run. There is no setting for this: it only removes copies that the agent unpacks again when it needs them.
+
+**Cache almost full.** When the memory cache of a home is over 90% full, the Activity tray shows one notice. It names the biggest folder and tells you what to do: use **Clear caches** on the Storage tab, raise **Memory for caches, per home**, or choose **A folder on a pool** for **Caches of plain-folder homes** in the Configuration tab. The notice comes at most once an hour for each home, and at most three times until the cache falls below 85%.
+
 The first time a home starts after this feature is on, the plugin removes the old cache content from the boot disk once. It does this only while no workspace of that home runs. The Activity tray shows how much space it freed.
 
 **Clear caches** (on the line **Home** *name*: **caches** of the **Boot disk space** card; see "Boot disk space") empties the cache folders of a home. The dialog shows the size it frees, from the last measure, with the time of that measure. The button works only while no workspace of that home runs. A home with layers is not changed: the merge of layers already drops its caches.
@@ -770,6 +774,8 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 
 <details>
 <summary>Change history</summary>
+
+- **2026-12-02** — The plugin removes old unpacked agent versions (GitHub Copilot first) from the memory cache after an install and when a home starts. It shows one notice when the memory cache is over 90% full (docs/specs/BOOT_DISK_SPACE.md, #1188).
 
 - **2026-11-30** — A saved-layer problem offers **Check layers again**. The plugin checks every saved layer and clears the halt only when all layers pass. It records the person, time and result in the Activity tray. Spec `docs/specs/STORAGE_HALT_OVERLAY.md`, issue #1131.
 - **2026-11-30** — Stopping the array with the home on a pool ends the sessions and releases the home, and it no longer unmounts the user shares and pools. Boot waits for a pool that mounts late, and a home with merges switched off no longer fills the boot disk log. Spec `docs/specs/SHUTDOWN_BAKE.md`, issues #1128, GitHub #44 #43 #38 #36 #35.

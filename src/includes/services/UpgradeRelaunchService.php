@@ -429,7 +429,7 @@ class UpgradeRelaunchService
         if ($installedVersion !== '' && AgentRegistry::isSafeVersionString($installedVersion)) {
             // The worker records a candidate only after the supervisor confirms
             // that its layer is live. While parked, versions.json stays active-old.
-            AgentRegistry::saveVersion($agentId, $installedVersion);
+            AgentRegistry::saveVersion($agentId, $installedVersion, null, true);
         }
         if ($publishComplete === null) {
             $publishComplete = static function (string $id): void {

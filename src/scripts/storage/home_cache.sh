@@ -268,6 +268,42 @@ _hc_tray_note() {
         \AICliAgents\Services\ActivityService::finish($op, $argv[3]);' -- "$inc" "$1" "$2" >/dev/null 2>&1 || true
 }
 
+# _hc_version_sweep <id> — #1188: after the mount of home <id>, remove the unpacked version folders of agents
+# that are not the installed one (registry field version_cache_dirs), and write the "cache over 90%" notice,
+# for THAT home only. It runs in the background (setsid, its own folder), so a mount never waits for it;
+# the PHP side writes its own log lines. Not run when AICLI_HC_NO_SWEEP=1 (the array-stop re-point), in a
+# sandboxed test run (AICLI_JOBS_DIR set), without php or the manager. AICLI_HC_SWEEP_FG=1 (a test seam)
+# runs it in the foreground. Never fails the mount.
+_hc_version_sweep() {
+    local id="${1:-}"
+    [ -n "$id" ] || return 0
+    [ -z "${AICLI_JOBS_DIR:-}" ] || return 0
+    [ -z "${AICLI_HC_NO_SWEEP:-}" ] || return 0
+    local inc="${AICLI_MANAGER_PHP:-/usr/local/emhttp/plugins/unraid-aicliagents/src/includes/AICliAgentsManager.php}"
+    [ -f "$inc" ] && command -v php >/dev/null 2>&1 || return 0
+    if [ -n "${AICLI_HC_SWEEP_FG:-}" ]; then
+        ( cd / && timeout 60 php -d display_errors=0 -r '
+            require_once $argv[1];
+            \AICliAgents\Services\HomeCacheService::sweepAfterInstall("", $argv[2]);' -- "$inc" "$id" >/dev/null 2>&1 ) || true
+    else
+        # The mount script holds the per-home mount lock on a file descriptor above 2. A child that inherits it
+        # keeps the lock up to its timeout and defers the next unmount. So the subshell closes every descriptor
+        # above 2 first, and starts in / so it never keeps a cache folder busy (review 2 of #1188).
+        (
+            cd / || exit 0
+            for _hc_fd in /proc/$BASHPID/fd/*; do
+                _hc_n="${_hc_fd##*/}"
+                case "$_hc_n" in ''|*[!0-9]*|0|1|2) continue ;; esac
+                eval "exec $_hc_n>&-" 2>/dev/null
+            done
+            setsid timeout 120 php -d display_errors=0 -r '
+                require_once $argv[1];
+                \AICliAgents\Services\HomeCacheService::sweepAfterInstall("", $argv[2]);' -- "$inc" "$id" >/dev/null 2>&1 </dev/null &
+        ) 2>/dev/null || true
+    fi
+    return 0
+}
+
 # _hc_human <bytes> — "340 MB" / "1.2 GB".
 _hc_human() {
     awk -v b="${1:-0}" 'BEGIN { if (b >= 1073741824) printf "%.1f GB", b/1073741824; else printf "%d MB", int((b+1048575)/1048576) }'
@@ -394,6 +430,7 @@ home_cache_apply() {
     printf 'location=%s\nroot=%s\nowner=%s\nmnt=%s\npersist=%s\n' "$eff" "$root" "$owner" "$mnt" "$persist" \
         > "$(_hc_state_file "$id")" 2>/dev/null || true
     lifecycle_log "info" "home_cache" "home_cache_mounted" "{\"id\":\"$id\",\"location\":\"$eff\"}" 2>/dev/null || true
+    _hc_version_sweep "$id"
     return 0
 }
 
@@ -480,7 +517,7 @@ home_cache_repoint_ram_all() {
         [ "$(_hc_state_get "$id" location)" = "pool" ] || continue
         mnt="$(_hc_state_get "$id" mnt)"; owner="$(_hc_state_get "$id" owner)"; persist="$(_hc_state_get "$id" persist)"
         [ -n "$mnt" ] || continue
-        home_cache_apply "$id" "$owner" "$mnt" "$persist" ram "" || true
+        AICLI_HC_NO_SWEEP=1 home_cache_apply "$id" "$owner" "$mnt" "$persist" ram "" || true
         n=$((n + 1))
     done
     cmn_log INFO home-cache "array stop: moved the cache binds of $n home(s) to RAM"

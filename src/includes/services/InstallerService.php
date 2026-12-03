@@ -18,7 +18,7 @@ class InstallerService {
     {
         $version = (string)($result['installedVersion'] ?? '');
         if (!$layerLive || $version === '' || !AgentRegistry::isSafeVersionString($version)) return false;
-        AgentRegistry::saveVersion($agentId, $version);
+        AgentRegistry::saveVersion($agentId, $version, null, true);
         return true;
     }
 
@@ -504,7 +504,7 @@ class InstallerService {
         $deferCompletion = getenv('AICLI_DEFER_INSTALL_COMPLETION') === '1';
         $versionToSave = $installedVer ?? 'installed';
         if (!$deferCompletion) {
-            AgentRegistry::saveVersion($agentId, $versionToSave);
+            AgentRegistry::saveVersion($agentId, $versionToSave, null, true);
         }
         if ($installedVer) {
             LogService::log(
@@ -695,7 +695,7 @@ class InstallerService {
         $installedVersion = self::versionToRecord(is_string($probedVersion) ? $probedVersion : null, $recordableTarget);
         $versionToSave = $installedVersion ?? 'installed';
         if (isset($seams['save_version'])) $seams['save_version']($agentId, $versionToSave);
-        else AgentRegistry::saveVersion($agentId, $versionToSave);
+        else AgentRegistry::saveVersion($agentId, $versionToSave, null, true);
 
         setInstallStatus("Emergency install complete", 100, $agentId);
         LogService::log("EMERGENCY INSTALL COMPLETE: $agentId installed to RAM at $agentDir", LogService::LOG_WARN, "InstallerService");
@@ -1643,7 +1643,7 @@ class InstallerService {
                     if (!FileStorage::ensureReady("agent/$agentId")->ok) {
                         return ['status' => 'error', 'message' => 'Retained installation restored, but the agent mount could not be reactivated'];
                     }
-                    AgentRegistry::saveVersion($agentId, $restoreVersion);
+                    AgentRegistry::saveVersion($agentId, $restoreVersion, null, true);
                     VersionCheckService::invalidateAgent($agentId);
                     LifecycleLogService::log(LifecycleLogService::LEVEL_INFO, 'installer', 'agent_version_restored',
                         ['agent' => $agentId, 'version' => $restoreVersion, 'from' => $realBackup, 'storage_format' => 'passthrough', 'generation' => $activated]);
@@ -1671,7 +1671,7 @@ class InstallerService {
                 if (!$remounted) {
                     return ['status' => 'error', 'message' => 'Retained installation restored, but the agent mount could not be reactivated'];
                 }
-                AgentRegistry::saveVersion($agentId, $restoreVersion);
+                AgentRegistry::saveVersion($agentId, $restoreVersion, null, true);
                 VersionCheckService::invalidateAgent($agentId);
                 LifecycleLogService::log(LifecycleLogService::LEVEL_INFO, 'installer', 'agent_version_restored',
                     ['agent' => $agentId, 'version' => $restoreVersion, 'from' => $realBackup, 'storage_format' => 'passthrough']);
@@ -1719,7 +1719,7 @@ class InstallerService {
             $remounted = FileStorage::ensureReady("agent/$agentId")->ok;   // Epic #1310: facade intent
 
             // 7. Record the restored version.
-            AgentRegistry::saveVersion($agentId, $restoreVersion);
+            AgentRegistry::saveVersion($agentId, $restoreVersion, null, true);
             VersionCheckService::invalidateAgent($agentId);
 
             LogService::log("Restored $agentId to v$restoreVersion from $realBackup (remounted=" . ($remounted ? 'yes' : 'no') . ")", LogService::LOG_INFO, "InstallerService");
