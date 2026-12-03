@@ -2914,6 +2914,14 @@ _op_backup_home() {
 # the job-ledger/work-state bookkeeping every op handler owns. Exit 0 = done,
 # any other exit = failed (the reason is in the result file). Never deferred.
 # ---------------------------------------------------------------------------
+# #1198: the file that holds the stderr of a storage runner. SupervisorService::runnerStderrPath uses the same name.
+_history_stderr_path() {
+    local dir="${AICLI_HISTORY_STATE_DIR:-${AICLI_STATE_ROOT:-$STATUS_DIR}/history}"
+    local safe
+    safe="$(printf '%s' "${1:-}" | tr -c 'A-Za-z0-9._-' '_')"
+    printf '%s/%s.stderr\n' "${dir%/}" "$safe"
+}
+
 _op_history() {
     local op="${1:-historymove}"
     local type="${2:-home}"
@@ -2940,6 +2948,11 @@ _op_history() {
     started_at=$(date +%s)
     local max_dur="${HISTORY_MAX_DURATION_S:-21600}"
 
+    local err_file
+    err_file="$(_history_stderr_path "$job_id")"
+    mkdir -p "$(dirname "$err_file")" 2>/dev/null || true
+    : > "$err_file" 2>/dev/null || true
+
     log_info "Starting $op: $entity (reason=$reason, job=$job_id)"
     lifecycle_log "info" "supervisor" "${op}_start" \
         "{\"entity\":\"$entity\",\"reason\":\"$reason\",\"job_id\":\"$job_id\"}" 2>/dev/null || true
@@ -2949,7 +2962,7 @@ _op_history() {
     set -m   # #581: the job runs in its own process group, so the watchdog can signal the whole tree
     (
         [ -n "${SUP_LOCK_FD:-}" ] && exec {SUP_LOCK_FD}>&- 2>/dev/null
-        exec nice -n 10 php -d display_errors=0 "$runner" "$job_id"
+        exec nice -n 10 php -d display_errors=stderr -d log_errors=1 "$runner" "$job_id" 2>>"$err_file"   # #1198: a fatal error must reach the stderr file, not only phplog
     ) &
     local child_pid=$!
     set +m

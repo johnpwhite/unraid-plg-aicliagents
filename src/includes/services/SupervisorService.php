@@ -1108,14 +1108,69 @@ class SupervisorService {
     }
 
     /**
+     * #1198: the file that holds the stderr of a storage runner. The supervisor writes it
+     * (_history_stderr_path in aicli-supervisor.sh uses the same name rule).
+     */
+    public static function runnerStderrPath(string $jobId): string {
+        $env = getenv('AICLI_HISTORY_STATE_DIR');
+        $dir = ($env !== false && $env !== '') ? rtrim($env, '/') : SecretPaths::stateRoot() . '/history';
+        return $dir . '/' . preg_replace('/[^A-Za-z0-9._\-]/', '_', $jobId) . '.stderr';
+    }
+
+    /** #1198: the reason line of a storage runner stderr (the PHP fatal error line, else the last non-empty line), redacted and capped. '' when there is none. */
+    public static function runnerStderrReason(string $jobId): string {
+        $path = self::runnerStderrPath($jobId);
+        if (!is_file($path)) {
+            return '';
+        }
+        $text = (string)@file_get_contents($path, false, null, 0, 65536);
+        // A PHP fatal error spans several lines (message, stack trace, "thrown in"): the first line that
+        // names the error is the reason. Without such a line, the last non-empty line.
+        $line = '';
+        $fatal = '';
+        foreach (preg_split('/\R/', $text) ?: [] as $l) {
+            if (trim($l) === '') {
+                continue;
+            }
+            $line = trim($l);
+            if ($fatal === '' && preg_match('/(Fatal|Parse) error|Uncaught /', $l) === 1) {
+                $fatal = $line;
+            }
+        }
+        if ($fatal !== '') {
+            $line = $fatal;
+        }
+        if ($line === '') {
+            return '';
+        }
+        try {
+            require_once __DIR__ . '/RedactionService.php';
+            $line = RedactionService::redact($line);
+        } catch (\Throwable $e) {
+            return '';   // never show an unredacted line
+        }
+        return substr((string)preg_replace('/[\x00-\x1f]+/', ' ', $line), 0, 400);
+    }
+
+    public static function runnerStderrCleanup(string $jobId): void {
+        @unlink(self::runnerStderrPath($jobId));
+    }
+
+    /**
      * ACTIVITY_TRAY_PLAIN_NOTICES.md R5: the technical detail of a failed storage
      * job (exit code, op, entity, reason) goes to the Debug Console log, not the tray.
      */
-    private static function logJobFailure(string $opId, array $job, string $sentence): void {
+    private static function logJobFailure(string $opId, array $job, string $sentence, string $jobId = ''): void {
         try {
             require_once __DIR__ . '/LogService.php';
+            // #1198: the last line the runner wrote to stderr (a PHP fatal error, for example).
+            $runnerReason = $jobId !== '' ? self::runnerStderrReason($jobId) : '';
+            if ($jobId !== '') {
+                self::runnerStderrCleanup($jobId);
+            }
             LogService::log(
                 "Storage job failed: $sentence op=" . (string)($job['op'] ?? '?')
+                . ($runnerReason !== '' ? " runner_error=$runnerReason" : '')
                 . ' entity=' . (string)($job['entity'] ?? '?')
                 . ' exit=' . (string)($job['exit'] ?? '?')
                 . ' defer_reason=' . (string)($job['defer_reason'] ?? '')
@@ -1315,7 +1370,7 @@ class SupervisorService {
                         }
                         // ACTIVITY_TRAY_PLAIN_NOTICES.md R5: one sentence in the red line;
                         // the exit code goes to the log; the grey line points at the log.
-                        self::logJobFailure($opId, $job, $err);
+                        self::logJobFailure($opId, $job, $err, $jobId);
                         ActivityService::fail($opId, $err, $defer !== '' ? null : 'Details are in the Debug Console.');
                     }
                     break;

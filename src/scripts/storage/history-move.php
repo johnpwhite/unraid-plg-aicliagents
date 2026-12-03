@@ -9,6 +9,9 @@
  * Constraints: Exit 0 when done, 1 when refused or failed. Loads no plugin config.
  * </module_context>
  */
+// #1198: the services use SecretPaths and other classes; the class loader must come first.
+require_once __DIR__ . '/../../includes/Autoload.php';
+\AICliAgents\Autoload::register();
 require_once __DIR__ . '/../../includes/services/HistoryStoreService.php';
 require_once __DIR__ . '/../../includes/services/HistoryMoveService.php';
 require_once __DIR__ . '/../../includes/services/HistoryJobService.php';
