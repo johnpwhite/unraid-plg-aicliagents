@@ -90,6 +90,8 @@ Each row has three parts, and each part has one job:
 
 The rows under **Earlier in this page session** show the state or the time on the right. The time column has a fixed width, so the chips of all earlier rows line up in one column, however long a title is.
 
+The list keeps its order while the panel is open. A row stays where it is and shows its new content. A new row goes to the top. A row that you dismiss leaves the other rows where they are. The list sorts again the next time you open the panel. A failed row that points to the Debug Console has a button **Open Debug Console**. It opens the Debug Console in a new tab, so the panel stays open.
+
 The panel closes with Escape when the focus is in it, and the focus goes back to the pill. A redraw keeps the focus on the button that you used. A screen reader hears a sentence when a row fails, needs approval or has a message that waits. When rows have finished, a grey pill **Activity** stays in the corner for this page session. Its panel shows a part **Earlier in this page session** with the last 20 finished rows and a link **Open the full log**. A page reload clears the list.
 
 A Relay notice that waits shows as "Message waiting for <workspace>", with "from <sender> · held because …" under it, and the buttons **Go to**, **Force inject** (or **Press Enter**) and **Dismiss**. See [Agent Relay](relay.md). A page that an agent changed in your Notebook shows with an **Open note** button; several changes within ten seconds fold into one row, "2 Notebook pages updated", that lists the page titles.
@@ -272,6 +274,7 @@ If the problem is not here, build a support bundle and ask on the forum thread f
 <details>
 <summary>Change history</summary>
 
+- **2026-12-03** — A failed card in the Activity tray that points to the Debug Console has a button **Open Debug Console**. It opens the Debug Console in a new tab. The open Activity list also keeps its order: a row stays where it is while you read it, a new row goes to the top, and the list sorts again the next time you open it. Spec `docs/specs/ACTIVITY_TRAY.md`, issues #1199 and #1200.
 - **2026-11-29** — The Activity tray lines up the chips of the earlier rows in one column on the right.
 - **2026-11-25** — The finished-row example counts 16 agents: Muse Code joins the Agent Store. Spec `docs/specs/MUSE_CODE_AGENT.md`.
 - **2026-11-16** — The Activity tray closes with Escape, keeps the focus, announces failures and approvals, and keeps the finished rows of the page session. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.

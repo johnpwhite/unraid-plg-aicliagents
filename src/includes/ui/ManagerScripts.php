@@ -1125,8 +1125,14 @@ function openPathPicker(id, opts) {
     browse(startPath);
 }
 
+// #1199: the Activity tray opens this page with #aicli-tab=debug to show the Debug Console. A name that is not a tab gives ''.
+function aicliTabFromHash(hash) {
+    var m = /^#aicli-tab=(config|store|storage|hub|relay|debug)$/.exec(String(hash || ''));
+    return m ? m[1] : '';
+}
+
 $(function() {
-    const lastTab = localStorage.getItem('aicli_manager_tab');
+    const lastTab = aicliTabFromHash(window.location.hash) || localStorage.getItem('aicli_manager_tab');
     if (lastTab && ['config', 'store', 'storage', 'hub', 'relay', 'debug'].includes(lastTab)) {
         const btn = $(`.aicli-tab-btn[onclick*="'${lastTab}'"]`);
         if (btn.length) switchMainTab(lastTab, btn[0]);

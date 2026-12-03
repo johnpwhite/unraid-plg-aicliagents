@@ -551,6 +551,24 @@
         return tagged.map(function (t) { return t.a; });
     }
 
+    // #1200 (John, 2026-12-03): while the panel is open, the rows keep the order they had when it opened. `frozen` is the list of
+    // opIds from the open (null at the open: sort once). A row that is still there keeps its place and shows its new content.
+    // A row that arrived after the open goes to the top, in the usual order. A row that left leaves a gap that closes at once.
+    function orderWhileOpen(frozen, list) {
+        if (!frozen) { var first = orderForTray(list); return { rows: first, ids: first.map(function (a) { return a.opId; }) }; }
+        var byId = {};
+        (list || []).forEach(function (a) { byId[a.opId] = a; });
+        var known = {};
+        frozen.forEach(function (id) { known[id] = 1; });
+        var fresh = orderForTray((list || []).filter(function (a) { return !known[a.opId]; }));
+        var kept = frozen.filter(function (id) { return byId[id]; });
+        var ids = fresh.map(function (a) { return a.opId; }).concat(kept);
+        return { rows: ids.map(function (id) { return byId[id]; }), ids: ids };
+    }
+
+    // #1199: the Settings page opens on the Debug Console tab when its address ends in this hash.
+    var DEBUG_CONSOLE_URL = '/Settings/AICliAgentsManager#aicli-tab=debug';
+
     function _needsFastPoll(entries) {
         return entries.some(function (a) { return a.status !== 'done'; });
     }
@@ -623,6 +641,7 @@
             this._connected = false;
             this._offActivity = null;
             this._open = false;
+            this._orderIds = null;   // #1200: opIds in the order of the open panel
             this._es = null;
             this._esBroken = false;
             this._pollTimer = null;
@@ -1190,6 +1209,7 @@
             // Invisible when idle: transient `done` entries (every successful
             // session start produces one for up to 60 s) must not summon the pill.
             // With finished rows in the history, a quiet "Activity" pill stays so the person can look back.
+            if (!this._open) this._orderIds = null;   // #1200: the next open sorts again (also when the tray draws nothing)
             var quiet = all.length === 0 || (!this._open && needsPerson === 0);
             if (quiet && earlier.length === 0) {
                 this._root.innerHTML = '';
@@ -1219,7 +1239,9 @@
                 if (all.length === 0) {
                     html += '<div class="empty">No activity now</div>';
                 } else {
-                    html += orderForTray(all).map(this._row, this).join('');
+                    var ordered = orderWhileOpen(this._orderIds, all);
+                    this._orderIds = ordered.ids;
+                    html += ordered.rows.map(this._row, this).join('');
                 }
                 // R8: the rows that finished in this page session and left the tray.
                 if (earlier.length > 0) {
@@ -1274,6 +1296,8 @@
                     var opId = el.getAttribute('data-opid') || '';
                     var isLocal = el.getAttribute('data-local') === '1';
                     if (act === 'toggle') { self._open = !self._open; self._render(); return; }
+                    // #1199: the Debug Console opens in a new tab, so the open Activity list stays.
+                    if (act === 'open_debug_console') { window.open(DEBUG_CONSOLE_URL, '_blank', 'noopener'); return; }
                     if (act === 'boot_fill_archive' || act === 'boot_fill_move') {
                         var fillKind = act === 'boot_fill_archive' ? 'archive' : 'move';
                         if (window.aicliBootSpace && typeof window.aicliBootSpace.openFromActivity === 'function') {
@@ -1512,6 +1536,10 @@
                 btns += '<button class="btn" data-act="dismiss_activity" data-opid="' + esc(a.opId) + '"'
                     + (isLocal ? ' data-local="1"' : '') + '>Dismiss</button>';
             }
+            // #1199: a card that points to the Debug Console (server flag meta.debugConsole) opens it in a new tab.
+            if (a.status === 'failed' && a.meta && a.meta.debugConsole === true) {
+                btns += '<button class="btn" data-act="open_debug_console" title="Opens the Debug Console in a new tab.">Open Debug Console</button>';
+            }
             // Recovery hook — currently `retry` (auto-launch re-run, T-10).
             if (a.status === 'failed' && a.recovery === 'retry' && !isLocal) {
                 btns += '<button class="btn retry" data-act="retry_auto_launch" data-opid="' + esc(a.opId) + '">Retry</button>';
@@ -1553,7 +1581,7 @@
         stepText: stepText, pillWord: pillWord, greyLine: greyLine, actorLine: actorLine, ageText: ageText,
         isRecord: isRecord, showsCancel: showsCancel, statementText: statementText, cardOf: cardOf, threeWay: threeWay,
         focusKeyOf: focusKeyOf, focusSelectorOf: focusSelectorOf, historyRemember: historyRemember, historyEarlier: historyEarlier, announcementFor: announcementFor,
-        waitsForPerson: waitsForPerson, orderForTray: orderForTray
+        waitsForPerson: waitsForPerson, orderForTray: orderForTray, orderWhileOpen: orderWhileOpen
     };
 
     if (!customElements.get('aicli-activity-tray')) {

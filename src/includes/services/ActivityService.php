@@ -134,8 +134,30 @@ class ActivityService {
             $entry['meta'] = self::cleanMeta($entry['meta']);
         }
         self::stampActor($entry);
+        self::stampDebugConsole($entry);
         self::save($entry);
         return $entry;
+    }
+
+    /**
+     * #1199: meta.debugConsole is true while the recovery or the error text names the Debug Console.
+     * The tray shows its "Open Debug Console" button from this flag, not from the sentence.
+     *
+     * @param array<string,mixed> $entry
+     */
+    private static function stampDebugConsole(array &$entry): void {
+        $named = false;
+        $failed = ($entry['status'] ?? '') === 'failed';
+        foreach (['recovery', 'error'] as $k) {
+            if (isset($entry[$k]) && is_string($entry[$k]) && stripos($entry[$k], 'Debug Console') !== false) $named = true;
+        }
+        $meta = (isset($entry['meta']) && is_array($entry['meta'])) ? $entry['meta'] : [];
+        if ($named && $failed) {
+            $meta['debugConsole'] = true;
+        } else {
+            unset($meta['debugConsole']);
+        }
+        if ($meta === []) unset($entry['meta']); else $entry['meta'] = $meta;
     }
 
     /**
@@ -360,6 +382,7 @@ class ActivityService {
             $fields['meta'] = self::cleanMeta(array_merge($old, $fields['meta']));
         }
         $entry = array_merge($entry, $fields);
+        self::stampDebugConsole($entry);
         $entry['heartbeatAt'] = time();
         self::save($entry);
         return $entry;
