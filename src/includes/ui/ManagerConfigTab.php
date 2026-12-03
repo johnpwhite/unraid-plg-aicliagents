@@ -2276,6 +2276,12 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <label>Remote connection setup timeout <?=aicli_help_btn('codex-remote-setup-timeout', 'Remote connection setup timeout')?>
                                     <input id="aicli-cr-setup-timeout" type="number" min="0" max="3600" step="1" style="width:100%;" aria-label="Remote connection setup timeout in seconds"></label>
                                 <?=aicli_help_panel('codex-remote-setup-timeout')?>
+                                <label>Upgrade stops Codex workspace servers <?=aicli_help_btn('codex-remote-upgrade-stop', 'Upgrade stops Codex workspace servers')?>
+                                    <select id="aicli-cr-upgrade-stop" data-testid="codex-remote-upgrade-stop-default" style="width:100%;"><option value="0">Off: only when Codex changes</option><option value="1">On: at every update</option></select></label>
+                                <?=aicli_help_panel('codex-remote-upgrade-stop')?>
+                                <label>Block new Codex server starts after an upgrade <?=aicli_help_btn('codex-remote-upgrade-block', 'Block new Codex server starts after an upgrade')?>
+                                    <input id="aicli-cr-upgrade-block" type="number" min="0" max="3600" step="1" style="width:100%;" aria-label="Block new Codex server starts after an upgrade in seconds"></label>
+                                <?=aicli_help_panel('codex-remote-upgrade-block')?>
                                 <div style="margin-left:6px;"><?=aicli_help_btn('codex-remote-save-defaults', 'Save defaults')?></div>
                                 <button type="button" class="aicli-btn-slim" onclick="aicliCrSaveDefaults()" data-testid="codex-remote-save-defaults">Save defaults</button>
                                 <?=aicli_help_panel('codex-remote-save-defaults')?>
@@ -2466,6 +2472,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             shareRow.appendChild(el('span', 'font-size:10px;opacity:.8;', 'Phone access is off; the terminal can finish its current work.'));
                         }
                         box.appendChild(shareRow);
+                        var upRow = el('div', 'display:flex;gap:8px;align-items:center;padding:3px 0;');
+                        upRow.appendChild(el('span', 'flex:1;font-size:10px;opacity:.8;', 'Upgrade stops Codex workspace server:'));
+                        upRow.appendChild(threeWay(w.upgrade_stop_override || 'default', function (v) {
+                            crAjax('codex_remote_set_workspace_upgrade', { workspace: w.id, value: v }).then(function (r) {
+                                if (r.status !== 'ok') swal('Error', r.message || 'Could not save the choice.', 'error');
+                                window.aicliLoadCodexRemote();
+                            });
+                        }));
+                        box.appendChild(upRow);
                     });
                     if (window.aicliHelp) window.aicliHelp.attach(box);
                 }
@@ -2490,6 +2505,8 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                         $('aicli-cr-max-connections-device').value = data.defaults.max_connections_per_device;
                         $('aicli-cr-stalled-timeout').value = data.defaults.stalled_timeout;
                         $('aicli-cr-setup-timeout').value = data.defaults.setup_timeout;
+                        $('aicli-cr-upgrade-stop').value = data.defaults.upgrade_stop ? '1' : '0';
+                        $('aicli-cr-upgrade-block').value = data.defaults.upgrade_block_seconds;
                         renderRevoked(data); renderDevices(data); renderWorkspaces(data);
                     }).catch(function () {});
                 };
@@ -2507,7 +2524,8 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                         restrict: $('aicli-cr-restrict').value, ip_pin: $('aicli-cr-ippin').value, ip_addr: $('aicli-cr-ipaddr').value,
                         max_message_bytes: $('aicli-cr-max-message').value, max_buffer_bytes: $('aicli-cr-max-buffer').value,
                         max_connections: $('aicli-cr-max-connections').value, max_connections_per_device: $('aicli-cr-max-connections-device').value,
-                        stalled_timeout: $('aicli-cr-stalled-timeout').value, setup_timeout: $('aicli-cr-setup-timeout').value
+                        stalled_timeout: $('aicli-cr-stalled-timeout').value, setup_timeout: $('aicli-cr-setup-timeout').value,
+                        upgrade_stop: $('aicli-cr-upgrade-stop').value, upgrade_block_seconds: $('aicli-cr-upgrade-block').value
                     }).then(function (r) {
                         if (r.status !== 'ok') swal('Error', r.message || 'Could not save.', 'error');
                         window.aicliLoadCodexRemote();

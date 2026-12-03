@@ -282,6 +282,10 @@ class ConfigService {
             'codex_remote_setup_timeout'            => '10',
             'codex_remote_max_connections'          => '16',
             'codex_remote_max_connections_per_device' => '4',
+            // #1201: Off = a plugin install keeps a Codex workspace server whose terminal runs (stops it only when Codex changes).
+            // upgrade_block_seconds: how long an install blocks new server starts (0 = no block).
+            'codex_remote_upgrade_stop_default'    => '0',
+            'codex_remote_upgrade_block_seconds'   => '300',
             // AGENT_RUN_ENTRY_POINT.md (#745): a script on the server starts an agent run through
             // `aicli-run`. A person changes these on Settings, Script runs only: none is on the agent allow-list.
             // run_enabled is the master switch (off on a fresh install). run_max_concurrent: runs open at one time.
@@ -828,6 +832,13 @@ class ConfigService {
                 $raw = (string)$newConfig[$crTimeout];
                 $newConfig[$crTimeout] = preg_match('/^\d{1,10}$/D', $raw) ? (string)min(3600, (int)$raw) : $crDefault;
             }
+        }
+        if (array_key_exists('codex_remote_upgrade_stop_default', $newConfig)) {
+            $newConfig['codex_remote_upgrade_stop_default'] = ((string)$newConfig['codex_remote_upgrade_stop_default'] === '1') ? '1' : '0';
+        }
+        if (array_key_exists('codex_remote_upgrade_block_seconds', $newConfig)) {
+            $raw = (string)$newConfig['codex_remote_upgrade_block_seconds'];
+            $newConfig['codex_remote_upgrade_block_seconds'] = preg_match('/^\d{1,10}$/D', $raw) ? (string)min(3600, (int)$raw) : '300';
         }
         foreach (['codex_remote_max_connections' => [16, 64], 'codex_remote_max_connections_per_device' => [4, 16]] as $crConnections => [$crDefault, $crMax]) {
             if (array_key_exists($crConnections, $newConfig)) {

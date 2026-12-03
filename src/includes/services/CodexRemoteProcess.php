@@ -44,6 +44,10 @@ final class CodexRemoteProcess {
     /** Test seam for the Codex daemon folder (production: /tmp/codex-daemon-<euid>). */
     public static ?string $codexDaemonDirForTests = null;
     public static ?string $workspaceSocketProcRootForTests = null;
+    /** Test seam: fn(): float replaces microtime(true) in ensureWorkspace. */
+    public static $clockForTests = null;
+    /** Test seam: fn(): string replaces the installed Codex version. */
+    public static $installedCodexVersionForTests = null;
 
     // ---- places ----------------------------------------------------------------------
 
@@ -448,6 +452,7 @@ final class CodexRemoteProcess {
     /** Remove a socket only when it is a stale Unix socket with no listener. */
     public static function canRemoveStaleWorkspaceSocket(string $socket, ?callable $connectProbe = null): bool {
         if ($socket === '' || strlen($socket) > self::MAX_UNIX_SOCKET_PATH_BYTES || str_contains($socket, "\0")) return false;
+        if (is_link($socket)) return self::daemonLinkIsDead($socket, $connectProbe);
         clearstatcache(true, $socket);
         $stat = @lstat($socket);
         if (!is_array($stat)) {
@@ -475,6 +480,31 @@ final class CodexRemoteProcess {
             && (($after['mode'] & 0170000) === 0140000)
             && (string)$after['dev'] === (string)($stat['dev'] ?? '')
             && (string)$after['ino'] === (string)($stat['ino'] ?? '');
+    }
+
+    /**
+     * #1197: Codex makes the workspace socket path a link to /tmp/codex-daemon-<euid>/<sha256 of the path>. Such a link is dead
+     * only when it has exactly that target and the target refuses a connection (ECONNREFUSED) or is gone (ENOENT), and no
+     * process holds the target in the kernel socket table. A timeout or any other error counts as live. Any other link is foreign.
+     */
+    private static function daemonLinkIsDead(string $socket, ?callable $connectProbe = null): bool {
+        $target = @readlink($socket);
+        $expected = (self::$codexDaemonDirForTests ?? '/tmp/codex-daemon-' . self::effectiveUserId()) . '/' . hash('sha256', $socket);
+        if (!is_string($target) || $target !== $expected) return false;
+        clearstatcache(true, $target);
+        $targetStat = @lstat($target);
+        if (is_array($targetStat) && (($targetStat['mode'] & 0170000) !== 0140000)) return false;
+        if ($connectProbe !== null) {
+            try { if ((bool)$connectProbe($target)) return false; } catch (\Throwable $e) { return false; }
+        } elseif (is_array($targetStat)) {
+            $errno = 0;
+            $error = '';
+            $connection = @stream_socket_client('unix://' . $target, $errno, $error, 0.2, STREAM_CLIENT_CONNECT);
+            if (is_resource($connection)) { @fclose($connection); return false; }
+            if (!in_array((int)$errno, [111, 2], true)) return false;
+        }
+        if (self::workspaceSocketHasLiveOwner($target) !== false) return false;
+        return @readlink($socket) === $target;
     }
 
     /** Return null when the kernel socket table is unavailable, true for a live owner, and false only for a dead path. */
@@ -557,6 +587,10 @@ final class CodexRemoteProcess {
         if (!is_array($stat)) return self::canRemoveStaleWorkspaceSocket($socket);
         if (!isset($stat['mode'])) return false;
         $type = $stat['mode'] & 0170000;
+        if ($type === 0120000) {
+            // #1197: the link to a dead Codex daemon socket is moved aside; a link to a live or foreign target stays.
+            return self::canRemoveStaleWorkspaceSocket($socket) && self::renameAside($socket, 'stale');
+        }
         if ($type === 0140000) {
             if (!self::canRemoveStaleWorkspaceSocket($socket)) return false;
         } elseif ($type !== 0100000 || self::workspaceSocketHasLiveOwner($socket) !== false) return false;
@@ -572,6 +606,10 @@ final class CodexRemoteProcess {
         $type = $stat['mode'] & 0170000;
         if ($type === 0120000) return false;
         if ($type === 0140000 && !self::canRemoveStaleWorkspaceSocket($path)) return false;
+        return self::renameAside($path, $label);
+    }
+
+    private static function renameAside(string $path, string $label): bool {
         try { $suffix = bin2hex(random_bytes(4)); }
         catch (\Throwable $e) { $suffix = (string)getmypid(); }
         $archive = $path . '.' . $label . '-' . time() . '-' . $suffix;
@@ -588,6 +626,38 @@ final class CodexRemoteProcess {
         return ['running' => $running, 'available' => $running && self::workspaceSocketReady(self::workspaceSocket($workspaceId))];
     }
 
+    /** Servers younger than this are not judged: a policy change or a recovery may still be restarting the terminal. */
+    public const STALE_CLIENT_MIN_SERVER_AGE_SECONDS = 15;
+    /** The terminal must have joined at least this long before the server started for the two to count as apart. */
+    public const STALE_CLIENT_SLACK_SECONDS = 5;
+
+    /**
+     * #1201: true when a shared terminal joined an EARLIER server than the one that runs now. The terminal then points at a dead
+     * server and Codex does not reconnect by itself. The launch record holds the join time of the terminal and the server record
+     * holds the start of the server. A workspace whose launch is not shared, or already needs a restart, is not stale.
+     */
+    public static function workspaceTerminalStale(string $workspaceId, ?int $now = null): bool {
+        $now ??= time();
+        $launch = self::readWorkspaceLaunchRecord($workspaceId);
+        if ($launch === null || empty($launch['requested']) || empty($launch['shared']) || !empty($launch['needs_restart']) || !empty($launch['phone_disconnected'])) return false;
+        $record = self::readWorkspaceRecord($workspaceId);
+        if ($record === null || !self::workspaceRecordMatches($record)) return false;
+        $serverStart = (int)($record['started'] ?? 0);
+        $joined = (int)($launch['started'] ?? 0);
+        if ($serverStart <= 0 || $joined <= 0) return false;
+        return $now - $serverStart >= self::STALE_CLIENT_MIN_SERVER_AGE_SECONDS && $serverStart > $joined + self::STALE_CLIENT_SLACK_SECONDS;
+    }
+
+    /** Take back the failure that a deferred attempt counted before it began. */
+    public static function forgiveRecoveryFailure(string $workspaceId): void {
+        $s = self::recoveryState($workspaceId);
+        if ($s['failures'] <= 1) { self::clearRecoveryState($workspaceId); return; }
+        self::ensureControlDir();
+        AtomicWriteService::writeJson(self::recoveryFile($workspaceId), ['workspace_id' => $workspaceId, 'failures' => $s['failures'] - 1,
+            'message' => $s['message'], 'gave_up' => false, 'at' => time()]);
+        @chmod(self::recoveryFile($workspaceId), 0600);
+    }
+
     /** Record which mode this terminal launch uses so Settings can explain when a restart applies a new choice. A new launch also resets the recovery backoff. */
     public static function recordWorkspaceLaunch(string $workspaceId, bool $requested, bool $shared, bool $unavailable = false): void {
         if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)) return;
@@ -597,6 +667,7 @@ final class CodexRemoteProcess {
                 'launch_id' => bin2hex(random_bytes(8))]);
         }, false);
         self::clearRecoveryState($workspaceId);
+        self::clearDeferrals($workspaceId);
     }
 
     /** The id of the newest launch record of a workspace, or an empty string. */
@@ -680,6 +751,31 @@ final class CodexRemoteProcess {
         $busy = false;
         $result = FileLock::run($dir . '/launch.lock', 3.0, $fn, $busy);
         return $busy ? $busyValue : $result;
+    }
+
+    // ---- deferred recovery tries (#1201 review) -----------------------------------------
+
+    private static function deferralFile(string $workspaceId): string { return self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.deferred.json'; }
+
+    public static function deferralCount(string $workspaceId): int {
+        $raw = @file_get_contents(self::deferralFile($workspaceId));
+        $d = is_string($raw) ? json_decode($raw, true) : null;
+        return is_array($d) ? max(0, (int)($d['count'] ?? 0)) : 0;
+    }
+
+    /** Count one try that the pass budget pushed to the next pass. Returns the number of consecutive deferrals. */
+    public static function recordDeferral(string $workspaceId): int {
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)) return 0;
+        $count = self::deferralCount($workspaceId) + 1;
+        self::ensureControlDir();
+        AtomicWriteService::writeJson(self::deferralFile($workspaceId), ['workspace_id' => $workspaceId, 'count' => $count, 'at' => time()]);
+        @chmod(self::deferralFile($workspaceId), 0600);
+        return $count;
+    }
+
+    public static function clearDeferrals(string $workspaceId): void {
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId)) return;
+        @unlink(self::deferralFile($workspaceId));
     }
 
     // ---- recovery backoff ---------------------------------------------------------------
@@ -791,8 +887,74 @@ final class CodexRemoteProcess {
 
     public static function block(string $reason): void {
         self::ensureControlDir();
-        $ttl = $reason === 'upgrade' ? self::BLOCK_TTL_UPGRADE : self::BLOCK_TTL_ARRAY_STOP;
+        // #1201: the length of the upgrade block is a setting (default BLOCK_TTL_UPGRADE seconds).
+        $ttl = $reason === 'upgrade' ? CodexRemoteService::upgradeBlockSeconds() : self::BLOCK_TTL_ARRAY_STOP;
         AtomicWriteService::writeJson(self::blockFile(), ['reason' => $reason === 'upgrade' ? 'upgrade' : 'array-stop', 'until' => time() + $ttl]);
+    }
+
+    /** The clock of the start path (a seam for the tests). */
+    private static function now(): float {
+        return self::$clockForTests !== null ? (float)(self::$clockForTests)() : microtime(true);
+    }
+
+    /** The installed Codex version, or an empty string when it is not known. */
+    public static function installedCodexVersion(): string {
+        if (self::$installedCodexVersionForTests !== null) return (string)(self::$installedCodexVersionForTests)();
+        try { $v = AgentRegistry::getInstalledVersion(CodexRemoteService::AGENT_ID); }
+        catch (\Throwable $e) { return ''; }
+        return $v === '0.0.0' ? '' : $v;
+    }
+
+    /**
+     * #1201: true when the Codex of a running workspace server is no longer the installed one, or when that cannot be proven.
+     * A record that holds the version is compared with the installed version when both are known. Otherwise the identity of
+     * the running binary decides (never file times: npm and squashfs keep old ones): the server's /proc/<pid>/exe must be the
+     * same file (device and inode) as the installed binary. A deleted or unreadable exe, or any unknown, counts as changed.
+     */
+    public static function codexChangedSince(array $record): bool {
+        $recorded = (string)($record['codex_version'] ?? '');
+        if ($recorded !== '' && $recorded !== '0.0.0') {
+            $current = self::installedCodexVersion();
+            if ($current !== '') return $current !== $recorded;
+        }
+        return !self::runningBinaryIsInstalled($record);
+    }
+
+    /** @phpstan-impure it reads /proc */
+    private static function runningBinaryIsInstalled(array $record): bool {
+        $pid = (int)($record['pid'] ?? 0);
+        $binary = (string)($record['binary'] ?? '');
+        if ($pid <= 1 || $binary === '') return false;
+        $exe = rtrim(self::$procRoot, '/') . '/' . $pid . '/exe';
+        $target = @readlink($exe);
+        if (!is_string($target) || $target === '' || str_ends_with($target, ' (deleted)')) return false;
+        clearstatcache(true, $exe);
+        clearstatcache(true, $binary);
+        $running = @stat($exe);
+        $installed = @stat($binary);
+        return is_array($running) && is_array($installed) && $running['dev'] === $installed['dev'] && $running['ino'] === $installed['ino'];
+    }
+
+    /**
+     * #1201: an install keeps a workspace app-server whose terminal runs. It stops the server when the setting says so for this
+     * workspace, when the installed Codex changed, or when no terminal runs.
+     */
+    private static function upgradeKeepsWorkspaceServer(array $record): bool {
+        $id = (string)($record['workspace_id'] ?? '');
+        if (CodexRemoteService::upgradeStopsWorkspace($id)) return false;
+        if (!self::workspaceRecordMatches($record) || self::codexChangedSince($record)) return false;
+        // A terminal that cannot be proven running does not keep its server (the layer must not stay held).
+        try { $running = (bool)ProcessManager::isRunning($id); }
+        catch (\Throwable $e) { return false; }
+        if ($running) self::markKeptForUpgrade($record);
+        return $running;
+    }
+
+    /** Note in the record that an install kept this server on purpose; the gate smoke check reads the note. */
+    private static function markKeptForUpgrade(array $record): void {
+        $id = (string)($record['workspace_id'] ?? '');
+        $record['kept_for_upgrade'] = time();
+        self::writeWorkspaceRecord($id, $record);
     }
 
     public static function unblock(): void {
@@ -880,7 +1042,7 @@ final class CodexRemoteProcess {
         $envPath = $envPath !== null && $envPath !== '' ? $envPath : $cwd;
         $busy = false;
         // $deadline (microtime) bounds the whole call: the lock wait, the stop of an old server, the readiness wait and the cleanup stop.
-        $lockWait = $deadline === null ? 5.0 : max(0.0, min(5.0, $deadline - microtime(true)));
+        $lockWait = $deadline === null ? 5.0 : max(0.0, min(5.0, $deadline - self::now()));
         $result = FileLock::run($dir . '/ctl.lock', $lockWait, static function () use ($workspaceId, $binary, $user, $cwd, $runtimeEnv, $envPath, $sandbox, $approval, $deadline): array {
             $again = self::blockedReason();
             if ($again !== null) return ['ok' => false, 'started' => false, 'message' => $again];
@@ -924,6 +1086,10 @@ final class CodexRemoteProcess {
             if (!is_executable($binary) && self::$workspaceSpawnForTests === null) {
                 return ['ok' => false, 'started' => false, 'message' => 'The installed Codex binary is not available.'];
             }
+            // #1201: the readiness wait needs its own window. When the pass budget cannot hold it, defer to the next pass.
+            if ($deadline !== null && ($deadline - self::now()) < self::WORKSPACE_READY_TIMEOUT_SECONDS + 1.0) {
+                return ['ok' => false, 'started' => false, 'deferred' => true, 'message' => 'Too little time is left in this pass to start the workspace app-server. It is tried again in the next pass.'];
+            }
             @mkdir($env['CODEX_HOME'], 0700, true);
             @chmod(self::ensureControlDir(), 0700);
             $log = self::controlDir() . '/workspace-' . self::workspaceHash($workspaceId) . '.log';
@@ -939,11 +1105,11 @@ final class CodexRemoteProcess {
             if ($identity === null) return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server exited at once.'];
             $record = ['workspace_id' => $workspaceId, 'pid' => $pid, 'start' => $identity['start'], 'home' => $env['HOME'],
                 'codex_home' => $env['CODEX_HOME'], 'cwd' => $cwd, 'binary' => $binary, 'socket' => $socket, 'started' => time(),
-                'sandbox' => $sandbox, 'approval' => $approval];
+                'sandbox' => $sandbox, 'approval' => $approval, 'codex_version' => self::installedCodexVersion()];
             self::writeWorkspaceRecord($workspaceId, $record);
-            $readyDeadline = microtime(true) + self::WORKSPACE_READY_TIMEOUT_SECONDS;
-            if ($deadline !== null) $readyDeadline = min($readyDeadline, $deadline);
-            for ($i = 0; $i < self::READY_TRIES && microtime(true) < $readyDeadline; $i++) {
+            // #1201: the readiness wait keeps its own full window. The pass deadline no longer shortens it.
+            $readyDeadline = self::now() + self::WORKSPACE_READY_TIMEOUT_SECONDS;
+            for ($i = 0; $i < self::READY_TRIES && self::now() < $readyDeadline; $i++) {
                 if (self::workspaceRecordMatches($record) && self::probeWorkspaceReady($binary, $env, $socket)) {
                     @chmod($socket, 0600);
                     return ['ok' => true, 'started' => true, 'message' => 'started', 'socket' => $socket];
@@ -951,8 +1117,9 @@ final class CodexRemoteProcess {
                 if (!self::workspaceRecordMatches($record)) break;
                 usleep(self::READY_SLEEP_US);
             }
-            $cleanup = $deadline === null ? self::STOP_BUDGET_SECONDS : max(1, min(self::STOP_BUDGET_SECONDS, (int)ceil($deadline - microtime(true))));
-            self::stopWorkspaceRecord($record, self::workspacePidfile($workspaceId), $cleanup);
+            $cleanup = $deadline === null ? self::STOP_BUDGET_SECONDS : max(3, min(self::STOP_BUDGET_SECONDS, (int)ceil($deadline - self::now())));
+            // #1201: this call started the process, so its pid and start time prove it even before the exec shows the server command.
+            self::stopWorkspaceRecord($record, self::workspacePidfile($workspaceId), $cleanup, true);
             return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server did not become ready.'];
         }, $busy);
         if ($busy || !is_array($result)) return ['ok' => false, 'started' => false, 'message' => 'Another start or stop is busy. Try again.'];
@@ -1095,7 +1262,7 @@ final class CodexRemoteProcess {
             if (!self::canRemoveStaleWorkspaceSocket($socket)) {
                 return ['ok' => false, 'stopped' => [], 'left' => [], 'message' => 'An unrecorded workspace app-server still owns the socket.'];
             }
-            if (file_exists($socket)) @unlink($socket);
+            if (is_link($socket) || file_exists($socket)) @unlink($socket);
             @unlink(self::workspaceLaunchFile($workspaceId));
             return ['ok' => true, 'stopped' => [], 'left' => [], 'message' => 'stopped'];
         }
@@ -1142,9 +1309,19 @@ final class CodexRemoteProcess {
         return ['ok' => $failed === [], 'stopped' => $stopped, 'failed' => $failed];
     }
 
-    private static function stopWorkspaceRecord(array $record, string $file, int $budgetSeconds): array {
+    /**
+     * The process of a workspace record still runs. $justSpawned also accepts a process that shows only the pid and start time.
+     * @phpstan-impure it reads /proc, so two calls can differ
+     */
+    private static function workspaceStopTargetAlive(array $record, bool $justSpawned): bool {
+        return self::workspaceRecordMatches($record) || ($justSpawned && self::workspaceRecordIdentityAlive($record));
+    }
+
+    private static function stopWorkspaceRecord(array $record, string $file, int $budgetSeconds, bool $justSpawned = false): array {
         $pid = (int)($record['pid'] ?? 0);
-        if (!self::workspaceRecordMatches($record)) {
+        // $justSpawned (#1201): the caller started this process in the same call. Its pid and start time are the proof, so the
+        // stop works before the exec shows the server command line.
+        if (!self::workspaceStopTargetAlive($record, $justSpawned)) {
             if (self::workspaceRecordIdentityAlive($record) || !self::archiveStaleWorkspaceSocket((string)($record['socket'] ?? ''))) {
                 return ['ok' => false, 'stopped' => [], 'left' => [$pid], 'message' => 'The workspace app-server identity cannot be verified. Process id: ' . $pid . '.'];
             }
@@ -1153,11 +1330,11 @@ final class CodexRemoteProcess {
         }
         self::signal($pid, 15);
         $deadline = microtime(true) + max(1, $budgetSeconds);
-        while (self::workspaceRecordMatches($record) && microtime(true) < $deadline) usleep(100000);
-        if (self::workspaceRecordMatches($record)) self::signal($pid, 9);
+        while (self::workspaceStopTargetAlive($record, $justSpawned) && microtime(true) < $deadline) usleep(100000);
+        if (self::workspaceStopTargetAlive($record, $justSpawned)) self::signal($pid, 9);
         $deadline = microtime(true) + 3.0;
-        while (self::workspaceRecordMatches($record) && microtime(true) < $deadline) usleep(100000);
-        if (self::workspaceRecordMatches($record)) return ['ok' => false, 'stopped' => [], 'left' => [$pid], 'message' => 'The workspace app-server did not exit. Process id: ' . $pid . '.'];
+        while (self::workspaceStopTargetAlive($record, $justSpawned) && microtime(true) < $deadline) usleep(100000);
+        if (self::workspaceStopTargetAlive($record, $justSpawned)) return ['ok' => false, 'stopped' => [], 'left' => [$pid], 'message' => 'The workspace app-server did not exit. Process id: ' . $pid . '.'];
         if (!self::archiveStaleWorkspaceSocket((string)($record['socket'] ?? ''))) {
             return ['ok' => false, 'stopped' => [$pid], 'left' => [], 'message' => 'The workspace app-server stopped, but its socket owner cannot be proven dead.'];
         }
@@ -1394,6 +1571,10 @@ final class CodexRemoteProcess {
                 || (string)($record['socket'] ?? '') !== self::workspaceSocket((string)$record['workspace_id'])) {
                 // Keep an unparseable record and socket for operator review. Do not guess which process they describe.
                 $unverifiedWorkspaceRecords[] = basename($file);
+                continue;
+            }
+            if ($reason === 'upgrade' && self::upgradeKeepsWorkspaceServer($record)) {
+                LogService::log('An install keeps the Codex app-server of workspace ' . (string)$record['workspace_id'] . ': its terminal runs and Codex did not change (#1201).', LogService::LOG_INFO, 'CodexRemoteProcess');
                 continue;
             }
             $targets[] = ['rec' => $record, 'needle' => null, 'file' => $file, 'workspace' => true, 'socket' => (string)$record['socket']];

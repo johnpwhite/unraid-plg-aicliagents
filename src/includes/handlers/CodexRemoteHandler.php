@@ -16,7 +16,7 @@ class CodexRemoteHandler {
 
     public static function actions(): array {
         return ['codex_remote_status', 'codex_remote_add_device', 'codex_remote_remove_device', 'codex_remote_set_defaults',
-            'codex_remote_set_device', 'codex_remote_set_device_limits', 'codex_remote_set_workspace', 'codex_remote_set_workspace_share', 'codex_remote_dismiss_revoked'];
+            'codex_remote_set_device', 'codex_remote_set_device_limits', 'codex_remote_set_workspace', 'codex_remote_set_workspace_share', 'codex_remote_set_workspace_upgrade', 'codex_remote_dismiss_revoked'];
     }
 
     public static function handle(string $action, string $id): ?array {
@@ -34,6 +34,7 @@ class CodexRemoteHandler {
                 ]);
             case 'codex_remote_set_workspace':    return CodexRemoteService::setWorkspaceOverride(self::text('workspace'), self::text('value'));
             case 'codex_remote_set_workspace_share': return CodexRemoteService::setWorkspaceShareOverride(self::text('workspace'), self::text('value'));
+            case 'codex_remote_set_workspace_upgrade': return CodexRemoteService::setWorkspaceUpgradeStopOverride(self::text('workspace'), self::text('value'));
             case 'codex_remote_dismiss_revoked':  return CodexRemoteService::dismissRevoked();
             default:                              return null;
         }
@@ -48,7 +49,7 @@ class CodexRemoteHandler {
     private static function defaultsFromPost(): array {
         $out = [];
         // #1028: `enabled` is the server switch of the card; without it here, On from the page was never saved.
-        foreach (['enabled', 'show', 'share', 'restrict', 'ip_pin', 'ip_addr', 'conversations', 'max_message_bytes', 'max_buffer_bytes', 'max_connections', 'max_connections_per_device', 'stalled_timeout', 'setup_timeout'] as $k) {
+        foreach (['enabled', 'show', 'share', 'restrict', 'ip_pin', 'ip_addr', 'conversations', 'max_message_bytes', 'max_buffer_bytes', 'max_connections', 'max_connections_per_device', 'stalled_timeout', 'setup_timeout', 'upgrade_stop', 'upgrade_block_seconds'] as $k) {
             if (array_key_exists($k, $_POST) && is_string($_POST[$k])) $out[$k] = trim($_POST[$k]);
         }
         return $out;

@@ -4860,7 +4860,7 @@ _codex_remote_selfcheck_tick() {
         if [ -n "${SUP_LOCK_FD:-}" ]; then
             exec {SUP_LOCK_FD}>&-
         fi
-        timeout 30 php -d display_errors=0 "$ctl" selfcheck >/dev/null 2>&1
+        timeout 45 php -d display_errors=0 "$ctl" selfcheck >/dev/null 2>&1
     ) || true
 }
 

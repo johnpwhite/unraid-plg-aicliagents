@@ -99,6 +99,8 @@ final class ProtectionChangeRecorder {
         'codex_remote_setup_timeout'    => 'Remote connection setup timeout',
         'codex_remote_max_connections' => 'Maximum concurrent ChatGPT Remote connections',
         'codex_remote_max_connections_per_device' => 'Maximum concurrent connections for one ChatGPT Remote device',
+        'codex_remote_upgrade_stop_default' => 'Upgrade stops Codex workspace servers',
+        'codex_remote_upgrade_block_seconds' => 'Block new Codex server starts after an upgrade (seconds)',
         // Script runs (AGENT_RUN_ENTRY_POINT.md).
         'run_enabled'                   => 'Script runs',
         'run_max_concurrent'            => 'Script runs open at one time',

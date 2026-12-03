@@ -25,7 +25,8 @@ final class CodexRemoteService {
     /** Server default keys (plugin config). All are recorded in the Activity tray by ProtectionChangeRecorder. */
     public const DEFAULT_KEYS = ['codex_remote_enabled', 'codex_remote_show_default', 'codex_remote_conversations_default', 'codex_remote_share_default', 'codex_remote_restrict_default', 'codex_remote_ip_pin_default', 'codex_remote_ip_pin_addr',
         'codex_remote_max_message_bytes', 'codex_remote_max_buffer_bytes', 'codex_remote_stalled_timeout', 'codex_remote_setup_timeout',
-        'codex_remote_max_connections', 'codex_remote_max_connections_per_device'];
+        'codex_remote_max_connections', 'codex_remote_max_connections_per_device',
+        'codex_remote_upgrade_stop_default', 'codex_remote_upgrade_block_seconds'];
 
     /** Test seam: replaces the list of workspace records. */
     public static ?array $workspacesForTests = null;
@@ -96,6 +97,7 @@ final class CodexRemoteService {
         $maxConnections = self::boundedInteger($c['codex_remote_max_connections'] ?? (string)self::DEFAULT_MAX_PHONE_CONNECTIONS, 1, self::MAX_PHONE_CONNECTIONS) ?? self::DEFAULT_MAX_PHONE_CONNECTIONS;
         $maxConnectionsPerDevice = self::boundedInteger($c['codex_remote_max_connections_per_device'] ?? (string)self::DEFAULT_MAX_PHONE_CONNECTIONS_PER_DEVICE,
             1, self::MAX_PHONE_CONNECTIONS_PER_DEVICE) ?? self::DEFAULT_MAX_PHONE_CONNECTIONS_PER_DEVICE;
+        $upgradeBlock = self::boundedInteger($c['codex_remote_upgrade_block_seconds'] ?? (string)CodexRemoteProcess::BLOCK_TTL_UPGRADE, 0, 3600) ?? CodexRemoteProcess::BLOCK_TTL_UPGRADE;
         return [
             'enabled' => (string)($c['codex_remote_enabled'] ?? '0') === '1',
             'show' => (string)($c['codex_remote_show_default'] ?? '1') !== '0',
@@ -110,6 +112,9 @@ final class CodexRemoteService {
             'setup_timeout' => $setupTimeout,
             'max_connections' => $maxConnections,
             'max_connections_per_device' => $maxConnectionsPerDevice,
+            // #1201: false = an install keeps a workspace server whose terminal runs (stops it only when Codex changes).
+            'upgrade_stop' => (string)($c['codex_remote_upgrade_stop_default'] ?? '0') === '1',
+            'upgrade_block_seconds' => $upgradeBlock,
         ];
     }
 
@@ -117,7 +122,7 @@ final class CodexRemoteService {
     public static function setDefaults(array $in): array {
         if (($r = self::refuseAgent()) !== null) return $r;
         $save = [];
-        foreach (['enabled' => 'codex_remote_enabled', 'show' => 'codex_remote_show_default', 'share' => 'codex_remote_share_default', 'restrict' => 'codex_remote_restrict_default', 'ip_pin' => 'codex_remote_ip_pin_default'] as $field => $key) {
+        foreach (['enabled' => 'codex_remote_enabled', 'show' => 'codex_remote_show_default', 'share' => 'codex_remote_share_default', 'restrict' => 'codex_remote_restrict_default', 'ip_pin' => 'codex_remote_ip_pin_default', 'upgrade_stop' => 'codex_remote_upgrade_stop_default'] as $field => $key) {
             if (array_key_exists($field, $in)) $save[$key] = ((string)$in[$field] === '1') ? '1' : '0';
         }
         if (array_key_exists('conversations', $in)) {
@@ -144,6 +149,11 @@ final class CodexRemoteService {
                 if ($value === null) return ['status' => 'error', 'message' => 'Enter a timeout from 0 to 3600 seconds. Use 0 for No timeout.'];
                 $save[$key] = (string)$value;
             }
+        }
+        if (array_key_exists('upgrade_block_seconds', $in)) {
+            $value = self::boundedInteger($in['upgrade_block_seconds'], 0, 3600);
+            if ($value === null) return ['status' => 'error', 'message' => 'Enter a block time from 0 to 3600 seconds. Use 0 for No block.'];
+            $save['codex_remote_upgrade_block_seconds'] = (string)$value;
         }
         if (array_key_exists('ip_addr', $in)) {
             $addr = self::cleanFrom((string)$in['ip_addr']);
@@ -334,6 +344,48 @@ final class CodexRemoteService {
         return $ok === true ? ['status' => 'ok'] : ['status' => 'error', 'message' => 'Could not save the sharing choice. Try again.'];
     }
 
+    // ---- what a plugin install does to the workspace servers (#1201) --------------------
+
+    /** Seconds that an install blocks new server starts. Server default 300; 0 means no block. */
+    public static function upgradeBlockSeconds(): int {
+        return (int)self::defaults()['upgrade_block_seconds'];
+    }
+
+    /** @return array<string,string> workspace id => 'on'|'off' (a missing id uses the server default) */
+    public static function workspaceUpgradeStopOverrides(): array {
+        $d = self::readSidecar()['workspace_upgrade_stops'] ?? [];
+        return is_array($d) ? array_filter($d, static fn($v) => $v === 'on' || $v === 'off') : [];
+    }
+
+    /**
+     * True when an install stops the server of this workspace even though its terminal runs and Codex did not change.
+     * On = stop at every install. Off = stop only when Codex changes. Default = the server setting.
+     */
+    public static function upgradeStopsWorkspace(string $id, ?array $overrides = null): bool {
+        $value = ($overrides ?? self::workspaceUpgradeStopOverrides())[$id] ?? 'default';
+        if ($value === 'on') return true;
+        if ($value === 'off') return false;
+        return (bool)self::defaults()['upgrade_stop'];
+    }
+
+    /** A person saves the per-workspace choice. An agent cannot change it. */
+    public static function setWorkspaceUpgradeStopOverride(string $id, string $value): array {
+        if (($r = self::refuseAgent()) !== null) return $r;
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $id)) return ['status' => 'error', 'message' => 'Workspace id is required'];
+        if (!in_array($value, ['default', 'on', 'off'], true)) return ['status' => 'error', 'message' => 'The value must be default, on or off.'];
+        $ok = self::withLock(static function () use ($id, $value): bool {
+            $side = self::readSidecar();
+            $was = (string)($side['workspace_upgrade_stops'][$id] ?? 'default');
+            if ($was === $value) return true;
+            if ($value === 'default') unset($side['workspace_upgrade_stops'][$id]); else $side['workspace_upgrade_stops'][$id] = $value;
+            if (empty($side['workspace_upgrade_stops'])) unset($side['workspace_upgrade_stops']);
+            self::writeSidecar($side);
+            self::record('Upgrade stops Codex workspace server changed', 'Workspace ' . $id . ': ' . $was . ' is now ' . $value . '. The server default is ' . (self::defaults()['upgrade_stop'] ? 'On' : 'Off') . '.');
+            return true;
+        });
+        return $ok === true ? ['status' => 'ok'] : ['status' => 'error', 'message' => 'Could not save the choice. Try again.'];
+    }
+
     /** Test seam: the text of the Codex config.toml, instead of the file in the plugin home. */
     public static ?string $configTomlForTests = null;
 
@@ -426,7 +478,7 @@ final class CodexRemoteService {
         return $out;
     }
 
-    /** The whole recovery pass stays inside this budget. The supervisor tick that calls it has a 30 second timeout. */
+    /** The whole recovery pass stays inside this budget. The supervisor tick that calls it has a 45 second timeout: the pass, plus a start that begins late, plus its readiness window and cleanup. */
     public const RECOVERY_BUDGET_SECONDS = 20.0;
     /** A start needs up to the server readiness time plus the stop of an old server, so no attempt begins with less time left. */
     public const RECOVERY_MIN_ATTEMPT_SECONDS = 9.0;
@@ -439,7 +491,7 @@ final class CodexRemoteService {
      * @return array{checked:int,recovered:list<string>,failed:list<array{id:string,message:string}>,deferred:list<string>,given_up:list<string>,skipped:?string}
      */
     public static function recoverMissingWorkspaceServers(?callable $runningCheck = null, ?float $budgetSeconds = null): array {
-        $out = ['checked' => 0, 'recovered' => [], 'failed' => [], 'deferred' => [], 'given_up' => [], 'skipped' => null];
+        $out = ['checked' => 0, 'recovered' => [], 'failed' => [], 'deferred' => [], 'given_up' => [], 'stale_client' => [], 'deferral_warned' => [], 'skipped' => null];
         if (!self::enabled()) {
             $out['skipped'] = 'ChatGPT Remote is off.';
             return $out;
@@ -450,7 +502,10 @@ final class CodexRemoteService {
         }
         $deadline = microtime(true) + ($budgetSeconds ?? self::RECOVERY_BUDGET_SECONDS);
 
-        foreach (self::sharedRunningWorkspaces($runningCheck) as $workspace) {
+        // A workspace that the pass pushed back before goes first (most deferrals first, then the plain order), so a late one cannot starve.
+        $list = self::sharedRunningWorkspaces($runningCheck);
+        usort($list, static fn(array $a, array $b): int => CodexRemoteProcess::deferralCount((string)($b['id'] ?? '')) <=> CodexRemoteProcess::deferralCount((string)($a['id'] ?? '')));
+        foreach ($list as $workspace) {
             $id = (string)($workspace['id'] ?? '');
             if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $id)) continue;
             $launch = CodexRemoteProcess::workspaceLaunchStatus($id);
@@ -458,7 +513,16 @@ final class CodexRemoteService {
             $out['checked']++;
             $server = CodexRemoteProcess::workspaceStatus($id);
             if (!empty($server['available'])) {
-                // The server is there. A terminal that fell back to local already shows "restart"; a shared one is connected.
+                // The server is there. A terminal that fell back to local already shows "restart".
+                // #1201: a shared terminal that joined an EARLIER server points at a dead one and does not reconnect by itself.
+                if (CodexRemoteProcess::workspaceTerminalStale($id)) {
+                    if (($deadline - microtime(true)) < self::RECOVERY_MIN_RELAUNCH_SECONDS) { $out['deferred'][] = $id; continue; }
+                    if (!CodexRemoteProcess::markWorkspaceRestartRequired($id, CodexRemoteProcess::workspaceLaunchId($id))) continue;
+                    CodexRemoteProcess::clearRecoveryState($id);
+                    $out['stale_client'][] = $id;
+                    $terminal = self::relaunchRecoveredWorkspaceTerminal($id, $deadline);
+                    LogService::log('Codex Remote found the terminal of workspace ' . $id . ' joined to an earlier service' . (($terminal['status'] ?? '') === 'ok' && !empty($terminal['reloaded']) ? ' and restarted it, resuming its conversation.' : '. The terminal needs a restart.'), LogService::LOG_INFO, 'CodexRemoteService');
+                }
                 continue;
             }
             if (CodexRemoteProcess::recoveryState($id)['gave_up']) {
@@ -466,7 +530,7 @@ final class CodexRemoteService {
                 continue;
             }
             if (($deadline - microtime(true)) < self::RECOVERY_MIN_ATTEMPT_SECONDS) {
-                $out['deferred'][] = $id;
+                self::noteDeferral($id, $out);
                 continue;
             }
 
@@ -481,6 +545,13 @@ final class CodexRemoteService {
             } catch (\Throwable $e) {
                 $attempt = ['ok' => false, 'message' => 'The workspace app-server could not be started.'];
             }
+            if (is_array($attempt) && !empty($attempt['deferred'])) {
+                // The pass budget was too small for the readiness wait. This try does not count as a failure.
+                CodexRemoteProcess::forgiveRecoveryFailure($id);
+                self::noteDeferral($id, $out);
+                continue;
+            }
+            CodexRemoteProcess::clearDeferrals($id);
             if (!is_array($attempt) || empty($attempt['ok'])) {
                 $message = is_array($attempt) ? (string)($attempt['message'] ?? 'The workspace app-server could not be started.') : 'The workspace app-server could not be started.';
                 CodexRemoteProcess::setRecoveryMessage($id, $message);
@@ -513,6 +584,20 @@ final class CodexRemoteService {
             }
         }
         return $out;
+    }
+
+    /** After this many deferrals in a row a workspace gets one warning and one Activity notice. */
+    public const DEFERRAL_WARN_AT = 6;
+
+    /** @param array<string,mixed> $out */
+    private static function noteDeferral(string $id, array &$out): void {
+        $out['deferred'][] = $id;
+        $count = CodexRemoteProcess::recordDeferral($id);
+        if ($count !== self::DEFERRAL_WARN_AT) return;
+        $out['deferral_warned'][] = $id;
+        LogService::log("Codex Remote could not start the app-server of workspace $id in $count passes in a row: each pass ran out of time before it. It starts first in the next pass.", LogService::LOG_WARN, 'CodexRemoteService');
+        try { self::record('Codex service start is late', 'Workspace ' . $id . ': the start was pushed to the next pass ' . $count . ' times. Check that the server is not overloaded.'); }
+        catch (\Throwable $e) { /* the log line above is the record */ }
     }
 
     /** A terminal relaunch (close, then resume) needs this much of the recovery budget, so the supervisor timeout never cuts one off. */
@@ -1201,6 +1286,7 @@ final class CodexRemoteService {
                     'setup_timeout' => self::deviceLimitOverride($d, 'setup_mode', 'setup_timeout', 3600)]];
         }
         $over = self::workspaceOverrides();
+        $upgradeOver = self::workspaceUpgradeStopOverrides();
         $shareOver = self::workspaceShareOverrides();
         $workspaces = [];
         foreach (self::codexWorkspaces() as $w) {
@@ -1221,6 +1307,7 @@ final class CodexRemoteService {
                 'share_enabled' => $shareEnabled, 'share_server_running' => !empty($remoteServer['running']),
                 'share_available' => !empty($remoteServer['available']), 'share_unavailable' => $shareUnavailable, 'share_needs_restart' => $shareNeedsRestart,
                 'share_phone_disconnected' => $sharePhoneDisconnected,
+                'upgrade_stop_override' => $upgradeOver[$id] ?? 'default',
                 'share_protected' => self::workspaceProtected($w)];
         }
         $user = (string)(ConfigService::getConfig()['user'] ?? 'root');

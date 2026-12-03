@@ -88,11 +88,12 @@ Set **ChatGPT Remote for Codex** to **Off**. The plugin stops the Codex service 
 
 ## When the array stops or the plugin upgrades
 
-The plugin stops the Codex service for the phone before it closes your sessions. It also stops the service before an upgrade replaces Codex. When the upgrade ends, the plugin restores each shared server and resumes its terminal when the screen is idle. The terminal keeps the same conversation, and the plugin does not send automatic **Continue**. A busy terminal stays open. Its row says **Sharing needs a restart**; restart it when safe. The phone reconnects after the terminal joins the shared service.
+The plugin stops the Codex service for the phone before it closes your sessions. A plugin update keeps the shared service of each workspace whose terminal runs, so the terminal stays connected. It stops that service only when the update changes Codex itself, or when you turn on **Upgrade stops Codex workspace servers**. For one workspace you can choose **Use server default**, **On** or **Off** next to its name. The update also stops new service starts for a short time; **Block new Codex server starts after an upgrade** sets this time (300 seconds by default). If a terminal still lost its connection, the plugin finds it within a minute and restarts it with the same conversation. When the upgrade ends, the plugin restores each shared server and resumes its terminal when the screen is idle. The terminal keeps the same conversation, and the plugin does not send automatic **Continue**. A busy terminal stays open. Its row says **Sharing needs a restart**; restart it when safe. The phone reconnects after the terminal joins the shared service.
 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-03** — A plugin update no longer cuts a running Codex terminal off its shared service. Two new settings control it. Spec `docs/specs/CODEX_REMOTE_APP.md`, issues #1201 and #1197.
 - **2026-11-29** — The phone opens and drives a conversation of a shared Codex workspace, it may echo but never change the mode of a conversation, and a start that meets a foreign process on the Codex history socket gives a clear message. Spec `docs/specs/CODEX_REMOTE_APP.md`, issues #1105, #1108, #1080.
 - **2026-11-27** — After a plugin upgrade, the plugin restores a shared server and resumes an idle terminal without automatic Continue; a busy terminal stays open with **Sharing needs a restart**. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1102.
 - **2026-11-27** — The phone shows only conversations of running shared workspaces without file or credential protection. The choice **All saved conversations** is gone; a saved choice becomes **Running workspaces only**. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1098.

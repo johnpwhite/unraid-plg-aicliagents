@@ -26,4 +26,10 @@ HTML,
     'codex-remote-setup-timeout' => <<<'HTML'
 <p>Close the phone connection if the router cannot connect to Codex and finish setup in this time. This does not stop Codex. Enter 0 for No timeout.</p>
 HTML,
+    'codex-remote-upgrade-stop' => <<<'HTML'
+<p>A plugin update keeps the shared Codex service of each workspace whose terminal runs, so the terminal stays connected. Off stops that service only when the update changes Codex itself. On stops it at every update. For one workspace you can choose Use server default, On or Off next to its name.</p>
+HTML,
+    'codex-remote-upgrade-block' => <<<'HTML'
+<p>After an update stops the phone service, new shared Codex service starts wait this many seconds. The default is 300. Enter 0 for no wait. You can set a value from 0 to 3600.</p>
+HTML,
 ];
