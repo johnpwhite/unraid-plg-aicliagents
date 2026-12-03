@@ -22,7 +22,7 @@ Open **Settings**, then **AI CLI Agents**, then the **Configuration** tab. Each 
 | Automatic continue | **Allow scheduled continues** | No scheduled Continue is typed. The **Schedule** item is hidden. Saved schedules stay. |
 | Automatic continue | **Watch for usage limit messages** | The plugin stops reading the terminals for a usage limit message. |
 | SSH keys | **Allow ssh launch links** | The ssh key icon becomes "copy session name" and new keys are refused. Saved keys stay. |
-| Workspace tools | **Open and edit files** | The file editor and the **Config / assets** item are hidden. |
+| Workspace tools | **Open and edit files** | The file editor and the **Config and files…** item are hidden. |
 | Workspace tools | **Upload files and paste images** | Uploads are refused and the **Upload** item is hidden. |
 | Workspace tools | **Keep favourite workspaces** | Favourites are hidden. Saved favourites stay. |
 | Workspace tools | **Export and import workspaces** | Export and Import are hidden and the requests are refused. |

@@ -85,7 +85,7 @@ At this point nothing has changed in any agent file. The server is only stored.
 
 An environment variable can hold the text `{SECRET_KEY}`. At **Apply to agents**, the Config Hub replaces it with the value of that key from your secrets (see [Agent Store](agent-store.md)). The Config Hub keeps the placeholder in its own copy. After you save, the values of environment variables show masked.
 
-When **Keep vault secrets out of agent shells** is On, a vault value goes only to the MCP server that names it. The Config Hub keeps the placeholder in its own copy. The plugin removes resolved values from home saves, backups and timed live-home sweeps. An agent without a supported MCP environment keeps the old shell access and shows a warning in **Protection settings…**.
+When **Keep vault secrets out of agent shells** is On, a vault value goes only to the MCP server that names it. The Config Hub keeps the placeholder in its own copy. The plugin removes resolved values from home saves, backups and timed live-home sweeps. An agent without a supported MCP environment keeps the old shell access and shows a warning in **Rights and protections, then Share protections…**.
 The **Protections** card sets **Secret sweep time limit** and **Secret check time limit for saves and backups**. Their defaults are 300 and 1,800 seconds. Raise a limit when its check stops before it finishes.
 
 To change a server, press the pencil icon. To remove one, press the trash icon. A removed server leaves the agent files at the next **Apply to agents**.

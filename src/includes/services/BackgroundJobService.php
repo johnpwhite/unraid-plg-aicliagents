@@ -158,7 +158,7 @@ final class BackgroundJobService
         } else {
             $parentId = (string)((is_array($owner['spawn'] ?? null) ? ($owner['spawn']['parent'] ?? '') : '') ?: ($owner['createdBy'] ?? ''));
             if (!SpawnService::isHelper($owner) || $parentId === '') return ['error' => 'Only a helper workspace can request a CI job.'];
-            if ($trustedPath === null) return ['error' => 'This helper has no protection record with its folder yet, so a CI job cannot start. A person can open its Protection settings and save them.'];
+            if ($trustedPath === null) return ['error' => 'This helper has no protection record with its folder yet, so a CI job cannot start. A person can open the workspace menu, Rights and protections, Share protections of that helper and save them.'];
             if (!self::isHelperWorktreePath($trustedPath)) return ['error' => 'A CI job requires this helper workspace’s own worktree as its target.'];
             if ($settings['background_jobs_ci_enabled'] !== '1') return ['error' => 'Helpers cannot run CI through their parent. A person must enable this setting.'];
             if (isset($input['command']) || isset($input['cwd'])) return ['error' => 'CI jobs do not accept command or cwd.'];

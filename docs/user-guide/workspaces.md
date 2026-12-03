@@ -152,33 +152,40 @@ At the bottom of the drawer there are up to three buttons: the voice mail button
 
 ### The row menu
 
-The menu groups its available actions under clear headings. A group appears when it has an action. A submenu opens beside the menu on a wide screen. It opens to the right when there is room and to the left when there is not. Below 480 px, the submenu slides into a page with **Back**. Use **Right** or **Enter** to open it. Use **Left** or **Escape** to close it and return to its heading.
+The menu has five titled groups and a last group for the red actions. A group appears when it has two or more actions. When only one action of a group shows, it moves to the end of **Workspace**. The menu follows one rule for every item:
+
+- An item with an arrow (▸) opens a side menu of choices. It never acts by itself.
+- An item with "…" opens a dialog, a panel or the file picker. Nothing changes until you confirm there.
+- An item with no mark acts at once.
+
+A side menu opens beside the menu on a wide screen. It opens to the right when there is room and to the left when there is not. Below 480 px, the side menu slides into a page with **Back**. Use **Right** or **Enter** to open it. Use **Left** or **Escape** to close it and return to its heading. Type a letter to jump to the next item that starts with that letter.
 
 | Group | Item | When it shows | What it does |
 | :-- | :-- | :-- | :-- |
-| **Session** | **Continue**: **Continue now**, **Schedule…** | The agent is running. | Types "continue" into the agent now, or at a time that you choose. See [Workspace settings and automation](workspace-settings-and-automation.md). |
-| **Session** | **Switch to** a version, or **Switch to the installed version** | The agent runs a version that differs from the installed version. | Restarts the agent on the installed version and resumes the conversation. See "Move a workspace onto the current version". |
-| **Session** | **Reconnect terminal** | The terminal of the workspace runs an older plugin version. | The agent keeps running. Only this browser connects again. |
-| **Session** | **Restart and resume** | The agent is running. | Closes the agent and starts it again in this workspace. The conversation continues. It asks first. |
+| **Agent** | **Continue now** | The agent is running. | Types "continue" into the agent now. See [Workspace settings and automation](workspace-settings-and-automation.md). |
+| **Agent** | **Continue later…** | The agent is running. | Opens a dialog to continue at a time that you choose. See [Workspace settings and automation](workspace-settings-and-automation.md). |
+| **Agent** | **Restart and resume…** | The agent is running. | Closes the agent and starts it again in this workspace. The conversation continues. It asks first. |
+| **Agent** | **Switch to** a version**…**, or **Switch to the installed version…** | The agent runs a version that differs from the installed version. | Restarts the agent on the installed version and resumes the conversation. See "Move a workspace onto the current version". |
+| **Agent** | **Reconnect terminal** | The terminal of the workspace runs an older plugin version. | The agent keeps running. Only this browser connects again. |
+| **Agent** | **Background jobs…**; a count appears only when it is above zero. | Always. | Opens a dialog with this workspace's recent jobs. Read a job log with **Log** or stop an active job with **Stop**. See [Background jobs](background-jobs.md). |
 | **Workspace** | **Rename** | Always. | Lets you type another name. |
-| **Workspace** | **Add to favourites** or **Update favourite** | Always. | Saves this agent and this folder as a favourite. The text is **Update favourite** when the favourite exists. |
-| **Workspace** | **Details** | Always. | Opens the details card with the path, the agent, the session id and the dates. On a phone, it opens a details page. For a terminal that runs an older plugin version, the card also has **Reconnect terminal** and **Reload**. |
-| **Workspace** | **Voice**: **Open voice mail**, **Speak**, **Voice mail**, **Off**, **Spoken name…**, **Voice…** | Always. | Sets this workspace's voice or opens its voice mail. See [Voice](voice.md). |
-| **Workspace** | **Relay**: **Inbox**, **Settings** | Always. | Opens the message history or the topics that this workspace listens to. See [Agent Relay](relay.md). |
-| **Workspace** | **Reorder**: **Reorder up**, **Reorder down** | Always. | Changes the place of the row. **Reorder up** is grey for the first row. **Reorder down** is grey for the last row. |
-| **Workspace** | **Make top-level workspace** | The workspace is a sub-agent. | Cuts the tie to its parent after a question. See [Plugin management tools for agents](agent-tools.md). |
-| **Workspace** | **Make a sub-agent of…** | The workspace is not a sub-agent, or it has another parent. | Chooses the workspace that becomes its parent, after a question. See [Plugin management tools for agents](agent-tools.md). |
-| **Background jobs** | **Background jobs**; a count appears only when it is above zero. | Always. | Opens this workspace's recent job list. Read a job log or stop an active job. See [Background jobs](background-jobs.md). |
-| **Storage** | **Config / assets** | Always. | Opens the panel for the config, skills and instruction files of this agent. See [Config Hub](config-hub.md). |
-| **Storage** | **Upload file** | Always. | Closes the drawer and opens the upload window for the folder of this workspace. See [The terminal](terminal.md). |
-| **Storage** | **Export bundle** | Always. | Saves the settings of this workspace in a file. See [Workspace settings and automation](workspace-settings-and-automation.md). |
-| **Advanced** | **Workspace settings** | Always. | Opens **Workspace settings** with the tabs **Variables**, **Terminal** and **Start options** for this workspace. See [Workspace settings and automation](workspace-settings-and-automation.md). |
-| **Advanced** | **Protection settings…** | When person-only protection controls are available. | Opens a dialog with one row for each share and secret protection. Each row is **Use the server default**, **On** or **Off** for this workspace. The row **Keep shared secrets from helpers** has the field **Secrets this helper may get** for the names of vault secrets that the helper may receive. Turning a protection Off asks first. Secret routing applies when the workspace starts; save and sweep choices apply at the next home save or timed sweep. A shared home keeps the strictest saved-workspace choice. Unsupported MCP environments show a shell-access warning. See [The share guard](share-guard.md). |
-| **Advanced** | **Agent rights and limits…** | When person-only workspace overrides are available. | Sets this workspace's plugin tools, access and limits. |
-| **Advanced** | **Move to another server…** | The workspace is a top-level workspace, and moving is on for the server and for this workspace. | Opens the move dialog. See "Move a workspace to another server". |
-| **Advanced** | **Commands other workspaces may send** | This is a sub-agent workspace. | Opens the list of commands that another workspace may type into this one without asking. A person edits the list here. See [Plugin management tools for agents](agent-tools.md). |
-| **Danger** | **Restart with a new conversation** (red) | Always. | Starts the agent again in the same folder without the old conversation. |
-| **Danger** | **Close** (red) | Always. | Stops the agent and removes the row. It asks first when the agent is working. A notice with **Undo** stays for a few seconds. |
+| **Workspace** | **Add to favourites** or **Update favourite** | The favourites feature is on. | Saves this agent and this folder as a favourite. The text is **Update favourite** when the favourite exists. |
+| **Workspace** | **Details…** | Always. | Opens the details card with the path, the agent, the session id and the dates. On a phone, it opens a details page. For a terminal that runs an older plugin version, the card also has **Reconnect terminal** and **Reload**. |
+| **Workspace** | **Move** ▸: **Move up**, **Move down** | Always. | Changes the place of the row. **Move up** is grey for the first row. **Move down** is grey for the last row. |
+| **Workspace** | **Move** ▸: **Make top-level workspace…** | The workspace is a sub-agent. | Cuts the tie to its parent after a question. See [Plugin management tools for agents](agent-tools.md). |
+| **Workspace** | **Move** ▸: **Move under a workspace…** | The workspace is not a sub-agent. | Chooses the workspace that becomes its parent, after a question. See [Plugin management tools for agents](agent-tools.md). |
+| **Workspace** | **Move** ▸: **Move to another server…** | The workspace is a top-level workspace, and moving is on for the server and for this workspace. | Opens the move dialog. See "Move a workspace to another server". |
+| **Messages** | **Voice** ▸: **Voice mail…**, **Speak**, **Voice mail only**, **Off**, **Spoken name…**, **Voice and speed…** | Always. | Sets this workspace's voice or opens its voice mail. See [Voice](voice.md). |
+| **Messages** | **Relay** ▸: **Inbox…**, **Relay settings…** | The Relay feature is on. | Opens the message history or the topics that this workspace listens to. See [Agent Relay](relay.md). |
+| **Files** | **Config and files…** | The file editor is on. | Opens the panel for the config, skills and instruction files of this agent. See [Config Hub](config-hub.md). |
+| **Files** | **Upload file…** | Upload is on. | Closes the drawer and opens the upload window for the folder of this workspace. See [The terminal](terminal.md). |
+| **Files** | **Export bundle…** | Export is on. | Saves the settings of this workspace in a file. See [Workspace settings and automation](workspace-settings-and-automation.md). |
+| **Settings** | **Workspace settings…** | Always. | Opens **Workspace settings** with the tabs **Variables**, **Terminal** and **Start options** for this workspace. See [Workspace settings and automation](workspace-settings-and-automation.md). |
+| **Settings** | **Rights and protections** ▸: **Share protections…** | When person-only protection controls are available. | Opens a dialog with one row for each share and secret protection. Each row is **Use the server default**, **On** or **Off** for this workspace. The row **Keep shared secrets from helpers** has the field **Secrets this helper may get** for the names of vault secrets that the helper may receive. Turning a protection Off asks first. Secret routing applies when the workspace starts; save and sweep choices apply at the next home save or timed sweep. A shared home keeps the strictest saved-workspace choice. Unsupported MCP environments show a shell-access warning. See [The share guard](share-guard.md). |
+| **Settings** | **Rights and protections** ▸: **Agent rights and limits…** | When person-only workspace overrides are available. | Sets this workspace's plugin tools, access and limits. |
+| **Settings** | **Rights and protections** ▸: **Commands from parent…** | This is a sub-agent workspace. | Opens the list of commands that the workspace which started this sub-agent may type into it without asking. A person edits the list here. See [Plugin management tools for agents](agent-tools.md). |
+| (no title) | **Restart with a new conversation…** (red) | Always. | Starts the agent again in the same folder without the old conversation. It asks first. |
+| (no title) | **Close** (red) | Always. | Stops the agent and removes the row. It asks first when the agent is working. A notice with **Undo** stays for a few seconds. |
 
 Every menu item has a 44 px touch target on a phone. A menu that is taller than the screen scrolls. The keyboard moves focus through the open menu and submenu.
 
@@ -380,6 +387,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-12-03** — The row menu has the groups **Agent**, **Workspace**, **Messages**, **Files** and **Settings**, and one rule: an arrow opens a side menu, "…" opens a dialog, no mark acts at once. **Background jobs…** opens a dialog. A sub-agent that is still starting shows "Starting…" with its step and no **Start** button, and connects by itself. Specs `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, `docs/specs/DRAWER_LOADING_STATE.md`, issues #1207, #1206.
 - **2026-12-02** — A sub-agent that has reported its result but is not closed yet shows "reported, waiting to close" in the drawer, with the reason. The plugin closes it after 2 minutes at the latest when it has no close mark, and after the hard limit in **Settings** otherwise. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #1185.
 - **2026-11-30** — **Choose conversation…** also lists the earlier conversations of a folder for Muse Code, Kimi Code and Grok Build, and Ctrl-C then Enter in the pane of these agents resumes the same conversation. Spec `docs/specs/RESUME_IDENTITY_PER_WORKSPACE.md`, issues #1127, #1134.
 - **2026-11-30** — **Protection settings…** shows **Keep shared secrets from helpers** with the field **Secrets this helper may get**. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1106.

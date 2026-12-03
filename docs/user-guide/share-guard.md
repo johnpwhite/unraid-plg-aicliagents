@@ -11,7 +11,7 @@ Some commands read a whole folder tree. If such a command runs over your Unraid 
 ## Where to find it
 
 - **Settings, Configuration** tab, card **Protections**: the master setting **Guard the share filesystem (recommended)**, and below it one setting for each protection.
-- **The row menu of a workspace** (the three-dot icon on a row in the drawer): the item **Protection settings…**.
+- **The row menu of a workspace** (the three-dot icon on a row in the drawer): the item **Share protections…**.
 - **Activity tray**: shows each refused command, each protection change and each successful credential mask.
 
 Words used on this page:
@@ -40,7 +40,7 @@ Words used on this page:
 
 The master setting **Guard the share filesystem (recommended)** comes first. When it is Off, the six share protections are off for every workspace. It does not turn off secret protections or **Hide credentials from sub-agents**.
 
-The protection **Keep shared secrets from helpers** protects secrets, not shares. Its server default (Settings, Configuration, Protections) applies to helpers that were made after the protection came in. Turn it On for one older helper in **Protection settings…** to filter that helper too.
+The protection **Keep shared secrets from helpers** protects secrets, not shares. Its server default (Settings, Configuration, Protections) applies to helpers that were made after the protection came in. Turn it On for one older helper in **Share protections…** to filter that helper too.
 
 The value of a protection for one workspace is its own choice, or else the server default. The plugin fixes the value when the workspace starts.
 
@@ -80,7 +80,7 @@ An agent cannot change these settings.
 ### Set the protections of one workspace
 
 1. In the drawer, open the three-dot menu of the workspace.
-2. Choose **Protection settings…**. A dialog opens with one row for each protection.
+2. Choose **Share protections…**. A dialog opens with one row for each protection.
 3. For each row, choose **Use the server default (On)** or **Use the server default (Off)**, **On** or **Off**. The first choice shows the value that the server default has now.
 4. Choose **Save**. When you turn a protection **Off**, the plugin asks first. It explains the effect. Turning credential hiding off lets a helper read credentials in the shared home.
 5. Expect: a short message says that the change applies from the next start of the workspace. The Activity tray shows one record for each protection that you changed. Close and start the workspace again to use it.
@@ -93,7 +93,7 @@ Only you can turn a protection Off or return a workspace to the server default. 
 
 ### Examples
 
-- **Fully open workspace.** You want one helper to do everything its parent can do. Open **Protection settings…** and set **Shell guard**, **Agent tool guard**, **Hidden share view** and **Hide credentials from sub-agents** to **Off**. Credential hiding is separate from the share view.
+- **Fully open workspace.** You want one helper to do everything its parent can do. Open **Share protections…** and set **Shell guard**, **Agent tool guard**, **Hidden share view** and **Hide credentials from sub-agents** to **Off**. Credential hiding is separate from the share view.
 - **Fully locked workspace.** You want a top-level workspace that cannot read the shares or credentials. Set **Shell guard**, **Agent tool guard**, **Hidden share view**, **Hide ssh keys**, **Docker mount check**, **Drop admin powers** and **Hide credentials from sub-agents** to **On**.
 - **A helper that may use docker freely.** Leave the hidden view On. Set **Docker mount check** to **Off**.
 - **All helpers see all shares.** On the Settings page, set **Hidden share view for helper workspaces** to **Off**. Credential paths stay hidden until you also turn **Hide credentials from sub-agents** Off.
@@ -118,7 +118,7 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 | **Drop admin powers** | The same part | On | Off keeps the admin powers in the hidden view. |
 | **Separate process list** | The same part | On | Off lets the hidden view see and stop every program of the server. |
 | **Allow git index reads** | The same part | On | Lets `git ls-files` and `git grep` run on a project folder on a share, because they read only the list of tracked files. Off makes the guard refuse them. `git ls-files --others` and `git grep --no-index` stay refused. Each workspace can have its own choice. An agent or a helper can only switch it Off, never On. |
-| **Protection settings…** | The row menu of a workspace | Each row: use the server default | Each row can be On or Off for that workspace, from its next start. |
+| **Share protections…** | The row menu of a workspace | Each row: use the server default | Each row can be On or Off for that workspace, from its next start. |
 
 ### Give helpers a key to read
 
@@ -139,6 +139,7 @@ A helper cannot read `~/.claude/secrets`. To give helpers one key (for example t
 <details>
 <summary>Change history</summary>
 
+- **2026-12-03** — The row menu item **Protection settings…** is now **Share protections…** in the fly-out **Rights and protections**. Spec `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, issue #1207.
 - **2026-11-30** — **Separate process list** also hides the terminal sessions of other workspaces and always drops the powers to mount and to trace programs. **Docker mount check** also refuses the Docker socket and the options that give a container the server's programs or more power. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1130.
 - **2026-11-30** — New protection **Separate process list**: the hidden view shows only the programs of its own workspace, so an agent in it cannot read the secrets of another workspace's programs or stop a program of the server. On by default. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1130.
 - **2026-11-30** — The setting **Allow git index reads** lets `git ls-files` and `git grep` through the guard by default. A helper cannot switch it On for itself. Specs `docs/specs/SHFS_RECURSIVE_READ_GUARD.md`, GitHub issue #46.

@@ -21,7 +21,7 @@ Words used on this page:
 
 - **The terminal page**: the **AI CLI Agents** tab of Unraid. Each open workspace has its own terminal.
 - **Paste and Copy icons**: in the drawer. When the drawer is pinned open, a row of icons shows at the top of the drawer. When the drawer is not pinned, the same icons sit on the pull tab. On a phone, the pull tab is short. Tap the "more" icon (three dots) on the pull tab to show the rest of the icons.
-- **Upload**: the **Upload file** item in a workspace's "..." menu in the drawer, or drag a file onto the page.
+- **Upload**: the **Upload file…** item in a workspace's "..." menu in the drawer, or drag a file onto the page.
 - **Key row**: under the terminal, on a phone or a tablet only.
 - **Colour scheme and Text size**: **Settings, Configuration** tab.
 - **Largest upload**: **Settings, Configuration** tab.
@@ -116,7 +116,7 @@ You can give a file to an agent by uploading it. The plugin saves the file in th
 
 Press **Cancel** at any time before the upload ends to close the window without a save.
 
-**From the drawer menu.** Open the "..." menu of a workspace and choose **Upload file**. The same window opens. The files go to that workspace, also when it is not the one that you look at.
+**From the drawer menu.** Open the "..." menu of a workspace and choose **Upload file…**. The same window opens. The files go to that workspace, also when it is not the one that you look at.
 
 **Paste a picture.** Copy a picture (for example, a screenshot) and paste it into the terminal with Ctrl+V or Cmd+V. You can also use the **Paste to terminal** icon in the drawer.
 

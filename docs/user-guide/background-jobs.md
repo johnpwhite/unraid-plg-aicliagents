@@ -16,9 +16,9 @@ The plugin checks the command with the share guard. It starts the job without a 
 
 ## Find jobs in the drawer
 
-Open the drawer, select **…** on a workspace row, then select **Background jobs**. The menu shows a count only when the workspace has jobs. The job list shows each job's safe label, id, redacted command summary, kind, state, elapsed time or duration, and exit code when known. An interrupted job shows its reason. A workspace with no recent job shows **No recent background jobs.**
+Open the drawer, select **…** on a workspace row, then select **Background jobs…** (in the group **Agent**; for a stopped workspace it is the last item of **Workspace**). The menu shows a count only when the workspace has jobs. A dialog opens with the job list. Press **Log** to read a job log, or **Stop** to stop an active job. Press **Close** or Escape to close the dialog. The list shows each job's safe label, id, redacted command summary, kind, state, elapsed time or duration, and exit code when known. An interrupted job shows its reason. A workspace with no recent job shows **No recent background jobs.**
 
-The row menu groups actions under **Session**, **Workspace**, **Background jobs**, **Storage**, **Advanced** and **Danger**. On a wide screen, a submenu opens beside the menu. It opens to the right when there is room, or to the left when there is not. Below 480 px, the submenu slides into a full-screen page with **Back**. Use **Right** or **Enter** to open a submenu. Use **Left** or **Escape** to close it and return to its heading. Each menu item has a 44 px touch target on a phone.
+The row menu groups actions under **Agent**, **Workspace**, **Messages**, **Files** and **Settings**, with the red actions last. An item with an arrow opens a side menu, an item with "…" opens a dialog, and an item with no mark acts at once. On a wide screen, a side menu opens beside the menu. It opens to the right when there is room, or to the left when there is not. Below 480 px, the side menu slides into a full-screen page with **Back**. Use **Right** or **Enter** to open it. Use **Left** or **Escape** to close it and return to its heading. Each menu item has a 44 px touch target on a phone.
 
 Select **Log** to open **Background job log**. The log is redacted before it reaches the page. Each request reads at most 8 KiB. Select **Load more** to read the next part. One open view stops after 64 KiB. Select **Close** to leave the log view.
 
@@ -43,6 +43,7 @@ The plugin records whether the job completed, failed, timed out, stopped, or was
 <details>
 <summary>Change history</summary>
 
+- **2026-12-03** — **Background jobs…** opens a dialog with the job list. Nothing expands inside the drawer row. The row menu has new groups. Spec `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, issue #1207.
 - **2026-11-24** — The Settings card is named **Background jobs**, and the phone submenu fills the screen. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1076.
 - **2026-11-23** — The row menu groups its actions under **Session**, **Workspace**, **Background jobs**, **Storage**, **Advanced** and **Danger**. The **Background jobs** entry opens the workspace job list and shows a count only when jobs exist. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1076.
 - **2026-11-23** — Removing a workspace always stops its jobs; the close setting applies while its workspace record remains. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1076.

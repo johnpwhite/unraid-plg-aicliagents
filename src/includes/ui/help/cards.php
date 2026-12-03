@@ -45,7 +45,7 @@ HTML,
 <p>Terminal input safety rules: before the plugin types into an agent, it reads the bottom of the screen. A block rule stops the typing when the screen shows a question, a menu or a pager. An idle rule says what the empty prompt of an agent looks like. Rules are regular expressions (text patterns), written as <code>/body/flags</code>. A rule that does not compile is ignored and the built-in rule stays.</p>
 HTML,
     'card-relay-notices' => <<<'HTML'
-<p>Help an agent notice a message that waits for it. In Act if it fits mode, a direct message from a colleague workspace is a request. The agent reads it, checks it against its work and rules, then acts when it fits. Information only keeps direct messages as information. A workspace can choose its own mode in Protection settings. These settings also control the notice text and when the plugin sends it again.</p>
+<p>Help an agent notice a message that waits for it. In Act if it fits mode, a direct message from a colleague workspace is a request. The agent reads it, checks it against its work and rules, then acts when it fits. Information only keeps direct messages as information. A workspace can choose its own mode in the workspace menu, Rights and protections, Share protections. These settings also control the notice text and when the plugin sends it again.</p>
 HTML,
     'adv-relay-notices' => <<<'HTML'
 <p>Inside: the switch that keeps a screen sample each time the plugin delivers a message. The samples help to improve the Terminal input safety rules.</p>

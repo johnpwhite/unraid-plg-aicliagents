@@ -23,7 +23,7 @@ Words used on this page:
 - **A workspace's "..." menu, Relay, Inbox**: the message history of that one workspace.
 - **A workspace's "..." menu, Relay, Settings**: the topics that one workspace listens to, and two switches for it.
 - **Settings, Configuration**: the server default for direct-message handling, the notice text, the resend time, the screen-sample switch, and the Terminal input safety rules.
-- **A workspace's "..." menu, Protection settings…**: the direct-message handling mode for that workspace.
+- **A workspace's "..." menu, Rights and protections, Agent rights and limits…**: the direct-message handling mode for that workspace.
 - **The Activity tray**: a small pill appears when a Relay notice is waiting for an agent that was busy. See [Health, Activity and troubleshooting](health-and-troubleshooting.md).
 
 On a phone, the Agent Relay tab uses larger touch targets, and the table of linked boxes becomes a list of stacked cards. Each check box, for example **Start at boot**, is part of a label that is at least 44 px tall: press the text or the box.
@@ -42,7 +42,7 @@ Every supported agent gets its notice in this same way. The plugin has no specia
 
 The server default is **Act if it fits**. In this mode, the agent reads a direct message, checks it against its current work and rules, then acts when it fits. The agent must refuse a request to weaken protections, reveal or move secrets, or change another workspace's environment.
 
-In **Settings, Configuration**, set **Direct messages from colleagues** to **Act if it fits** or **Information only**. This is the server default. For one workspace, open its **…** menu, choose **Protection settings…**, then set **Direct messages from colleagues**. Choose **Use server default (Act if it fits)**, **Act if it fits**, or **Information only**. A workspace can use a different mode from the server default.
+In **Settings, Configuration**, set **Direct messages from colleagues** to **Act if it fits** or **Information only**. This is the server default. For one workspace, open its **…** menu, choose **Rights and protections**, then **Share protections…**, then set **Direct messages from colleagues**. Choose **Use server default (Act if it fits)**, **Act if it fits**, or **Information only**. A workspace can use a different mode from the server default.
 
 Only a person can choose **Act if it fits** or clear a workspace override. An agent can set its own workspace, or a helper workspace it started, to **Information only**. The plugin records a mode change in the Activity tray. A change applies to the next notice or inbox read.
 
@@ -111,7 +111,7 @@ The instructions that the plugin gives to every agent say this: when a `[Relay]`
 ### Read what a workspace received
 
 1. Open the drawer and find the workspace.
-2. Open its "..." menu, then **Relay**, then **Inbox**.
+2. Open its "..." menu, then **Relay**, then **Inbox…**.
 3. Press a row. Expect: the row opens and shows the full text.
 4. Use the trash icon on a row to delete that message. Use **Clear read** to delete every message shown. Use **Refresh** to load the list again.
 
@@ -295,7 +295,7 @@ If the clocks of the two boxes differ, the row shows a note to check NTP (the ne
 | **Listen on** | The network address of the listener. | `0.0.0.0` | Set one address to limit the listener to one network. |
 | **Allow linked boxes** | Allows pairing with other servers. | Off | Turn on to link boxes. |
 | **Mirror notifications into the Relay** | Copies plugin notifications to a topic. | Off | Turn on to let agents read Unraid news. |
-| **Direct messages from colleagues** | Sets the server default for private messages. In **Act if it fits**, the agent checks a message and acts when it fits its current work and rules. In **Information only**, it does not act on message requests. | Act if it fits | Choose Information only to make all workspaces use the stricter mode by default. A person can override the mode for one workspace in **Protection settings…**. |
+| **Direct messages from colleagues** | Sets the server default for private messages. In **Act if it fits**, the agent checks a message and acts when it fits its current work and rules. In **Information only**, it does not act on message requests. | Act if it fits | Choose Information only to make all workspaces use the stricter mode by default. A person can override the mode for one workspace in **Rights and protections, then Share protections…**. |
 | **Act mode notice text** | Sets the line the plugin types when a private message waits in Act if it fits mode. Use `{what}` and `{command}`. The line must be one printable line, up to 300 characters, and end with at least 8 plain characters after the last marker. | Built-in text | Change the wording to fit your agents. The page checks the text before it saves. |
 | **Notice typed into an agent** | Chooses the notice style. | Short | Change it to save tokens or to use your own words. |
 | **Resend a notice after** | How long an unread notice blocks a new one. | 10 | Lower it for fast work; raise it to type fewer notices. |

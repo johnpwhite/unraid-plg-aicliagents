@@ -141,7 +141,7 @@ final class WorkspaceOverrides {
 
     /**
      * One tray record and one ledger event for ONE changed override of a workspace (value: default or a value). A person made
-     * the change in the dialog "Protection settings". Best effort: never throws.
+     * the change in the dialog "Rights and protections". Best effort: never throws.
      */
     public static function recordChange(string $workspaceId, string $name, string $from, string $to): void {
         try {
@@ -152,7 +152,7 @@ final class WorkspaceOverrides {
             if ($wsName === '') $wsName = $workspaceId;
             $words = static fn(string $v): string => $v === 'default' ? 'the server default' : (self::VALUE_WORDS[$name][$v] ?? $v);
             $title = $spec['label'] . ' changed for a workspace';
-            $detail = $spec['label'] . ' is now ' . $words($to) . ' for this workspace (was ' . $words($from) . '). Changed by a person in the dialog Protection settings.';
+            $detail = $spec['label'] . ' is now ' . $words($to) . ' for this workspace (was ' . $words($from) . '). Changed by a person in the workspace menu, Rights and protections.';
             if (class_exists(EventLedger::class)) {
                 EventLedger::append('setting.changed', ['workspaceId' => $workspaceId], "$title: $wsName", ['setting' => 'workspace.' . $name, 'workspaceId' => $workspaceId, 'from' => $words($from), 'to' => $words($to), 'by' => 'a person on the Settings page']);
             }
@@ -291,7 +291,7 @@ final class WorkspaceOverrides {
     ];
 
     /**
-     * What the dialog "Protection settings" needs for the rows of #1005: for each override the label, the help text, the
+     * What the dialog "Rights and protections" needs for the rows of #1005: for each override the label, the help text, the
      * choices, the stored choice and the words for "use the server default" with the value the server has now.
      * @param array<string,mixed> $record
      * @return list<array<string,mixed>>

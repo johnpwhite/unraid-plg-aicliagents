@@ -136,7 +136,7 @@ HTML,
 <p>The Relay (the plugin's mailbox between agents) types a short line into an agent so it reads its inbox. A shorter line costs fewer tokens. An agent without the Relay skill always gets the full text. "Custom" lets you write the line. It must contain <code>{what}</code> and <code>{command}</code>. Use "Show example" under the list to see the line.</p>
 HTML,
     'relay-dm-mode' => <<<'HTML'
-<p><b>Act if it fits</b> makes a direct message from a colleague workspace a request. The agent reads it, checks it against its current work and rules, and acts when it fits. It must refuse a request to weaken protections, reveal or move secrets, or change another workspace's environment. <b>Information only</b> keeps direct messages as information. A workspace can choose its own mode in Protection settings. The custom notice text applies only to Act if it fits. Write it as one printable line of up to 300 characters. Include <code>{what}</code> and <code>{command}</code>, and end with at least 8 plain characters after the last placeholder.</p>
+<p><b>Act if it fits</b> makes a direct message from a colleague workspace a request. The agent reads it, checks it against its current work and rules, and acts when it fits. It must refuse a request to weaken protections, reveal or move secrets, or change another workspace's environment. <b>Information only</b> keeps direct messages as information. A workspace can choose its own mode in the workspace menu, Rights and protections, Share protections. The custom notice text applies only to Act if it fits. Write it as one printable line of up to 300 characters. Include <code>{what}</code> and <code>{command}</code>, and end with at least 8 plain characters after the last placeholder.</p>
 HTML,
     'relay-notice-resend' => <<<'HTML'
 <p>After one notice, the plugin waits for the agent to read its inbox. If it has not read it after this time, the plugin types the notice again.</p>
@@ -186,7 +186,7 @@ HTML,
     'shfs-guard' => <<<'HTML'
 <p>Refuses a command that reads a whole folder tree over the share filesystem (/mnt/user), a network mount or a folder above them. A command like that can freeze the whole server. The agent gets the reason and the pool path to use instead. On by default.</p>
 <p>This is the master switch. Off turns every protection below off, for every workspace. On lets each protection below follow its own setting. Each refusal shows in the Activity tray.</p>
-<p>Each protection below is a server default. A workspace can set its own value in its menu, under "Protection settings". A change applies when the workspace starts again.</p>
+<p>Each protection below is a server default. A workspace can set its own value in its menu, under "Rights and protections, Share protections". A change applies when the workspace starts again.</p>
 <p><strong>What these protections do not stop.</strong> A normal workspace runs as root. These protections stop mistakes and agents that follow the rules. They do not stop an agent that tries to get past them. Such an agent can still change a file that the server runs later, read a disk directly, or stop programs and restart the server. The one real boundary is a restricted run (Script runs), which runs as a user without root.</p>
 HTML,
     'confirm-close-busy' => <<<'HTML'
@@ -237,7 +237,7 @@ HTML,
 <p>Limit: a program that rewrites a masked credential file removes the mask for helpers that are already running. Git does this after a login with the stored-credential helper. Restart the helper after such a login. A fix is planned.</p>
 HTML,
     'guard-helper-secrets' => <<<'HTML'
-<p>On: a helper workspace that an agent starts gets no shared secret from the vault. It also gets no general variable whose name or value looks like a secret (for example a name with TOKEN, PASSWORD or API_KEY). The agent that starts the helper may name the vault secrets that the helper needs. It may name only secrets that it has itself, and each grant is written to the Activity log. Inside the helper's private view, the vault file and the secrets folder show only the allowed names. Off: a new helper gets the same secrets as every other workspace. On by default for helpers made from this version on. An older helper keeps its secrets until a person turns this On for it in its Protection settings.</p>
+<p>On: a helper workspace that an agent starts gets no shared secret from the vault. It also gets no general variable whose name or value looks like a secret (for example a name with TOKEN, PASSWORD or API_KEY). The agent that starts the helper may name the vault secrets that the helper needs. It may name only secrets that it has itself, and each grant is written to the Activity log. Inside the helper's private view, the vault file and the secrets folder show only the allowed names. Off: a new helper gets the same secrets as every other workspace. On by default for helpers made from this version on. An older helper keeps its secrets until a person turns this On for it in its Rights and protections.</p>
 <p>A helper is still root, so this stops an honest agent from holding a token it was not given. It does not stop a determined one. Only a restricted run is a real boundary.</p>
 HTML,
     'hub-secret-launcher' => <<<'HTML'

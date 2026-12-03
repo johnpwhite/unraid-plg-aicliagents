@@ -19,7 +19,7 @@ Words used on this page:
 
 ## Where to find it
 
-- **The "..." button on a workspace row** (or a right-click on the row): **Workspace settings**, **Config / assets**, **Add to favourites**, **Export bundle** and **Continue**. Some items show only for a running workspace.
+- **The "..." button on a workspace row** (or a right-click on the row): **Workspace settings**, **Config and files…**, **Add to favourites**, **Export bundle…** and **Continue now**. Some items show only for a running workspace.
 - **the New workspace window** (**New workspace** in the drawer): the **Favourites** section, the **Secrets** button in the path bar, and **Import bundle…** in the footer.
 - **The key icon**: in the icon row of a pinned drawer, or on the tab of an unpinned drawer.
 - **Settings, Agent Store tab**: the chips **Variables**, **Terminal** and **Start options** on each agent card.
@@ -126,12 +126,12 @@ Check it: open a terminal in a workspace and type `date`. The time must match th
 
 ### The Config / assets tree and the file viewer
 
-**Config / assets** shows the files that steer one agent in one workspace. You can open and edit each file.
+**Config and files…** shows the files that steer one agent in one workspace. You can open and edit each file.
 
 #### Open the tree
 
 1. Open the "..." menu of the workspace row.
-2. Choose **Config / assets**.
+2. Choose **Config and files…**.
 3. Expect: a full-screen panel "Workspace config / assets" with the folder of the workspace. **CLOSE** is at the top right.
 
 The tree has three levels.
@@ -211,7 +211,7 @@ A bundle is a file with the settings of one workspace. You can copy the settings
 
 #### Export
 
-1. Open the "..." menu of the workspace row and choose **Export bundle**.
+1. Open the "..." menu of the workspace row and choose **Export bundle…**.
 2. Expect: the dialog **Export Workspace Config**.
 3. Tick **Include workspace secrets (API keys / credentials)** only if you need them. The box is off by default.
 4. Press **Export**. Expect: a button **Download** with the file name. The name starts with `aicli-workspace-` and ends with `.tar.gz`. Save the file, then press **Close**.
@@ -301,7 +301,7 @@ When a new version of the plugin is installed, the page shows "A new version was
 
 Use a schedule when you know the time, for example when a usage quota resets.
 
-1. Open the "..." menu of a running workspace. Open the section **Continue** and choose **Schedule…**.
+1. Open the "..." menu of a running workspace. Choose **Continue later…**.
 2. In the dialog **Schedule continue**, set **When**. The start value is 5 hours from now.
 3. Set **Repeat** to **Once**, **Every day** or **Every week**. Press **Schedule**.
 4. Expect: "Scheduled Continue updated. See the Activity tray." The dialog closes after about two seconds. A clock tag shows on the row.
@@ -393,7 +393,7 @@ The plugin drops an expression that does not compile, and the built-in rule stay
 | **Continue after a restart** | Types a continue message after a restart, upgrade or reload. | On. | You want to read the screen first. |
 | **Continue after a model error** | Continues after a temporary model error. | Verified agents. | **All agents** to include others. **Off** to stop it. |
 | **Wait before each continue, and how many** | The waits in minutes and the number of continues. | 1,5,15 and 3. | Your provider needs longer pauses. |
-| **Schedule…** | Continues one workspace at a chosen time. | No schedule. | You know when a quota resets. |
+| **Continue later…** | Continues one workspace at a chosen time. | No schedule. | You know when a quota resets. |
 | **Your patterns** (Automatic continue, Advanced) | Your own screen messages. | None. | An agent stops on a message the plugin does not know. |
 | **Let agents manage the plugin** | Lets agents use the plugin tools, including send input. | Off. | You want an agent to manage workspaces for you. |
 | **Terminal input safety rules** | Block and idle rules for typing into a terminal. | Built-in rules. | The plugin holds input at a safe prompt, or types at an unsafe one. |
@@ -414,7 +414,7 @@ The plugin saves the values of a workspace in files that belong to the pair of a
 | The **Args** tab refuses the text. | It holds `;`, `|`, `&`, a backtick, `$`, a line break, or `>`, `<`, `(`, `)`, `*` outside quotes, or an open quote. | Remove the character that the text names. |
 | A variable name is refused or changes. | A name holds capital letters, digits and the underscore. The plugin keeps some names for itself. | Choose another name. When one name is refused, nothing is saved and the old values stay. A secret name needs at least two characters. |
 | The agent uses an old value. | The agent did not restart. A busy agent is skipped. | Restart it when it is idle. In the Agent Store, use **Restart them now**. |
-| **Config / assets** says "No config surface found for this agent/workspace." | The plugin finds no known file for this agent. | Add a file with a **+ Add** row. |
+| **Config and files…** says "No config surface found for this agent/workspace." | The plugin finds no known file for this agent. | Add a file with a **+ Add** row. |
 | The viewer shows "Read only", or "Truncated at 5 MB on read — save disabled". | The file is under `/tmp`, or it is larger than 5 MB. | Copy the file, or edit it with another tool. |
 | A favourite card is dimmed. | The agent is not installed. | Install it in the Agent Store. |
 | **Secrets** says the home folder is not mounted. | The array is stopped, or the session has no home. | Start the array and try again. |

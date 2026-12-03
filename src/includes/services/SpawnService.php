@@ -636,9 +636,9 @@ class SpawnService
             $caller = self::spawnCaller();
             if (isset($caller['error'])) return $serverOn ? $caller : ['error' => self::disabledMessage()];
             // SETTINGS_2026_11.md V4: the switch is a server default with an override for each workspace (use the server
-            // default, on, off). A person sets the override in the dialog Protection settings.
+            // default, on, off). A person sets the override in the dialog Rights and protections.
             if (!WorkspaceOverrides::mayStartSubAgents($caller['record'], $serverOn)) {
-                return ['error' => $serverOn ? 'A person turned off sub-agent workspaces for this workspace. A person changes this in the workspace menu, Protection settings.' : self::disabledMessage()];
+                return ['error' => $serverOn ? 'A person turned off sub-agent workspaces for this workspace. A person changes this in the workspace menu, Rights and protections, Agent rights and limits.' : self::disabledMessage()];
             }
             return self::spawnCore($p, (string)$caller['id'], (string)($caller['record']['name'] ?? $caller['id']), []);
         } catch (\Throwable $e) {

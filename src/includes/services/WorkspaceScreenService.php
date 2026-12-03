@@ -130,7 +130,7 @@ final class WorkspaceScreenService
                 if (!is_array($w) || (string)($w['id'] ?? '') !== trim($workspaceId)) continue;
                 if (WorkspaceOverrides::mayReach($w, $callerId, $right)) return null;
                 $verb = $right === 'screenType' ? 'type into' : 'read';
-                return 'A person has closed this workspace to other agents: an agent may not ' . $verb . ' it. A person changes this in the workspace menu, Protection settings.';
+                return 'A person has closed this workspace to other agents: an agent may not ' . $verb . ' it. A person changes this in the workspace menu, Rights and protections, Agent rights and limits.';
             }
         } catch (\Throwable $e) {
             return null;

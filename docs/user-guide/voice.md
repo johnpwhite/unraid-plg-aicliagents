@@ -76,7 +76,7 @@ If the engine does not answer, the plugin speaks the message with the browser vo
 3. Set **Speed**. 1.0 is normal. Allowed values: 0.5 to 2.0.
 4. Press **Test**. Expect: the card plays a fixed sentence, and a result line shows below the button.
 
-To give one workspace its own voice, open its "..." menu, then **Voice**, then **Voice…**.
+To give one workspace its own voice, open its "..." menu, then **Voice**, then **Voice and speed…**.
 
 1. Choose a voice from the list. The first entry, **Default**, uses the voice of the Settings page. (If the engine cannot list its voices, type the voice name. A voice name uses lowercase letters, digits and underscores, and starts with a letter.)
 2. Set **Speed** from 0.5 to 2.0. Leave it empty to use the default speed.
@@ -193,7 +193,7 @@ Every message that an agent speaks is saved as text, with the time, the workspac
 
 **Open the voice mail panel.**
 
-1. Press the voicemail button at the bottom of the drawer. Or open the "..." menu of a workspace, open **Voice**, and choose **Open voice mail**. The second way shows only the messages of that workspace.
+1. Press the voicemail button at the bottom of the drawer. Or open the "..." menu of a workspace, open **Voice**, and choose **Voice mail…**. The second way shows only the messages of that workspace.
 2. Expect: a window lists the messages, newest first. A message that you did not play has a dot and the label **new**. The text of each message shows in full, so you can read the panel with the sound off.
 3. Use **Show** to pick one workspace or **All workspaces**.
 
@@ -243,7 +243,7 @@ Choices that live outside this card:
 | Choice | Where | What it does |
 | :-- | :-- | :-- |
 | **Speak / Voice mail / Off** | A workspace's "..." menu, **Voice** | Sets what that workspace does with its messages. Default: **Speak**. |
-| **Voice…** | A workspace's "..." menu, **Voice** | A voice and a speed for that workspace. |
+| **Voice and speed…** | A workspace's "..." menu, **Voice** | A voice and a speed for that workspace. |
 | **Spoken name…** | A workspace's "..." menu, **Voice** | The name at the start of each message. |
 | **Type while I speak** | The dictation bubble | On by default. Kept per browser. |
 | **Send when I stop talking** | The dictation bubble | Off by default. Kept per browser. |

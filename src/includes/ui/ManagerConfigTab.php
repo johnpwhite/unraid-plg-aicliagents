@@ -476,7 +476,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('shfs-guard')?>
                         </dd>
 
-                        <?php /* SHFS_RECURSIVE_READ_GUARD.md R18 (#972): one server default for each protection of the guard. A workspace overrides each one in its own "Protection settings" dialog. The master row above turns all of them off. They save through autoSaveConfig() like the row above. */ ?>
+                        <?php /* SHFS_RECURSIVE_READ_GUARD.md R18 (#972): one server default for each protection of the guard. A workspace overrides each one in its own "Rights and protections" dialog. The master row above turns all of them off. They save through autoSaveConfig() like the row above. */ ?>
                         <dt>Shell guard <?=aicli_help_btn('guard-shell', 'Shell guard')?></dt>
                         <dd>
                             <select name="guard_shell" data-aicli-weaker="0" data-aicli-protection="Shell guard" aria-label="Shell guard" data-testid="guard-shell" style="width: 100%;" onchange="aicliProtectionChanged(this)">

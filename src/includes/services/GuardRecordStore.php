@@ -181,7 +181,7 @@ final class GuardRecordStore
     }
 
     /**
-     * The person sets the allow list of a helper (Protection settings in the Manager). Not an agent path. Keeps everything else
+     * The person sets the allow list of a helper (Rights and protections in the Manager). Not an agent path. Keeps everything else
      * of the record. Returns false when the record cannot be written.
      * @param list<string> $names
      */

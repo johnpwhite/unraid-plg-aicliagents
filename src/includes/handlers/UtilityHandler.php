@@ -411,7 +411,7 @@ class UtilityHandler {
     }
 
     /**
-     * SHFS_RECURSIVE_READ_GUARD.md R18 (#972): what the "Protection settings" dialog needs. The overrides of the workspace,
+     * SHFS_RECURSIVE_READ_GUARD.md R18 (#972): what the "Rights and protections" dialog needs. The overrides of the workspace,
      * the server default of each protection for this kind of workspace (helper or top-level), and the master switch.
      * Read only.
      */
@@ -442,7 +442,7 @@ class UtilityHandler {
     /**
      * SHFS_RECURSIVE_READ_GUARD.md R18 (#972) and RELAY_NOTICE_WORDING.md (#1082): a person sets the per-workspace
      * overrides of the guard protections and Relay direct-message mode, in the
-     * "Protection settings" dialog of the UI. The post holds `id` and `protections`: a JSON object (or a form array) of
+     * "Rights and protections" dialog of the UI. The post holds `id` and `protections`: a JSON object (or a form array) of
      * protection name => default, on or off. It is the whole set: a name that is left out goes back to the server default.
      * This browser action is the only caller of ConfigService::setWorkspaceProtections(), the general settings writer.
      * No MCP tool or admin-agent.php verb reaches that method. Separate agent writers can only set credentials On or
@@ -551,7 +551,7 @@ class UtilityHandler {
     }
 
     /**
-     * SETTINGS_2026_11.md S4, S7, V4: what the rows of the "Protection settings" dialog need beyond the guard: for each
+     * SETTINGS_2026_11.md S4, S7, V4: what the rows of the "Rights and protections" dialog need beyond the guard: for each
      * per-workspace override, its label, text, choices, the stored choice and the server value behind "use the server default".
      * Read only.
      */

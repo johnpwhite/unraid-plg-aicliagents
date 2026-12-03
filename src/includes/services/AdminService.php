@@ -1541,7 +1541,7 @@ class AdminService {
     public static function setWorkspaceCredentialsProtection(string $id, string $value): array
     {
         if ($value !== 'on') {
-            return ['error' => 'An agent can only set Hide credentials from sub-agents to On. A person can choose Off or the server default in Protection settings.'];
+            return ['error' => 'An agent can only set Hide credentials from sub-agents to On. A person can choose Off or the server default in the workspace menu, Rights and protections, Share protections.'];
         }
         try {
             $record = null;
@@ -1568,7 +1568,7 @@ class AdminService {
     public static function setWorkspaceRelayDmMode(string $id, string $value): array
     {
         if ($value !== 'data') {
-            return ['error' => 'An agent can only set direct-message handling to Information only. A person can choose Act if it fits or the server default in Protection settings.'];
+            return ['error' => 'An agent can only set direct-message handling to Information only. A person can choose Act if it fits or the server default in the workspace menu, Rights and protections, Share protections.'];
         }
         try {
             $record = null;
@@ -4171,7 +4171,7 @@ class AdminService {
             return ['error' => 'This workspace is a sub-agent. It moves together with its parent workspace. Propose the move of the parent.'];
         }
         if (!WorkspaceOverrides::moveAllowed($rec)) {
-            return ['error' => 'A person turned off moving for this workspace (Protection settings, Allow moving this workspace).'];
+            return ['error' => 'A person turned off moving for this workspace (workspace menu, Rights and protections, Agent rights and limits, Allow moving this workspace).'];
         }
         $peer = null;
         foreach (RelayPeerStore::peers() as $p) {

@@ -468,10 +468,10 @@ class ShfsView
                 $repo = '';
             } elseif (!is_array($tp) || (string)($tp['path'] ?? '') === '') {
                 // A helper whose record has no folder is not started with a folder, host paths or a repository from its own
-                // store. The start is refused. A person can save its Protection settings in the Manager: the save writes the
+                // store. The start is refused. A person can save its Rights and protections in the Manager: the save writes the
                 // plan from the saved record.
                 return ['covers' => [], 'binds' => [], 'masks' => [], 'skipped' => [],
-                    'errors' => ['this helper has no folder in its protection record; a person must open its Protection settings in the Manager and save them once']];
+                    'errors' => ['this helper has no folder in its protection record; a person must open its Share protections (workspace menu, Rights and protections) in the Manager and save them once']];
             } else {
                 $folder = $tp['path'];
                 $hostRaw = $tp['hostPaths'];
