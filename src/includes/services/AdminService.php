@@ -2159,10 +2159,13 @@ class AdminService {
         'voicemail_max_per_workspace'     => ['kind' => 'person_only'],
         'voicemail_max_age_days'          => ['kind' => 'person_only'],
         'home_cache_ram_mb'               => ['kind' => 'person_only'],
-        'boot_space_early_pct'            => ['kind' => 'lower'],
-        'boot_space_warn_pct'             => ['kind' => 'lower'],
-        'boot_space_critical_pct'         => ['kind' => 'lower'],
-        'boot_fill_warn_hours'            => ['kind' => 'higher'],
+        // #1209: plain digits only from an agent, and the EFFECTIVE values are compared (the value the plugin reads:
+        // a bad stored value reads as the default). A lower level warns sooner, so lower is stricter. The fill-hours
+        // warning is stricter when higher, and 0 (off) is the loosest.
+        'boot_space_early_pct'            => ['kind' => 'lower', 'whole_number' => true, 'effective' => 'boot_levels'],
+        'boot_space_warn_pct'             => ['kind' => 'lower', 'whole_number' => true, 'effective' => 'boot_levels'],
+        'boot_space_critical_pct'         => ['kind' => 'lower', 'whole_number' => true, 'effective' => 'boot_levels'],
+        'boot_fill_warn_hours'            => ['kind' => 'higher', 'whole_number' => true, 'effective' => 'boot_fill_hours'],
         // #1203: a lower limit refuses more writes, so lower is stricter.
         // The agent path takes plain digits only and compares the EFFECTIVE values (writeLimitPct), so a stored value that the plugin reads as 95 counts as 95.
         'boot_write_limit_pct'            => ['kind' => 'lower', 'whole_number' => true, 'effective' => 'boot_write_limit_pct'],
@@ -2252,7 +2255,8 @@ class AdminService {
         $rule = self::settingDirectionRule($key);
         if ($rule === null) return null;
         // #1203: a limit that the plugin rounds on save takes plain digits only from an agent (not 90.5, 9.9e1 or ' 99').
-        if (!empty($rule['whole_number']) && !ctype_digit($new)) return 'Use a whole number, for example 90.';
+        $numericRule = in_array((string)($rule['kind'] ?? ''), ['lower', 'higher'], true) && isset((self::settingRule($key) ?? [])['min'], (self::settingRule($key) ?? [])['max']);
+        if ((!empty($rule['whole_number']) || $numericRule) && !ctype_digit($new)) return 'Use a whole number, for example 90.';
         // A value the plain validation refuses gets that clearer message from setSetting().
         if (!self::settingValueAllowed($key, $new)) return null;
         if ($current === null) {
@@ -2277,6 +2281,26 @@ class AdminService {
         if ($kind === 'subset') {
             // A longer or different exclude list protects fewer files. Only a list inside the current one is stricter.
             return array_diff(self::parseLines($new), self::parseLines($current)) === [] ? null : $message;
+        }
+        if (isset($rule['effective']) && $rule['effective'] === 'boot_levels') {
+            // The three levels clamp each other (warn is never below early), so compare all three effective levels.
+            try { $base = ConfigService::getConfig(); } catch (\Throwable $e) { $base = []; }
+            $curLevels = BootSpaceService::levels([$key => $current] + $base);
+            $newLevels = BootSpaceService::levels([$key => $new] + $base);
+            foreach (['early', 'warn', 'critical'] as $lv) {
+                if ($newLevels[$lv] > $curLevels[$lv]) return $message;
+            }
+            return null;
+        }
+        if (isset($rule['effective']) && $rule['effective'] === 'boot_fill_hours') {
+            $eff = static function (string $v): int {
+                return (ctype_digit($v) && (int)$v <= 72) ? (int)$v : 12;
+            };
+            $n = $eff($new); $c = $eff($current);
+            if ($n === $c) return null;
+            if ($n === 0) return $message;           // off is the loosest
+            if ($c === 0) return null;                // from off, any hour count is stricter
+            return $n < $c ? $message : null;
         }
         if (isset($rule['effective']) && $rule['effective'] === 'boot_write_limit_pct') {
             // Compare what the plugin really applies: a stored 100 or a bad value is read as 95.

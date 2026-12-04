@@ -62,7 +62,8 @@ class BootSpaceService
         $config = $config ?? ConfigService::getConfig();
         $read = static function (array $config, string $key, int $default, int $min, int $max): int {
             $value = $config[$key] ?? $default;
-            if (!is_numeric($value)) return $default;
+            // Plain digits only, as pool-space.sh reads them (#1209).
+            if (!is_scalar($value) || preg_match('/^\\d{1,4}$/D', (string)$value) !== 1) return $default;
             $value = (int)$value;
             return ($value < $min || $value > $max) ? $default : $value;
         };
