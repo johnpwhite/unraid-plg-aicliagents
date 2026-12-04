@@ -97,6 +97,7 @@ if (!function_exists('aicli_card_open')) {
             . ($closed ? ' data-aicli-default="closed"' : '')
             . (!empty($opts['format']) ? ' data-aicli-status-format="' . $e((string)$opts['format']) . '"' : '')
             . (!empty($opts['warning']) ? ' data-aicli-warning="1"' : '')
+            . (!empty($opts['wide']) ? ' data-aicli-wide="1"' : '')
             . (isset($opts['pos']) ? ' data-aicli-pos="' . (int)$opts['pos'] . '"' : '');
         $menu = 'aicli-card-menu-' . $id;
         $btn = static fn(string $act, string $label): string => '<button type="button" class="aicli-btn-slim aicli-card-menu-item"'

@@ -496,9 +496,6 @@ HTML,
     'codex-remote-ipaddr' => <<<'HTML'
 <p>Address or range, for example 192.168.1.0/24. Leave empty to allow any address.</p>
 HTML,
-    'codex-remote-save-defaults' => <<<'HTML'
-<p>Save the server defaults for the phone app. On saves the current settings at once.</p>
-HTML,
     'codex-remote-workspace-show' => <<<'HTML'
 <p>Show in ChatGPT Remote for this workspace. Use server default follows the server setting. On always shows it; Off always hides it.</p>
 HTML,

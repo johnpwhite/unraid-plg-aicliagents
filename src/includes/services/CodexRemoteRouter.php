@@ -981,7 +981,7 @@ final class CodexRemoteRouter {
         $pending = self::pendingControlCount($clients) - (!empty($clients[$id]['reading']) ? 1 : 0);
         $dropReason = $ok ? '' : 'invalid_registration';
         if ($ok && !self::canRegisterConnection($fingerprint, $listeners, $peers,
-            (int)$defaults['max_connections'], (int)$defaults['max_connections_per_device'], $pending)) {
+            (int)$defaults['max_connections'], (int)(CodexRemoteService::deviceLimits($fingerprint)['connections'] ?? $defaults['max_connections_per_device']), $pending)) {
             $ok = false;
             $dropReason = 'connection_limit';
         }

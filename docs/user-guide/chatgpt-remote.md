@@ -10,7 +10,7 @@ You can direct Codex on your Unraid server from the ChatGPT mobile app (tested o
 
 ## Where to find it
 
-- **Settings, Configuration** tab, card **ChatGPT Remote**: the switch, the device list, the server defaults and the choice for each Codex workspace.
+- **Settings, Configuration** tab, card **ChatGPT Remote**: the switch, the device list, the server defaults and the choice for each Codex workspace. When you open the card it takes the full width of the page, so every field is in view. Every control saves when you change it, and a small **Saved** mark confirms it. There is no **Save defaults** button.
 - **Activity tray**: shows each key that you add or remove, each change of a setting, each command that the plugin refused and each key that the plugin removed because its restrictions were lost.
 
 Words used on this page:
@@ -93,6 +93,7 @@ The plugin stops the Codex service for the phone before it closes your sessions.
 <details>
 <summary>Change history</summary>
 
+- **2026-12-05** — The card is a full-width band with the parts **Devices**, **Server defaults** and **Codex workspaces**. Every control saves when you change it. Numbers show units and defaults. A device has its own limit for connections at one time, and a workspace has its own upgrade block. Turning **Block extra SSH channels** or **Restrict Remote keys to an address** Off asks first. Spec `docs/specs/CHATGPT_REMOTE_CARD_REDESIGN.md`, issue #1212.
 - **2026-12-03** — A plugin update no longer cuts a running Codex terminal off its shared service. Two new settings control it. Spec `docs/specs/CODEX_REMOTE_APP.md`, issues #1201 and #1197.
 - **2026-11-29** — The phone opens and drives a conversation of a shared Codex workspace, it may echo but never change the mode of a conversation, and a start that meets a foreign process on the Codex history socket gives a clear message. Spec `docs/specs/CODEX_REMOTE_APP.md`, issues #1105, #1108, #1080.
 - **2026-11-27** — After a plugin upgrade, the plugin restores a shared server and resumes an idle terminal without automatic Continue; a busy terminal stays open with **Sharing needs a restart**. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1102.

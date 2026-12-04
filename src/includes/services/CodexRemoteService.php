@@ -203,6 +203,10 @@ final class CodexRemoteService {
             $custom = self::boundedInteger($device[$name] ?? null, 1, $max);
             $values[$name] = $mode === 'none' ? 0 : ($mode === 'value' && $custom !== null ? $custom : $fallback);
         }
+        // #1212: the connections one device may hold. A person-set value for this device, else the server value.
+        $connMode = (string)($device['max_connections_mode'] ?? 'default');
+        $connCustom = self::boundedInteger($device['max_connections'] ?? null, 1, self::MAX_PHONE_CONNECTIONS_PER_DEVICE);
+        $values['connections'] = $connMode === 'value' && $connCustom !== null ? $connCustom : (int)$defaults['max_connections_per_device'];
         return ['ok' => true] + $values;
     }
 
@@ -224,6 +228,17 @@ final class CodexRemoteService {
                 $parsed[$field] = $value;
             }
         }
+        // #1212: the connection limit of one device: "default" or a count. It has no unlimited choice.
+        if (array_key_exists('connections', $limits)) {
+            $raw = (string)$limits['connections'];
+            if ($raw === 'default') $parsed['max_connections_mode'] = 'default';
+            else {
+                $value = preg_match('/^[1-9][0-9]{0,2}$/D', $raw) === 1 ? self::boundedInteger($raw, 1, self::MAX_PHONE_CONNECTIONS_PER_DEVICE) : null;
+                if ($value === null) return ['status' => 'error', 'message' => 'The connection limit of a device must be 1 to ' . self::MAX_PHONE_CONNECTIONS_PER_DEVICE . '.'];
+                $parsed['max_connections_mode'] = 'value';
+                $parsed['max_connections'] = $value;
+            }
+        }
         if ($parsed === []) return ['status' => 'error', 'message' => 'No device limits were sent.'];
         $out = self::withLock(static function () use ($fingerprint, $parsed): array {
             $side = self::readSidecar();
@@ -234,7 +249,7 @@ final class CodexRemoteService {
                 $device[$key] = $value;
                 if ($value !== 'value') {
                     $rawField = ['max_message_mode' => 'message_bytes', 'max_buffer_mode' => 'buffer_bytes',
-                        'stalled_mode' => 'stalled_timeout', 'setup_mode' => 'setup_timeout'][$key] ?? null;
+                        'stalled_mode' => 'stalled_timeout', 'setup_mode' => 'setup_timeout', 'max_connections_mode' => 'max_connections'][$key] ?? null;
                     if ($rawField !== null) unset($device[$rawField]);
                 }
             }
@@ -257,6 +272,7 @@ final class CodexRemoteService {
             'buffer' => ['max_buffer_mode', 'buffer_bytes', self::SAFETY_CEILING_BYTES],
             'stalled' => ['stalled_mode', 'stalled_timeout', 3600],
             'setup' => ['setup_mode', 'setup_timeout', 3600],
+            'connections' => ['max_connections_mode', 'max_connections', self::MAX_PHONE_CONNECTIONS_PER_DEVICE],
         ];
         $parts = ['device=' . substr(hash('sha256', $fingerprint), 0, 12)];
         foreach ($spec as $label => [$modeKey, $valueKey, $max]) {
@@ -349,6 +365,45 @@ final class CodexRemoteService {
     /** Seconds that an install blocks new server starts. Server default 300; 0 means no block. */
     public static function upgradeBlockSeconds(): int {
         return (int)self::defaults()['upgrade_block_seconds'];
+    }
+
+    /** @return array<string,int> workspace id => seconds of upgrade block (a missing id uses the server value; 0 means no block) */
+    public static function workspaceUpgradeBlockOverrides(): array {
+        $d = self::readSidecar()['workspace_upgrade_blocks'] ?? [];
+        if (!is_array($d)) return [];
+        $out = [];
+        foreach ($d as $id => $v) {
+            $n = is_int($v) || (is_string($v) && ctype_digit($v)) ? (int)$v : -1;
+            if ($n >= 0 && $n <= 3600) $out[(string)$id] = $n;
+        }
+        return $out;
+    }
+
+    /** Seconds that an install holds new server starts for this workspace: its own value, else the server value (#1212). */
+    public static function upgradeBlockSecondsFor(string $id): int {
+        $over = self::workspaceUpgradeBlockOverrides();
+        return array_key_exists($id, $over) ? $over[$id] : self::upgradeBlockSeconds();
+    }
+
+    /** One workspace's own length of the upgrade block: "default", or 0 to 3600 seconds. Only a person sets it (#1212). */
+    public static function setWorkspaceUpgradeBlockOverride(string $id, string $value): array {
+        if (($r = self::refuseAgent()) !== null) return $r;
+        if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $id)) return ['status' => 'error', 'message' => 'Workspace id is required'];
+        if ($value !== 'default' && (preg_match('/^[0-9]{1,4}$/D', $value) !== 1 || (int)$value > 3600)) {
+            return ['status' => 'error', 'message' => 'The upgrade block must be "default" or 0 to 3600 seconds.'];
+        }
+        $ok = self::withLock(static function () use ($id, $value): bool {
+            $side = self::readSidecar();
+            $was = array_key_exists($id, $side['workspace_upgrade_blocks'] ?? []) ? (string)(int)$side['workspace_upgrade_blocks'][$id] : 'default';
+            if ($was === $value) return true;
+            if ($value === 'default') unset($side['workspace_upgrade_blocks'][$id]); else $side['workspace_upgrade_blocks'][$id] = (int)$value;
+            if (empty($side['workspace_upgrade_blocks'])) unset($side['workspace_upgrade_blocks']);
+            self::writeSidecar($side);
+            $unit = static fn(string $v): string => $v === 'default' ? 'the server value' : $v . ' seconds';
+            self::record('Upgrade block of a Codex workspace changed', 'Workspace ' . $id . ': ' . $unit($was) . ' is now ' . $unit($value) . '. The server value is ' . self::defaults()['upgrade_block_seconds'] . ' seconds.');
+            return true;
+        });
+        return $ok === true ? ['status' => 'ok'] : ['status' => 'error', 'message' => 'Could not save the choice. Try again.'];
     }
 
     /** @return array<string,string> workspace id => 'on'|'off' (a missing id uses the server default) */
@@ -1283,10 +1338,12 @@ final class CodexRemoteService {
                 'limit_overrides' => ['message_bytes' => self::deviceLimitOverride($d, 'max_message_mode', 'message_bytes', self::SAFETY_CEILING_BYTES),
                     'buffer_bytes' => self::deviceLimitOverride($d, 'max_buffer_mode', 'buffer_bytes', self::SAFETY_CEILING_BYTES),
                     'stalled_timeout' => self::deviceLimitOverride($d, 'stalled_mode', 'stalled_timeout', 3600),
-                    'setup_timeout' => self::deviceLimitOverride($d, 'setup_mode', 'setup_timeout', 3600)]];
+                    'setup_timeout' => self::deviceLimitOverride($d, 'setup_mode', 'setup_timeout', 3600),
+                    'connections' => self::deviceLimitOverride($d, 'max_connections_mode', 'max_connections', self::MAX_PHONE_CONNECTIONS_PER_DEVICE)]];
         }
         $over = self::workspaceOverrides();
         $upgradeOver = self::workspaceUpgradeStopOverrides();
+        $blockOver = self::workspaceUpgradeBlockOverrides();
         $shareOver = self::workspaceShareOverrides();
         $workspaces = [];
         foreach (self::codexWorkspaces() as $w) {
@@ -1308,6 +1365,7 @@ final class CodexRemoteService {
                 'share_available' => !empty($remoteServer['available']), 'share_unavailable' => $shareUnavailable, 'share_needs_restart' => $shareNeedsRestart,
                 'share_phone_disconnected' => $sharePhoneDisconnected,
                 'upgrade_stop_override' => $upgradeOver[$id] ?? 'default',
+                'upgrade_block_override' => array_key_exists($id, $blockOver) ? (string)$blockOver[$id] : 'default',
                 'share_protected' => self::workspaceProtected($w)];
         }
         $user = (string)(ConfigService::getConfig()['user'] ?? 'root');

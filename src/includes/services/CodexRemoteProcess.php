@@ -874,11 +874,16 @@ final class CodexRemoteProcess {
     public static function blockFile(): string { return self::controlDir() . '/blocked'; }
 
     /** The reason that a start is refused now, or null when a start may go on. */
-    public static function blockedReason(?int $now = null): ?string {
+    public static function blockedReason(?int $now = null, ?string $workspaceId = null): ?string {
         $now ??= time();
         if (self::$controlDirForTests === null && StorageMountService::isArrayStopping()) return 'The array is stopping.';
         $raw = @file_get_contents(self::blockFile());
         $d = is_string($raw) ? json_decode($raw, true) : null;
+        // #1212: a workspace with its own upgrade block length is held from the start of the upgrade for that long, not for the server value.
+        if (is_array($d) && (string)($d['reason'] ?? '') === 'upgrade' && $workspaceId !== null && $workspaceId !== '' && isset($d['at'])) {
+            $own = CodexRemoteService::workspaceUpgradeBlockOverrides();
+            if (array_key_exists($workspaceId, $own)) return ((int)$d['at'] + $own[$workspaceId] > $now) ? 'The plugin is upgrading.' : null;
+        }
         if (is_array($d) && (int)($d['until'] ?? 0) > $now) {
             return 'The plugin is ' . ((string)($d['reason'] ?? '') === 'upgrade' ? 'upgrading.' : 'stopping the array.');
         }
@@ -889,7 +894,7 @@ final class CodexRemoteProcess {
         self::ensureControlDir();
         // #1201: the length of the upgrade block is a setting (default BLOCK_TTL_UPGRADE seconds).
         $ttl = $reason === 'upgrade' ? CodexRemoteService::upgradeBlockSeconds() : self::BLOCK_TTL_ARRAY_STOP;
-        AtomicWriteService::writeJson(self::blockFile(), ['reason' => $reason === 'upgrade' ? 'upgrade' : 'array-stop', 'until' => time() + $ttl]);
+        AtomicWriteService::writeJson(self::blockFile(), ['reason' => $reason === 'upgrade' ? 'upgrade' : 'array-stop', 'at' => time(), 'until' => time() + $ttl]);
     }
 
     /** The clock of the start path (a seam for the tests). */
@@ -1036,7 +1041,7 @@ final class CodexRemoteProcess {
         if (!in_array($sandbox, CodexRemotePolicy::SANDBOXES, true) || !in_array($approval, CodexRemotePolicy::APPROVALS, true)) {
             return ['ok' => false, 'started' => false, 'message' => 'The workspace app-server policy is not valid.'];
         }
-        $why = self::blockedReason();
+        $why = self::blockedReason(null, $workspaceId);
         if ($why !== null) return ['ok' => false, 'started' => false, 'message' => $why];
         $dir = self::ensureControlDir();
         $envPath = $envPath !== null && $envPath !== '' ? $envPath : $cwd;
@@ -1044,7 +1049,7 @@ final class CodexRemoteProcess {
         // $deadline (microtime) bounds the whole call: the lock wait, the stop of an old server, the readiness wait and the cleanup stop.
         $lockWait = $deadline === null ? 5.0 : max(0.0, min(5.0, $deadline - self::now()));
         $result = FileLock::run($dir . '/ctl.lock', $lockWait, static function () use ($workspaceId, $binary, $user, $cwd, $runtimeEnv, $envPath, $sandbox, $approval, $deadline): array {
-            $again = self::blockedReason();
+            $again = self::blockedReason(null, $workspaceId);
             if ($again !== null) return ['ok' => false, 'started' => false, 'message' => $again];
             if (!CodexRemoteService::enabled()) return ['ok' => false, 'started' => false, 'message' => 'ChatGPT Remote is off.'];
             if (!self::ensureWorkspaceSocketDir()) return ['ok' => false, 'started' => false, 'message' => 'The private workspace socket directory is unavailable.'];

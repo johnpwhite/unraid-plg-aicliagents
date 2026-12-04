@@ -2412,6 +2412,82 @@
         background-clip: content-box !important;
     }
     .aicli-help-btn:focus-visible { outline: 2px solid var(--orange, #ff8c00); outline-offset: 2px; }
+    /* =========================================================================
+       #1212, docs/specs/CHATGPT_REMOTE_CARD_REDESIGN.md: the ChatGPT Remote card.
+       An open card is a full-width band after the columns (the column script, data-aicli-wide). Inside it a container
+       query sets the layout: two groups side by side at 900 px or wider, a table of workspaces at 900 px or wider,
+       stacked blocks below that. Labels are above their fields. Colours come from the page tokens, so both themes read.
+       ========================================================================= */
+    .aicli-config-grid.aicli-config-grid--cols { flex-wrap: wrap !important; }
+    .aicli-card--band { flex: 0 0 100%; box-sizing: border-box; margin: 0 !important; min-width: 0; }
+    .aicli-card[data-aicli-card="codex-remote"] { container-type: inline-size; container-name: crcard; }
+    .cr-body { display: flex; flex-direction: column; gap: 20px; font-size: 13px; }
+    .cr-sec-title { margin: 0 0 8px; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+    .cr-lead { margin: 0 0 10px; font-size: 12px; opacity: 0.85; }
+    .cr-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 32px; }
+    .cr-group { min-width: 0; }
+    .cr-group-title { margin: 0 0 8px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.8; }
+    .cr-field, .cr-cell { display: flex; flex-direction: column; gap: 3px; margin: 0 0 12px; min-width: 0; }
+    .cr-field[hidden] { display: none; }
+    .cr-label { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; min-height: 20px; }
+    .cr-control { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+    .cr-body select, .cr-body input[type="text"], .cr-body input[type="number"] { min-height: 34px; font-size: 13px; box-sizing: border-box; max-width: 100%; margin: 0; }
+    .cr-control select { flex: 1 1 180px; min-width: 0; width: auto; }
+    .cr-control input[type="text"] { flex: 1 1 180px; min-width: 0; width: auto; }
+    /* A text field in a column box: a flex-basis would be its height. */
+    .cr-field-grow input[type="text"] { flex: 0 0 auto; min-width: 0; width: 100%; }
+    .cr-numrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .cr-numrow input[type="number"] { width: 120px; }
+    .cr-unit { font-size: 12px; opacity: 0.85; }
+    .cr-none { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+    .cr-pair { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; }
+    .cr-pair select { flex: 1 1 160px; width: auto; }
+    .cr-pair input[type="number"], .cr-pair input[type="text"] { flex: 0 1 130px; width: 130px; }
+    .cr-pair input[type="text"] { flex: 1 1 150px; }
+    .cr-pair [hidden] { display: none; }
+    .cr-hint { font-size: 12px; opacity: 0.8; }
+    .cr-error { font-size: 12px; color: color-mix(in srgb, #dc2626 56%, var(--text-color, #222)); }
+    .cr-error[hidden] { display: none; }
+    .cr-saved { font-size: 12px; font-weight: 600; color: color-mix(in srgb, #16a34a 55%, var(--text-color, #222)); }
+    .cr-use-default { background: none; border: 0; padding: 0 4px; min-height: 24px; font: inherit; font-size: 12px; color: inherit; text-decoration: underline; cursor: pointer; opacity: 0.85; }
+    .cr-use-default[hidden] { display: none; }
+    .cr-add { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+    .cr-field-grow { flex: 1 1 240px; margin-bottom: 0; }
+    .cr-empty { margin: 0; font-size: 12px; opacity: 0.8; }
+    .cr-device { border: 1px solid var(--border-color, #333); border-radius: 6px; padding: 12px; margin-bottom: 12px; }
+    .cr-device-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+    .cr-device-label { font-size: 14px; font-weight: 600; }
+    .cr-device-fp { font-family: monospace; font-size: 12px; opacity: 0.75; overflow-wrap: anywhere; }
+    .cr-device-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 24px; margin-top: 10px; }
+    .cr-ws-head { display: none; }
+    .cr-ws { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 10px 0 2px; border-top: 1px solid var(--border-color, #333); }
+    .cr-ws-name { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+    .cr-note { font-size: 12px; padding: 2px 0 10px; overflow-wrap: anywhere; }
+    .cr-note-warn { color: color-mix(in srgb, #b45309 60%, var(--text-color, #222)); }
+    .cr-warn-box, .cr-revoked-box { padding: 8px 10px; margin-bottom: 8px; border: 1px solid color-mix(in srgb, #b45309 60%, var(--text-color, #222)); border-radius: 4px; font-size: 12px; }
+    .cr-mono { font-family: monospace; overflow-wrap: anywhere; }
+    .cr-key-back { position: fixed; inset: 0; z-index: 999999; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .cr-key-box { background: var(--background-color, #fff); color: var(--text-color, #222); max-width: 560px; width: 100%; padding: 16px; border-radius: 8px; }
+    .cr-key-text { width: 100%; height: 180px; font-family: monospace; font-size: 12px; box-sizing: border-box; }
+    @container crcard (min-width: 900px) {
+        .cr-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .cr-device-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .cr-ws-head, .cr-ws { display: grid; grid-template-columns: minmax(150px, 1fr) repeat(4, minmax(0, 1.2fr)); gap: 12px; align-items: start; }
+        .cr-ws-head { font-size: 12px; font-weight: 700; opacity: 0.8; padding-bottom: 6px; }
+        .cr-ws .cr-label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+        .cr-ws .cr-label { min-height: 0; }
+        /* The (i) of these columns is in the column header, so every select of a row starts at the same height. */
+        .cr-ws .cr-label .aicli-help-btn { display: none; }
+        .cr-ws-head-cell { display: flex; align-items: center; gap: 4px; }
+        .cr-ws .cr-cell { margin: 0; }
+    }
+    @media (max-width: 600px) {
+        /* A select and its number field stack, so the select text is never cut. */
+        .cr-pair select { flex: 1 1 100%; }
+        .cr-pair input[type="number"], .cr-pair input[type="text"] { flex: 1 1 120px; width: auto; }
+        .cr-body select, .cr-body input[type="text"], .cr-body input[type="number"] { min-height: 44px; }
+        .cr-use-default, .cr-none { min-height: 44px; }
+    }
     .aicli-help-panel[hidden] { display: none !important; }
     .aicli-help-panel {
         box-sizing: border-box; width: 100%; min-width: 0;

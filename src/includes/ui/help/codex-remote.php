@@ -18,7 +18,7 @@ HTML,
 <p>Refuse new phone connections when this many connections are active or waiting to connect. The default is 16. You can set a value from 1 to 64.</p>
 HTML,
     'codex-remote-max-connections-device' => <<<'HTML'
-<p>Refuse new connections from one phone when it reaches this limit. The default is 4. You can set a value from 1 to 16.</p>
+<p>Refuse new connections from one phone when it reaches this limit. The default is 4. You can set a value from 1 to 16. A device can have its own limit: choose Custom in the settings of that device. Only a person can change it.</p>
 HTML,
     'codex-remote-stalled-timeout' => <<<'HTML'
 <p>Close the phone connection if it cannot receive queued data for this long. This does not stop Codex. Enter 0 for No timeout.</p>
@@ -30,6 +30,6 @@ HTML,
 <p>A plugin update keeps the shared Codex service of each workspace whose terminal runs, so the terminal stays connected. Off stops that service only when the update changes Codex itself. On stops it at every update. For one workspace you can choose Use server default, On or Off next to its name.</p>
 HTML,
     'codex-remote-upgrade-block' => <<<'HTML'
-<p>After an update stops the phone service, new shared Codex service starts wait this many seconds. The default is 300. Enter 0 for no wait. You can set a value from 0 to 3600.</p>
+<p>After an update stops the phone service, new shared Codex service starts wait this long. The default is 5 minutes (300 seconds). Tick No block for no wait. You can set a value up to 60 minutes. A workspace can have its own time: choose Custom or No block in its row. Only a person can change it.</p>
 HTML,
 ];

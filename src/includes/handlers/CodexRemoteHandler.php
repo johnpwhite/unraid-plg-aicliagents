@@ -16,7 +16,7 @@ class CodexRemoteHandler {
 
     public static function actions(): array {
         return ['codex_remote_status', 'codex_remote_add_device', 'codex_remote_remove_device', 'codex_remote_set_defaults',
-            'codex_remote_set_device', 'codex_remote_set_device_limits', 'codex_remote_set_workspace', 'codex_remote_set_workspace_share', 'codex_remote_set_workspace_upgrade', 'codex_remote_dismiss_revoked'];
+            'codex_remote_set_device', 'codex_remote_set_device_limits', 'codex_remote_set_workspace', 'codex_remote_set_workspace_share', 'codex_remote_set_workspace_upgrade', 'codex_remote_set_workspace_upgrade_block', 'codex_remote_dismiss_revoked'];
     }
 
     public static function handle(string $action, string $id): ?array {
@@ -28,13 +28,16 @@ class CodexRemoteHandler {
             case 'codex_remote_set_device':
                 return CodexRemoteService::setDevice(self::text('fingerprint'), self::text('restrict_mode'), self::text('from_mode'), self::text('from_addr'));
             case 'codex_remote_set_device_limits':
-                return CodexRemoteService::setDeviceLimits(self::text('fingerprint'), [
-                    'message_bytes' => self::text('message_bytes'), 'buffer_bytes' => self::text('buffer_bytes'),
-                    'stalled_timeout' => self::text('stalled_timeout'), 'setup_timeout' => self::text('setup_timeout'),
-                ]);
+                // Only the fields that the page sent: the card saves one control at a time (#1212).
+                $limits = [];
+                foreach (['message_bytes', 'buffer_bytes', 'stalled_timeout', 'setup_timeout', 'connections'] as $k) {
+                    if (array_key_exists($k, $_POST) && is_string($_POST[$k])) $limits[$k] = self::text($k);
+                }
+                return CodexRemoteService::setDeviceLimits(self::text('fingerprint'), $limits);
             case 'codex_remote_set_workspace':    return CodexRemoteService::setWorkspaceOverride(self::text('workspace'), self::text('value'));
             case 'codex_remote_set_workspace_share': return CodexRemoteService::setWorkspaceShareOverride(self::text('workspace'), self::text('value'));
             case 'codex_remote_set_workspace_upgrade': return CodexRemoteService::setWorkspaceUpgradeStopOverride(self::text('workspace'), self::text('value'));
+            case 'codex_remote_set_workspace_upgrade_block': return CodexRemoteService::setWorkspaceUpgradeBlockOverride(self::text('workspace'), self::text('value'));
             case 'codex_remote_dismiss_revoked':  return CodexRemoteService::dismissRevoked();
             default:                              return null;
         }
