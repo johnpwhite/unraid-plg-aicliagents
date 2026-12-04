@@ -107,12 +107,12 @@ Each open workspace has one row in the drawer. Select a row to show that workspa
 | A small orange dot at the top right of the icon | The terminal of this workspace runs an older plugin version than the one installed. See "Move a workspace onto the current version". |
 | A speaker with a slash | You turned the voice of this workspace off. |
 | An envelope | The workspace keeps its messages as voice mail and does not speak them. |
-| A play triangle with a number | Unheard voice mail from this workspace. One press plays the messages, oldest first. |
-| A clock | The workspace will continue by itself at a set time. Press the clock to change or cancel the time. |
+| A play triangle with a number | Unheard voice mail from this workspace. On a computer, one press plays the messages, oldest first. On a phone it is a mark only: use **Play N unheard** at the top of the row menu. |
+| A clock | The workspace will continue by itself at a set time. On a computer, press the clock to change or cancel the time. On a phone it is a mark only: use **Continue later (time)…** in the row menu. |
 | The word **upgrading** | An upgrade of this agent is in progress. The row opens when the upgrade ends. |
 | The word **storage** | A merge of the home layers is in progress. The row opens when the merge ends. |
 
-Long names. A name that does not fit ends in "...". Point at the row, and the name scrolls once to its end. The tooltip shows the full name. If you set your computer to reduce motion, nothing scrolls and the tooltip shows the name.
+Long names on a computer. A name that does not fit ends in "...". Point at the row, and the name scrolls once to its end. The tooltip shows the full name. If you set your computer to reduce motion, nothing scrolls and the tooltip shows the name.
 
 Details card. Point at a row for about three quarters of a second. A card opens at the side of the drawer. It shows the status (**Running** or **Stopped**), the path, the agent, the session id, the time of creation, the time of the last activity and the saved conversation, with a small **RESET** button that works like **Restart as new**: it asks first, then starts the workspace again as a new conversation. When the terminal of a workspace is stale, the card also shows two buttons. See "Move a workspace onto the current version".
 
@@ -320,7 +320,7 @@ The layout changes when the page is 480 pixels wide or less.
 
 - **The tab at the left edge is short.** It shows three parts: open or close the drawer, the microphone and a "more" button (three dots). Press "more" to show pin, temporary terminal, SSH or tmux copy, paste, copy and voice. These parts fold again after five seconds, after you use one, and when the drawer opens. Drag the first part up or down to move the tab. The tab never goes above the Unraid header.
 - **Change agent sits in the same row as the chosen agent.** In **New workspace**, when the list of agents is folded to the chosen agent, the button **Change agent** shows beside it. A narrow screen moves the button to the next line.
-- **Rows are taller.** Each row is 44 pixels high. A name may use two lines and breaks at hyphens and dots. A name does not scroll.
+- **The drawer is wider and rows are taller.** The drawer is up to 320 pixels wide and always leaves the tab and a small edge visible. Each row is 44 pixels high and has one line. Only the sub-agent fold and the three-dot menu are buttons. The voice mail count and the clock are marks. A name that does not fit fades at its right edge. Slide your finger sideways on the name to read the rest. Tap the name to open the workspace. Each time you open the drawer, every long name slides once to its end and back. Nothing else moves by itself. The name returns to its start four seconds after your last touch and when the drawer closes. If you set your device to reduce motion, the name does not slide by itself.
 - **No hover card.** Press and hold a row for about half a second to open the details sheet. You can also use **Details** in the row menu. The sheet shows the full name and the full path.
 - **Dialogs use the full width.** The buttons are 44 pixels high, and the action buttons stay at the bottom of the dialog.
 - **The drawer cannot be pinned** on a page narrower than 700 pixels.
@@ -387,6 +387,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-12-05** — On a phone the drawer is wider, a name has one line and slides under your finger, and the voice mail count and the clock are marks. The row menu has **Play N unheard**. Spec `docs/specs/DRAWER_ROW_PHONE_DENSITY.md`.
 - **2026-12-03** — The row menu has the groups **Agent**, **Workspace**, **Messages**, **Files** and **Settings**, and one rule: an arrow opens a side menu, "…" opens a dialog, no mark acts at once. **Background jobs…** opens a dialog. A sub-agent that is still starting shows "Starting…" with its step and no **Start** button, and connects by itself. Specs `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, `docs/specs/DRAWER_LOADING_STATE.md`, issues #1207, #1206.
 - **2026-12-02** — A sub-agent that has reported its result but is not closed yet shows "reported, waiting to close" in the drawer, with the reason. The plugin closes it after 2 minutes at the latest when it has no close mark, and after the hard limit in **Settings** otherwise. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #1185.
 - **2026-11-30** — **Choose conversation…** also lists the earlier conversations of a folder for Muse Code, Kimi Code and Grok Build, and Ctrl-C then Enter in the pane of these agents resumes the same conversation. Spec `docs/specs/RESUME_IDENTITY_PER_WORKSPACE.md`, issues #1127, #1134.
