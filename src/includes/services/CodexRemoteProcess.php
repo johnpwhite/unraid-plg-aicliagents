@@ -1259,6 +1259,15 @@ final class CodexRemoteProcess {
                 return ['ok' => false, 'stopped' => [], 'left' => [], 'message' => 'The workspace app-server record cannot be verified.'];
             }
             $socket = self::workspaceSocket($workspaceId);
+            // #1202: with no socket folder the socket is definitely absent. (Without this the check below could not tell "absent" from
+            // "cannot look", and a plain stop of a workspace with no app-server logged that an unrecorded server still owned the socket.)
+            $dir = dirname($socket);
+            clearstatcache(true, $dir);
+            $dirGone = @lstat($dir) === false && self::workspacePathDefinitelyAbsent($dir);
+            if ($dirGone && self::workspaceSocketHasLiveOwner($socket) === false) {
+                @unlink(self::workspaceLaunchFile($workspaceId));
+                return ['ok' => true, 'stopped' => [], 'left' => [], 'message' => 'stopped'];
+            }
             if (!self::canRemoveStaleWorkspaceSocket($socket)) {
                 return ['ok' => false, 'stopped' => [], 'left' => [], 'message' => 'An unrecorded workspace app-server still owns the socket.'];
             }

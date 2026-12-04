@@ -245,6 +245,16 @@ class ProcessManager {
         return ($errno === 111 || $errno === 2) ? 'none' : 'unknown';
     }
 
+    /**
+     * #1202: the deadline in seconds of a tmux command on a socket. A server that answered the connect gets the long ask (it may be
+     * slow). A server whose connect only timed out gets a short ask: one busy server must not cost 8 s on every hot path (the
+     * supervisor pass, the drawer poll, the start under its launch lock).
+     */
+    public static function askDeadline(string $socketState): int
+    {
+        return $socketState === 'listening' ? 8 : 2;
+    }
+
     /** #1194: 'listening' | 'none' | 'unknown' for one unix socket. */
     public static function socketState(string $sock): string
     {
@@ -318,6 +328,41 @@ class ProcessManager {
             }
         }
         return $unknown ? 'unknown' : 'none';
+    }
+
+    /**
+     * #1202: does the OWN tmux server of the workspace (<root>/s-<id>/tmux-<uid>/default, also the restricted root) hold the agent session?
+     * 'listed' = a listening own server lists a session aicli-agent-*-<id>. 'absent' = a listening own server lists none (for example the
+     * helper made another session on its socket): the workspace is not running, whatever the socket says. 'unknown' = an own socket only
+     * timed out, or tmux gave no answer (no command is run on a busy socket). 'none' = no own socket listens. The long ask (8 s) is used
+     * only here, for a socket that answered the connect.
+     */
+    public static function ownSessionState(string $id, ?string $root = null): string
+    {
+        $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
+        if ($safe === '') return 'none';
+        $root = rtrim($root ?? self::tmuxRoot(), '/');
+        $socks = [];
+        foreach ([$root, self::restrictedTmuxRoot($root)] as $r) {
+            if ($r === '') continue;
+            foreach (glob($r . '/s-' . $safe . '/tmux-*/default') ?: [] as $s) $socks[] = $s;
+        }
+        $listening = false;
+        $unknown = false;
+        foreach ($socks as $sock) {
+            $st = self::socketState($sock);
+            if ($st === 'none') continue;
+            if ($st === 'unknown') { $unknown = true; continue; }
+            $listening = true;
+            $raw = self::runTmuxForSocket($sock, ['list-sessions', '-F', '#S'], self::askDeadline($st));
+            if (!is_string($raw)) { $unknown = true; continue; }
+            foreach (explode("\n", trim($raw)) as $name) {
+                $name = trim($name, "' \t\r\n");
+                if ($name !== '' && preg_match('/^aicli-agent-[A-Za-z0-9_-]+-' . preg_quote($safe, '/') . '$/D', $name) === 1) return 'listed';
+            }
+        }
+        if ($unknown) return 'unknown';
+        return $listening ? 'absent' : 'none';
     }
 
     /** #1194: the file that holds the time of the first "no listener" sighting of a session. */
@@ -456,8 +501,10 @@ class ProcessManager {
         $panes = [];
         $format = '#{session_name} #{window_active} #{pane_pid} #{pane_dead} #{pane_current_command}';
         foreach (self::tmuxSocketPaths() as $sock) {
-            if (!self::isLiveUnixSocket($sock)) continue;
-            $raw = self::runTmuxForSocket($sock, ['list-panes', '-a', '-F', $format], 8);
+            // #1202: only a refused or missing socket is dead; a connect that times out under load is busy (tmux is asked).
+            $st = self::socketState($sock);
+            if ($st === 'none') continue;
+            $raw = self::runTmuxForSocket($sock, ['list-panes', '-a', '-F', $format], self::askDeadline($st));
             if (!is_string($raw)) continue;
             $rows = [];
             foreach (explode("\n", trim($raw)) as $line) {
@@ -1131,14 +1178,16 @@ class ProcessManager {
         foreach (self::tmuxSocketPaths() as $sock) {
             // A socket file outlives its server (e2e runs leave dozens). connect()
             // refuses at once on a dead one, so only live servers cost a tmux call.
-            if (!self::isLiveUnixSocket($sock)) continue;
-            $live[] = $sock;
+            // #1202: only a refused or missing socket is dead; a connect that times out under load is busy (tmux is asked).
+            $st = self::socketState($sock);
+            if ($st === 'none') continue;
+            $live[$sock] = $st;
         }
         if ($live === []) return [];
 
         $rows = [];
-        foreach ($live as $sock) {
-            $raw = self::runTmuxForSocket($sock, ['list-sessions', '-F', '#{session_name}|#{session_created}|#{session_path}'], 8);
+        foreach ($live as $sock => $st) {
+            $raw = self::runTmuxForSocket($sock, ['list-sessions', '-F', '#{session_name}|#{session_created}|#{session_path}'], self::askDeadline($st));
             if (!is_string($raw)) continue;
             foreach (explode("\n", $raw) as $line) {
                 if (strncmp($line, 'aicli-agent-', 12) !== 0) continue;
@@ -1162,17 +1211,27 @@ class ProcessManager {
         if (is_callable(self::$tmuxServerProbe)) {
             return (bool) call_user_func(self::$tmuxServerProbe, $pid);
         }
-        $cmdline = @file_get_contents("/proc/$pid/cmdline");
+        $procRoot = RunUserService::procRoot();
+        $cmdline = @file_get_contents("$procRoot/$pid/cmdline");
         if (!is_string($cmdline) || $cmdline === '') return false;
         $argv0 = strtok($cmdline, "\0");
         if (!is_string($argv0) || basename($argv0) !== 'tmux') return false;
         // Only the daemonised server survives reparented to init; a transient
         // client still owned by its caller is safe (and pointless) to signal.
-        $stat = @file_get_contents("/proc/$pid/stat");
+        $stat = @file_get_contents("$procRoot/$pid/stat");
         if (!is_string($stat) || $stat === '') return true; // argv says tmux — stay safe
         $tail = substr($stat, (int) strrpos($stat, ')'));
         $fields = preg_split('/\s+/', trim($tail));
-        return isset($fields[2]) && (int) $fields[2] === 1;
+        if (!isset($fields[2])) return false;
+        $ppid = (int) $fields[2];
+        if ($ppid === 1) return true;
+        // #1202: seen from the host, the tmux server of a view with its own process space has the init script of that space as its
+        // parent (host pid), not pid 1. It is still a daemonised server and the #141 guard must protect it.
+        if ($ppid > 1) {
+            $parent = @file_get_contents("$procRoot/$ppid/cmdline");
+            if (is_string($parent) && strpos($parent, 'aicli-view-init.sh') !== false) return true;
+        }
+        return false;
     }
 
     /** Exact NUL-delimited environment match; never a command-line substring match. */
@@ -2110,9 +2169,13 @@ class ProcessManager {
         if ($safeId === '') return ['', '', 'tmux'];
         if (self::$snapshot !== null) return self::findTmuxSessionInSnapshot($safeId);
         foreach (self::sessionSocketCandidates($safeId) as $sock) {
-            if (!self::isLiveUnixSocket($sock)) continue;
+            // #1202: only a refused or missing socket is dead (the #1194 rule). A connect that times out under load (0.2 s) or meets a
+            // full backlog is busy, not dead: tmux itself is asked, with its own 8 s deadline. The old check (isLiveUnixSocket) skipped a
+            // busy server, so a live helper looked closed and its start ended its process space.
+            $st = self::socketState($sock);
+            if ($st === 'none') continue;
             $prefix = self::tmuxPrefixForSocket($sock);
-            $raw = self::runTmuxForSocket($sock, ['list-sessions', '-F', '#S'], 8);
+            $raw = self::runTmuxForSocket($sock, ['list-sessions', '-F', '#S'], self::askDeadline($st));
             if (!is_string($raw)) continue;
             foreach (explode("\n", trim($raw)) as $name) {
                 $name = trim($name, "' \t\r\n");

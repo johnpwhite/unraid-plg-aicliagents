@@ -17,8 +17,10 @@
 # #781: every file descriptor above 2 is closed first, so neither this script nor the view (which outlives it) holds a
 # descriptor of the caller. The fifo is in a fresh root-only folder (mode 700) and is removed on every exit.
 #
-# Usage: aicli-view-start.sh [--deadline=<seconds>] [--tmp-base=<folder>] -- <unshare command...>
-# The init script finds the fifo in AICLI_VIEW_RC_FIFO (set here for the started command only).
+# Usage: aicli-view-start.sh [--deadline=<seconds>] [--tmp-base=<folder>] [--exit-file=<file>] -- <unshare command...>
+# The init script finds the fifo in AICLI_VIEW_RC_FIFO (set here for the started command only). #1202: with --exit-file the init
+# script finds that path in AICLI_VIEW_EXIT_FILE and writes one line with the reason for its exit there (the host reads it and
+# logs it). The file must be in a folder that the view binds read-write.
 set -u
 
 for _fd in /proc/$$/fd/*; do
@@ -30,11 +32,13 @@ done
 unset _fd _n
 
 deadline=50
+exit_file=''
 tmp_base=${TMPDIR:-/dev/shm}
 while (($#)); do
     case "$1" in
         --deadline=*) deadline=${1#--deadline=} ;;
         --tmp-base=*) tmp_base=${1#--tmp-base=} ;;
+        --exit-file=*) exit_file=${1#--exit-file=} ;;
         --) shift; break ;;
         *) printf '[aicli-view-start] failed: invalid option: %s\n' "$1" >&2; exit 64 ;;
     esac
@@ -61,9 +65,9 @@ mkfifo -m 0600 "$fifo" || { printf '[aicli-view-start] failed: cannot make the e
 exec 3<>"$fifo"
 
 if command -v setsid >/dev/null 2>&1; then
-    AICLI_VIEW_RC_FIFO="$fifo" setsid "$@" 3>&- </dev/null &
+    AICLI_VIEW_RC_FIFO="$fifo" AICLI_VIEW_EXIT_FILE="$exit_file" setsid "$@" 3>&- </dev/null &
 else
-    AICLI_VIEW_RC_FIFO="$fifo" "$@" 3>&- </dev/null &
+    AICLI_VIEW_RC_FIFO="$fifo" AICLI_VIEW_EXIT_FILE="$exit_file" "$@" 3>&- </dev/null &
 fi
 pid=$!
 

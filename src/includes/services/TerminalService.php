@@ -1418,7 +1418,19 @@ class TerminalService {
         $keepLiveView = false;
         if ($shfsPlan !== null && $ensureCmd !== '' && $origin !== self::ORIGIN_BRIDGE_WARM) {
             $keepLiveView = ProcessManager::findTmuxSessionForId((string)$id)[0] !== '';
-            if (!$keepLiveView && ShfsView::pidSpaceAlive((string)$id) && !ShfsView::endSpace((string)$id)) {
+            // #1202: a lookup that misses is not proof. A busy tmux server (a connect that times out, EAGAIN) still has its session; ending
+            // its space would kill the helper. The lookup runs again after a second, and only a refused or missing socket twice ends it.
+            if (!$keepLiveView && ShfsView::pidSpaceAlive((string)$id)) {
+                $verdict = self::viewSessionVerdict((string)$id);
+                if ($verdict === 'live') {
+                    $keepLiveView = true;
+                } elseif ($verdict === 'busy') {
+                    LogService::log("Start of $id refused: its tmux server did not answer (busy), so the process space of its hidden view was kept.", LogService::LOG_WARN, 'TerminalService');
+                    self::recordStartFailure($actId, $agentName, 'This workspace is busy and did not answer. Its private process list was kept. Try again in a minute.', self::START_RECOVERY, $startMeta);
+                    return ['ok' => false, 'reason' => 'shfs_view_failed', 'viewReason' => 'the tmux server of the old process space is busy'];
+                }
+            }
+            if (!$keepLiveView && ShfsView::pidSpaceAlive((string)$id) && !ShfsView::endSpace((string)$id, 5000, 'the start found no tmux session')) {
                 LogService::log("Start of $id refused: the old process space of its hidden view has no session and did not end.", LogService::LOG_ERROR, 'TerminalService');
                 self::recordStartFailure($actId, $agentName, 'The old private process list of this workspace did not end, so it was not started. Try again in a minute.', self::START_RECOVERY, $startMeta);
                 return ['ok' => false, 'reason' => 'shfs_view_failed', 'viewReason' => 'the old process space did not end'];
@@ -2510,7 +2522,8 @@ class TerminalService {
      * Read-only enumeration of live-terminal sessions (one per ttyd socket) with their
      * metadata. Unlike enumerateAllLiveSessions() it does NOT run sweepOrphanSessions()
      * — so it is safe to call on the drawer's 5 s running-state poll without triggering
-     * reap side effects. See DRAWER_ACTIVE_STATE_RECONCILE.md.
+     * reap side effects. See DRAWER_ACTIVE_STATE_RECONCILE.md. Two exceptions, each guarded: #1177/#1194 removes the files of a dead
+     * socket, and #1202 reconcileEndedView() stops the leftover terminal of a workspace whose view process space has ended.
      *
      * @return array<int,array{id:string,agentId:string,path:string,chatId:string,user:string,started_at:int}>
      */
@@ -2532,6 +2545,7 @@ class TerminalService {
                 continue;
             }
             self::clearDeadSocketSighting($id);
+            if (self::reconcileEndedView($id, (int)(@filemtime($sock) ?: 0))) continue;   // #1202: the view's process space ended
 
             $agentFile   = UtilityService::getAgentIdPath($id);
             $workdirFile = UtilityService::getWorkDirFilePath($id);
@@ -2558,6 +2572,69 @@ class TerminalService {
         foreach (glob($dir . '/*') ?: [] as $m) {
             $id = basename($m);
             if (!file_exists("/var/run/aicliterm-$id.sock") && !is_link("/var/run/aicliterm-$id.sock")) @unlink($m);
+        }
+    }
+
+    /** @var (callable(string,string):void)|null #1202 test seam (PHPUnit only): replaces the stop of a leftover terminal. */
+    public static $viewEndedStopperForTests = null;
+
+    /**
+     * #1202: does the tmux session of a workspace whose view space is alive still exist? Only the tmux sockets decide (never the other
+     * processes of the space: an orphan such as a nohup job or an MCP server must not keep a dead workspace from starting).
+     * 'live' = a tmux server of the id answers or lists the session. 'gone' = on two looks, about a second apart, every socket of the
+     * id was refused or missing (the #1194 rule: only ECONNREFUSED and ENOENT mean dead), or its own server listens but holds no agent
+     * session of the id. 'busy' = a socket timed out or gave another
+     * error on either look: the server may be alive under load, so the caller keeps the space. It runs no tmux command on a busy
+     * socket and never scans all sockets (the start already did that once, under its launch lock).
+     */
+    public static function viewSessionVerdict(string $id): string
+    {
+        $busy = false;
+        for ($round = 0; $round < 2; $round++) {
+            if ($round > 0) usleep(defined('AICLI_TEST_TMP') ? 1000 : 1000000);
+            $state = ProcessManager::tmuxSessionState($id);
+            if ($state === 'found') {
+                // A server that listens is not yet a running workspace: it must hold the agent session (a helper may have made another
+                // session on its own socket; the start would then skip the relaunch and no agent would run).
+                $own = ProcessManager::ownSessionState($id);
+                if ($own === 'listed' || $own === 'none') return 'live';
+                if ($own === 'unknown') $busy = true;
+                continue;   // 'absent': counts as no session on this look
+            }
+            if ($state === 'unknown') $busy = true;
+        }
+        return $busy ? 'busy' : 'gone';
+    }
+
+    /**
+     * #1202: the drawer poll found a live terminal (its socket listens), but the private process space of the workspace's view has
+     * ended and no tmux session is left. The workspace is not running any more, whatever the socket says. Record it (WARN, with the
+     * last line that the init script of the space wrote, and the event workspace.stopped with the reason view_ended) and stop the
+     * leftover terminal. Never when a start or close holds the workspace, when the socket is younger than the grace, when the space
+     * or the session may still live (a busy tmux server counts as live). Returns true when the terminal was stopped.
+     */
+    public static function reconcileEndedView(string $id, int $socketMtime): bool
+    {
+        $pidFile = ShfsView::pidNsFile($id);
+        if ($pidFile === '' || !is_file($pidFile) || is_link($pidFile)) return false;           // a workspace with no view of its own
+        if ($socketMtime <= 0 || (time() - $socketMtime) < self::DEAD_SOCKET_GRACE) return false;   // a start may be in progress
+        if (self::isClosing($id)) return false;
+        if (!SessionLaunchLock::acquire($id, 0.0)) return false;
+        try {
+            // The cheap question first: a live workspace answers on its own socket, and the /proc scan of pidSpaceAlive() is skipped.
+            if (ProcessManager::tmuxSessionState($id) !== 'none') return false;
+            if (ShfsView::pidSpaceAlive($id)) return false;
+            $last = ShfsView::readInitExit($id);
+            LogService::log("Workspace $id was running, but the private process space of its view has ended (view_ended)" . ($last !== '' ? ' (last line of its init script: ' . $last . ')' : ' (its init script left no line)') . '. Its leftover terminal is stopped.', LogService::LOG_WARN, 'TerminalService');
+            if (defined('AICLI_TEST_TMP') && is_callable(self::$viewEndedStopperForTests)) {
+                (self::$viewEndedStopperForTests)($id, 'view_ended');
+            } else {
+                // stopTerminal publishes the one workspace.stopped event, with this reason.
+                ProcessManager::stopTerminal($id, false, 'view_ended');
+            }
+            return true;
+        } finally {
+            SessionLaunchLock::release($id);
         }
     }
 

@@ -781,6 +781,49 @@ class ShfsView
         return preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) === 1 ? RunUserService::viewDir() . '/' . $id . '.gpid' : '';
     }
 
+    /**
+     * #1202: the file where the init script of the space writes one line with the reason before it exits. It sits in the tmux folder
+     * of the workspace (`<tmux root>/s-<id>/view-init.exit`): the view binds that folder read-write, and the host can read it.
+     * The folder is removed when the workspace closes. '' for a bad id.
+     */
+    public static function initExitFile(string $id): string
+    {
+        return preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) === 1 ? ProcessManager::tmuxRoot() . '/s-' . $id . '/view-init.exit' : '';
+    }
+
+    /**
+     * #1202: the last line of the init exit file (at most 300 printable characters; the file is written inside the view, so it is
+     * data, never an instruction). '' when there is no file or no line.
+     */
+    /** @var callable|null test seam (PHPUnit only): fn(string $file): void runs between the lstat and the open of readInitExit() (a swap by a helper). */
+    public static $afterLstatForTests = null;
+
+    public static function readInitExit(string $id): string
+    {
+        $f = self::initExitFile($id);
+        if ($f === '') return '';
+        // The file is written inside the view, so a helper may replace it by a link or a FIFO. Only a regular file is opened, and the
+        // open handle must be the very file that lstat saw (fstat compared with lstat): a swap between the check and the open fails.
+        $lst = @lstat($f);
+        if (!is_array($lst) || ((int)$lst['mode'] & 0170000) !== 0100000) return '';
+        if (defined('AICLI_TEST_TMP') && is_callable(self::$afterLstatForTests)) (self::$afterLstatForTests)($f);
+        // 'n' = O_NONBLOCK: a FIFO that a helper swapped in after the lstat must not block this open for ever (a read-only open of a FIFO
+        // waits for a writer, and PHP's time limit does not count blocked time). The fstat check below then refuses it.
+        $h = @fopen($f, 'rbn');
+        if (!is_resource($h)) return '';
+        $fst = @fstat($h);
+        if (!is_array($fst) || (int)$fst['ino'] !== (int)$lst['ino'] || (int)$fst['dev'] !== (int)$lst['dev'] || ((int)$fst['mode'] & 0170000) !== 0100000) { fclose($h); return ''; }
+        $size = (int)$fst['size'];
+        if ($size > 2000) fseek($h, $size - 2000);
+        $raw = (string)stream_get_contents($h, 2000);
+        fclose($h);
+        $lines = array_values(array_filter(array_map('trim', explode("\n", $raw)), static fn(string $l): bool => $l !== ''));
+        if ($lines === []) return '';
+        $last = (string)end($lines);
+        $last = (string)preg_replace('/[^\x20-\x7E]/', '?', $last);
+        return substr($last, 0, 300);
+    }
+
     /** @var list<string>|null test seam: the ttyd sockets that exist (null: read /var/run) */
     public static ?array $ttydSocketsForTests = null;
 
@@ -817,38 +860,44 @@ class ShfsView
     /**
      * #1130: end the PID space of a view: SIGKILL its pid 1 (the kernel then ends every process of the space) and wait until it is
      * gone. Returns true when no space is left. Used when the space lives but its tmux session is gone, and before the pid file is
-     * removed (the file is never removed while the space is alive).
+     * removed (the file is never removed while the space is alive). #1202: $reason says why, and is logged at WARN.
      */
-    public static function endSpace(string $id, int $waitMs = 5000): bool
+    public static function endSpace(string $id, int $waitMs = 5000, string $reason = 'no reason given'): bool
     {
         $f = self::pidNsFile($id);
         if ($f === '' || !is_file($f)) return true;
         $proc = RunUserService::procRoot();
         $init = ProcessManager::hostPidInPidNamespace($f, 1, null, $proc);
         if ($init === null) return true;
+        // #1202: a space that ended with no trace cost a helper its life. Every kill of a live space is logged with its reason, and
+        // with the last line that the init script of the space wrote before it (if it did). The line is read AFTER the kill: a read of a
+        // file that a helper controls must never be able to keep the space alive.
         if (defined('AICLI_TEST_TMP')) {
             if (!is_callable(self::$spaceKillerForTests)) return false;
             (self::$spaceKillerForTests)($init);
         } elseif (function_exists('posix_kill')) {
             @posix_kill($init, defined('SIGKILL') ? SIGKILL : 9);
         }
+        $ended = false;
         $until = microtime(true) + max(0, $waitMs) / 1000;
         do {
             ProcessManager::flushNsPidCache();
-            if (ProcessManager::hostPidInPidNamespace($f, 1, null, $proc) === null) return true;
+            if (ProcessManager::hostPidInPidNamespace($f, 1, null, $proc) === null) { $ended = true; break; }
             usleep(defined('AICLI_TEST_TMP') ? 1000 : 100000);
         } while (microtime(true) < $until);
-        return false;
+        $last = self::readInitExit($id);
+        LogService::log("Ended the private process space of $id: $reason" . ($last !== '' ? ' (last line of its init script: ' . $last . ')' : '') . ($ended ? '' : ' (the init process did not go away within ' . $waitMs . ' ms)'), LogService::LOG_WARN, 'ShfsView');
+        return $ended;
     }
 
     /** Remove the mount-space file and the PID-namespace file of a workspace (at a new start and at close). Best effort. */
-    public static function release(string $id): void
+    public static function release(string $id, string $reason = 'the workspace was closed'): void
     {
         self::holdUnknownCron();
         // HELPER_SECRET_GUARD.md R7: the filtered secret copies go when the view is released.
         self::removeSecretCopies($id);
         // #1130: the pid file is never removed while its space is alive: the space is ended first, and if that fails the files stay.
-        $spaceEnded = self::endSpace($id);
+        $spaceEnded = self::endSpace($id, 5000, $reason);
         foreach ([self::nsFile($id), self::pidNsFile($id)] as $f) {
             if (!$spaceEnded) continue;
             if ($f === '' || (!file_exists($f) && !is_link($f))) continue;
@@ -905,17 +954,17 @@ class ShfsView
         if (self::pidSpaceAlive($id)) return '';
         $dir = dirname($f);
         if (is_link($dir) || (!is_dir($dir) && !@mkdir($dir, 0700, true))) return '';
-        self::release($id);
+        self::release($id, 'a new start of the workspace');
         $old = umask(0077);
         try { $h = @fopen($f, 'x'); } finally { umask($old); }
         if ($h === false) return '';
         fclose($h);
         if ($pidNs) {
             $p = self::pidNsFile($id);
-            if ($p === '') { self::release($id); return ''; }
+            if ($p === '') { self::release($id, 'the start could not make its files'); return ''; }
             $old = umask(0077);
             try { $h = @fopen($p, 'x'); } finally { umask($old); }
-            if ($h === false) { self::release($id); return ''; }
+            if ($h === false) { self::release($id, 'the start could not make its files'); return ''; }
             fclose($h);
         }
         return $f;
@@ -1038,7 +1087,11 @@ class ShfsView
         $start = $activeSrc . '/scripts/guard/aicli-view-start.sh';
         $init = $activeSrc . '/scripts/guard/aicli-view-init.sh';
         $deadline = max(5, (int)TerminalService::ENSURE_TIMEOUT_SECONDS - 10);
-        $cmd = '/bin/bash ' . escapeshellarg($start) . ' --deadline=' . $deadline . ' -- '
+        // #1202: the init script writes its exit reason here (the own tmux folder is bound read-write above). A stale line of an earlier
+        // space is removed first, so the host never reads an old reason for a new space.
+        $exitFile = self::initExitFile($id);
+        if ($exitFile !== '' && is_file($exitFile) && !is_link($exitFile)) @unlink($exitFile);
+        $cmd = '/bin/bash ' . escapeshellarg($start) . ' --deadline=' . $deadline . ($exitFile !== '' ? ' --exit-file=' . escapeshellarg($exitFile) : '') . ' -- '
             . escapeshellarg($unshare) . ' --mount=' . escapeshellarg($ns) . ' --pid=' . escapeshellarg($pidFile)
             . ' --fork --kill-child --mount-proc=/proc /bin/bash ' . escapeshellarg($script) . $args . $caps
             . ' --init=' . escapeshellarg($init) . ' -- /bin/bash -c ' . escapeshellarg($ensureCmd);
