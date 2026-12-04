@@ -50,6 +50,8 @@ final class AgentRunService
     public const NOTIFY_GAP_SECONDS = 3600;
     public const TEMPORARY_SCRIPT_MESSAGE = 'This file is temporary and is gone after a reboot. Pick the original script.';
     public const SCRIPT_CHANGED_AFTER_OPEN_MESSAGE = 'The file changed after you opened this. Open it again to see the current version.';
+    public const TIME_LIMIT_MESSAGE = 'The time limit for this run has passed. Stop your work now. Write or update .aicli-task/HANDOVER.md with what you did, what is left, and where you stopped. Then wait for a person.';
+    public const TIME_LIMIT_CONTINUE_MESSAGE = 'A person gave you more time; continue.';
 
     public const MODES = ['read-only', 'may-change'];
     public const NOTIFY_SCRIPT = '/usr/local/emhttp/webGui/scripts/notify';
@@ -63,6 +65,8 @@ final class AgentRunService
         'run_cooldown_hours' => '24',
         'run_approval_hours' => '24',
         'run_max_minutes' => '60',
+        'run_keep_open' => '1',
+        'run_keep_open_hours' => '24',
         'run_notify_routine' => '1',
         // R19, R20: the root of the temporary run folders ('' = appdata pool path + /_tmp/aicliagents-runs) and the
         // hours that a temporary folder stays after its run closed.
@@ -102,6 +106,8 @@ final class AgentRunService
     public static $envCleaner = null;
     /** @var int|null Replaces the longest wait for the run lock, in seconds. */
     public static ?int $lockWaitSeconds = null;
+    /** @var callable|null Test seam: called between two tries of the mark step of the stop line. */
+    public static $markRetryPause = null;
     /** @var callable|null fn(int $milliseconds): void. Replaces the wait between CLI report checks. */
     public static $waiter = null;
     /** @var string|null Replaces /boot/config/docker.cfg (the appdata path of Unraid). */
@@ -110,6 +116,10 @@ final class AgentRunService
     public static $sender = null;
     /** @var callable|null fn(string $path, int $device): int. Replaces the device number of a path in the folder removal (#840). */
     public static $deviceOf = null;
+    /** @var callable|null fn(string $workspaceId): array. Replaces closeHelper() for person-only tray tests. */
+    public static $trayCloser = null;
+    /** @var callable|null fn(): void. Runs after a finished restricted workspace closes in race tests. */
+    public static $afterFinishedRestrictedClose = null;
 
     /**
      * The value of a test seam. A seam counts only when the PHPUnit bootstrap ran (it defines AICLI_TEST_TMP).
@@ -156,6 +166,14 @@ final class AgentRunService
         $default = (int)self::SETTING_DEFAULTS[$key];
         $value = self::settings()[$key];
         return preg_match('/^\d{1,4}$/D', $value) === 1 && (int)$value >= $min && (int)$value <= $max ? (int)$value : $default;
+    }
+
+    /** Resolve the entry override once, when the workspace starts. */
+    private static function resolvedKeepOpen(array $entry): string
+    {
+        $choice = (string)($entry['keepOpen'] ?? 'default');
+        if ($choice === 'keep' || $choice === 'close') return $choice;
+        return self::settings()['run_keep_open'] === '1' ? 'keep' : 'close';
     }
 
     private static function now(): int
@@ -838,6 +856,46 @@ final class AgentRunService
         return $out;
     }
 
+    /** @return list<mixed> Keep raw rows so a write does not erase a row that fails current validation. */
+    private static function readStoredList(): array
+    {
+        $raw = @file_get_contents(self::listPath());
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        return array_values(is_array($data['scripts'] ?? null) ? $data['scripts'] : []);
+    }
+
+    /** @param list<mixed> $entries */
+    private static function writeStoredList(array $entries): bool
+    {
+        $file = self::listPath();
+        ConfigService::refuseLiveStateInTests($file);
+        $dir = dirname($file);
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) return false;
+        $json = json_encode(['version' => 1, 'scripts' => array_values($entries)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        return $json !== false && AtomicWriteService::write($file, $json . "\n", 0600);
+    }
+
+    /** Run one authorised-list change under its own non-blocking lock. */
+    private static function withListLock(callable $work): array|bool
+    {
+        $dir = self::listDir();
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) return ['error' => 'The Authorised scripts folder could not be opened.'];
+        $lock = @fopen(self::listPath() . '.lock', 'c');
+        if ($lock === false) return ['error' => 'The Authorised scripts lock could not be opened.'];
+        try {
+            $wait = defined('AICLI_TEST_TMP') && self::$lockWaitSeconds !== null ? self::$lockWaitSeconds : 5;
+            $deadline = microtime(true) + max(0, $wait);
+            while (!@flock($lock, LOCK_EX | LOCK_NB)) {
+                if (microtime(true) >= $deadline) return ['error' => 'Another Authorised scripts update is in progress. Try again.'];
+                usleep(20000);
+            }
+            return $work();
+        } finally {
+            @flock($lock, LOCK_UN);
+            @fclose($lock);
+        }
+    }
+
     /**
      * Check one entry of the list. Used when a person saves the Settings form and when the file is read.
      *
@@ -871,6 +929,14 @@ final class AgentRunService
         }
         $maxMode = (string)($e['maxMode'] ?? 'read-only');
         if (!in_array($maxMode, self::MODES, true)) return ['error' => 'The highest mode is read-only or may-change.'];
+        $keepOpen = (string)($e['keepOpen'] ?? 'default');
+        if (!in_array($keepOpen, ['default', 'keep', 'close'], true)) return ['error' => 'Choose the server default, keep the session open, or close it after the report.'];
+        $maxMinutesRaw = $e['maxMinutes'] ?? null;
+        $maxMinutes = ($maxMinutesRaw === null || $maxMinutesRaw === '' || $maxMinutesRaw === 'default')
+            ? null : RunLimits::intInRange($maxMinutesRaw, 1, 1440);
+        if ($maxMinutesRaw !== null && $maxMinutesRaw !== '' && $maxMinutesRaw !== 'default' && $maxMinutes === null) {
+            return ['error' => 'The time limit for this script is a number from 1 to 1440 minutes, or empty to use the server default.'];
+        }
         $users = [];
         foreach ((array)($e['users'] ?? ['aicli-run']) as $u) {
             $u = trim((string)$u);
@@ -891,7 +957,7 @@ final class AgentRunService
             'id' => $id, 'label' => $label, 'description' => self::cut($description, 120), 'path' => $path, 'sha256' => $hash,
             'agents' => array_values(array_unique($agents)), 'folders' => array_values(array_unique($folders)),
             'tempOnly' => $folders === [], 'allowTemp' => $folders === [] || !empty($e['allowTemp']), 'maxMode' => $maxMode, 'users' => array_values(array_unique($users)),
-            'maxPerDay' => (int)$perDay, 'addedAt' => (int)($e['addedAt'] ?? 0), 'addedBy' => self::cut((string)($e['addedBy'] ?? ''), 80),
+            'maxPerDay' => (int)$perDay, 'keepOpen' => $keepOpen, 'maxMinutes' => $maxMinutes, 'addedAt' => (int)($e['addedAt'] ?? 0), 'addedBy' => self::cut((string)($e['addedBy'] ?? ''), 80),
             'cpuCores' => $ov['cpuCores'], 'memoryGb' => $ov['memoryGb'], 'maxPids' => $ov['maxPids'], 'network' => $ov['network'],
             'trustedAt' => max(0, (int)($e['trustedAt'] ?? 0)), 'trustedBy' => self::cut((string)($e['trustedBy'] ?? ''), 80),
             'vaultKeys' => isset($e['vaultKeys']) ? self::cleanVaultKeys($e['vaultKeys']) : null, // #993: absent (null) = the agent-facing keys
@@ -905,13 +971,7 @@ final class AgentRunService
      */
     public static function saveList(array $entries): bool
     {
-        $file = self::listPath();
-        ConfigService::refuseLiveStateInTests($file);
-        $dir = dirname($file);
-        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) return false;
-        $json = json_encode(['version' => 1, 'scripts' => array_values($entries)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        if ($json === false) return false;
-        return AtomicWriteService::write($file, $json . "\n", 0600);
+        return self::writeStoredList($entries);
     }
 
     /** @return array<string,mixed>|null The entry for a path, or null. */
@@ -931,31 +991,50 @@ final class AgentRunService
      */
     public static function upsertEntry(array $entry): array
     {
+        $locked = self::withListLock(static fn(): array => self::upsertEntryLocked($entry));
+        return is_array($locked) ? $locked : ['error' => 'The list of authorised scripts could not be saved.'];
+    }
+
+    /** @param array<string,mixed> $entry */
+    private static function upsertEntryLocked(array $entry): array
+    {
         $clean = self::cleanEntry($entry);
         if (isset($clean['error'])) return $clean;
         if ($clean['addedAt'] === 0) $clean['addedAt'] = self::now();
         $list = [];
         $replaced = false;
-        foreach (self::loadList() as $old) {
-            if ($old['path'] === $clean['path']) {
+        foreach (self::readStoredList() as $raw) {
+            $old = is_array($raw) ? self::cleanEntry($raw) : null;
+            if (is_array($old) && !isset($old['error']) && $old['path'] === $clean['path']) {
                 $list[] = $clean;
                 $replaced = true;
             } else {
-                $list[] = $old;
+                $list[] = $raw;
             }
         }
         if (!$replaced) $list[] = $clean;
-        if (!self::saveList($list)) return ['error' => 'The list of authorised scripts could not be saved.'];
+        if (!self::writeStoredList($list)) return ['error' => 'The list of authorised scripts could not be saved.'];
         return ['ok' => true, 'entry' => $clean];
     }
 
     /** @return array<string,mixed> */
     public static function removeEntry(string $id): array
     {
-        $list = self::loadList();
-        $keep = array_values(array_filter($list, static fn(array $e): bool => $e['id'] !== $id));
-        if (count($keep) === count($list)) return ['error' => 'No such entry.'];
-        return self::saveList($keep) ? ['ok' => true] : ['error' => 'The list of authorised scripts could not be saved.'];
+        $locked = self::withListLock(static function () use ($id): array {
+            $keep = [];
+            $removed = false;
+            foreach (self::readStoredList() as $raw) {
+                $entry = is_array($raw) ? self::cleanEntry($raw) : null;
+                if (!$removed && is_array($entry) && !isset($entry['error']) && $entry['id'] === $id) {
+                    $removed = true;
+                    continue;
+                }
+                $keep[] = $raw;
+            }
+            if (!$removed) return ['error' => 'No such entry.'];
+            return self::writeStoredList($keep) ? ['ok' => true] : ['error' => 'The list of authorised scripts could not be saved.'];
+        });
+        return is_array($locked) ? $locked : ['error' => 'The list of authorised scripts could not be saved.'];
     }
 
     // ---- The Settings card (R9): the list as a person sees it, and the form that edits it ----
@@ -1201,10 +1280,17 @@ final class AgentRunService
      * Save one entry from the Settings form. A new entry, or "use the current file", takes the hash of the file now.
      * An edit without that choice keeps the stored hash. A person's action only (R9).
      *
-     * @param array<string,mixed> $in id, label, path, agents (comma text), folders (one per line), maxMode, users (comma text), maxPerDay, authoriseCurrent
+     * @param array<string,mixed> $in id, label, path, agents (comma text), folders (one per line), maxMode, users (comma text), maxPerDay, keepOpen, maxMinutes, authoriseCurrent
      * @return array<string,mixed> ['ok' => true, 'entry' => ...] or ['error' => sentence]
      */
     public static function saveFromForm(array $in): array
+    {
+        $locked = self::withListLock(static fn(): array => self::saveFromFormLocked($in));
+        return is_array($locked) ? $locked : ['error' => 'The list of authorised scripts could not be saved.'];
+    }
+
+    /** @param array<string,mixed> $in @return array<string,mixed> */
+    private static function saveFromFormLocked(array $in): array
     {
         $id = trim((string)($in['id'] ?? ''));
         $old = null;
@@ -1249,20 +1335,39 @@ final class AgentRunService
             'id' => $old['id'] ?? '', 'label' => (string)($in['label'] ?? ''), 'description' => (string)($in['description'] ?? ''), 'path' => $path, 'sha256' => $hash,
             'agents' => $csv($in['agents'] ?? ''), 'folders' => $folders, 'maxMode' => (string)($in['maxMode'] ?? 'read-only'),
             'users' => $csv($in['users'] ?? RunUserService::USER), 'maxPerDay' => $in['maxPerDay'] ?? 6,
+            'keepOpen' => array_key_exists('keepOpen', $in) ? $in['keepOpen'] : ($old['keepOpen'] ?? 'default'),
+            'maxMinutes' => array_key_exists('maxMinutes', $in) ? $in['maxMinutes'] : ($old['maxMinutes'] ?? null),
             'allowTemp' => !empty($old['allowTemp']),
             'addedAt' => $old['addedAt'] ?? 0, 'addedBy' => $old['addedBy'] ?? HumanIdentity::name(),
             'trustedAt' => $trustChanged ? self::now() : ($old['trustedAt'] ?? 0),
             'trustedBy' => $trustChanged ? HumanIdentity::name() : ($old['trustedBy'] ?? ''),
         ];
         // A path that another entry already holds is the same file: replace that entry, keep one entry for one path.
-        $res = self::upsertEntry($entry);
+        $res = self::upsertEntryLocked($entry);
         if (isset($res['error'])) return $res;
+        if ($old !== null) {
+            ProtectionChangeRecorder::recordChangeLabelled('script_run_keep_open', 'After this script reports', (string)($old['keepOpen'] ?? 'default'), (string)($res['entry']['keepOpen'] ?? 'default'));
+            $oldMaxMinutes = $old['maxMinutes'] ?? null;
+            $newMaxMinutes = $res['entry']['maxMinutes'] ?? null;
+            if ($oldMaxMinutes !== $newMaxMinutes) {
+                $from = $oldMaxMinutes === null ? 'server default' : (string)$oldMaxMinutes;
+                $to = $newMaxMinutes === null ? 'server default' : (string)$newMaxMinutes;
+                ProtectionChangeRecorder::recordChangeLabelled('script_run_time_limit', 'Time limit for this script', $from, $to);
+            }
+        }
         self::emit('run.script_authorised', HumanIdentity::name() !== '' ? HumanIdentity::name() : 'a person', ($old === null ? 'Script added: ' : 'Script changed: ') . $res['entry']['path'], ['sha256' => $res['entry']['sha256']], null);
         return $res;
     }
 
     /** Move a legacy User Scripts temporary-copy entry to its original after the person approves the current file. */
     public static function repointEntry(string $id, string $shownSha256): array
+    {
+        $locked = self::withListLock(static fn(): array => self::repointEntryLocked($id, $shownSha256));
+        return is_array($locked) ? $locked : ['error' => 'The list of authorised scripts could not be saved.'];
+    }
+
+    /** @return array<string,mixed> */
+    private static function repointEntryLocked(string $id, string $shownSha256): array
     {
         $list = self::loadList();
         $stale = null;
@@ -1285,8 +1390,9 @@ final class AgentRunService
         foreach ($list as $entry) if ($entry['path'] === $original) { $existing = $entry; break; }
         $kept = [];
         $updated = null;
-        foreach ($list as $entry) {
-            if ($entry['id'] === $stale['id']) {
+        foreach (self::readStoredList() as $raw) {
+            $entry = is_array($raw) ? self::cleanEntry($raw) : null;
+            if (is_array($entry) && !isset($entry['error']) && $entry['id'] === $stale['id']) {
                 if ($existing !== null) continue; // Keep the original entry's hash and limits.
                 $entry['path'] = $current['path'];
                 $entry['sha256'] = $current['sha256'];
@@ -1296,10 +1402,10 @@ final class AgentRunService
                 if (isset($updated['error'])) return $updated;
                 $kept[] = $updated;
             } else {
-                $kept[] = $entry;
+                $kept[] = $raw;
             }
         }
-        if (!self::saveList($kept)) return ['error' => 'The list of authorised scripts could not be saved.'];
+        if (!self::writeStoredList($kept)) return ['error' => 'The list of authorised scripts could not be saved.'];
         self::emit('run.script_authorised', HumanIdentity::name() ?: 'a person', 'Script moved to the original: ' . $original, ['sha256' => $current['sha256']], null);
         return ['ok' => true, 'entry' => $existing ?? $updated, 'merged' => $existing !== null];
     }
@@ -1380,6 +1486,9 @@ final class AgentRunService
             // R24, R25: duplicates and caps.
             $hold = self::duplicateOrCap($req, $entry, '');
             if ($hold !== null) {
+                if (isset($hold['closeFinishedRestrictedWorkspaceId'])) {
+                    return self::holdForStart($runId, $req, $who, $entry, (string)$hold['closeFinishedRestrictedWorkspaceId']);
+                }
                 $extra = [];
                 if (isset($hold['openRunId'])) {
                     // #839: the caller can reach the open run: its workspace (when it has one) and its state.
@@ -1407,6 +1516,37 @@ final class AgentRunService
             return self::proposeRun($runId, $req, $who, $entry);
         });
         if (!empty($out['reply']['deliver'])) return self::deliverFollowUp($runId, $req, $who, (array)$out['reply']['record']);
+        if (isset($out['closeFinishedRestrictedWorkspaceId'])) {
+            $oldId = (string)$out['closeFinishedRestrictedWorkspaceId'];
+            $closed = SpawnService::closeHelper($oldId, true);
+            if (isset($closed['error']) || RunUserService::otherOpenRestricted('') === $oldId) {
+                self::updateRun($runId, ['state' => 'failed']);
+                self::removeRunFiles($runId);
+                return self::reply('held', 'The finished restricted run could not be closed. The new run was not started.', self::EXIT_HELD, $runId);
+            }
+            try {
+                $opId = 'runrestricted_' . $runId;
+                ActivityService::register($opId, 'admin', 'A finished run was closed to start a new restricted run', ['actor' => 'script ' . (string)$who['path'], 'meta' => ['kind' => 'notice', 'tool' => 'aicli_run']]);
+                ActivityService::finish($opId, 'The finished restricted run closed so this script could start another restricted run.');
+            } catch (\Throwable $e) { /* best effort */ }
+            $recheck = self::withRunLock(static function () use ($runId, $req, $entry): array {
+                $record = self::loadRun($runId);
+                if ($record === null || (string)($record['state'] ?? '') !== 'starting') {
+                    return self::reply('held', 'The run could not keep its place while the finished restricted run closed.', self::EXIT_HELD, $runId);
+                }
+                $hold = self::duplicateOrCap($req, $entry, $runId);
+                if ($hold !== null) {
+                    return self::reply((string)($hold['state'] ?? 'held'), (string)($hold['reason'] ?? 'The run is not clear to start.'), (int)($hold['exit'] ?? self::EXIT_HELD), $runId);
+                }
+                return ['reply' => ['begin' => true, 'request' => $req], 'exit' => self::EXIT_OK];
+            });
+            if (($recheck['reply']['begin'] ?? false) !== true) {
+                self::updateRun($runId, ['state' => 'failed']);
+                self::removeRunFiles($runId);
+                return $recheck;
+            }
+            $out = $recheck;
+        }
         if (empty($out['reply']['begin'])) {
             return !empty($req['waitRequested']) && ($out['reply']['state'] ?? '') === 'started' ? self::waitForRun($out, $req) : $out;
         }
@@ -1418,7 +1558,8 @@ final class AgentRunService
             // A workspace may exist already: then the run is started, not failed (it runs, and its files stay).
             $ws = self::workspaceOfRun($runId);
             if ($ws !== '' && $ws !== '?') {
-                self::updateRun($runId, ['state' => 'started', 'startedAt' => self::now(), 'workspaceId' => $ws]);
+                $at = self::now();
+                self::updateRun($runId, ['state' => 'started', 'startedAt' => $at, 'timeLimitStartedAt' => $at, 'workspaceId' => $ws]);
                 return self::reply('started', 'The run started in workspace ' . $ws . ' (a fault came after the start: ' . self::safeText($e->getMessage(), 200) . ').', self::EXIT_OK, $runId, $ws);
             }
             if ($ws === '?') return self::reply('failed', 'The run may have started, but its workspace record cannot be read: ' . self::safeText($e->getMessage(), 200), self::EXIT_INTERNAL, $runId);
@@ -1453,7 +1594,7 @@ final class AgentRunService
                     self::timeoutRun($runId);
                     $record = self::loadRun($runId) ?? $record;
                 }
-                if (in_array((string)($record['state'] ?? ''), ['done', 'failed', 'blocked', 'timed_out', 'expired', 'rejected'], true)) {
+                if (in_array((string)($record['state'] ?? ''), ['done', 'failed', 'blocked', 'timed_out', 'time_limit', 'expired', 'rejected'], true)) {
                     return self::waitReply($record);
                 }
             }
@@ -1465,7 +1606,7 @@ final class AgentRunService
         $record = self::loadRun($runId);
         if ($record !== null) {
             $record = self::settle($record);
-            if (in_array((string)($record['state'] ?? ''), ['done', 'failed', 'blocked', 'timed_out', 'expired', 'rejected'], true)) {
+            if (in_array((string)($record['state'] ?? ''), ['done', 'failed', 'blocked', 'timed_out', 'time_limit', 'expired', 'rejected'], true)) {
                 return self::waitReply($record);
             }
             $reply = self::waitReply($record)['reply'];
@@ -1488,7 +1629,7 @@ final class AgentRunService
     private static function waitReply(array $record): array
     {
         $state = (string)($record['state'] ?? 'started');
-        $map = ['done' => self::EXIT_OK, 'failed' => 10, 'blocked' => 11, 'timed_out' => 12,
+        $map = ['done' => self::EXIT_OK, 'failed' => 10, 'blocked' => 11, 'timed_out' => 12, 'time_limit' => 12,
             'expired' => self::EXIT_REFUSED, 'rejected' => self::EXIT_REFUSED, 'started' => self::EXIT_OK,
             'starting' => self::EXIT_OK, 'pending_approval' => self::EXIT_PENDING];
         $exit = $map[$state] ?? self::EXIT_INTERNAL;
@@ -1498,6 +1639,7 @@ final class AgentRunService
             'failed' => 'The run failed.',
             'blocked' => 'The run reported that it is blocked.',
             'timed_out' => 'The run reached its time limit.',
+            'time_limit' => 'The run reached its time limit and is waiting for a person.',
             'expired' => 'The time to approve the run is over.',
             'rejected' => 'A person rejected the run.',
             default => 'The run is still open.',
@@ -1511,10 +1653,31 @@ final class AgentRunService
     /** True when the configured run time limit passed. @param array<string,mixed> $record */
     private static function runExpired(array $record): bool
     {
-        $startedAt = (int)($record['startedAt'] ?? 0);
+        $startedAt = (int)($record['timeLimitStartedAt'] ?? 0);
+        if ($startedAt <= 0) $startedAt = (int)($record['startedAt'] ?? 0);
         if ($startedAt <= 0) $startedAt = (int)($record['startingAt'] ?? 0);
         if ($startedAt <= 0) $startedAt = (int)($record['ts'] ?? 0);
-        return $startedAt > 0 && self::now() - $startedAt >= self::intSetting('run_max_minutes', 1, 1440) * 60;
+        $minutes = isset($record['timeLimitMinutes']) && is_numeric($record['timeLimitMinutes'])
+            ? max(1, min(1440, (int)$record['timeLimitMinutes'])) : self::intSetting('run_max_minutes', 1, 1440);
+        return $startedAt > 0 && self::now() - $startedAt >= $minutes * 60;
+    }
+
+    /** The per-entry limit wins over the server default. @param array<string,mixed> $entry */
+    private static function timeLimitMinutes(array $entry): int
+    {
+        return RunLimits::intInRange($entry['maxMinutes'] ?? null, 1, 1440) ?? self::intSetting('run_max_minutes', 1, 1440);
+    }
+
+    /** True when the retention period after the report has passed. A zero value keeps the workspace open. */
+    private static function finishedRunExpired(array $record): bool
+    {
+        $hours = isset($record['keepOpenHours']) && is_numeric($record['keepOpenHours'])
+            ? max(0, min(720, (int)$record['keepOpenHours'])) : self::intSetting('run_keep_open_hours', 0, 720);
+        // A report that ended a time-limit stop keeps the clock of the time limit, so a late report adds no second period.
+        $since = (string)($record['state'] ?? '') === 'time_limit'
+            ? (int)($record['timeLimitAt'] ?? 0)
+            : ((int)($record['keepOpenSince'] ?? 0) ?: (int)($record['reportedAt'] ?? 0));
+        return $hours > 0 && $since > 0 && self::now() - $since >= $hours * 3600;
     }
 
     /** Save the report made by a run workspace. */
@@ -1529,16 +1692,15 @@ final class AgentRunService
             if ($record === null || (string)($record['workspaceId'] ?? '') !== $workspaceId) {
                 return self::reply('error', 'The run record does not match this workspace.', self::EXIT_INTERNAL, $runId, $workspaceId);
             }
-            if (($record['state'] ?? '') === 'started' && self::runExpired($record)) {
-                return self::saveReportLocked($record, 'timed_out', 'The run reached its time limit.');
-            }
+            // A report that arrives after the clock limit still wins if the supervisor has not yet placed the run in
+            // `time_limit`. The timed state can report too; it no longer closes the agent's workspace.
             if (in_array((string)($record['state'] ?? ''), ['done', 'failed', 'blocked', 'timed_out'], true)) {
                 if (($record['state'] ?? '') === $status && (string)($record['summary'] ?? '') === $summary) {
                     return self::waitReply($record);
                 }
                 return self::reply('error', 'This run already has a report.', self::EXIT_INTERNAL, $runId, $workspaceId);
             }
-            if (($record['state'] ?? '') !== 'started') {
+            if (!in_array((string)($record['state'] ?? ''), ['started', 'time_limit'], true)) {
                 return self::reply('error', 'This run is no longer open.', self::EXIT_INTERNAL, $runId, $workspaceId);
             }
             return self::saveReportLocked($record, $status, $summary, $clipped);
@@ -1566,20 +1728,24 @@ final class AgentRunService
             $resultFile = self::archiveResult($runId, $workspaceId, $status, $summary);
             if ($resultFile === '') return self::reply('error', 'The run result could not be kept after the workspace closes.', self::EXIT_INTERNAL, $runId, $workspaceId);
         }
+        $record['keepOpenSince'] = (string)($record['state'] ?? '') === 'time_limit' ? (int)($record['timeLimitAt'] ?? 0) : 0;
         $record['state'] = $status;
         $record['summary'] = $summary;
         $record['reportedAt'] = self::now();
+        $record['keepOpenHours'] = self::intSetting('run_keep_open_hours', 0, 720);
         $record['resultFile'] = $resultFile;
         if ($clipped) $record['summaryClipped'] = true;
         $record['notebookCard'] = self::upsertNotebookCard($record);
         $record['notebookScope'] = self::$lastCardScope;
         if (!self::storeRun($record)) return self::reply('error', 'The report file was saved, but the run record could not be updated.', self::EXIT_INTERNAL, $runId, $workspaceId);
+        self::removeReportFiles($record);
 
         $who = self::runActor($record);
         self::emit('run.reported', 'script ' . (string)($record['script'] ?? ''), 'Run reported ' . $status . ': ' . self::cut($summary, 2000),
             ['runId' => $runId, 'workspaceId' => $workspaceId, 'key' => (string)($record['key'] ?? ''), 'status' => $status,
                 'label' => (string)($record['label'] ?? ''), 'resultFile' => $resultFile], $who);
         self::reportTrayRecord($runId, $status, $summary, $workspaceId, $record);
+        self::updateTimeLimitNotice($record, 'reported');
         $noticeSummary = preg_replace('/\s+/u', ' ', $summary);
         if (!is_string($noticeSummary)) $noticeSummary = $summary;
         $noticeSummary = self::cut(trim($noticeSummary), 2000);
@@ -1628,17 +1794,25 @@ final class AgentRunService
         if ($runId === '' || $workspaceId === '' || $taskDir === '' || $uid < 1) return;
         $file = $taskDir . '/RESULT.json';
         if (!file_exists($file) && !is_link($file)) return;
+        $st = @lstat($file);
+        $stamp = is_array($st) ? ((int)$st['mtime'] . '-' . (int)$st['ino'] . '-' . (int)$st['size']) : '';
+        // A bad file that has not changed (same time, file number and size) is not read again: each read starts a child process.
+        if (!empty($record['badReportNoted']) && $stamp !== '' && (string)($record['badReportStamp'] ?? '') === $stamp) return;
         $read = RunUserService::readReportFile($file, $uid, $workspaceId);
         if (isset($read['report'])) {
             self::reportFromWorkspace($workspaceId, $runId, (string)$read['report']['status'], (string)$read['report']['summary']);
             return;
         }
-        if (!empty($record['badReportNoted'])) return;
-        $first = self::withRunLock(function () use ($runId): array {
+        // A failure that can pass (no view yet, the child failed, a changed file) is tried again on the next sweep. It leaves no stamp and no notice.
+        if (!empty($read['temporary'])) return;
+        // The stamp of a file written in the current second is not kept: the same second can hold a second write.
+        if (is_array($st) && (int)$st['mtime'] >= self::now()) $stamp = '';
+        $first = self::withRunLock(function () use ($runId, $stamp): array {
             $fresh = self::loadRun($runId);
-            if ($fresh === null || !empty($fresh['badReportNoted'])) return self::reply('closed', '', self::EXIT_OK, $runId);
-            self::updateRun($runId, ['badReportNoted' => true]);
-            return self::reply('closed', '', self::EXIT_OK, $runId, '', ['first' => true]);
+            if ($fresh === null) return self::reply('closed', '', self::EXIT_OK, $runId);
+            $already = !empty($fresh['badReportNoted']);
+            self::updateRun($runId, ['badReportNoted' => true, 'badReportStamp' => $stamp]);
+            return $already ? self::reply('closed', '', self::EXIT_OK, $runId) : self::reply('closed', '', self::EXIT_OK, $runId, '', ['first' => true]);
         });
         if (empty($first['reply']['first'])) return;
         try {
@@ -1764,6 +1938,7 @@ final class AgentRunService
             $opId = 'runreport_' . $runId;
             $meta = [
                 'tool' => 'aicli_run', 'kind' => 'record', 'workspaceId' => $workspaceId,
+                'runId' => $runId, 'runAction' => 'done', 'runWorkspaceExists' => true,
                 'by' => ['agentName' => 'Script run', 'workspaceName' => ''],
             ];
             // #915: the Open note button. noteNotebook is 'global' or the workspace of the project Notebook.
@@ -1776,6 +1951,249 @@ final class AgentRunService
         } catch (\Throwable $e) {
             // Best effort.
         }
+    }
+
+    /** Person-only Activity tray action. It is not exposed as an agent tool or CLI command. */
+    public static function closeReportedRunFromTray(string $runId, bool $alwaysClose): array
+    {
+        if (preg_match('/^[A-Za-z0-9]{6,32}$/D', $runId) !== 1) return ['status' => 'error', 'message' => 'The run id is not valid.'];
+        $closeToken = bin2hex(random_bytes(8));
+        $reserved = self::withRunLock(static function () use ($runId, $closeToken): array {
+            $record = self::loadRun($runId);
+            if ($record === null || !in_array((string)($record['state'] ?? ''), ['done', 'failed', 'blocked', 'timed_out'], true) || !empty($record['trayClosing'])) {
+                return ['reply' => ['status' => 'error', 'message' => 'This run has no saved report or is already closing.'], 'exit' => self::EXIT_REFUSED];
+            }
+            $workspaceId = (string)($record['workspaceId'] ?? '');
+            if ($workspaceId === '' || self::workspaceOfRun($runId) !== $workspaceId) {
+                return ['reply' => ['status' => 'error', 'message' => 'This run workspace is already closed.'], 'exit' => self::EXIT_REFUSED];
+            }
+            $record['trayClosing'] = true;
+            $record['trayCloseToken'] = $closeToken;
+            if (!self::storeRun($record)) return ['reply' => ['status' => 'error', 'message' => 'This run could not be marked as closing.'], 'exit' => self::EXIT_HELD];
+            return ['reply' => ['status' => 'ok', 'record' => $record, 'workspaceId' => $workspaceId], 'exit' => self::EXIT_OK];
+        });
+        if (($reserved['reply']['status'] ?? '') !== 'ok') return $reserved['reply'];
+        $record = (array)$reserved['reply']['record'];
+        $workspaceId = (string)$reserved['reply']['workspaceId'];
+        if ($alwaysClose) {
+            $listUpdate = self::withListLock(static function () use ($record): array {
+                $path = (string)($record['script'] ?? '');
+                $list = self::readStoredList();
+                $found = false;
+                $from = 'default';
+                foreach ($list as &$raw) {
+                    if (!is_array($raw)) continue;
+                    $entry = self::cleanEntry($raw);
+                    if (isset($entry['error']) || (string)$entry['path'] !== $path) continue;
+                    $from = (string)($entry['keepOpen'] ?? 'default');
+                    $raw['keepOpen'] = 'close';
+                    $found = true;
+                    break;
+                }
+                unset($raw);
+                if (!$found || !self::writeStoredList($list)) return ['error' => 'The script setting could not be saved.'];
+                return ['from' => $from];
+            });
+            if (!is_array($listUpdate) || isset($listUpdate['error'])) {
+                self::clearTrayClosing($runId, $closeToken);
+                return ['status' => 'error', 'message' => 'The script setting could not be saved.'];
+            }
+            ProtectionChangeRecorder::recordChangeLabelled('script_run_keep_open', 'After this script reports', (string)$listUpdate['from'], 'close');
+        }
+        $closer = self::seam('trayCloser');
+        $closed = $closer !== null ? $closer($workspaceId) : SpawnService::closeHelper($workspaceId, true);
+        if (isset($closed['error'])) {
+            self::clearTrayClosing($runId, $closeToken);
+            return ['status' => 'error', 'message' => (string)$closed['error']];
+        }
+        return ['status' => 'ok', 'workspaceId' => $workspaceId];
+    }
+
+    /** A person gives a run one more period equal to its original limit. */
+    public static function extendTimeLimitFromTray(string $runId, int $period): array
+    {
+        if (preg_match('/^[A-Za-z0-9]{6,32}$/D', $runId) !== 1 || $period < 1) return ['status' => 'error', 'message' => 'The run id or time-limit period is not valid.'];
+        $out = self::withRunLock(static function () use ($runId, $period): array {
+            $record = self::loadRun($runId);
+            if ($record === null || (string)($record['state'] ?? '') !== 'time_limit' || (int)($record['timeLimitPeriod'] ?? 0) !== $period || !empty($record['trayClosing'])) {
+                return ['reply' => ['status' => 'error', 'message' => 'This time-limit notice is no longer current.'], 'exit' => self::EXIT_REFUSED];
+            }
+            $workspaceId = (string)($record['workspaceId'] ?? '');
+            if ($workspaceId === '' || self::workspaceOfRun($runId) !== $workspaceId) {
+                return ['reply' => ['status' => 'error', 'message' => 'This run workspace is already closed.'], 'exit' => self::EXIT_REFUSED];
+            }
+            $record['state'] = 'started';
+            $record['timeLimitStartedAt'] = self::now();
+            $record['timeLimitMessage'] = self::TIME_LIMIT_CONTINUE_MESSAGE;
+            $record['timeLimitMessageSent'] = false;
+            if (!self::storeRun($record)) return ['reply' => ['status' => 'error', 'message' => 'The run could not be extended.'], 'exit' => self::EXIT_HELD];
+            return ['reply' => ['status' => 'ok', 'workspaceId' => $workspaceId, 'record' => $record], 'exit' => self::EXIT_OK];
+        });
+        if (($out['reply']['status'] ?? '') !== 'ok') return $out['reply'];
+        self::updateWorkspaceRunState($runId, 'started');
+        self::updateTimeLimitNotice((array)$out['reply']['record'], 'extended');
+        self::timeLimitActionRecord('extend', $runId, $period, (array)$out['reply']['record']);
+        self::deliverTimeLimitMessage((array)$out['reply']['record']);
+        return ['status' => 'ok', 'workspaceId' => (string)$out['reply']['workspaceId']];
+    }
+
+    /** A person closes the workspace from a time-limit notice. */
+    public static function closeTimeLimitedRunFromTray(string $runId, int $period): array
+    {
+        if (preg_match('/^[A-Za-z0-9]{6,32}$/D', $runId) !== 1 || $period < 1) return ['status' => 'error', 'message' => 'The run id or time-limit period is not valid.'];
+        $closeToken = bin2hex(random_bytes(8));
+        $reserved = self::withRunLock(static function () use ($runId, $period, $closeToken): array {
+            $record = self::loadRun($runId);
+            if ($record === null || (string)($record['state'] ?? '') !== 'time_limit' || (int)($record['timeLimitPeriod'] ?? 0) !== $period || !empty($record['trayClosing'])) {
+                return ['reply' => ['status' => 'error', 'message' => 'This time-limit notice is no longer current.'], 'exit' => self::EXIT_REFUSED];
+            }
+            $workspaceId = (string)($record['workspaceId'] ?? '');
+            if ($workspaceId === '' || self::workspaceOfRun($runId) !== $workspaceId) {
+                return ['reply' => ['status' => 'error', 'message' => 'This run workspace is already closed.'], 'exit' => self::EXIT_REFUSED];
+            }
+            $record['trayClosing'] = true;
+            $record['trayCloseToken'] = $closeToken;
+            if (!self::storeRun($record)) return ['reply' => ['status' => 'error', 'message' => 'This run could not be marked as closing.'], 'exit' => self::EXIT_HELD];
+            return ['reply' => ['status' => 'ok', 'record' => $record, 'workspaceId' => $workspaceId], 'exit' => self::EXIT_OK];
+        });
+        if (($reserved['reply']['status'] ?? '') !== 'ok') return $reserved['reply'];
+        $record = (array)$reserved['reply']['record'];
+        $workspaceId = (string)$reserved['reply']['workspaceId'];
+        $closer = self::seam('trayCloser');
+        $closed = $closer !== null ? $closer($workspaceId) : SpawnService::closeHelper($workspaceId, true);
+        if (isset($closed['error'])) {
+            self::clearTrayClosing($runId, $closeToken);
+            return ['status' => 'error', 'message' => (string)$closed['error']];
+        }
+        self::timeLimitActionRecord('close', $runId, $period, $record);
+        return ['status' => 'ok', 'workspaceId' => $workspaceId];
+    }
+
+    /** Clear a reservation only when it still belongs to this close attempt. */
+    private static function clearTrayClosing(string $runId, string $token): void
+    {
+        self::withRunLock(static function () use ($runId, $token): array {
+            $record = self::loadRun($runId);
+            if ($record === null || (string)($record['trayCloseToken'] ?? '') !== $token) return self::reply('closed', '', self::EXIT_OK, $runId);
+            unset($record['trayClosing'], $record['trayCloseToken']);
+            self::storeRun($record);
+            return self::reply('closed', '', self::EXIT_OK, $runId);
+        });
+    }
+
+    /** Record a person action on one time-limit period. @param array<string,mixed> $record */
+    private static function timeLimitActionRecord(string $action, string $runId, int $period, array $record): void
+    {
+        $actor = HumanIdentity::name() !== '' ? HumanIdentity::name() : 'A person';
+        try {
+            $verb = $action === 'extend' ? 'Extend' : 'Close';
+            $opId = 'runlimit_action_' . $action . '_' . $runId . '_' . $period;
+            ActivityService::register($opId, 'admin', 'Run time limit: ' . $verb, [
+                'actor' => $actor,
+                'meta' => ['tool' => 'aicli_run', 'kind' => 'record', 'runId' => $runId, 'runPeriod' => $period,
+                    'runAction' => $action, 'workspaceId' => (string)($record['workspaceId'] ?? '')],
+            ]);
+            ActivityService::finish($opId, $verb . ' action for the script run time limit.');
+        } catch (\Throwable $e) {
+            // The run state is authoritative if the tray cannot be written.
+        }
+        $verb = $action === 'extend' ? 'extended' : 'closed';
+        self::emit('run.time_limit_' . $verb, $actor, 'Person ' . $verb . ' a run time limit', [
+            'runId' => $runId, 'workspaceId' => (string)($record['workspaceId'] ?? ''), 'period' => $period,
+        ]);
+    }
+
+    /** Keep the drawer's run-state label aligned with the authoritative run record. */
+    private static function updateWorkspaceRunState(string $runId, string $state): void
+    {
+        try {
+            $workspaces = ConfigService::getWorkspaces();
+            $sessions = is_array($workspaces['sessions'] ?? null) ? $workspaces['sessions'] : [];
+            $changed = false;
+            foreach ($sessions as &$workspace) {
+                if (!is_array($workspace) || (string)($workspace['spawn']['run']['runId'] ?? '') !== $runId) continue;
+                if ((string)($workspace['spawn']['run']['state'] ?? '') === $state) continue;
+                if (!is_array($workspace['spawn'] ?? null)) $workspace['spawn'] = [];
+                if (!is_array($workspace['spawn']['run'] ?? null)) $workspace['spawn']['run'] = [];
+                $workspace['spawn']['run']['state'] = $state;
+                $changed = true;
+            }
+            unset($workspace);
+            if ($changed) ConfigService::saveWorkspaces(['sessions' => $sessions, 'activeId' => $workspaces['activeId'] ?? null]);
+        } catch (\Throwable $e) {
+            // The run record remains authoritative when workspace state cannot be saved.
+        }
+    }
+
+    /** Send one fixed run handover line. A deferred line stays pending for a later supervisor tick. */
+    private static function deliverTimeLimitMessage(array $record): void
+    {
+        if (!empty($record['timeLimitMessageSent'])) return;
+        $workspaceId = (string)($record['workspaceId'] ?? '');
+        $runId = (string)($record['runId'] ?? '');
+        $text = (string)($record['timeLimitMessage'] ?? '');
+        $state = (string)($record['state'] ?? '');
+        if ($workspaceId === '' || $runId === '' || $text === '' || !in_array($state, ['started', 'time_limit'], true)) return;
+        // The run lock is held only to claim and to mark. Typing the line can take seconds, and other run calls must not wait for it.
+        $token = bin2hex(random_bytes(8));
+        $matches = static function (?array $r) use ($state, $workspaceId, $text): bool {
+            return $r !== null && (string)($r['state'] ?? '') === $state && (string)($r['workspaceId'] ?? '') === $workspaceId
+                && (string)($r['timeLimitMessage'] ?? '') === $text && empty($r['timeLimitMessageSent']);
+        };
+        try {
+            $claim = self::withRunLock(static function () use ($runId, $token, $matches): array {
+                $current = self::loadRun($runId);
+                if (!$matches($current)) return self::reply('closed', '', self::EXIT_OK, $runId);
+                // A claim of another caller stays valid for two minutes; an older one belongs to a caller that stopped.
+                $other = (string)($current['timeLimitMessageSending'] ?? '');
+                if ($other !== '' && self::now() - (int)($current['timeLimitMessageSendingAt'] ?? 0) < 120) return self::reply('closed', '', self::EXIT_OK, $runId);
+                $current['timeLimitMessageSending'] = $token;
+                $current['timeLimitMessageSendingAt'] = self::now();
+                self::storeRun($current);
+                return self::reply('delivered', '', self::EXIT_OK, $runId, '', ['claimed' => true]);
+            });
+            if (empty($claim['reply']['claimed'])) return;
+
+            $delivered = false;
+            try {
+                $sender = self::seam('sender');
+                $sent = $sender !== null
+                    ? $sender($workspaceId, $text)
+                    : AdminService::sendInput($workspaceId, $text, true, false);
+                $delivered = !empty($sent['delivered']);
+            } finally {
+                // Mark the line sent only while the claim, the state and the text are still the same. Always clear the claim.
+                // When the line was typed, a busy lock must not lose the mark: a lost mark types the line twice. Try again a few times.
+                for ($try = 0; $try < 6; $try++) {
+                    $marked = self::withRunLock(static function () use ($runId, $token, $matches, $delivered): array {
+                        $latest = self::loadRun($runId);
+                        if ($latest !== null && (string)($latest['timeLimitMessageSending'] ?? '') === $token) {
+                            if ($delivered && $matches($latest)) $latest['timeLimitMessageSent'] = true;
+                            unset($latest['timeLimitMessageSending'], $latest['timeLimitMessageSendingAt']);
+                            self::storeRun($latest);
+                        }
+                        return self::reply('closed', '', self::EXIT_OK, $runId);
+                    });
+                    if ((string)($marked['reply']['state'] ?? '') !== 'held') break;
+                    $pause = self::seam('markRetryPause');
+                    if ($pause !== null) $pause(); else usleep(500000);
+                }
+            }
+        } catch (\Throwable $e) {
+            // The supervisor retries this message while the run is open.
+        }
+    }
+
+    /** Refuse a relaunch after a report; an explicit Start may still attach to its live session. */
+    public static function restartRefusal(string $workspaceId, bool $allowRunningAttach = false): ?string
+    {
+        if ($allowRunningAttach && ProcessManager::isRunning($workspaceId)) return null;
+        foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $workspace) {
+            if (!is_array($workspace) || (string)($workspace['id'] ?? '') !== $workspaceId) continue;
+            if (!is_array($workspace['spawn']['run'] ?? null) || !is_array($workspace['spawn']['report'] ?? null)) return null;
+            return 'This script run has finished and its launch files were removed. Close the workspace instead of restarting it.';
+        }
+        return null;
     }
 
     /** Close a timed-out workspace. The next supervisor tick retries a failed close. */
@@ -1809,19 +2227,30 @@ final class AgentRunService
                 $state = (string)($record['state'] ?? '');
                 // Finding 9 of the second review: an expired run is timed out BEFORE its report is read. The read has its own
                 // deadline now, but the time limit must not wait for it.
-                if ($state === 'started' && (string)($record['user'] ?? '') === RunUserService::USER && !self::runExpired($record)) {
+                $runAsUser = (string)($record['user'] ?? '') === RunUserService::USER;
+                if ($runAsUser && ($state === 'time_limit' || ($state === 'started' && !self::runExpired($record)))) {
                     self::readRunUserReport($record);
                     $record = self::loadRun($runId) ?? $record;
                     $state = (string)($record['state'] ?? '');
                 }
+                if (in_array($state, ['started', 'time_limit'], true)
+                    && (string)($record['timeLimitMessage'] ?? '') !== '' && empty($record['timeLimitMessageSent'])) {
+                    self::deliverTimeLimitMessage($record);
+                    $record = self::loadRun($runId) ?? $record;
+                    $state = (string)($record['state'] ?? $state);
+                }
                 if ($state === 'started' && self::runExpired($record)) {
                     $result = self::timeoutRun($runId);
-                    if (($result['reply']['state'] ?? '') === 'timed_out') $timedOut[] = $runId;
-                } elseif (in_array($state, ['done', 'failed', 'blocked', 'timed_out'], true) && self::runExpired($record)) {
-                    if ($state !== 'timed_out') {
-                        self::notifyOnce(self::noticeKey($record), 'time_limit_close', 'AICliAgents: a run closed at its time limit',
-                            'The run workspace reached its time limit and was closed.', 'warning');
+                    if (($result['reply']['state'] ?? '') === 'time_limit') {
+                        $timedOut[] = $runId;
+                        if ($runAsUser) {
+                            $record = self::loadRun($runId) ?? $record;
+                            self::readRunUserReport($record);
+                        }
                     }
+                } elseif (in_array($state, ['done', 'failed', 'blocked', 'timed_out', 'time_limit'], true) && self::finishedRunExpired($record)) {
+                    self::notifyOnce(self::noticeKey($record), 'keep_open_expired', 'AICliAgents: a run keep-open time ended',
+                        'The run workspace stayed open until its keep-open time ended, so it was closed.', 'normal');
                     self::closeRunWorkspace($runId, $workspaceId);
                 }
                 if (self::workspaceOfRun($runId) === '') $closed[] = $runId;
@@ -1838,11 +2267,48 @@ final class AgentRunService
             $record = self::loadRun($runId);
             if ($record === null) return self::reply('failed', 'The run record could not be read.', self::EXIT_INTERNAL, $runId);
             if (($record['state'] ?? '') !== 'started' || !self::runExpired($record)) return self::waitReply($record);
-            return self::saveReportLocked($record, 'timed_out', 'The run reached its time limit.');
+            $period = max(0, (int)($record['timeLimitPeriod'] ?? 0)) + 1;
+            $record['state'] = 'time_limit';
+            $record['timeLimitAt'] = self::now();
+            $record['timeLimitPeriod'] = $period;
+            $record['keepOpenHours'] = self::intSetting('run_keep_open_hours', 0, 720);
+            $record['timeLimitMessage'] = self::TIME_LIMIT_MESSAGE;
+            $record['timeLimitMessageSent'] = false;
+            if (!self::storeRun($record)) return self::reply('held', 'The run time limit could not be saved. The run stays open.', self::EXIT_HELD, $runId, (string)($record['workspaceId'] ?? ''));
+            return self::reply('time_limit', 'The run reached its time limit and is waiting for a person.', 12, $runId,
+                (string)($record['workspaceId'] ?? '')) + ['newTimeLimit' => $record];
         });
-        $workspaceId = (string)($out['reply']['workspaceId'] ?? '');
-        if (($out['reply']['state'] ?? '') === 'timed_out') self::closeRunWorkspace($runId, $workspaceId);
+        $record = is_array($out['newTimeLimit'] ?? null) ? $out['newTimeLimit'] : null;
+        if ($record !== null) {
+            self::timeLimitTrayRecord($record);
+            $workspaceId = (string)($record['workspaceId'] ?? '');
+            self::updateWorkspaceRunState($runId, 'time_limit');
+            self::deliverTimeLimitMessage($record);
+            self::emit('run.time_limit', 'script ' . (string)($record['script'] ?? ''), 'Run reached its time limit',
+                ['runId' => $runId, 'workspaceId' => $workspaceId, 'period' => (int)$record['timeLimitPeriod']], self::runActor($record));
+        }
         return $out;
+    }
+
+    /** Add the person-only Activity tray notice for one time-limit period. @param array<string,mixed> $record */
+    private static function timeLimitTrayRecord(array $record): void
+    {
+        $runId = (string)($record['runId'] ?? '');
+        $period = (int)($record['timeLimitPeriod'] ?? 0);
+        $workspaceId = (string)($record['workspaceId'] ?? '');
+        if ($runId === '' || $period < 1 || $workspaceId === '') return;
+        try {
+            $opId = 'runlimit_' . $runId . '_' . $period;
+            ActivityService::register($opId, 'admin', 'Script run reached its time limit', [
+                'actor' => 'script ' . (string)($record['script'] ?? ''),
+                'meta' => ['tool' => 'aicli_run', 'kind' => 'notice', 'workspaceId' => $workspaceId,
+                    'runId' => $runId, 'runAction' => 'time_limit', 'runPeriod' => $period, 'runWorkspaceExists' => true,
+                    'by' => ['agentName' => 'Script run', 'workspaceName' => '']],
+            ]);
+            ActivityService::finish($opId, 'The run reached its time limit. Open it, extend it for one more equal period, or close it.');
+        } catch (\Throwable $e) {
+            // The run record stays authoritative if the tray cannot be written.
+        }
     }
 
     /** Mark a run closed and remove its private state after SpawnService removes its workspace row. */
@@ -1884,7 +2350,23 @@ final class AgentRunService
             ]]);
             ActivityService::finish('runclosed_' . $runId, 'The run workspace closed. The Notebook card and result stay available.');
         } catch (\Throwable $e) { /* best effort */ }
+        foreach (['run_' . $runId, 'runreport_' . $runId] as $opId) {
+            ActivityService::update($opId, ['meta' => ['runWorkspaceExists' => false]]);
+        }
+        $periods = max(0, (int)($record['timeLimitPeriod'] ?? 0));
+        for ($period = 1; $period <= $periods; $period++) {
+            ActivityService::update('runlimit_' . $runId . '_' . $period, ['meta' => ['runWorkspaceExists' => false]]);
+        }
         self::removeRunFiles($runId);
+    }
+
+    /** Keep old time-limit cards openable, but remove actions that no longer match the run state. @param array<string,mixed> $record */
+    private static function updateTimeLimitNotice(array $record, string $action): void
+    {
+        $runId = (string)($record['runId'] ?? '');
+        $period = (int)($record['timeLimitPeriod'] ?? 0);
+        if ($runId === '' || $period < 1) return;
+        ActivityService::update('runlimit_' . $runId . '_' . $period, ['meta' => ['runAction' => $action]]);
     }
 
     /** @param array<string,mixed> $record @return array<string,mixed> */
@@ -1904,8 +2386,9 @@ final class AgentRunService
      * Run $work while the run lock is held. The lock is a non-blocking flock that is polled until a deadline, never a
      * blocking one. When the lock cannot be taken, the call is held (exit 23) and changes nothing.
      *
-     * @param callable():array{reply:array<string,mixed>,exit:int} $work
-     * @return array{reply:array<string,mixed>,exit:int}
+     * @template T of array<string,mixed>
+     * @param callable():T $work
+     * @return T|array{reply:array<string,mixed>,exit:int}
      */
     private static function withRunLock(callable $work): array
     {
@@ -1998,9 +2481,9 @@ final class AgentRunService
      *
      * @param array<string,mixed> $req
      * @param array<string,mixed> $entry
-     * @return array{state:string,reason:string,exit:int,openRunId?:string,workspaceId?:string,openRunState?:string,open?:bool,openRun?:array<string,mixed>}|null
+     * @return array{state:string,reason:string,exit:int,openRunId?:string,workspaceId?:string,openRunState?:string,open?:bool,openRun?:array<string,mixed>}|array{closeFinishedRestrictedWorkspaceId:non-empty-string}|null
      */
-    private static function duplicateOrCap(array $req, array $entry, string $excludeRunId): ?array
+    private static function duplicateOrCap(array $req, array $entry, string $excludeRunId, bool $approvedChange = false): ?array
     {
         $now = self::now();
         $records = array_values(array_filter(self::runsSince(0, ''), static fn(array $r): bool => (string)$r['runId'] !== $excludeRunId));
@@ -2011,7 +2494,7 @@ final class AgentRunService
                 if (self::isOpen($r)) {
                     return self::duplicateHold('A run with this key is open already (run ' . $r['runId'] . ').', $r, true);
                 }
-                if (in_array($r['state'] ?? '', ['started', 'starting', 'pending_approval', 'done', 'failed', 'blocked', 'timed_out'], true) && $cool > 0 && ((int)($r['ts'] ?? 0) + $cool) > $now) {
+                if (in_array($r['state'] ?? '', ['started', 'starting', 'pending_approval', 'done', 'failed', 'blocked', 'timed_out', 'time_limit'], true) && $cool > 0 && ((int)($r['ts'] ?? 0) + $cool) > $now) {
                     return self::duplicateHold('A run with this key started less than ' . ($cool / 3600) . ' hours ago (run ' . $r['runId'] . ').', $r, false);
                 }
             }
@@ -2024,22 +2507,34 @@ final class AgentRunService
         if ($open >= $maxOpen) {
             return ['state' => 'held', 'reason' => "$open runs are open. The limit is $maxOpen. Call again later.", 'exit' => self::EXIT_HELD];
         }
-        // Finding 10: one restricted workspace is open at a time. They share one user id, so a run could read the task folder
-        // of another and drive its tmux socket. The call is held, and the script may call again.
+        $daily = self::intSetting('run_daily_budget', 1, 500);
+        $today = count(array_filter(self::runsSince($now - 86400, ''), static fn(array $r): bool => (string)$r['runId'] !== $excludeRunId));
+        if ($today >= $daily) {
+            return ['state' => 'held', 'reason' => "$today runs started in the last 24 hours. The limit is $daily. Call again later.", 'exit' => self::EXIT_HELD];
+        }
+        // Finding 10: one restricted workspace is open at a time. A finished run may be closed only when a
+        // read-only run starts, or after a person approves a may-change run.
         if ((string)($req['user'] ?? '') === RunUserService::USER) {
+            foreach ($records as $r) {
+                if ((string)($r['user'] ?? '') !== RunUserService::USER || (string)($r['state'] ?? '') !== 'time_limit' || !self::isOpen($r)) continue;
+                $waitingName = trim((string)($r['title'] ?? '')) ?: trim((string)($r['label'] ?? '')) ?: 'run ' . (string)$r['runId'];
+                return ['state' => 'held', 'reason' => 'Restricted run "' . $waitingName . '" reached its time limit and is waiting for a person. Extend or Close it in the Activity tray before calling again.', 'exit' => self::EXIT_HELD];
+            }
             foreach ($records as $r) {
                 if ((string)($r['user'] ?? '') === RunUserService::USER && in_array((string)($r['state'] ?? ''), ['starting', 'started'], true) && self::isOpen($r)) {
                     return ['state' => 'held', 'reason' => 'Another script run as aicli-run is open (run ' . (string)$r['runId'] . '). Only one restricted run is open at a time. Call again later.', 'exit' => self::EXIT_HELD];
                 }
             }
-            if (RunUserService::otherOpenRestricted('') !== '') {
+            $restrictedId = RunUserService::otherOpenRestricted('');
+            if ($restrictedId !== '') {
+                if (RunUserService::finishedOpenRestrictedRun() === $restrictedId) {
+                    if (($req['mode'] ?? '') === 'read-only' || $approvedChange) {
+                        return ['closeFinishedRestrictedWorkspaceId' => $restrictedId];
+                    }
+                    return null;
+                }
                 return ['state' => 'held', 'reason' => 'A restricted workspace (the sign-in workspace of the run user) is open. Close it first, then call again.', 'exit' => self::EXIT_HELD];
             }
-        }
-        $daily = self::intSetting('run_daily_budget', 1, 500);
-        $today = count(array_filter(self::runsSince($now - 86400, ''), static fn(array $r): bool => (string)$r['runId'] !== $excludeRunId));
-        if ($today >= $daily) {
-            return ['state' => 'held', 'reason' => "$today runs started in the last 24 hours. The limit is $daily. Call again later.", 'exit' => self::EXIT_HELD];
         }
         return null;
     }
@@ -2060,6 +2555,10 @@ final class AgentRunService
         $r = (array)($hold['openRun'] ?? []);
         if (empty($hold['open'])) return 'that run is closed; the same key waits for the cooldown.';
         if ((string)($r['script'] ?? '') !== (string)$who['path']) return 'that run was started by another script.';
+        if ((string)($r['state'] ?? '') === 'time_limit') {
+            $waitingName = trim((string)($r['title'] ?? '')) ?: trim((string)($r['label'] ?? '')) ?: 'run ' . (string)($r['runId'] ?? '');
+            return 'run "' . $waitingName . '" reached its time limit and is waiting for a person. Extend or Close it in the Activity tray before sending a follow-up.';
+        }
         if ((string)($r['state'] ?? '') !== 'started') return 'that run has no workspace yet (state ' . (string)($r['state'] ?? '') . ').';
         $ws = (string)($r['workspaceId'] ?? '');
         if ($ws === '' || !ProcessManager::isRunning($ws)) return 'its workspace is not running.';
@@ -2539,9 +3038,9 @@ final class AgentRunService
      * @param array<string,mixed> $req
      * @param array<string,mixed> $who
      * @param array<string,mixed> $entry
-     * @return array{reply:array<string,mixed>,exit:int}
+     * @return array{reply:array<string,mixed>,exit:int,closeFinishedRestrictedWorkspaceId?:non-empty-string}
      */
-    private static function holdForStart(string $runId, array $req, array $who, array $entry): array
+    private static function holdForStart(string $runId, array $req, array $who, array $entry, string $closeFinishedRestrictedWorkspaceId = ''): array
     {
         $stored = self::storeData($runId, $req);
         if ($stored === null) return self::reply('failed', 'The data of the call could not be stored.', self::EXIT_INTERNAL, $runId);
@@ -2551,13 +3050,15 @@ final class AgentRunService
         $saved = self::storeRun(['runId' => $runId, 'ts' => self::now(), 'script' => $who['path'], 'sha256' => $who['sha256'], 'label' => $entry['label'],
             'uid' => (int)$who['uid'], 'userScript' => (string)$who['userScript'], 'title' => $req['title'],
             'key' => $req['key'], 'agent' => $req['agent'], 'folder' => $req['folder'], 'mode' => $req['mode'], 'user' => $req['user'], 'temp' => !empty($req['temp']),
-            'state' => 'starting', 'opId' => '', 'workspaceId' => '',
+            'keepOpen' => self::resolvedKeepOpen($entry), 'timeLimitMinutes' => self::timeLimitMinutes($entry), 'state' => 'starting', 'opId' => '', 'workspaceId' => '',
             'startingAt' => self::now(), 'startingPid' => self::myPid(), 'startingPidStart' => self::processStart(self::myPid())]);
         if (!$saved) {
             self::removeRunFiles($runId);
             return self::reply('failed', 'The record of the run could not be stored, so the run was not started.', self::EXIT_INTERNAL, $runId);
         }
-        return ['reply' => ['begin' => true, 'request' => $req], 'exit' => self::EXIT_OK];
+        $out = ['reply' => ['begin' => true, 'request' => $req], 'exit' => self::EXIT_OK];
+        if ($closeFinishedRestrictedWorkspaceId !== '') $out['closeFinishedRestrictedWorkspaceId'] = $closeFinishedRestrictedWorkspaceId;
+        return $out;
     }
 
     private static function proposeRun(string $runId, array $req, array $who, array $entry): array
@@ -2619,7 +3120,7 @@ final class AgentRunService
         self::storeRun(['runId' => $runId, 'ts' => self::now(), 'script' => $who['path'], 'sha256' => $who['sha256'], 'label' => $entry['label'],
             'uid' => (int)$who['uid'], 'userScript' => (string)$who['userScript'], 'title' => $req['title'],
             'key' => $req['key'], 'agent' => $req['agent'], 'folder' => $req['folder'], 'mode' => $req['mode'], 'user' => $req['user'], 'temp' => !empty($req['temp']),
-            'state' => 'pending_approval', 'opId' => $opId, 'workspaceId' => '', 'expiresAt' => $expiresAt]);
+            'timeLimitMinutes' => self::timeLimitMinutes($entry), 'state' => 'pending_approval', 'opId' => $opId, 'workspaceId' => '', 'expiresAt' => $expiresAt]);
         self::emit('run.approval_needed', 'script ' . $who['path'], "Approval needed for run: {$req['title']}", ['runId' => $runId, 'opId' => $opId, 'label' => $entry['label'], 'agent' => $req['agent'], 'key' => $req['key']], $who);
         self::notifyOnce($req['key'] !== '' ? $req['key'] : $runId, 'approval', 'AICliAgents: a run needs your approval', "The script '{$entry['label']}' asks to run {$req['agent']} (" . $req['mode'] . '). Approve or reject it in the Activity tray.', 'warning');
         return self::reply('pending_approval', 'A person must approve this run in the Activity tray.', self::EXIT_PENDING, $runId, '', ['opId' => $opId]);
@@ -2638,16 +3139,23 @@ final class AgentRunService
             $req = is_array($params['request'] ?? null) ? $params['request'] : null;
             $runId = (string)($params['runId'] ?? '');
             if ($req === null || preg_match('/^[A-Za-z0-9]{6,32}$/D', $runId) !== 1) return ['error' => 'The approval item holds no valid run.'];
-            if (self::now() > (int)($params['expiresAt'] ?? 0)) {
+            $approvalAcceptedAt = (int)($params['_approvalAcceptedAt'] ?? 0);
+            if ($approvalAcceptedAt <= 0 && self::now() > (int)($params['expiresAt'] ?? 0)) {
                 self::updateRun($runId, ['state' => 'expired']);
                 self::removeRunFiles($runId);
                 return ['error' => 'The time to approve this run is over. The script may ask again.'];
             }
             $who = ['kind' => 'script', 'path' => (string)($params['path'] ?? ''), 'sha256' => (string)($params['sha256'] ?? ''), 'userScript' => (string)($params['userScript'] ?? ''), 'uid' => (int)($params['uid'] ?? 0), 'chain' => []];
             // The approval is checked again now (security review finding 2): the world may have changed since the call.
-            $check = self::withRunLock(function () use ($runId, $req, $who): array {
+            $check = self::withRunLock(function () use ($runId, $req, $who, $params, $approvalAcceptedAt): array {
+                if ($approvalAcceptedAt <= 0 && self::now() > (int)($params['expiresAt'] ?? 0)) {
+                    self::updateRun($runId, ['state' => 'expired']);
+                    self::removeRunFiles($runId);
+                    return self::reply('refused', 'The time to approve this run is over. The script may ask again.', self::EXIT_REFUSED, $runId);
+                }
                 $record = self::loadRun($runId);
-                if ($record === null || ($record['state'] ?? '') !== 'pending_approval') {
+                $acceptedStart = $approvalAcceptedAt > 0 && ($record['state'] ?? '') === 'starting';
+                if ($record === null || (($record['state'] ?? '') !== 'pending_approval' && !$acceptedStart)) {
                     return self::reply('refused', 'This run is not waiting for approval any more.', self::EXIT_REFUSED, $runId);
                 }
                 $entry = self::findEntry($who['path']);
@@ -2657,18 +3165,48 @@ final class AgentRunService
                 if (isset($now['error']) || $now['sha256'] !== $entry['sha256']) return self::reply('refused', 'The script file changed after it asked. Nothing was started.', self::EXIT_REFUSED, $runId);
                 $limit = self::limitRefusal($entry, $req, $runId);
                 if ($limit !== null) return self::reply('refused', $limit, self::EXIT_REFUSED, $runId);
-                $hold = self::duplicateOrCap($req, $entry, $runId);
-                if ($hold !== null) return self::reply($hold['state'], $hold['reason'], $hold['exit'], $runId);
+                $hold = self::duplicateOrCap($req, $entry, $runId, true);
+                if ($hold !== null) {
+                    if (isset($hold['closeFinishedRestrictedWorkspaceId'])) {
+                        $at = self::now();
+                        self::updateRun($runId, ['state' => 'starting', 'startingAt' => $at, 'startingPid' => self::myPid(), 'startingPidStart' => self::processStart(self::myPid())]);
+                        return ['closeFinishedRestrictedWorkspaceId' => $hold['closeFinishedRestrictedWorkspaceId'], 'exit' => self::EXIT_OK];
+                    }
+                    return self::reply($hold['state'], $hold['reason'], $hold['exit'], $runId);
+                }
                 // The record holds the place while the workspace starts.
                 self::updateRun($runId, ['state' => 'starting', 'startingAt' => self::now(), 'startingPid' => self::myPid(), 'startingPidStart' => self::processStart(self::myPid())]);
                 return ['reply' => ['entry' => $entry], 'exit' => self::EXIT_OK];
             });
+            if (isset($check['closeFinishedRestrictedWorkspaceId'])) {
+                $oldId = (string)$check['closeFinishedRestrictedWorkspaceId'];
+                $closed = SpawnService::closeHelper($oldId, true);
+                if (isset($closed['error']) || RunUserService::otherOpenRestricted('') === $oldId) {
+                    self::updateRun($runId, ['state' => 'failed']);
+                    self::removeRunFiles($runId);
+                    return ['error' => 'The finished restricted run could not be closed. The approved run was not started.'];
+                }
+                try {
+                    $opId = 'runrestricted_' . $runId;
+                    ActivityService::register($opId, 'admin', 'A finished run was closed to start a new restricted run', [
+                        'actor' => 'script ' . $who['path'], 'meta' => ['kind' => 'notice', 'tool' => 'aicli_run'],
+                    ]);
+                    ActivityService::finish($opId, 'The finished restricted run closed so this script could start another restricted run.');
+                } catch (\Throwable $e) { /* best effort */ }
+                if (self::seam('afterFinishedRestrictedClose') !== null) (self::seam('afterFinishedRestrictedClose'))();
+                return self::startApproved($params + ['_approvalAcceptedAt' => self::now()]);
+            }
             if ($check['exit'] !== self::EXIT_OK) {
                 $reason = (string)$check['reply']['reason'];
                 self::emit('run.refused', 'script ' . $who['path'], 'Approved run not started: ' . $reason, ['runId' => $runId, 'reason' => 'recheck'], $who);
+                self::updateRun($runId, ['state' => 'failed']);
+                self::removeRunFiles($runId);
+                if (!empty($req['temp'])) self::discardTemp($runId, (string)($req['folder'] ?? ''));
                 return ['error' => $reason];
             }
             $entry = ['label' => (string)$check['reply']['entry']['label'], 'path' => $who['path'],
+                'keepOpen' => (string)($check['reply']['entry']['keepOpen'] ?? 'default'),
+                'maxMinutes' => $check['reply']['entry']['maxMinutes'] ?? null,
                 'folders' => (array)($check['reply']['entry']['folders'] ?? [])];
             $res = self::startRun($runId, $req, $who, $entry, true);
             if (($res['exit'] ?? 1) !== self::EXIT_OK) return ['error' => (string)$res['reply']['reason']];
@@ -2748,6 +3286,9 @@ final class AgentRunService
     private static function startRun(string $runId, array $req, array $who, array $entry, bool $approved): array
     {
         $readOnly = $req['mode'] === 'read-only';
+        $startingRecord = self::loadRun($runId) ?? [];
+        $keepOpen = in_array((string)($startingRecord['keepOpen'] ?? ''), ['keep', 'close'], true)
+            ? (string)$startingRecord['keepOpen'] : self::resolvedKeepOpen($entry);
         $madeTemp = false;
         // R14 to R16: a run as the run user needs the account to be ready. The user ids come from the account.
         $user = (string)($req['user'] ?? 'root');
@@ -2822,7 +3363,7 @@ final class AgentRunService
                 ? "\n\nReport with the tool `report` of the server aicli-run-report: status is done, failed or blocked, summary is a short text of at most 2000 characters. Call it once, when you are finished. Do not call aicli_finish_task: it is for root runs only."
                 : "\n\nReport with `aicli-run-report <done|failed|blocked> <summary>` (a short summary of at most 2000 characters). Do not call aicli_finish_task: it is for root runs only.";
         }
-        $spawn = ['agentId' => $req['agent'], 'path' => $req['folder'], 'task' => $task, 'taskTitle' => $req['title'], 'model' => $req['model'], 'effort' => $req['effort'], 'name' => self::cut($req['title'], 60)];
+        $spawn = ['agentId' => $req['agent'], 'path' => $req['folder'], 'task' => $task, 'taskTitle' => $req['title'], 'model' => $req['model'], 'effort' => $req['effort'], 'name' => self::cut($req['title'], 60), 'autoClose' => $keepOpen === 'close'];
         // Decision 13: only an approved may-change run goes unattended, and only when the agent has such flags.
         $unattended = false;
         if ($approved && !$readOnly) {
@@ -2830,7 +3371,7 @@ final class AgentRunService
             $unattended = is_string($profile['unattended']['flags'] ?? null) && trim((string)$profile['unattended']['flags']) !== '';
             if ($unattended) $spawn['unattended'] = true;
         }
-        $run = ['runId' => $runId, 'label' => (string)$entry['label'], 'readOnly' => $readOnly, 'unattended' => $unattended, 'mode' => $req['mode'], 'script' => (string)$who['path'], 'key' => $req['key']];
+        $run = ['runId' => $runId, 'label' => (string)$entry['label'], 'keepOpen' => $keepOpen, 'readOnly' => $readOnly, 'unattended' => $unattended, 'mode' => $req['mode'], 'script' => (string)$who['path'], 'key' => $req['key']];
         if ($user === RunUserService::USER) {
             // R17: in a read-only run nothing under /mnt is writable except the temporary folder; in a may-change run the
             // named folder is writable too.
@@ -2841,6 +3382,7 @@ final class AgentRunService
                 // SETTINGS_2026_11.md S1, S2: the limits and the network of this run, fixed now from the server defaults and the entry.
                 'limits' => self::limitsRecord($entry)];
         }
+        $mcpFile = '';
         if ($readOnly) {
             // A read-only run reads only the two plugin MCP servers, from a file of its own (mode 600). The run user gets
             // no plugin server (R18): its file holds no server, and it sits in the task folder that the run user can read.
@@ -2897,14 +3439,16 @@ final class AgentRunService
         }
         $wsId = (string)($started['workspaceId'] ?? $started['id'] ?? '');
         $existing = self::loadRun($runId);
-        self::storeRun(['runId' => $runId, 'ts' => $existing['ts'] ?? self::now(), 'script' => $who['path'], 'sha256' => $who['sha256'], 'label' => $entry['label'],
+        $startedAt = self::now();
+        self::storeRun(['runId' => $runId, 'ts' => $existing['ts'] ?? $startedAt, 'script' => $who['path'], 'sha256' => $who['sha256'], 'label' => $entry['label'],
             'uid' => (int)($existing['uid'] ?? $who['uid']), 'userScript' => (string)($existing['userScript'] ?? $who['userScript']),
             'title' => (string)($existing['title'] ?? $req['title']), 'key' => $req['key'], 'agent' => $req['agent'], 'folder' => $req['folder'], 'mode' => $req['mode'],
             'user' => $user, 'runUid' => $uid, 'taskDir' => $taskDir, 'temp' => !empty($req['temp']),
-            'state' => 'started', 'startedAt' => self::now(), 'opId' => $existing['opId'] ?? '', 'workspaceId' => $wsId]);
+            'keepOpen' => $keepOpen, 'timeLimitMinutes' => self::timeLimitMinutes($entry), 'timeLimitStartedAt' => $startedAt,
+            'mcpConfig' => $mcpFile, 'state' => 'started', 'startedAt' => $startedAt, 'opId' => $existing['opId'] ?? '', 'workspaceId' => $wsId]);
         self::emit('run.started', 'script ' . $who['path'], "Run started: {$req['title']}", ['runId' => $runId, 'workspaceId' => $wsId, 'agent' => $req['agent'], 'mode' => $req['mode'], 'key' => $req['key'], 'label' => $entry['label'], 'sha256' => $who['sha256']], $who);
         // The title, the folder and the path can hold a secret (the title and the folder come from the caller): redact them.
-        self::trayRecord($runId, 'Run started: ' . self::safeText((string)$req['title'], 120), 'Script ' . self::safeText((string)$who['path'], 300) . ' started ' . $req['agent'] . ' in ' . self::safeText((string)$req['folder'], 300) . ' (' . $req['mode'] . ').', $wsId, self::safeText((string)$who['path'], 300));
+        self::trayRecord($runId, 'Script run started', 'Script ' . self::safeText((string)$entry['label'], 60) . ' started ' . $req['agent'] . ' in ' . self::safeText((string)$req['folder'], 300) . ' (' . $req['mode'] . ').', $wsId, self::safeText((string)$who['path'], 300));
         if (self::settings()['run_notify_routine'] === '1') {
             self::notifyOnce($req['key'] !== '' ? $req['key'] : $runId, 'start', 'AICliAgents: a run started', "The script '{$entry['label']}' started {$req['agent']} (" . $req['mode'] . '): ' . $req['title'], 'normal');
         }
@@ -3044,7 +3588,7 @@ final class AgentRunService
             if (!is_array($r) || !isset($r['runId'])) continue;
             $r = self::settle($r);
             $state = (string)($r['state'] ?? '');
-            $counted = in_array($state, ['starting', 'pending_approval', 'started'], true)
+            $counted = in_array($state, ['starting', 'pending_approval', 'started', 'time_limit'], true)
                 || (in_array($state, ['done', 'failed', 'blocked', 'timed_out'], true) && (!empty($r['startedAt']) || !empty($r['reportedAt'])));
             if (!$counted) continue;
             if ((int)($r['ts'] ?? 0) < $since) continue;
@@ -3140,6 +3684,20 @@ final class AgentRunService
         RunUserService::removeTaskFolder($runId);
     }
 
+    /** Remove input and MCP files after a report, while keeping the workspace task and its result. */
+    private static function removeReportFiles(array $record): void
+    {
+        $runId = (string)($record['runId'] ?? '');
+        if (preg_match('/^[A-Za-z0-9]{6,32}$/D', $runId) !== 1) return;
+        self::removeTreeNoFollow(self::runsDir() . '/' . $runId . '.d');
+        @unlink(self::runsDir() . '/' . $runId . '.mcp.json');
+        $mcpFile = (string)($record['mcpConfig'] ?? '');
+        $taskDir = (string)($record['taskDir'] ?? '');
+        if ($mcpFile !== '' && $taskDir !== '' && dirname($mcpFile) === $taskDir && basename($mcpFile) === 'readonly-mcp.json') {
+            @unlink($mcpFile);
+        }
+    }
+
     /** Remove one run folder without following a link at any depth. */
     private static function removeTreeNoFollow(string $path, ?int $dev = null): void
     {
@@ -3192,7 +3750,7 @@ final class AgentRunService
         $r = self::settle($r);
         $state = (string)($r['state'] ?? '');
         if ($state === 'starting' || $state === 'pending_approval') return true;
-        if ($state === 'started') {
+        if (in_array($state, ['started', 'time_limit'], true)) {
             $ws = (string)($r['workspaceId'] ?? '');
             return $ws !== '' && ProcessManager::isRunning($ws);
         }
@@ -3240,6 +3798,7 @@ final class AgentRunService
             $opId = 'run_' . $runId;
             ActivityService::register($opId, 'admin', $title, ['actor' => 'script ' . $scriptPath, 'meta' => [
                 'tool' => 'aicli_run', 'kind' => 'record', 'workspaceId' => $workspaceId,
+                'runId' => $runId, 'runAction' => 'started', 'runWorkspaceExists' => true,
                 'by' => ['agentName' => 'Script run', 'workspaceName' => ''],
             ]]);
             ActivityService::finish($opId, $detail);

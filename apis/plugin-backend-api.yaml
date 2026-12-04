@@ -3,8 +3,9 @@ info:
   title: AI CLI Agents plugin backend
   version: 1.0.0
   description: >-
-    Browser actions for the background-job drawer. These actions require POST
-    and the plugin's CSRF token. Agent tools use the MCP service instead.
+    Browser actions for background jobs and script-run sessions. These actions
+    require POST and the plugin's CSRF token. A person can extend or close an
+    unreported run at its time limit. Agent tools use the MCP service instead.
     The Storage action retry_supervisor_halt is a person-only POST action
     with CSRF; it is not in this file, and no agent tool can call it.
 servers:
@@ -12,12 +13,13 @@ servers:
 paths:
   /plugins/aicliagents/AICliAjax.php:
     post:
-      summary: Read or stop a background job
+      summary: Manage a background job or a script run
       description: >-
         The dispatcher rejects GET. Send the action in the query or form body
         and send csrf_token in the POST body. These actions run in the Manager
-        context and can list, read, or stop jobs from any workspace. MCP tools
-        check the caller's workspace ownership and parent rights.
+        context. Only a person can close a reported script-run workspace, extend
+        or close a run at its time limit, or set its script to always close after
+        a report. MCP tools do not expose these actions.
       parameters:
         - in: query
           name: action
@@ -28,6 +30,10 @@ paths:
               - background_jobs_list
               - background_jobs_read_log
               - background_jobs_stop
+              - run_close_workspace
+              - run_always_close
+              - run_extend_time_limit
+              - run_close_time_limit
       requestBody:
         required: true
         content:
@@ -55,6 +61,38 @@ paths:
                     csrf_token: { type: string }
                     action: { const: background_jobs_stop }
                     jobId: { type: string }
+                - type: object
+                  required: [csrf_token, opId]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: run_close_workspace }
+                    opId:
+                      type: string
+                      pattern: '^runreport_[A-Za-z0-9]{6,32}$'
+                - type: object
+                  required: [csrf_token, opId]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: run_always_close }
+                    opId:
+                      type: string
+                      pattern: '^runreport_[A-Za-z0-9]{6,32}$'
+                - type: object
+                  required: [csrf_token, opId]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: run_extend_time_limit }
+                    opId:
+                      type: string
+                      pattern: '^runlimit_[A-Za-z0-9]{6,32}_[1-9][0-9]*$'
+                - type: object
+                  required: [csrf_token, opId]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: run_close_time_limit }
+                    opId:
+                      type: string
+                      pattern: '^runlimit_[A-Za-z0-9]{6,32}_[1-9][0-9]*$'
       responses:
         '200':
           description: Action result. A denied job access returns status error.
@@ -68,6 +106,8 @@ paths:
                     type: array
                     items: { type: object, additionalProperties: true }
                   job: { type: object, additionalProperties: true }
+                  runId: { type: string }
+                  workspaceId: { type: string }
                   jobId: { type: string }
                   offset: { type: integer }
                   nextOffset: { type: integer }

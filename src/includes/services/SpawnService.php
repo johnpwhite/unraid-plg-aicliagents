@@ -602,8 +602,12 @@ class SpawnService
             // A workspace that a person moved under a parent is not a sub-agent that this tool started: it does not use the
             // total or the per-agent limit (WORKSPACE_REPARENT.md).
             if (!empty($w['spawn']['moved_at'])) continue;
-            $all++;
-            if ((string)($w['agentId'] ?? '') === $agentId) $kind++;
+            // A reported script run stays open for review, but it no longer uses the box-wide helper slot.
+            $reportedRun = !empty($w['spawn']['run']) && is_array($w['spawn']['report'] ?? null);
+            if (!$reportedRun) {
+                $all++;
+                if ((string)($w['agentId'] ?? '') === $agentId) $kind++;
+            }
         }
         return [$all, $mine, $kind];
     }

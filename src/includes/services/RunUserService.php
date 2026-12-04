@@ -29,6 +29,8 @@ final class RunUserService
     public static ?int $effectiveUidForTests = null;
     /** @var callable|null fn(string $file, int $uid, int $max): ?string  Replaces the child reader. */
     public static $readerForTests = null;
+    /** True when the last readUserFile() failed for a reason that can pass: no view yet, the child failed, or the file changed during the read. */
+    public static bool $lastReadTemporary = false;
     /** @var callable|null fn(string $dir, int $uid): void  Replaces the removal of a tree that the run user owns. */
     public static $removerForTests = null;
     /** @var callable|null fn(array $argv): int  Replaces the child that prepares the home as the run user. */
@@ -340,23 +342,35 @@ final class RunUserService
      */
     public static function readUserFile(string $file, array $uids, int $max, string $workspaceId = ''): ?string
     {
+        self::$lastReadTemporary = false;
         $before = @lstat($file);
         if (!is_array($before) || (($before['mode'] & 0170000) !== 0100000) || !in_array((int)$before['uid'], $uids, true)
             || (int)$before['nlink'] !== 1 || (int)$before['size'] > $max) return null;
-        if ($workspaceId !== '' && !defined('AICLI_TEST_TMP') && self::existingView($workspaceId) === '') return null;
+        if ($workspaceId !== '' && !defined('AICLI_TEST_TMP') && self::existingView($workspaceId) === '') {
+            self::$lastReadTemporary = true;   // the view may start later: try again
+            return null;
+        }
         if (defined('AICLI_TEST_TMP')) {
             $text = self::$readerForTests !== null ? (self::$readerForTests)($file, (int)$before['uid'], $max) : @file_get_contents($file, false, null, 0, $max + 1);
         } else {
             $text = self::runChild(self::readCommand($file, $max));
         }
         $after = @lstat($file);
-        if (!is_string($text) || strlen($text) > $max || !is_array($after)
+        if (!is_string($text)) {
+            self::$lastReadTemporary = true;   // the child failed, timed out or could not start
+            return null;
+        }
+        // A wrong property of the file is final. A file that changed during the read can be read again.
+        if (strlen($text) > $max || !is_array($after)
             || ($after['mode'] & 0170000) !== 0100000 || !in_array((int)$after['uid'], $uids, true)
-            || (int)$after['nlink'] !== 1 || (int)$after['size'] > $max
-            || (int)$after['dev'] !== (int)$before['dev'] || (int)$after['ino'] !== (int)$before['ino']
+            || (int)$after['nlink'] !== 1 || (int)$after['size'] > $max) return null;
+        if ((int)$after['dev'] !== (int)$before['dev'] || (int)$after['ino'] !== (int)$before['ino']
             || (int)$after['uid'] !== (int)$before['uid'] || (int)$after['gid'] !== (int)$before['gid']
             || (int)$after['mode'] !== (int)$before['mode'] || (int)$after['size'] !== (int)$before['size']
-            || (int)$after['mtime'] !== (int)$before['mtime'] || (int)$after['ctime'] !== (int)$before['ctime']) return null;
+            || (int)$after['mtime'] !== (int)$before['mtime'] || (int)$after['ctime'] !== (int)$before['ctime']) {
+            self::$lastReadTemporary = true;
+            return null;
+        }
         return $text;
     }
 
@@ -426,7 +440,7 @@ final class RunUserService
     public static function readReportFile(string $file, int $uid, string $workspaceId = ''): array
     {
         $json = self::readUserFile($file, [$uid], self::REPORT_LIMIT_BYTES, $workspaceId);
-        if ($json === null) return ['error' => 'The run report is not a small, owned plain file.'];
+        if ($json === null) return ['error' => 'The run report is not a small, owned plain file.', 'temporary' => self::$lastReadTemporary];
         $data = json_decode($json, true);
         $keys = is_array($data) ? array_keys($data) : [];
         sort($keys);
@@ -2227,6 +2241,30 @@ final class RunUserService
             return '?';
         }
         return '';
+    }
+
+    /** The only open restricted workspace, when it is a finished script run. */
+    public static function finishedOpenRestrictedRun(): string
+    {
+        try {
+            $candidate = '';
+            foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $w) {
+                if (!is_array($w)) continue;
+                $id = (string)($w['id'] ?? '');
+                if ($id === '' || !ProcessManager::isRunning($id)) continue;
+                $spawn = is_array($w['spawn'] ?? null) ? $w['spawn'] : [];
+                $restricted = (string)($w['runAs'] ?? '') === self::USER
+                    || (string)($spawn['run']['runAs'] ?? '') === self::USER
+                    || (string)($spawn['runUserSignIn']['runAs'] ?? '') === self::USER;
+                if (!$restricted) continue;
+                if (empty($spawn['run']['runId']) || !is_array($spawn['report'] ?? null)) return '';
+                if ($candidate !== '') return '';
+                $candidate = $id;
+            }
+            return $candidate;
+        } catch (\Throwable $e) {
+            return '';
+        }
     }
 
     /**

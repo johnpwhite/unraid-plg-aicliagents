@@ -6,12 +6,13 @@
 
 ## In plain words
 
-You can let a script start an agent while you choose what it can do. The plugin checks which script called it and starts only scripts on the **Authorised scripts** list. A read-only run starts at once. A run that may change files waits for approval in the Activity tray. The agent adds its result to the Notebook and the Activity tray. A script can wait for the result and get its summary.
+You can let a script start an agent while you choose what it can do; the plugin checks the calling script against **Authorised scripts**. Read-only runs start at once, while runs that may change files wait for approval in the Activity tray. The agent adds its result to the Notebook and Activity tray, and the workspace stays open after a report so you can review it. A report that arrives after the time limit is still saved. If a run reaches its time limit, the agent gets a request to stop and write a handover note; the plugin retries when the terminal is busy and never answers a permission prompt. You can extend it for one more equal period or close it.
 
 ## Where to find it
 
 - **Settings, Configuration** tab, card **Script runs**: the switch, the **Restricted run user** part, the list of Authorised scripts and, in the part **Advanced**, the limits.
-- **Activity tray**: shows each run, each refused script, each result and each run that waits for your approval.
+- **Activity tray**: shows each run, each refused script, each result and each run that waits for your approval. A run notice has **Open workspace** while its workspace exists. A time-limit notice also has **Extend** and **Close**. A report notice has **Close** and **Always close for this script**.
+- **Script-initiated sessions**: the drawer lists each run workspace with its title, script name and state.
 - Unraid's own notices: a notice appears when a run starts and when it reports, unless you turn off routine notices. Warnings always appear.
 
 Words used on this page:
@@ -65,8 +66,10 @@ For a restricted run, the selected run folder and the folders on the entry are t
 
 1. Select an entry under **Authorised scripts**.
 2. Read **What runs**, **What it may do** and **Limits**. The fingerprint section says when the file was trusted and whether it changed.
-3. Press **Edit** to change the name, description, agents, folders, mode or runs each day. The file path stays fixed.
+3. Press **Edit** to change the name, description, agents, folders, mode, runs each day, **Time limit in minutes** or **After this script's run reports**. The file path stays fixed.
 4. Press **Save**. Expect: the dialog returns to the facts of the script and the list shows the new description.
+
+Leave **Time limit in minutes** empty to use the server setting. The setting applies to the next run. Each change appears in the Activity tray. Only a person can change an entry.
 
 To let the plugin run a changed file, open the entry and press **Trust the file as it is now**. The plugin stores the current fingerprint at once. A normal edit does not trust changed file content.
 
@@ -87,9 +90,9 @@ aicli-run --agent=claude-code --folder=/mnt/cache/appdata/example \
 
 Add `--user=root` to a call that needs root. Without `--user`, the agent runs as `aicli-run`. The plugin refuses the call (exit code 21) when the entry of the script does not allow that user, or when `aicli-run` is not ready.
 
-The command prints one JSON object. The field `state` says what happened. Exit code 0 means the run started or finished. Check `state`, not only the shell exit code. Exit codes 2 and 3 mean bad input and feature off. Code 4 means the command was not run as root. Codes 10, 11 and 12 mean failed, blocked and timed out. Code 20 means the run waits for approval. Codes 21, 22 and 23 mean refused, duplicate or held. The state `delivered` (exit 0) means that the plugin typed a follow-up message into a run that was open.
+The command prints one JSON object. The field `state` says what happened. Exit code 0 means the run started or finished. Check `state`, not only the shell exit code. Exit codes 2 and 3 mean bad input and feature off. Code 4 means the command was not run as root. Codes 10 and 11 mean failed and blocked. Code 12 means the run reached its time limit. Code 20 means the run waits for approval. Codes 21, 22 and 23 mean refused, duplicate or held. The state `delivered` (exit 0) means that the plugin typed a follow-up message into a run that was open.
 
-Add `--wait` when the script must wait for the result. The reply has the report. A bare `--wait` can wait up to one hour. It can stop earlier when the run time limit comes first. A number such as `--wait=30` waits for up to 30 seconds. The plugin limits every wait to 3600 seconds. If the wait ends while the run is open, the reply says `started` and the command exits with 0. The run continues. A call with `--mode=may-change` returns at once with exit 20 while it waits for approval, even with `--wait`.
+Add `--wait` when the script must wait for the result. The reply has the report. A bare `--wait` can wait up to one hour. It can stop earlier when the run time limit comes first. A number such as `--wait=30` waits for up to 30 seconds. The plugin limits every wait to 3600 seconds. If the wait ends while the run is open, the reply says `started` and the command exits with 0. If the run reaches its time limit, the reply says `time_limit` and exits with 12; the workspace stays open for a person. A call with `--mode=may-change` returns at once with exit 20 while it waits for approval, even with `--wait`.
 
 ### Use a temporary folder
 
@@ -146,11 +149,29 @@ A script whose file changed is refused until you trust its new fingerprint. The 
 
 ### Runs that need approval
 
-A read-only call starts at once. It needs no approval, and it still counts against the limits. The **Activity tray** shows it as **Run started**. A call with `--mode=may-change` waits in the **Activity tray** as **Approve run**. The card shows the run title, the script path, the agent, the folder, the mode (**May change** is marked in amber, with the words) and the model, effort and key when set. A quote **Prompt** shows the full task, and a second quote shows the start of the data, with secrets hidden. The line **If you approve** says what the agent does after Approve. **Technical details** shows the fingerprint, the user and the process chain. If the run folder or an authorised folder is under `/mnt/user`, the approval warns that file locks or delays can affect other work on the share. This warning does not refuse the run. A listed folder stays read-only in a restricted run. Press **Approve** to start the run. A run with `--mode=may-change` then works without asking for permission, when the agent has such a mode. A read-only run keeps its permission questions and all its read-only limits. Before it starts, the plugin checks again that the script is still on the list with the same fingerprint, that the file is unchanged and that the limits still allow the run. With no answer in the time you set, the run ends and starts nothing.
+A read-only call starts at once. It needs no approval, and it still counts against the limits. The **Activity tray** shows it as **Script run started**. A call with `--mode=may-change` waits in the **Activity tray** as **Approve run**. The card shows the run title, the script path, the agent, the folder, the mode (**May change** is marked in amber, with the words) and the model, effort and key when set. A quote **Prompt** shows the full task, and a second quote shows the start of the data, with secrets hidden. The line **If you approve** says what the agent does after Approve. **Technical details** shows the fingerprint, the user and the process chain. If the run folder or an authorised folder is under `/mnt/user`, the approval warns that file locks or delays can affect other work on the share. This warning does not refuse the run. A listed folder stays read-only in a restricted run. Press **Approve** to start the run. A run with `--mode=may-change` then works without asking for permission, when the agent has such a mode. A read-only run keeps its permission questions and all its read-only limits. Before it starts, the plugin checks again that the script is still on the list with the same fingerprint, that the file is unchanged and that the limits still allow the run. With no answer in the time you set, the run ends and starts nothing.
 
 When the agent reports, the plugin saves the whole report in one Notebook card. The card has the run title as its name, and the key as a tag. Its first lines say where the result file is, and when the plugin removes the folder of a temporary run. For a run as the restricted user, the card says that the result file is in the private folder of the plugin, which only root can read: the task folder of that run is removed when the run closes, so the card is the place to read the report. A key reuses the same card on later runs. A run in a project folder that has a Notebook writes its card to the Notebook of that project. Every other run writes its card to the Global Notebook. In the Notebook, switch to **Global** to see those cards.
 
-The Activity tray keeps a result notice. Press **Open note** on the notice to open the card. A card in the Global Notebook opens in a new tab, also when the workspace of the run is gone. The plugin cuts a report that is longer than 200 000 characters, and the card says so. The plugin closes the workspace after its report. It also closes a run that reaches the time limit.
+The Activity tray keeps a result notice for each report. Press **Open note** on the notice to open the card. A card in the Global Notebook opens in a new tab, also when the workspace of the run is gone. The plugin cuts a report that is longer than 200 000 characters, and the card says so. By default, the run workspace stays open for review. Press **Open workspace** to return to it, **Close** to close it, or **Always close for this script** to close it and save that choice for later runs of the script. The setting **Close a run after its report or time limit** closes a retained workspace after its report or time limit; set it to 0 to keep the workspace open until a person closes it. **Time limit for an unreported run** asks the agent to stop and write a handover note when it has not reported. The plugin removes the private launch data when it reports. The result copy, Notebook card and `RESULT.json` stay available.
+
+### Watch a run
+
+Press **Open workspace** on the **Script run started** notice to open the run terminal. The same workspace appears in the drawer section **Script-initiated sessions**. Its row shows the run title, the name of the script and its current state. A run at its time limit shows **time limit reached**. A helper started by the run, and a helper started by that helper, stay under the run in the drawer. The filter and row menu also work for script-run rows. The menu hides **Move up** and **Move down** because these rows are not in the normal session list.
+
+**Open workspace** attaches to the current agent session while it is running, including after the run reports. After a report, **Restart** and **Restart fresh** are refused because the plugin removed the run's private launch files. The current agent session stays open. Close the workspace from its row or notice.
+
+After a report, the workspace stays open by default. Change **After a script run reports** in the Advanced part of **Script runs** to set the server default. Each entry can inherit this setting, keep the workspace open or close it after the report. The plugin saves the choice when the run starts. A later settings change does not affect that run.
+
+A new call with the same key starts a new run after **Wait before the same problem runs again** allows it. A finished run is not a target for `--on-duplicate=send`. A run that waits at its time limit is also not a target: the plugin refuses the send and names that run. Only one restricted workspace can stay open at a time. If a new restricted run must start while the only open restricted workspace is a finished run, the plugin closes that run and adds an Activity tray notice. A restricted run that waits at its time limit holds the new call and tells you to Extend or Close that run. A working restricted run or the sign-in workspace still holds the new run.
+
+### When a run reaches its time limit
+
+The setting **Time limit for an unreported run** applies while the agent has not reported. An entry can set a different number in **Time limit in minutes**. An empty entry value uses the server setting.
+
+When the time limit passes, the agent gets one request to stop, write or update a handover note in the task folder, and wait. If the terminal is busy, the plugin retries the request until it is delivered. The plugin does not answer permission prompts. The Activity tray shows a time-limit notice. Press **Open workspace** to read the handover note, **Extend** to give the run one more period equal to its time limit, or **Close** to close the workspace. Extend also types this line into the agent's terminal: `A person gave you more time; continue.` The plugin retries this line if the terminal is busy. Each extension starts a new period. The plugin sends the stop-and-handover request again when that period ends.
+
+If the agent reports after the time limit, the plugin saves the report and its Notebook card, changes the notice to show that the run reported, and removes the old **Extend** and **Close** actions. The setting **Close a run after its report or time limit** controls how long a retained workspace stays open. Set it to 0 to keep the workspace open until a person closes it. An entry that closes a run after its report does not close an unreported run at its time limit.
 
 ## Choices and settings
 
@@ -158,13 +179,17 @@ The Activity tray keeps a result notice. Press **Open note** on the notice to op
 | :-- | :-- | :-- | :-- |
 | **Let scripts start agent runs** | The master switch. Off refuses every call. | Off (default) | Turn it on when you add your first script. |
 | **Restricted run user** | The state of the Unraid user `aicli-run`, the SMB warnings, a password generator and the sign-in button. | Not created | Set it up once before the first restricted run. |
-| **Authorised scripts** | The scripts that may call. Each row shows a name and description. Select a row to see its file, fingerprint, agents, folders, mode, **Run as** and runs each day. | Empty | Add a script for each job. |
+| **Authorised scripts** | The scripts that may call. Each row shows a name and description. Select a row to see its file, fingerprint, agents, folders, mode, **Run as**, runs each day and time limit. | Empty | Add a script for each job. |
 | **Run as** (in an entry) | The users that the script may ask for: **aicli-run (restricted)**, **root**, or both. An entry that allows only **root** was approved before restricted runs: a call that names no user runs as root, and the entry says so. | **aicli-run (restricted)** | Tick **root** only for a trusted script that needs it. |
+| **After this script's run reports** | Inherit the server default, keep this script's workspace open, or close it after the report. | Use the server default | Choose **Keep the session open** to review these runs, or **Close the session after the report** for a script that does not need review. |
+| **Time limit in minutes** (in an entry) | The limit for an unreported run from this script. Empty uses the server limit. | Use the server default | Set a longer limit for a long check. |
 | **Runs open at one time** | The most runs that are open together. | 2 | Raise it when scripts often overlap. |
 | **Runs each day** (all scripts) | The most runs that start in 24 hours. | 6 | Raise it for a busy server. |
 | **Wait before the same problem runs again** | Hours before a call with the same key starts a new run. | 24 | Lower it for a problem that needs a quick second look. |
 | **Time to approve a run** | Hours that you have to approve a run that may change files. | 24 | Raise it if you check the tray rarely. |
-| **Time limit for a run** | Minutes before the plugin closes a run that has not reported. | 60 | Raise it for a long check. |
+| **Time limit for an unreported run** | Minutes before the plugin asks an unreported run to stop. The Activity tray then offers **Open workspace**, **Extend** and **Close**. | 60 | Raise it for a long check. |
+| **After a script run reports** | The server default for whether a reported run workspace stays open. An entry can override it. | Keep the session open (default) | Choose **Close the session** when runs do not need review. |
+| **Close a run after its report or time limit** | Hours from the report or time limit until a retained workspace closes. The report and Notebook card stay. 0 keeps the workspace open until a person closes it. | 24 | Set 0 for manual cleanup, or lower it to close workspaces sooner. |
 | **Notify me when a run starts and ends** | An Unraid notice when a run starts or reports done. Warnings always show. | Yes (default) | Turn it off for a script that runs often. |
 | **Stop run-user processes outside a view** | A restricted run works inside its own view. The plugin looks every half minute for a process of the restricted user that runs outside every view. It asks the process to stop, then ends it by force. Each stop shows in the Activity tray. | Yes (default) | Turn it off only to test something by hand as the restricted user. |
 | **Folder for temporary run folders** | The folder that holds the temporary folders of `--temp` runs. Empty means the appdata folder of Unraid on its pool, plus `_tmp/aicliagents-runs`. | Empty (default) | A full path inside a share of a pool, never under `/mnt/user` | Change it only when you want these folders on another pool. | Applies to the next run that asks for a temporary folder. |
@@ -190,7 +215,8 @@ In a may-change restricted run, the full `.git` and `.claude` directories, `.mcp
 | Exit code 21, "No script file was found" | Someone typed the command in a shell, or used a pipe. | Put the command in a script file and add the file to the list. |
 | Exit code 22 | A run with the same key is open, or started a short time ago. | Wait, or use another key. |
 | Exit code 23 | A limit on runs, or the usage limit of the agent, holds the call. | Call again later. |
-| Exit code 23, "Only one restricted run is open at a time" | A restricted run is open, or the sign-in workspace is open. | Call again later, or close the sign-in workspace. |
+| Exit code 23, "Only one restricted run is open at a time" | A working restricted run or the sign-in workspace is open. A finished restricted run closes only when another restricted run is ready to start. | Call again later, or close the sign-in workspace. |
+| A finished run cannot restart | Its private launch files were removed after the report. | Use **Close** in the drawer row or Activity tray. |
 | Exit code 21, "The run user aicli-run is missing" (or another sentence about the run user) | The user is not set up as the plugin needs. | Follow the steps in **Set up the restricted run user**, or fix what the sentence names. |
 | Exit code 21, "may not run the agent as 'aicli-run'" | The entry allows only root, and the call names `--user=aicli-run`. A call that names no user runs as root for such an entry. | Open the entry, press **Edit**, tick **aicli-run (restricted)** under **Run as**, and save. |
 | The workspace does not start as root and names `.aicli-run.json` | The folder was used by a restricted run. | Review the folder contents. Remove `.aicli-run.json` only when you are ready to let a root workspace use the folder. |
@@ -210,6 +236,9 @@ A run as `aicli-run` cannot write outside its disk view, but the user is still a
 <details>
 <summary>Change history</summary>
 
+- **2026-12-03** — A run at its time limit shows that state in the drawer. Extend safely tells the agent to continue, and deferred messages retry without answering permission prompts. Script-run rows keep nested helpers and hide move actions. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #1182.
+- **2026-12-03** — A report that arrives after the time limit is saved. **Restart** and **Restart fresh** stay refused after a report, and each change to **Time limit in minutes** appears in the Activity tray. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #1182.
+- **2026-12-02** — An unreported run asks its agent to stop at the time limit, and the Activity tray lets a person extend it once per period or close it; the Settings page also shows the entry time limit and retention label. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #1182.
 - **2026-11-16** — New setting **Stop run-user processes outside a view**. The plugin stops a process of the restricted user that runs outside every view (`docs/specs/AGENT_RUN_ENTRY_POINT.md`, #930).
 - **2026-11-09** — A script approved before restricted runs (its entry allows only root) keeps running as root when its call names no user, so an update does not stop it. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #944.
 - **2026-11-08** — The card of a run as the restricted user says that the result file is in the private folder of the plugin, and a temporary run as the restricted user writes its card to the Global Notebook. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issues #745 and #915.

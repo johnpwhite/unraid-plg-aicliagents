@@ -68,7 +68,16 @@ HTML,
 <p>A run that may change things waits for your approval. With no answer in this time, the run ends and starts nothing.</p>
 HTML,
     'run-time-limit' => <<<'HTML'
-<p>The plugin closes a run when it reports, or when this time limit passes. It keeps the report and its Notebook card.</p>
+<p>After this many minutes without a report, the plugin sends one fixed message to the agent. The message asks it to stop, write or update .aicli-task/HANDOVER.md with what it did, what is left and where it stopped, then wait. The Activity tray lets you open the workspace, extend it for one more equal period, or close it. A script can set its own time limit in its Authorised scripts entry. An empty entry value uses this server limit.</p>
+HTML,
+    'run-entry-time-limit' => <<<'HTML'
+<p>Enter 1 to 1440 minutes for this script. Leave this field empty to use the server time limit.</p>
+HTML,
+    'run-keep-open' => <<<'HTML'
+<p>Keep the session open keeps each run workspace after its report. Close the session closes it after its report. A script can choose its own setting in its entry.</p>
+HTML,
+    'run-keep-open-hours' => <<<'HTML'
+<p>After this many hours, the plugin closes a reported or time-limited run workspace. For a time-limited run, the count starts when the time limit is reached. Set 0 to keep it open until you close it. A report and Notebook card stay available.</p>
 HTML,
     'run-notify' => <<<'HTML'
 <p>With On, Unraid shows a notice when a run starts and when it reports done. Warnings, for example a refused script, a failed run or a run that waits for approval, always show.</p>

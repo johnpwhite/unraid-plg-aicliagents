@@ -249,7 +249,9 @@
         var legacyRoot = users.indexOf('root') !== -1 && users.indexOf('aicli-run') === -1;
         setText('[data-view="users"]', users.map(function (user) { return user === 'aicli-run' ? 'aicli-run (restricted)' : user; }).join(', ')
             + (legacyRoot ? '. A call that names no user runs as root. To run it restricted, tick aicli-run (restricted).' : ''));
+        setText('[data-view="keep-open"]', script.keepOpen === 'keep' ? 'Keep the session open' : script.keepOpen === 'close' ? 'Close the session after the report' : 'Use the server default');
         setText('[data-view="perday"]', 'Up to ' + Number(script.maxPerDay || 6) + ' runs in 24 hours.');
+        setText('[data-view="time-limit"]', script.maxMinutes ? Number(script.maxMinutes) + ' minutes' : 'Use the server default');
         // SETTINGS_2026_11.md S1, S2: an empty value follows the server default on the Script runs card.
         setText('[data-view="cpu"]', script.cpuCores ? script.cpuCores + ' CPU cores' : 'The server default');
         setText('[data-view="memory"]', script.memoryGb ? script.memoryGb + ' GB' : 'The server default');
@@ -389,6 +391,8 @@
         description.placeholder = adding ? description.placeholder : 'What is this script for?';
         folderBox.value = adding ? (state.open.formFolders || '') : (entry.folders || []).join('\n');
         perDay.value = adding ? (state.open.formPerDay || 6) : Number(entry.maxPerDay || 6);
+        q('#runs-edit-time-limit').value = adding ? '' : (entry.maxMinutes || '');
+        q('#runs-edit-keep-open').value = adding ? 'default' : (entry.keepOpen || 'default');
         q('#runs-edit-cpu').value = adding ? '' : (entry.cpuCores || '');
         q('#runs-edit-memory').value = adding ? '' : (entry.memoryGb || '');
         q('#runs-edit-pids').value = adding ? '' : (entry.maxPids || '');
@@ -616,6 +620,8 @@
             maxMode: (q('[data-mode]:checked') || {}).getAttribute ? q('[data-mode]:checked').getAttribute('data-mode') : 'read-only',
             users: qa('[data-user-id]:checked').map(function (node) { return node.getAttribute('data-user-id'); }).sort(),
             maxPerDay: q('#runs-edit-perday').value || '6',
+            maxMinutes: (q('#runs-edit-time-limit').value || '').trim(),
+            keepOpen: q('#runs-edit-keep-open').value || 'default',
             cpuCores: (q('#runs-edit-cpu').value || '').trim(), memoryGb: (q('#runs-edit-memory').value || '').trim(),
             maxPids: (q('#runs-edit-pids').value || '').trim(), network: q('#runs-edit-network').value || '',
             trust: !!q('[data-control="trust"]') && q('[data-control="trust"]').checked
@@ -633,6 +639,7 @@
     }
     function focusErrorField(messageText) {
         if (/folder/i.test(messageText)) q('#runs-edit-folders').focus();
+        else if (/time limit/i.test(messageText)) q('#runs-edit-time-limit').focus();
         else {
             var save = q('[data-action="save"]');
             if (save) save.focus();
@@ -656,6 +663,8 @@
             maxMode: values.maxMode,
             users: values.users.length ? values.users.join(', ') : 'aicli-run',
             maxPerDay: values.maxPerDay,
+            maxMinutes: values.maxMinutes,
+            keepOpen: values.keepOpen,
             cpuCores: values.cpuCores, memoryGb: values.memoryGb, maxPids: values.maxPids, network: values.network,
             authoriseCurrent: values.trust ? '1' : ''
         };

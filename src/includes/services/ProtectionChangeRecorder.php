@@ -110,6 +110,8 @@ final class ProtectionChangeRecorder {
         'run_cooldown_hours'            => 'Wait before one key runs again (hours)',
         'run_approval_hours'            => 'Time to approve a script run (hours)',
         'run_max_minutes'               => 'Script run time limit (minutes)',
+        'run_keep_open'                 => 'Keep script run workspace open after report',
+        'run_keep_open_hours'           => 'Close a script run after its report or time limit (hours)',
         'run_notify_routine'            => 'Notices for script runs',
         'run_stray_sweep'               => 'Stop run-user processes outside a view',
         'run_temp_root'                 => 'Folder for temporary run folders',

@@ -1352,6 +1352,14 @@
                         self._action('dismiss_activity', opId, isLocal);
                         return;
                     }
+                    if (act === 'goto_run_workspace') {
+                        var runWs = el.getAttribute('data-session') || '';
+                        var runWhy = self._gotoWorkspace(runWs);
+                        if (runWhy) { self._relayNote[opId] = runWhy; self._render(); return; }
+                        (self._opened = self._opened || {})[opId] = true;
+                        self._render();
+                        return;
+                    }
                     if (act === 'goto_relay_workspace') {
                         var sid = el.getAttribute('data-session') || '';
                         var why = self._gotoWorkspace(sid);
@@ -1523,6 +1531,18 @@
             }
             // Open note: the workspace that owns the note, and the note id, are in the entry meta.
             var noteWs = a.meta && a.meta.workspaceId, noteId = a.meta && a.meta.artefactId;
+            var runWs = a.meta && a.meta.workspaceId;
+            var runAction = a.meta && a.meta.tool === 'aicli_run' && a.meta.runWorkspaceExists && a.meta.runAction;
+            if (!active && !pending && runAction && runWs && /^[A-Za-z0-9_-]{1,128}$/.test(runWs)) {
+                btns += '<button class="btn deliver" data-act="goto_run_workspace" data-opid="' + esc(a.opId) + '" data-session="' + esc(runWs) + '" title="Opens this script run workspace.">Open workspace</button>';
+                if (runAction === 'done') {
+                    btns += '<button class="btn" data-act="run_close_workspace" data-opid="' + esc(a.opId) + '" title="Closes this script run workspace.">Close</button>';
+                    btns += '<button class="btn" data-act="run_always_close" data-opid="' + esc(a.opId) + '" title="Closes this workspace and closes later runs of this script after they report.">Always close for this script</button>';
+                } else if (runAction === 'time_limit') {
+                    btns += '<button class="btn approve" data-act="run_extend_time_limit" data-opid="' + esc(a.opId) + '" title="Gives this run one more period equal to its original time limit.">Extend</button>';
+                    btns += '<button class="btn" data-act="run_close_time_limit" data-opid="' + esc(a.opId) + '" title="Closes this script run workspace.">Close</button>';
+                }
+            }
             // #915: a note in the Global Notebook (the card of a script run) opens on its own page. It needs no
             // workspace, so it opens when the workspace of the run is gone.
             if (!active && !pending && noteId && a.meta && a.meta.noteNotebook === 'global' && /^[A-Za-z0-9_-]{1,128}$/.test(noteId)) {

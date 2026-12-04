@@ -46,6 +46,10 @@ class ActivityHandler
             // WORKSPACE_REPARENT.md R1, R2: a person changes the parent of a workspace. Manager UI only.
             case 'workspace_promote':    return self::promoteWorkspace($id);
             case 'workspace_move_under': return self::moveWorkspaceUnder($id);
+            case 'run_close_workspace': return self::runWorkspaceAction(false);
+            case 'run_always_close': return self::runWorkspaceAction(true);
+            case 'run_extend_time_limit': return self::runTimeLimitAction(false);
+            case 'run_close_time_limit': return self::runTimeLimitAction(true);
             default:                 return null;
         }
     }
@@ -53,7 +57,7 @@ class ActivityHandler
     /** Actions handled by this handler. */
     public static function actions(): array
     {
-        return ['list_activities', 'cancel_activity', 'dismiss_activity', 'retry_auto_launch', 'approve_activity', 'reject_activity', 'deliver_relay_waiting', 'list_command_rules', 'remove_command_rule', 'workspace_promote', 'workspace_move_under'];
+        return ['list_activities', 'cancel_activity', 'dismiss_activity', 'retry_auto_launch', 'approve_activity', 'reject_activity', 'deliver_relay_waiting', 'list_command_rules', 'remove_command_rule', 'workspace_promote', 'workspace_move_under', 'run_close_workspace', 'run_always_close', 'run_extend_time_limit', 'run_close_time_limit'];
     }
 
     /**
@@ -393,5 +397,29 @@ class ActivityHandler
             return ['status' => 'error', 'message' => 'That rule was not found, or it could not be removed.'];
         }
         return ['status' => 'ok', 'rules' => \AICliAgents\Services\CommandApprovalService::rules($ws)];
+    }
+
+    /** A person closes a reported run from the Activity tray. No agent tool or CLI verb calls this action. */
+    private static function runWorkspaceAction(bool $alwaysClose): array
+    {
+        $opId = (string)($_REQUEST['opId'] ?? '');
+        if (preg_match('/^runreport_([A-Za-z0-9]{6,32})$/D', $opId, $m) !== 1) {
+            return ['status' => 'error', 'message' => 'This tray item does not name a script run.'];
+        }
+        return \AICliAgents\Services\AgentRunService::closeReportedRunFromTray($m[1], $alwaysClose);
+    }
+
+    /** Extend or close one time-limit period from the person-only Activity tray. */
+    private static function runTimeLimitAction(bool $close): array
+    {
+        $opId = (string)($_REQUEST['opId'] ?? '');
+        if (preg_match('/^runlimit_[A-Za-z0-9]{6,32}_([1-9][0-9]*)$/D', $opId) !== 1
+            || preg_match('/^runlimit_([A-Za-z0-9]{6,32})_([1-9][0-9]*)$/D', $opId, $m) !== 1) {
+            return ['status' => 'error', 'message' => 'This tray item does not name a time-limited script run.'];
+        }
+        $period = (int)$m[2];
+        return $close
+            ? \AICliAgents\Services\AgentRunService::closeTimeLimitedRunFromTray($m[1], $period)
+            : \AICliAgents\Services\AgentRunService::extendTimeLimitFromTray($m[1], $period);
     }
 }

@@ -300,6 +300,8 @@ class ConfigService {
             'run_cooldown_hours'                   => '24',
             'run_approval_hours'                   => '24',
             'run_max_minutes'                      => '60',
+            'run_keep_open'                        => '1',
+            'run_keep_open_hours'                  => '24',
             'run_notify_routine'                   => '1',
             // run_stray_sweep (#930): stop a process of the run user that runs outside every restricted view. 1 on (default), 0 off.
             'run_stray_sweep'                      => '1',
@@ -857,12 +859,12 @@ class ConfigService {
 
         // AGENT_RUN_ENTRY_POINT.md: the script-run settings. The two switches are 0 or 1. Each number is inside its
         // range; a bad value becomes the default, never a stored odd number.
-        foreach (['run_enabled', 'run_notify_routine', 'run_stray_sweep'] as $runFlag) {
+        foreach (['run_enabled', 'run_notify_routine', 'run_stray_sweep', 'run_keep_open'] as $runFlag) {
             if (array_key_exists($runFlag, $newConfig)) {
                 $newConfig[$runFlag] = ((string)$newConfig[$runFlag] === '1') ? '1' : '0';
             }
         }
-        foreach (['run_max_concurrent' => [1, 10, 2], 'run_daily_budget' => [1, 500, 6], 'run_cooldown_hours' => [0, 720, 24], 'run_approval_hours' => [1, 168, 24], 'run_max_minutes' => [1, 1440, 60], 'run_temp_keep_hours' => [1, 720, 24]] as $runCap => [$runMin, $runMax, $runDefault]) {
+        foreach (['run_max_concurrent' => [1, 10, 2], 'run_daily_budget' => [1, 500, 6], 'run_cooldown_hours' => [0, 720, 24], 'run_approval_hours' => [1, 168, 24], 'run_max_minutes' => [1, 1440, 60], 'run_temp_keep_hours' => [1, 720, 24], 'run_keep_open_hours' => [0, 720, 24]] as $runCap => [$runMin, $runMax, $runDefault]) {
             if (array_key_exists($runCap, $newConfig)) {
                 $runRaw = $newConfig[$runCap];
                 $runOk = is_scalar($runRaw) && preg_match('/^\d{1,4}$/D', (string)$runRaw) === 1

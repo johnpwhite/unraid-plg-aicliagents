@@ -745,6 +745,8 @@ class TerminalHandler {
     }
 
     private static function start($id) {
+        $finishedRun = self::finishedScriptRunRefusal((string)$id, true);
+        if ($finishedRun !== null) return $finishedRun;
         if (\AICliAgents\Services\StorageBackendMigrationService::isMigrationInProgress()) {
             return [
                 'status' => 'error',
@@ -1992,6 +1994,8 @@ class TerminalHandler {
     }
 
     private static function restart($id) {
+        $finishedRun = self::finishedScriptRunRefusal((string)$id);
+        if ($finishedRun !== null) return $finishedRun;
         // Forgejo #352: hold the workspace's launch lock from the close until the
         // new agent runs. An open page sees the agent stop and sends `start`; that
         // start now waits here and then attaches to the new session, instead of
@@ -2375,6 +2379,8 @@ class TerminalHandler {
      * response to their next send (AgentRelayService::freshContextNote).
      */
     private static function restartFresh($id) {
+        $finishedRun = self::finishedScriptRunRefusal((string)$id);
+        if ($finishedRun !== null) return $finishedRun;
         $safeId  = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)$id);
         $path    = (string)($_GET['path'] ?? '');
         // Never default the agent: starting the WRONG agent in a user's
@@ -2414,6 +2420,14 @@ class TerminalHandler {
         }
         aicli_log("restartFresh: DONE session=$safeId started fresh (relay=" . (string)($relay['status'] ?? 'n/a') . ")", AICLI_LOG_INFO, "TerminalHandler");
         return self::startedResponse($id, ['fresh' => true, 'relay' => $relay]);
+    }
+
+    /** A reported script run has no launch files to restart; Start can still attach to a live session. */
+    private static function finishedScriptRunRefusal(string $id, bool $allowRunningAttach = false): ?array
+    {
+        $message = \AICliAgents\Services\AgentRunService::restartRefusal($id, $allowRunningAttach);
+        if ($message === null) return null;
+        return ['status' => 'error', 'reason' => 'script_run_finished', 'message' => $message, 'id' => $id];
     }
 
     /** Resolve the resume selector for an explicit Restart request. */

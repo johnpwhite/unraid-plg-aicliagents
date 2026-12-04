@@ -942,6 +942,7 @@ class ActivityService {
     public static function isInformationOnly(array $entry): bool {
         if (($entry['recovery'] ?? null) === 'retry') return false;
         $meta = is_array($entry['meta'] ?? null) ? $entry['meta'] : [];
+        if (!empty($meta['runWorkspaceExists'])) return false;
         if (!empty($meta['artefactId'])) return false;
         return ($meta['kind'] ?? '') !== 'notice';
     }

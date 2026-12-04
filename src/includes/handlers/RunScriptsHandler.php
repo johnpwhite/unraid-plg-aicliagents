@@ -39,7 +39,7 @@ class RunScriptsHandler {
 
     private static function save(): array {
         $in = [];
-        foreach (['id', 'label', 'description', 'path', 'agents', 'folders', 'maxMode', 'users', 'maxPerDay', 'authoriseCurrent', 'cpuCores', 'memoryGb', 'maxPids', 'network'] as $key) {
+        foreach (['id', 'label', 'description', 'path', 'agents', 'folders', 'maxMode', 'users', 'maxPerDay', 'keepOpen', 'maxMinutes', 'authoriseCurrent', 'cpuCores', 'memoryGb', 'maxPids', 'network'] as $key) {
             if (isset($_POST[$key]) && is_scalar($_POST[$key])) $in[$key] = (string)$_POST[$key];
         }
         $res = AgentRunService::saveFromForm($in);
