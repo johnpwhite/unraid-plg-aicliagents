@@ -87,6 +87,7 @@ An environment variable can hold the text `{SECRET_KEY}`. At **Apply to agents**
 
 When **Keep vault secrets out of agent shells** is On, a vault value goes only to the MCP server that names it. The Config Hub keeps the placeholder in its own copy. The plugin removes resolved values from home saves, backups and timed live-home sweeps. An agent without a supported MCP environment keeps the old shell access and shows a warning in **Rights and protections, then Share protections…**.
 The **Protections** card sets **Secret sweep time limit** and **Secret check time limit for saves and backups**. Their defaults are 300 and 1,800 seconds. Raise a limit when its check stops before it finishes.
+The timed sweep of live homes always runs at the lowest CPU and disk priority, so it does not slow your work or heat the server. Three more settings on the **Protections** card shape it. **Secret sweep speed** is **Low priority, any hour** by default. Choose **Off-peak hours only** to run the sweep only in the hours of **Secret sweep off-peak hours** (default 1 to 5, server time). **Secret sweep files per run** (default 500) is how many files one sweep reads before it pauses. The next sweep carries on where the last one stopped, so every file is still checked. Only you can raise the files per run or change the speed and the hours.
 
 To change a server, press the pencil icon. To remove one, press the trash icon. A removed server leaves the agent files at the next **Apply to agents**.
 
@@ -388,6 +389,7 @@ The Config Hub keeps its store in the agent home, in a folder that is part of th
 <details>
 <summary>Change history</summary>
 
+- **2026-12-04** — The timed sweep of live homes runs at the lowest CPU and disk priority and reads a limited number of files per run. New settings **Secret sweep speed**, **Secret sweep files per run** and **Secret sweep off-peak hours**. Spec `docs/specs/SECRET_GUARD.md`, issue #1214.
 - **2026-12-02** — A secret is not sent over plain http, a server that changed in the shared files after the plugin wrote the agent file asks for **Apply to agents**, and the plugin removes an old secret from the backup copies of agent settings files. Spec `docs/specs/HUB_SECRET_LAUNCHER.md`, issue #1126.
 - **2026-12-02** — A server that uses a secret from **Secrets** starts through the plugin. The settings file of the agent no longer holds the secret. A restore from the History card no longer puts a secret back into a file. Spec `docs/specs/HUB_SECRET_LAUNCHER.md`, issue #1126.
 - **2026-11-25** — New row **Muse Code**. It has its own settings file, so its MCP servers are separate from the other agents. It reads the shared skills folder. It receives no global instructions and no commands. Spec `docs/specs/MUSE_CODE_AGENT.md`.

@@ -93,8 +93,8 @@ Wait for a **Home storage** or **Agent storage** conversion to finish before you
 2. Press **Change…** next to **Where homes are stored** or **Where agents are stored**. Expect: a panel opens and the plugin probes your storage targets.
 3. Read the list. Each line shows a name, a path and small chips: the type of place, the free space, and warnings.
 4. Choose one line. Or choose **Custom path…** and type a path, for example one that starts with `/mnt/`. The **Browse** button next to the field opens a folder browser. The plugin checks a custom path when you leave the field. Expect: "Valid target", or a reason for the refusal.
-5. Press **Move storage here**. Expect: a confirmation titled **Migrate Storage?**. It shows the old and new paths and the list of files with their sizes.
-6. Press **Yes, Migrate**. Expect: your open workspaces close, and a message **Storage move started**. Press **OK**. The page reloads. The plugin copies the home data in the background, so you can close the page. Watch the row **Moving storage to …** in the Activity tray. The path setting changes after the copy passes its checks. If home mounts keep the path lock for five seconds, the Activity tray says "Home storage is busy. Try again in a moment." No data moves, and the old path stays active. Wait for the mounts to finish, then try again.
+5. Press **Move storage here**. Expect: a confirmation titled **Migrate Storage?**. It shows the old and new paths and the list of files with their sizes. When workspaces are open, a red notice names them: "N open workspaces will be closed while the data moves". It says that each conversation is saved first, and that the workspaces open again when the move ends, also when the move fails.
+6. Press **Yes, Migrate**. When workspaces are open, the button reads **Close workspaces and move**. Expect: your open workspaces close, and a message **Storage move started**. Press **OK**. The page reloads. The plugin copies the home data in the background, so you can close the page. Watch the row **Moving storage to …** in the Activity tray. The path setting changes after the copy passes its checks. If home mounts keep the path lock for five seconds, the Activity tray says "Home storage is busy. Try again in a moment." No data moves, and the old path stays active. Wait for the mounts to finish, then try again.
 
 Press **Cancel** in the confirmation to keep the old place. The path field goes back to the old value. On a phone, the picker and the halt cards (below) fit the screen, and the halt buttons fill a full row.
 
@@ -781,6 +781,7 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 <details>
 <summary>Change history</summary>
 
+- **2026-12-05** — The move dialog names the open workspaces and has the button **Close workspaces and move**. During a move no workspace starts. A failed move removes its copies and opens the workspaces again. Spec `docs/specs/STORAGE_TARGET_PICKER.md`, issue #1213.
 - **2026-12-03** — A failed agent upgrade card says why it failed and offers **Remove old versions** when the boot disk is too full. **Remove old versions** names the workspaces that keep old versions. The boot disk write limit is a setting, default 95 %. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1203.
 - **2026-12-02** — The plugin removes old unpacked agent versions (GitHub Copilot first) from the memory cache after an install and when a home starts. It shows one notice when the memory cache is over 90% full (docs/specs/BOOT_DISK_SPACE.md, #1188).
 
