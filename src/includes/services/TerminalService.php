@@ -82,6 +82,11 @@ class TerminalService {
         // Every start path reaches this method, including manual workspace opens,
         // retries and auto-launch. Take the shared global lock before the per-
         // workspace lock so a storage migration can keep all sessions closed.
+        // #1213: a storage path move that is queued or running refuses every start, from the claim on (before the marker).
+        if (StorageMountService::pathMoveActive()) {
+            LogService::log("Start of $id refused: a storage path move is queued or running. Nothing was launched.", LogService::LOG_WARN, "TerminalService");
+            return ['ok' => false, 'reason' => 'storage_move'];
+        }
         StorageBackendMigrationService::status(); // Reconcile a worker that stopped before it held the lock.
         $migrationLock = StorageBackendMigrationService::acquireLaunchGuard(false);
         if ($migrationLock === false || StorageBackendMigrationService::isMigrationInProgress()) {
@@ -584,6 +589,20 @@ class TerminalService {
     }
 
     /**
+     * #1213: the red line of a launch that a signal ended. A storage path move closes the workspaces, so a launch that it
+     * stopped says so, in place of the misleading "did not finish starting".
+     */
+    public static function launchStoppedSentence(string $agentName): string
+    {
+        try {
+            if (StorageMountService::pathMoveActive()) {
+                return "$agentName was stopped by a storage move. It opens again when the move ends.";
+            }
+        } catch (\Throwable $e) { /* the plain sentence follows */ }
+        return "$agentName did not finish starting.";
+    }
+
+    /**
      * The red line of a failed start: one plain sentence, no path, no binary
      * name, no id (ACTIVITY_TRAY_PLAIN_NOTICES.md R5). The detail is in the
      * Debug Console log lines written next to each call.
@@ -592,6 +611,7 @@ class TerminalService {
     {
         switch ($reason) {
             case 'storage_migration':    return 'Storage is being migrated. Workspaces open again when it finishes.';
+            case 'storage_move':         return 'A storage move is running. Workspaces open again when it finishes.';
             case 'agent_uninstalling':  return 'This agent is being uninstalled. It cannot start now.';
             case 'host_shutdown':       return StorageMountService::HOST_SHUTDOWN_MESSAGE;
             case 'agent_unknown':       return 'This agent is not installed on this server.';
@@ -645,7 +665,7 @@ class TerminalService {
         LogService::log("CRITICAL: the launch of $id was stopped by signal $signal during step: " . $t['phase'] . ". The workspace may have an agent and no terminal server (ttyd).", LogService::LOG_ERROR, "TerminalService");
         try {
             $agentName = UtilityService::trayAgentName($t['agentId']);
-            self::recordStartFailure("start_$id", $agentName, "$agentName did not finish starting.", self::START_RECOVERY,
+            self::recordStartFailure("start_$id", $agentName, self::launchStoppedSentence($agentName), self::START_RECOVERY,
                 ['sessionId' => $id, 'agentId' => $t['agentId'],
                     '_runUserWorkspace' => !empty($t['_runUserWorkspace']), '_runUserSignIn' => !empty($t['_runUserSignIn'])]);
         } catch (\Throwable $e) {

@@ -19,6 +19,8 @@ class StorageHandler {
     private static int $migrateLastProgress = 0;
     /** True from the moment the migration wrote the new paths to the settings file. */
     private static bool $migrateSettingsSaved = false;
+    /** @var list<array{src:string,dst:string}> the copies that the running path move made (#1213): removed when the move fails */
+    private static array $migrateCopies = [];
 
     /**
      * The tray row of a failed storage move: one plain error sentence, a recovery text that
@@ -2335,6 +2337,8 @@ class StorageHandler {
             'old_home_path' => $oldHomePath,
             'new_home_path' => $newHomePath,
             'warnings' => $pfWarnings,
+            // #1213: the move closes these workspaces; the dialog names them.
+            'open_workspaces' => self::openWorkspacesNow(),
         ], $pfResolved);
     }
 
@@ -2585,6 +2589,9 @@ class StorageHandler {
             return ['status' => 'error', 'message' => $message];
         };
 
+        // #1213: read the list of open workspaces BEFORE the sessions close. It is saved as the job option 'sessions_to_resume':
+        // a failed move opens exactly these workspaces again.
+        $__resumeIds = array_column(self::openWorkspacesNow(), 'id');
         // 1. Evict all sessions
         $__target = (string)($newHomePath ?: $newAgentPath);
         self::$migrateLabel = $__target !== '' ? "Moving storage to $__target" : 'Moving storage';
@@ -2653,6 +2660,7 @@ class StorageHandler {
         //    job always finds it.
         if (!$jobSvc::writeOptions($moveJobId, [
             'new_agent' => $newAgentPath, 'new_home' => $newHomePath, 'pre_jobs' => $preJobs,
+            'sessions_to_resume' => $__resumeIds,
             'label' => self::$migrateLabel, 'queued_at' => time(),
         ])) {
             return $fail('Could not save the options of the move. Nothing was copied.', 22);
@@ -2668,6 +2676,53 @@ class StorageHandler {
             'status' => 'queued', 'job_id' => $moveJobId,
             'message' => 'The storage move is queued. Your workspaces were closed. The files are copied in the background, so you can close this page. Watch the activity tray for progress.',
         ];
+    }
+
+    /**
+     * #1213: remove the copies that a failed path move made. A copy is removed only when its original still exists, so no data
+     * can be lost. A copy whose original is gone may be the only one: it stays.
+     *
+     * @param list<array{src:string,dst:string}> $copies
+     * @return array{removed:int,kept:int}
+     */
+    public static function rollbackMoveCopies(array $copies): array {
+        $removed = 0; $kept = 0;
+        foreach ($copies as $c) {
+            $src = (string)($c['src'] ?? ''); $dst = (string)($c['dst'] ?? '');
+            if ($src === '' || $dst === '' || $src === $dst || !is_file($dst) || is_link($dst)) continue;
+            if (is_file($src) && filesize($src) === filesize($dst) && @unlink($dst)) { $removed++; } else { $kept++; }
+        }
+        return ['removed' => $removed, 'kept' => $kept];
+    }
+
+    /**
+     * #1213: the workspaces that are open now, for the warning of the move dialog and for the reopen after a failed move.
+     * A workspace without a name gets a plain word (never its id).
+     *
+     * @param array<int,array<string,mixed>> $sessions the saved workspaces
+     * @param callable(string):bool $isRunning
+     * @return list<array{id:string,name:string,agentId:string}>
+     */
+    public static function openWorkspacesForMove(array $sessions, callable $isRunning): array {
+        $out = [];
+        foreach ($sessions as $w) {
+            if (!is_array($w)) continue;
+            $id = (string)($w['id'] ?? '');
+            if ($id === '' || !$isRunning($id)) continue;
+            $name = trim((string)($w['name'] ?? ''));
+            $out[] = ['id' => $id, 'name' => $name !== '' ? $name : 'a workspace', 'agentId' => (string)($w['agentId'] ?? '')];
+        }
+        return $out;
+    }
+
+    /** @return list<array{id:string,name:string,agentId:string}> the workspaces that run now */
+    private static function openWorkspacesNow(): array {
+        try {
+            $sessions = (array)(\AICliAgents\Services\ConfigService::getWorkspaces()['sessions'] ?? []);
+            return self::openWorkspacesForMove($sessions, static fn(string $id): bool => \AICliAgents\Services\ProcessManager::isRunning($id));
+        } catch (\Throwable $e) {
+            return [];
+        }
     }
 
     /**
@@ -2689,6 +2744,7 @@ class StorageHandler {
         // supervisor/boot discovers and halts on — which is what makes the
         // path_drift discovery-halt + op_mount LEGACY_FOUND probing redundant.
         require_once __DIR__ . '/../services/FileStorage.php';
+        self::$migrateCopies = [];
         $__migResult = null;
         $homeMoveLock = false;
         $__migWork = function () use (&$__migResult, &$homeMoveLock, $config, $oldAgentPath, $newAgentPath, $oldHomePath, $newHomePath) {
@@ -2735,7 +2791,9 @@ class StorageHandler {
 
                 $src = $f;
                 $dst = "$newAgentPath/$name";
+                $__preDst = file_exists($dst);
                 $cmd = sprintf("cp -a %s %s", escapeshellarg($src), escapeshellarg($dst)); exec($cmd, $out, $res); // nosemgrep: php.lang.security.tainted-exec — $src and $dst fully escaped — src/dst fully escaped via escapeshellarg()
+                if ($res === 0 && !$__preDst) self::$migrateCopies[] = ['src' => $src, 'dst' => $dst];
                 if ($res !== 0) {
                     aicli_log("Storage Migration: FAILED to copy $name", AICLI_LOG_ERROR);
                     $__migResult = ['status' => 'error', 'message' => "Failed to copy $name"];
@@ -2766,7 +2824,9 @@ class StorageHandler {
 
                 $src = $f;
                 $dst = "$newHomePath/$name";
+                $__preDst = file_exists($dst);
                 $cmd = sprintf("cp -a %s %s", escapeshellarg($src), escapeshellarg($dst)); exec($cmd, $out, $res); // nosemgrep: php.lang.security.tainted-exec — $src and $dst fully escaped — src/dst fully escaped via escapeshellarg()
+                if ($res === 0 && !$__preDst) self::$migrateCopies[] = ['src' => $src, 'dst' => $dst];
                 if ($res !== 0) {
                     aicli_log("Storage Migration: FAILED to copy $name", AICLI_LOG_ERROR);
                     $__migResult = ['status' => 'error', 'message' => "Failed to copy $name"];
@@ -2794,7 +2854,11 @@ class StorageHandler {
             // migration began, and keeps it out until the new setting is saved.
             $homeMoveLock = \AICliAgents\Services\StorageMountService::acquireHomeMountLock($homeUser);
             if ($homeMoveLock === false) {
-                $__migResult = ['status' => 'error', 'message' => 'Could not lock the home mount. The storage path did not change; close remaining sessions and retry.'];
+                // #1213: say who holds the lock (a workspace start that the browser made during the move, for example).
+                $__holders = \AICliAgents\Services\StorageMountService::homeLockHolders($homeUser);
+                $__holderText = $__holders === [] ? 'no process holds it now' : implode('; ', array_map(static fn(array $h): string => 'pid ' . $h['pid'] . ' (' . $h['cmd'] . ')', $__holders));
+                aicli_log("Storage Migration: could not lock the home mount of $homeUser within the wait; holders: $__holderText", AICLI_LOG_ERROR);
+                $__migResult = ['status' => 'error', 'message' => 'Could not lock the home mount. The storage path did not change; the workspaces open again by themselves.'];
                 return false;
             }
             $homeTreeMove = self::migrateHomeStorageTrees($oldHomePath, $newHomePath, $homeUser);
@@ -2931,6 +2995,14 @@ class StorageHandler {
         // T-08: single failure hook for every copy-flow error path — the activity
         // tray shows the migration as failed instead of frozen at the last step.
         if ($__ret['status'] !== 'ok') {
+            // #1213: a failed move leaves the setting at the old place, so the copies at the new place are orphans. They are
+            // removed (the originals are kept and were checked); a copy whose original is gone is kept.
+            if (!self::$migrateSettingsSaved) {
+                $__rb = self::rollbackMoveCopies(self::$migrateCopies);
+                if ($__rb['removed'] > 0 || $__rb['kept'] > 0) {
+                    aicli_log("Storage Migration: rolled back the copies of the failed move: removed " . $__rb['removed'] . ", kept " . $__rb['kept'], AICLI_LOG_INFO);
+                }
+            }
             // ACTIVITY_TRAY_PLAIN_NOTICES.md R5: one plain sentence in the row. The full
             // text goes to the log. The recovery text says what was done: workspaces closed,
             // saves queued, or the setting already on the new place (migrationFailureRow()).

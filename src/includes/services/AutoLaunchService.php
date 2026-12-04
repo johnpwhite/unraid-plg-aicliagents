@@ -240,7 +240,8 @@ class AutoLaunchService
         if (class_exists(StorageBackendMigrationService::class)) {
             StorageBackendMigrationService::status(); // Reconcile a worker that stopped before it held the lock.
             $backendGuard = StorageBackendMigrationService::acquireLaunchGuard(false);
-            if ($backendGuard === false || StorageBackendMigrationService::isMigrationInProgress()) {
+            // #1213: a storage path move that is queued or running also holds the sweep back.
+            if ($backendGuard === false || StorageBackendMigrationService::isMigrationInProgress() || StorageMountService::pathMoveActive()) {
                 StorageBackendMigrationService::releaseLaunchGuard($backendGuard);
                 if ($lockFh !== false) { @flock($lockFh, LOCK_UN); @fclose($lockFh); }
                 self::log("Auto-launch deferred: global storage migration is running (trigger=$reason)", AICLI_LOG_INFO);

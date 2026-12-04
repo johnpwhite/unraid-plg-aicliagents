@@ -223,7 +223,18 @@ function saveAICliAgentsManager(form, silent = false) {
                     + '</div>';
             }
 
-            aicliGuardedSwal({ title: "Migrate Storage?", text: msg, html: true, type: "warning", showCancelButton: true, confirmButtonText: "Yes, Migrate", cancelButtonText: "Cancel", closeOnConfirm: false, showLoaderOnConfirm: true }, restorePaths, function() {
+            // #1213: the move closes every open workspace. Say so, name them, and say that they open again, also when the move fails.
+            var openWs = pf.open_workspaces || [];
+            if (openWs.length > 0) {
+                var wsNames = $.map(openWs, function(w) { return '<b>' + esc(w.name) + '</b>'; }).join(', ');
+                msg += '<div data-testid="move-open-workspaces" style="margin-top:10px; padding:8px 10px; border-radius:4px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.45); text-align:left; font-size:12px;">'
+                    + '<i class="fa fa-exclamation-triangle"></i> <b>' + openWs.length + (openWs.length === 1 ? ' open workspace' : ' open workspaces') + ' will be closed</b> while the data moves: ' + wsNames + '. '
+                    + 'Each conversation is saved first. The workspaces open again when the move ends, and also when the move fails. '
+                    + 'The move runs in the background: you can leave this page, and the Activity tray shows the progress.'
+                    + '</div>';
+            }
+
+            aicliGuardedSwal({ title: "Migrate Storage?", text: msg, html: true, type: "warning", showCancelButton: true, confirmButtonText: (openWs.length > 0 ? "Close workspaces and move" : "Yes, Migrate"), cancelButtonText: "Cancel", closeOnConfirm: false, showLoaderOnConfirm: true }, restorePaths, function() {
                 // DO NOT save config here — execute_migrate saves it AFTER copying files.
                 // Saving first would update paths before migration, causing persist/consolidate
                 // to target the empty new path instead of the old path with actual data.

@@ -747,6 +747,14 @@ class TerminalHandler {
     private static function start($id) {
         $finishedRun = self::finishedScriptRunRefusal((string)$id, true);
         if ($finishedRun !== null) return $finishedRun;
+        if (\AICliAgents\Services\StorageMountService::pathMoveActive()) {
+            // #1213: a storage path move is queued or running (from its claim on).
+            return [
+                'status' => 'error',
+                'reason' => 'storage_move',
+                'message' => 'A storage move is running. Workspaces open again when it finishes.',
+            ];
+        }
         if (\AICliAgents\Services\StorageBackendMigrationService::isMigrationInProgress()) {
             return [
                 'status' => 'error',

@@ -75,12 +75,46 @@ class StorageMountService {
     }
 
     /**
-     * Return a transient exit-2 result when an exclusive path move owns the marker.
+     * #1213: is a storage PATH move queued or running? True from the moment the request takes its claim (before it closes
+     * the workspaces) to the end of the job, so it covers the time before the crash-safe marker exists. The browser opened
+     * the closed workspaces again in that time, and the move then failed at the home lock. Every launch and every mount
+     * asks this. A path move that is only a marker (a crashed one that boot resumes) is covered by the marker check.
+     * @phpstan-impure The claim file can appear or go between two checks.
+     */
+    public static function pathMoveActive(): bool {
+        require_once __DIR__ . '/FileStorage.php';
+        require_once __DIR__ . '/StoragePathMoveJobService.php';
+        return StoragePathMoveJobService::hasPending() || FileStorage::isMigrationInProgress();
+    }
+
+    /**
+     * #1213: the processes that hold the home mount lock of a user, for the log line of a lock timeout.
+     * Reads /proc/<pid>/fd only. Empty when nobody holds the file open.
+     * @return list<array{pid:int,cmd:string}>
+     */
+    public static function homeLockHolders(string $user): array {
+        $safeUser = preg_replace('/[^a-zA-Z0-9_.-]/', '_', $user) ?: 'unknown';
+        $lockFile = rtrim(SecretPaths::stateRoot(), '/') . "/home_mount_{$safeUser}.lock";
+        $real = @realpath($lockFile);
+        if ($real === false) return [];
+        $out = [];
+        foreach (@glob('/proc/[0-9]*/fd/*') ?: [] as $fd) {
+            if (@readlink($fd) !== $real) continue;
+            $pid = (int)explode('/', $fd)[2];
+            if (isset($out[$pid])) continue;
+            $cmd = trim(str_replace("\0", ' ', (string)@file_get_contents("/proc/$pid/cmdline")));
+            $out[$pid] = ['pid' => $pid, 'cmd' => substr($cmd !== '' ? $cmd : 'unknown', 0, 120)];
+        }
+        return array_values($out);
+    }
+
+    /**
+     * Return a transient exit-2 result when a path move owns the marker or the claim.
      * @phpstan-impure A move can start while a home mount waits for its lock.
      */
     private static function deferForPathMoveIfActive($user, int &$exit): bool {
         require_once __DIR__ . '/FileStorage.php';
-        if (!FileStorage::isMigrationInProgress()) return false;
+        if (!self::pathMoveActive()) return false;
         $exit = 2;
         $safeUser = preg_replace('/[^a-zA-Z0-9_-]/', '_', (string)$user);
         $marker = SecretPaths::stateRoot() . "/.bake_defer_reason_home_{$safeUser}";
@@ -629,7 +663,7 @@ class StorageMountService {
     public static function ensureAgentMounted($agentId, int &$exit = 0) {
         $exit = 1;
         require_once __DIR__ . '/FileStorage.php';
-        if (FileStorage::isMigrationInProgress()) return false;
+        if (FileStorage::isMigrationInProgress() || self::pathMoveActive()) return false;
 
         $mnt = AgentRegistry::agentPath($agentId);
         if (self::agentMountBlockedByBackendMigration()) {

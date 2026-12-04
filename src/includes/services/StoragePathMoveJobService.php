@@ -214,7 +214,31 @@ class StoragePathMoveJobService
         }
         self::writeResult($jobId, $res);
         self::release();
+        // #1213: a failed move opens the workspaces that it closed. The claim is released first, so the launch is not refused.
+        if (($res['status'] ?? '') !== 'ok') self::reopenWorkspaces((array)($opts['sessions_to_resume'] ?? []), $seams);
         return (($res['status'] ?? '') === 'ok') ? 0 : 1;
+    }
+
+    /**
+     * #1213: open again the workspaces that a failed move closed. After a good move the normal start path opens them.
+     * @param array<int,mixed> $ids
+     * @param array<string,callable> $seams test seam: reopen (fn(array $ids): void)
+     */
+    private static function reopenWorkspaces(array $ids, array $seams): void
+    {
+        $clean = [];
+        foreach ($ids as $id) {
+            $id = (string)$id;
+            if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) === 1) $clean[$id] = $id;
+        }
+        $clean = array_values($clean);
+        if ($clean === []) return;
+        try {
+            if (isset($seams['reopen'])) { ($seams['reopen'])($clean); return; }
+            AutoLaunchService::launchAllPending(null, 'storage_path_move_failed', $clean, true);
+        } catch (\Throwable $e) {
+            LogService::log('Could not open the workspaces again after the failed move: ' . $e->getMessage(), LogService::LOG_WARN, 'StoragePathMoveJobService');
+        }
     }
 
     /** End a job that never started the copy: result file, tray row, claim. */
