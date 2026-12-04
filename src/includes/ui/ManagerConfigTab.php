@@ -2208,7 +2208,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
             <?=aicli_card_close()?>
             <?=aicli_card_open('ssh', 'fa-key', 'SSH keys', 'Loading…', 'card-ssh',
                 '<button type="button" onclick="aicliShowSshHelp()" class="aicli-btn-slim" title="How to generate an SSH public key" style="font-size:10px;">'
-                . '<i class="fa fa-question-circle"></i> Help</button>')?>
+                . '<i class="fa fa-question-circle"></i> How to make a key</button>')?>
                     <dl>
                         <dt>Allow ssh launch links <?=aicli_help_btn('ssh-links-enabled', 'Allow ssh launch links')?></dt>
                         <dd>

@@ -2403,6 +2403,10 @@
         letter-spacing: 0 !important; text-transform: none !important;
         cursor: pointer;
     }
+    /* #1211: the (i) of the Health chip is the last item of the tab row. Its -12 px right margin let the 44 px hit area
+       reach 12 px past the right edge of Unraid's scrolling content box, and a sideways bar showed under the cards.
+       At the end of the row the margin is 0, so the button ends at the edge. */
+    #aicli-health-chip + .aicli-help-btn { margin-right: 0 !important; }
     .aicli-help-btn:hover, .aicli-help-btn[aria-expanded="true"] {
         background: var(--mild-background-color, rgba(128,128,128,0.18)) !important;
         background-clip: content-box !important;
@@ -2529,7 +2533,9 @@
     .aicli-search-hide { display: none !important; }
     @media (max-width: 480px) { .aicli-settings-search { flex: 1 1 100%; } .aicli-settings-search input { width: 100%; min-height: 44px; } }
     .aicli-saved-tick { display: inline-block; font-size: 12px; font-weight: 600; color: var(--aicli-text, var(--text-color, #1c1b1b)); }
-    .aicli-sr-only { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+    /* #1211: left: 0 keeps the box at the left edge. Its static position was the right end of the toolbar row, and its 1 px reached past
+       the right edge of the page and made the content box scroll sideways. */
+    .aicli-sr-only { position: absolute !important; left: 0; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
     @media (prefers-reduced-motion: reduce) {
         .aicli-card-chevron { transition: none; }
         .aicli-card--moving { transition: none; }
