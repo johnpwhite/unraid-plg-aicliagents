@@ -37,6 +37,8 @@ final class ProtectionChangeRecorder {
         'guard_helper_secrets'          => 'Keep shared secrets from helpers',
         'hub_secret_launcher'           => 'Keep Config Hub secrets out of shared agent files',
         'guard_allow_git_index'         => 'Allow git index reads through the guard',
+        // BOOT_DISK_SPACE.md R8 (#1203).
+        'boot_write_limit_pct'          => 'Boot disk write limit (percent)',
         // RELAY_NOTICE_WORDING.md (#1082): a direct message mode and custom typed notice.
         'relay_dm_mode'                 => 'Relay direct-message handling',
         'relay_dm_act_custom'           => 'Relay direct-message notice text',

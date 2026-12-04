@@ -89,6 +89,11 @@
         return (a.meta && a.meta.chip) ? a.meta.chip : String(a.status || '');
     }
 
+    /** #1203: the action a failed row offers (meta.action), or '' when none is known. Only the clean-up exists today. */
+    function failedActionOf(a) {
+        var act = a && a.status === 'failed' && a.meta && typeof a.meta.action === 'string' ? a.meta.action : '';
+        return act === 'remove_old_versions' ? act : '';
+    }
     // R5: a FAILED row with a recovery sentence (anything but the hook word `retry`) shows it as the grey line.
     function recoveryText(a) {
         var r = a.recovery;
@@ -1067,14 +1072,14 @@
          * #656: a refusal (status error) or an unreadable reply is shown in the row, and the
          * next poll draws the button enabled again. Before, the reply was dropped.
          */
-        _startHomeJob(action, user, opId) {
+        _startHomeJob(action, user, opId, params) {
             var self = this;
             var fail = function (message) {
                 self._relayNote[opId] = message;
                 self._render();
                 self._poll();
             };
-            ajaxFetch(action, { type: 'home', id: user })
+            ajaxFetch(action, params || { type: 'home', id: user })
                 .then(function (r) {
                     return Promise.resolve().then(function () { return r.json(); }).then(
                         function (res) { return { res: res }; },
@@ -1414,6 +1419,15 @@
                         });
                         return;
                     }
+                    // #1203: a failed upgrade that the boot disk space check refused offers the clean-up. A person
+                    // clicks it; it queues the same job as Storage, Boot disk space, Remove old versions.
+                    if (act === 'remove_old_versions') {
+                        var rAgent = el.getAttribute('data-agent') || 'all';
+                        el.disabled = true;
+                        el.textContent = 'Starting…';
+                        self._startHomeJob('remove_old_versions', '', opId, { agent: rAgent });
+                        return;
+                    }
                     if (act === 'stop_background_job') {
                         var jobId = el.getAttribute('data-jobid') || '';
                         self._stopBackgroundJob(jobId, opId, el);
@@ -1536,6 +1550,13 @@
                 btns += '<button class="btn" data-act="dismiss_activity" data-opid="' + esc(a.opId) + '"'
                     + (isLocal ? ' data-local="1"' : '') + '>Dismiss</button>';
             }
+            // #1203: the person-only clean-up that a boot disk space refusal offers.
+            if (a.status === 'failed' && failedActionOf(a) === 'remove_old_versions' && !isLocal) {
+                btns += '<button class="btn force" data-act="remove_old_versions" data-opid="' + esc(a.opId) + '"'
+                    + ' data-agent="all"' // the space is short on the whole boot disk, so every agent is cleaned
+                    + ''
+                    + ' title="Removes the old versions of agents that no open workspace uses. Versions in use stay.">Remove old versions</button>';
+            }
             // #1199: a card that points to the Debug Console (server flag meta.debugConsole) opens it in a new tab.
             if (a.status === 'failed' && a.meta && a.meta.debugConsole === true) {
                 btns += '<button class="btn" data-act="open_debug_console" title="Opens the Debug Console in a new tab.">Open Debug Console</button>';
@@ -1578,7 +1599,7 @@
     AicliActivityTray.layout = { clearAvoid: _clearAvoid, pillShortText: _pillShortText };
     // Pure row rules (ACTIVITY_TRAY_PLAIN_NOTICES.md), read by ui-build/src/__tests__/activityTrayRows.test.ts.
     AicliActivityTray.rules = {
-        stepText: stepText, pillWord: pillWord, greyLine: greyLine, actorLine: actorLine, ageText: ageText,
+        stepText: stepText, failedActionOf: failedActionOf, pillWord: pillWord, greyLine: greyLine, actorLine: actorLine, ageText: ageText,
         isRecord: isRecord, showsCancel: showsCancel, statementText: statementText, cardOf: cardOf, threeWay: threeWay,
         focusKeyOf: focusKeyOf, focusSelectorOf: focusSelectorOf, historyRemember: historyRemember, historyEarlier: historyEarlier, announcementFor: announcementFor,
         waitsForPerson: waitsForPerson, orderForTray: orderForTray, orderWhileOpen: orderWhileOpen

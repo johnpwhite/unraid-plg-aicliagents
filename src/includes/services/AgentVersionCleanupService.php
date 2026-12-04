@@ -148,6 +148,48 @@ class AgentVersionCleanupService {
     }
 
     /**
+     * #1203: which open workspaces keep old versions. From the skipped list of a remove, one row for each agent
+     * whose kept version a workspace still uses: the workspace names (each once) and the bytes that the kept
+     * versions hold. A version that only a process or a mount holds is not listed. Pure when the two callables
+     * are pure.
+     * @param array<int,array{agent:string,path:string,reason:string}> $skipped
+     * @param callable(string):int $sizeOf bytes held by a path
+     * @param callable(string):string $nameOf workspace name for a session id (empty when unknown)
+     * @return array<int,array{agent:string,workspaces:string[],bytes:int}>
+     */
+    public static function keptByWorkspaces(array $skipped, callable $sizeOf, callable $nameOf): array {
+        $by = [];
+        $seenPath = [];
+        foreach ($skipped as $s) {
+            $reason = (string)($s["reason"] ?? "");
+            if (!preg_match_all("/workspace ([A-Za-z0-9_-]+)/", $reason, $m)) continue;
+            $agent = (string)($s["agent"] ?? "");
+            $path = (string)($s["path"] ?? "");
+            if ($agent === "") continue;
+            if (!isset($by[$agent])) $by[$agent] = ["agent" => $agent, "workspaces" => [], "bytes" => 0];
+            foreach ($m[1] as $sid) {
+                $n = trim($nameOf($sid));
+                if ($n === "") $n = "an unnamed workspace";
+                if (!in_array($n, $by[$agent]["workspaces"], true)) $by[$agent]["workspaces"][] = $n;
+            }
+            if ($path !== "" && !isset($seenPath[$path])) {
+                $seenPath[$path] = true;
+                $by[$agent]["bytes"] += max(0, (int)$sizeOf($path));
+            }
+        }
+        return array_values($by);
+    }
+
+    /** #1203: the allocated bytes of a kept version, 0 when it cannot be read (a short du, never in a web request). */
+    public static function pathBytes(string $path): int {
+        if ($path === "" || !is_dir($path)) return 0;
+        $out = [];
+        // nosemgrep: php.lang.security.exec-use.exec-use
+        exec("timeout 60 du -sB1 " . escapeshellarg($path) . " 2>/dev/null", $out);
+        return (int)preg_replace("/\s.*$/s", "", (string)($out[0] ?? "0"));
+    }
+
+    /**
      * Remove the old versions now. Each clean-up takes its own lock without
      * waiting and never removes a version in use.
      * @return array{status:string,freed_bytes:int,removed:array,kept:array,skipped:array,log:array}

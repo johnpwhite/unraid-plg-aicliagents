@@ -48,6 +48,8 @@ class BootSpaceService
     public const EARLY_PCT = 80;
     public const WARN_PCT = 85;
     public const CRITICAL_PCT = 95;
+    /** #1203: the default of the setting boot_write_limit_pct (80 to 99). */
+    public const WRITE_LIMIT_PCT = 95;
     public const CLEAR_PCT = 77;
     /** A superseded layer image must be older than this many seconds, so a bake that just ended is not touched. */
     public const SUPERSEDED_MIN_AGE = 3600;
@@ -70,6 +72,20 @@ class BootSpaceService
         if ($warn < $early) $warn = $early;
         if ($critical < $warn) $critical = $warn;
         return ['early' => $early, 'warn' => $warn, 'critical' => $critical, 'clear' => $early - 3];
+    }
+
+    /**
+     * The boot disk write limit in percent (setting boot_write_limit_pct, #1203). A value outside 80 to 99,
+     * or one that is not a whole number, gives the default 95. The shell twin is `_boot_write_limit_pct`.
+     * @param array<string,mixed>|null $config
+     */
+    public static function writeLimitPct(?array $config = null): int
+    {
+        $config = $config ?? ConfigService::getConfig();
+        $v = $config['boot_write_limit_pct'] ?? self::WRITE_LIMIT_PCT;
+        if (!is_scalar($v) || preg_match('/^\d{2,3}$/D', (string)$v) !== 1) return self::WRITE_LIMIT_PCT;
+        $n = (int)$v;
+        return ($n < 80 || $n > 99) ? self::WRITE_LIMIT_PCT : $n;
     }
 
     /**
@@ -277,15 +293,14 @@ class BootSpaceService
 
     /**
      * The guard for large writes to the boot disk (docs/specs/BOOT_DISK_SPACE.md R8, #724). The plugin
-     * refuses a large write that would push the boot disk over WARN_PCT (85 %), the level that the card and
-     * the push notice already use. The shell twin is `_boot_level_need_mb` in scripts/storage/common.sh
+     * refuses a large write that would push the boot disk over the setting boot_write_limit_pct (default 95 %). The shell twin is `_boot_level_need_mb` in scripts/storage/common.sh
      * (used by `_layer_fits_space`); a test pins that the limits match.
      *
      * Pure rule. Used and total are in bytes. Returns the use after the write in percent, and how much
      * must be freed first (0 when the write is allowed).
      * @return array{allowed:bool,after_pct:float,now_pct:float,free_first:int}
      */
-    public static function writeCheck(int $total, int $used, int $bytes, int $limitPct = self::WARN_PCT): array
+    public static function writeCheck(int $total, int $used, int $bytes, int $limitPct = self::WRITE_LIMIT_PCT): array
     {
         if ($total <= 0) return ['allowed' => true, 'after_pct' => 0.0, 'now_pct' => 0.0, 'free_first' => 0];
         $after = $used + max(0, $bytes);
@@ -326,10 +341,11 @@ class BootSpaceService
             while ($probe !== '' && $probe !== '/' && !file_exists($probe)) $probe = dirname($probe);
             $total = (int)@disk_total_space($probe); $used = max(0, $total - (int)@disk_free_space($probe));
         }
-        $c = self::writeCheck($total, $used, $bytes);
+        $limit = self::writeLimitPct($seams['config'] ?? null);
+        $c = self::writeCheck($total, $used, $bytes, $limit);
         if ($c['allowed']) return null;
         $msg = 'Not started: ' . $what . ' needs ' . self::human($bytes) . ' on the boot disk. The boot disk is ' . $c['now_pct']
-            . ' % full, and this would make it ' . $c['after_pct'] . ' % full. The plugin keeps it below ' . self::WARN_PCT
+            . ' % full, and this would make it ' . $c['after_pct'] . ' % full. The plugin keeps it below ' . $limit
             . ' %. Free at least ' . self::human($c['free_first']) . ' first (Storage, Boot disk space shows what uses it).';
         if (empty($seams['no_track'])) {
             try {

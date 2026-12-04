@@ -523,7 +523,17 @@ do_stage() {
         # live tree on a full drive.
         local reason="stage_failed"
         if [ "$ex" -eq 2 ]; then reason="$(_read_defer_reason)"; [ -n "$reason" ] || reason="stage_failed"; fi
-        emit_json "$ex" "$(_outcome_for "$ex")" "$reason" "$events"
+        # #1203: a no_space refusal carries its figures (need, free, limit) so the card can name them.
+        local detail="" dn df dl
+        if [ "$reason" = "no_space" ] && [ -f "${MOUNT_ROOT}/.bake_defer_detail_${TYPE}_${_LOCK_ID}" ]; then
+            read -r dn df dl < "${MOUNT_ROOT}/.bake_defer_detail_${TYPE}_${_LOCK_ID}" 2>/dev/null || true
+            case "$dn$df$dl" in
+                *[!0-9]*|"") : ;;
+                *) detail="{\"need_mb\":$dn,\"free_mb\":$df,\"limit_pct\":$dl}" ;;
+            esac
+            rm -f "${MOUNT_ROOT}/.bake_defer_detail_${TYPE}_${_LOCK_ID}" 2>/dev/null || true
+        fi
+        emit_json "$ex" "$(_outcome_for "$ex")" "$reason" "$events" "$detail"
         exit "$ex"
     fi
     # The staging mount path is what the installer needs; emit_json's payload is

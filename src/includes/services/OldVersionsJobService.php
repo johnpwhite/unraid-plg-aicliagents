@@ -94,6 +94,15 @@ class OldVersionsJobService
         $kept = (int)($r['skipped'] ?? 0);
         $s = sprintf('Removed %d old item(s) and freed %s.', $n, BootSpaceService::human((int)($r['freed_bytes'] ?? 0)));
         if ($kept > 0) $s .= sprintf(' %d item(s) stayed (in use, or busy).', $kept);
+        // #1203: who keeps them, so the person knows what to restart.
+        $rows = [];
+        foreach ((array)($r['kept'] ?? []) as $k) {
+            $names = array_map('strval', (array)($k['workspaces'] ?? []));
+            if (!$names) continue;
+            $agent = UtilityService::trayAgentName((string)($k['agent'] ?? ''));
+            $rows[] = $agent . ' (' . max(1, (int)round((int)($k['bytes'] ?? 0) / 1048576)) . ' MB) is used by ' . implode(', ', $names);
+        }
+        if ($rows) $s .= ' ' . implode('; ', $rows) . '. Restart those workspaces, then remove old versions again.';
         return $s;
     }
 
@@ -135,6 +144,15 @@ class OldVersionsJobService
                 'removed' => count((array)($res['removed'] ?? [])),
                 'skipped' => count((array)($res['skipped'] ?? [])),
             ];
+            // #1203: name the workspaces that keep old versions and the space they hold.
+            $sizeOf = $seams['size'] ?? [AgentVersionCleanupService::class, 'pathBytes'];
+            $nameOf = $seams['name'] ?? static fn(string $id): string => ConfigService::workspaceName($id);
+            try {
+                $kept = AgentVersionCleanupService::keptByWorkspaces((array)($res['skipped'] ?? []), $sizeOf, $nameOf);
+            } catch (\Throwable $e) {
+                $kept = [];
+            }
+            if ($kept) $out['kept'] = $kept;
             if ($failed) $out['message'] = (string)($res['message'] ?? 'The clean-up did not finish.');
             self::writeResult($jobId, $out);
             $code = $failed ? 1 : 0;

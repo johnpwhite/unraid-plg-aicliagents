@@ -158,6 +158,7 @@ The status line shows the kind of storage of the homes and of the agents, for ex
 | **Warn when the boot drive is full within** | The Activity tray warns when measured free space may run out within this time. The warning needs both one-hour and six-hour samples, unless the one-hour rate is exceptionally high. | 12 hours | 0 (off); 1 to 72 hours | Raise it to see the warning sooner. | Saves. The tray warns after the next measurement. | Yes, an agent may only raise it. |
 | **Boot drive early warning at** | Shows an early warning in the **Boot disk space** card and the Activity tray. The warning clears three points below this value. | 80 % full | 50 to 95 | Lower it to see the warning sooner. | Saves. The three levels must stay in order. | Yes, an agent may only lower it. |
 | **Boot drive warning with a notice at** | Sends an Unraid notice at this level, at most once in six hours. | 85 % full | 55 to 97 | Lower it to send the notice sooner. | Saves. The three levels must stay in order. | Yes, an agent may only lower it. |
+| **Boot disk write limit** | The plugin does not start a large write to the boot disk, such as an agent upgrade, that would push the disk above this percent full. When it refuses, the Activity tray says how much space is needed and how much is free. | 95 % full | 80 to 99 | Lower it to keep more free space on the boot disk. Raise it to allow upgrades when the disk is nearly full. Above 95 % leaves very little room; a later save can fill the disk. | Saves. It is one value for the whole server; no workspace or agent has its own. Every change is written to the Activity log. | Yes, an agent may only lower it. |
 | **Boot drive critical at** | Sends the Unraid notice with critical severity at this level. | 95 % full | 60 to 99 | Lower it to mark the notice critical sooner. | Saves. The three levels must stay in order. | Yes, an agent may only lower it. |
 
 #### Advanced
@@ -765,6 +766,7 @@ Open the "..." menu of a workspace row to reach these. On a phone, the menu rows
 
 - **2026-12-03** — The row menu labels changed: **Share protections…**, **Continue later…**, **Voice and speed…**. Spec `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, issue #1207.
 - **2026-12-03** — New settings **Upgrade stops Codex workspace servers** and **Block new Codex server starts after an upgrade** (#1201).
+- **2026-12-03** — New setting **Boot disk write limit** in the **Storage** card (default 95 % full, was a fixed 85 %). Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1203.
 - **2026-12-02** — **Memory for caches, per home**: a full cache gives one Activity notice, and the plugin removes old unpacked agent versions from it (docs/specs/BOOT_DISK_SPACE.md, #1188).
 
 - **2026-12-02** — New row **Close a reported sub-agent at the latest after** in the card **Sub-agent workspaces** (default 15 minutes). A sub-agent that reported but is not closed is also closed after 2 minutes when it has no close mark, no longer uses a sub-agent slot, and shows "reported, waiting to close" in the drawer. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #1185.

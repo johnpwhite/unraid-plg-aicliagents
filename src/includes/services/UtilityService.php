@@ -389,9 +389,11 @@ class UtilityService {
                 // trace) goes to the log. The tray gets one sentence.
                 LogService::log("Install of $agentId failed: $message" . ((string)$reason !== '' ? " — $reason" : ''), LogService::LOG_ERROR, "UtilityService");
                 $f = self::trayInstallFailure((string)$message, (string)$reason);
-                ActivityService::fail($opId, $f['error'], $f['recovery'], [
-                    'type' => 'install', 'label' => $title, 'step' => '',
-                ]);
+                $failExtra = ['type' => 'install', 'label' => $title, 'step' => ''];
+                $failAction = self::trayInstallFailureAction((string)$message, (string)$reason);
+                // Always set: a later failure of the same install must clear the action of an earlier one.
+                $failExtra['meta'] = ['action' => (string)$failAction, 'agent' => (string)$agentId];
+                ActivityService::fail($opId, $f['error'], $f['recovery'], $failExtra);
             } else {
                 ActivityService::update($opId, [
                     'type'     => 'install',
@@ -517,7 +519,42 @@ class UtilityService {
         if (strpos($m, 'emergency install not available') === 0) return ['error' => 'An emergency install is not possible for this agent.', 'recovery' => 'Start the array and try again.'];
         if (strpos($m, 'emergency install failed') === 0) return ['error' => 'The emergency install did not finish.', 'recovery' => $console];
         if (strpos($m, 'fatal error') === 0) return ['error' => 'The installer stopped with an error.', 'recovery' => $console];
+        // #1203: the installer's own plain sentence beats the generic one. A plain reason is a sentence that
+        // ends with a full stop, with no path, no trace and no code word. The first sentence is the red line;
+        // the rest is the grey line.
+        $plain = self::plainInstallReason($reason);
+        if ($plain !== null) return $plain;
         return ['error' => 'The installer did not finish.', 'recovery' => $console];
+    }
+
+    /**
+     * #1203: split an installer reason into the red sentence and the recovery sentence, or null when the
+     * reason is not plain (empty, a code word, a path, a trace, no full stop). Pure.
+     * @return array{error:string,recovery:?string}|null
+     */
+    public static function plainInstallReason(string $reason): ?array {
+        $r = trim($reason);
+        if ($r === '' || strlen($r) > 400 || strpos($r, "\n") !== false) return null;
+        if (!preg_match('/^[A-Z][^\/]*\.$/D', $r)) return null;
+        if (preg_match('#\.php|/usr/|/tmp/|/boot/|\#\d|[a-z]+_[a-z_]+|FATAL|Check logs|==>#', $r)) return null;
+        if (strlen($r) < 12 || !preg_match('/\s/', $r)) return null;
+        $parts = preg_split('/(?<=\.)\s+/', $r, 2) ?: [$r];
+        $rest = isset($parts[1]) ? trim($parts[1]) : '';
+        return ['error' => $parts[0], 'recovery' => $rest !== '' ? $rest : 'Details are in the Debug Console.'];
+    }
+
+    /**
+     * #1203: the action a failed install card offers. 'remove_old_versions' for a boot disk space refusal,
+     * otherwise null. The tray draws the button; only a person can click it. Pure.
+     */
+    public static function trayInstallFailureAction(string $message, string $reason): ?string {
+        $r = trim($reason);
+        if (strpos($r, 'This upgrade would fill the boot disk past the') === 0
+            || strpos($r, 'This upgrade needs about ') === 0
+            || strpos($r, 'No space on the boot disk for the new version.') === 0) {
+            return 'remove_old_versions';
+        }
+        return null;
     }
 
     /**

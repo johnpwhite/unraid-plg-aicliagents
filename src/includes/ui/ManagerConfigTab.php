@@ -794,6 +794,17 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </div>
                             <?=aicli_help_panel('boot-space-critical-pct')?>
                         </dd>
+
+                        <dt>Boot disk write limit <?=aicli_help_btn('boot-write-limit-pct', 'Boot disk write limit')?></dt>
+                        <dd>
+                            <div class="input-row">
+                                <input type="number" name="boot_write_limit_pct" aria-label="Boot disk write limit" data-testid="boot-write-limit-pct"
+                                       value="<?=htmlspecialchars((string)($config['boot_write_limit_pct'] ?? '95'), ENT_QUOTES, 'UTF-8')?>"
+                                       min="80" max="99" step="1" style="width: 110px !important; flex-shrink: 0;" <?=$autoSave?>>
+                                <span style="font-size:11px; opacity:0.7; margin-left:8px;">percent full</span>
+                            </div>
+                            <?=aicli_help_panel('boot-write-limit-pct')?>
+                        </dd>
                     </dl>
             <?=aicli_adv_open('storage', 'Storage')?>
                     <?php /* Phase 5: hidden when every home is a plain folder. The saved kind decides at render time (this style rule, no flash); aicliRenderKindState() in ManagerScripts.php then follows the real storage status. */ ?>

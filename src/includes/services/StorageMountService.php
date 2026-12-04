@@ -1429,6 +1429,7 @@ class StorageMountService {
     {
         // $agentBase is a test seam: the agents root a staging mount must lie under.
         self::$lastStageRefusal = '';
+        self::$lastStageDetail = null;
         $persistPath = StoragePathResolver::agentPersistPath();
         if (!self::isPathAvailable($persistPath)) {
             LogService::log("stageAgentInstall($agentId): storage path $persistPath is not accessible.", LogService::LOG_WARN, "StorageMountService");
@@ -1442,6 +1443,7 @@ class StorageMountService {
             . " --persist " . escapeshellarg($persistPath) . " 2>/dev/null", $out, $res);
         if ((int)$res !== 0) {
             self::$lastStageRefusal = self::stageRefusalFromJson(implode("\n", $out));
+            self::$lastStageDetail = self::stageRefusalDetailFromJson(implode("\n", $out));
             LogService::log("stageAgentInstall($agentId): staging failed (exit $res"
                 . (self::$lastStageRefusal !== '' ? ', reason ' . self::$lastStageRefusal : '') . ')', LogService::LOG_WARN, "StorageMountService");
             return null;
@@ -1461,6 +1463,32 @@ class StorageMountService {
     public static function lastStageRefusal(): string
     {
         return self::$lastStageRefusal;
+    }
+
+    /** The figures of the last no_space refusal ({need_mb, free_mb, limit_pct}), or null (#1203). */
+    private static ?array $lastStageDetail = null;
+
+    public static function lastStageDetail(): ?array
+    {
+        return self::$lastStageDetail;
+    }
+
+    /**
+     * The figures of a no_space refusal in a failed storagectl `stage` response (#1203): need_mb, free_mb and
+     * limit_pct, all whole numbers. Null when the response has none. Pure.
+     * @return array{need_mb:int,free_mb:int,limit_pct:int}|null
+     */
+    public static function stageRefusalDetailFromJson(string $json): ?array
+    {
+        $data = json_decode(trim($json), true);
+        $p = is_array($data) ? ($data['payload'] ?? null) : null;
+        if (!is_array($p)) return null;
+        $out = [];
+        foreach (['need_mb', 'free_mb', 'limit_pct'] as $k) {
+            if (!isset($p[$k]) || !is_int($p[$k]) || $p[$k] < 0) return null;
+            $out[$k] = $p[$k];
+        }
+        return $out;
     }
 
     /**

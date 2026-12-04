@@ -92,6 +92,8 @@ class ConfigService {
             'boot_space_warn_pct' => '85',
             'boot_space_critical_pct' => '95',
             'boot_fill_warn_hours' => '12',
+            // #1203 (BOOT_DISK_SPACE.md R8): a large write to the boot disk keeps the use at or below this percent. 80 to 99.
+            'boot_write_limit_pct' => '95',
             // BOOT_DISK_SPACE.md R4: 1 = each agent keeps its previous version for rollback;
             // 0 = only the version in use stays (saves space on the boot disk).
             'keep_previous_version' => '1',
@@ -782,6 +784,11 @@ class ConfigService {
         }
         if (array_key_exists('secret_snapshot_limit_seconds', $newConfig)) {
             $newConfig['secret_snapshot_limit_seconds'] = (string)SecretGuardService::normaliseSnapshotLimitSeconds($newConfig['secret_snapshot_limit_seconds']);
+        }
+
+        // #1203: the boot disk write limit is 80 to 99 percent. A bad value becomes the default 95.
+        if (array_key_exists('boot_write_limit_pct', $newConfig)) {
+            $newConfig['boot_write_limit_pct'] = (string)BootSpaceService::writeLimitPct(['boot_write_limit_pct' => $newConfig['boot_write_limit_pct']]);
         }
 
         // AGENT_SPAWN_WORKSPACE.md: the helper-workspace settings. The two switches are 0 or 1. Each cap is a

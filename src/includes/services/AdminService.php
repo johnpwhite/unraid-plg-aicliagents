@@ -669,6 +669,7 @@ class AdminService {
             'boot_space_early_pct'              => ['group' => 'storage', 'description' => 'Boot drive early warning level, in percent full (50 to 95, default 80). An agent may lower it to warn earlier.'],
             'boot_space_warn_pct'               => ['group' => 'storage', 'description' => 'Boot drive warning level, in percent full (55 to 97, default 85). An agent may lower it to warn earlier.'],
             'boot_space_critical_pct'           => ['group' => 'storage', 'description' => 'Boot drive critical level, in percent full (60 to 99, default 95). An agent may lower it to warn earlier.'],
+            'boot_write_limit_pct'              => ['group' => 'storage', 'description' => 'Boot disk write limit, in percent full (80 to 99, default 95): the plugin starts no large write to the boot disk, such as an agent upgrade, that would push the use above this. An agent may lower it to be stricter, but only a person can raise it.'],
             'boot_fill_warn_hours'              => ['group' => 'storage', 'description' => 'Warn when the boot drive may fill within this many hours (0 to 72, default 12; 0 turns the warning off). An agent may raise the value but cannot turn the warning off.'],
 
             // RESPONSIVE_PRIORITY.md
@@ -1194,6 +1195,7 @@ class AdminService {
         'boot_space_warn_pct'             => ['min' => 55, 'max' => 97],
         'boot_space_critical_pct'         => ['min' => 60, 'max' => 99],
         'boot_fill_warn_hours'            => ['min' => 0, 'max' => 72],
+        'boot_write_limit_pct'            => ['min' => 80, 'max' => 99],
     ];
 
     /** AGENT_SELF_SERVICE.md R6: the one dynamic key family, `node_memory_<agentId>` (Store tab bounds). */
@@ -2159,6 +2161,9 @@ class AdminService {
         'boot_space_warn_pct'             => ['kind' => 'lower'],
         'boot_space_critical_pct'         => ['kind' => 'lower'],
         'boot_fill_warn_hours'            => ['kind' => 'higher'],
+        // #1203: a lower limit refuses more writes, so lower is stricter.
+        // The agent path takes plain digits only and compares the EFFECTIVE values (writeLimitPct), so a stored value that the plugin reads as 95 counts as 95.
+        'boot_write_limit_pct'            => ['kind' => 'lower', 'whole_number' => true, 'effective' => 'boot_write_limit_pct'],
     ];
 
     /**
@@ -2244,6 +2249,8 @@ class AdminService {
     public static function agentSettingRefusal(string $key, string $new, ?string $current = null): ?string {
         $rule = self::settingDirectionRule($key);
         if ($rule === null) return null;
+        // #1203: a limit that the plugin rounds on save takes plain digits only from an agent (not 90.5, 9.9e1 or ' 99').
+        if (!empty($rule['whole_number']) && !ctype_digit($new)) return 'Use a whole number, for example 90.';
         // A value the plain validation refuses gets that clearer message from setSetting().
         if (!self::settingValueAllowed($key, $new)) return null;
         if ($current === null) {
@@ -2268,6 +2275,12 @@ class AdminService {
         if ($kind === 'subset') {
             // A longer or different exclude list protects fewer files. Only a list inside the current one is stricter.
             return array_diff(self::parseLines($new), self::parseLines($current)) === [] ? null : $message;
+        }
+        if (isset($rule['effective']) && $rule['effective'] === 'boot_write_limit_pct') {
+            // Compare what the plugin really applies: a stored 100 or a bad value is read as 95.
+            $newEff = BootSpaceService::writeLimitPct(['boot_write_limit_pct' => $new]);
+            $curEff = BootSpaceService::writeLimitPct(['boot_write_limit_pct' => $current]);
+            return $newEff > $curEff ? $message : null;
         }
         $ns = self::settingStrictness($key, $new);
         $cs = self::settingStrictness($key, $current);

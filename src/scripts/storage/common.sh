@@ -477,16 +477,34 @@ _layer_total_bytes() {
     printf '%d\n' "$sum"
 }
 
+# _boot_write_limit_pct -> the boot disk write limit in percent (#1203). The person sets it on the Settings
+# page (cfg key boot_write_limit_pct, 80 to 99, server default 95). AICLI_BOOT_WRITE_LIMIT_PCT (1 to 100;
+# 100 turns the rule off) is a test and emergency hook and wins. A missing or bad cfg value gives 95.
+# Self-contained cfg read: common.sh may be sourced without resolve_paths.sh.
+_boot_write_limit_pct() {
+    local raw="" cfg="${PLUGIN_BASE:-}/unraid-aicliagents.cfg"
+    if [ -n "${AICLI_BOOT_WRITE_LIMIT_PCT:-}" ]; then
+        raw="$AICLI_BOOT_WRITE_LIMIT_PCT"
+        case "$raw" in ''|*[!0-9]*) raw=95 ;; esac
+        [ "$raw" -ge 1 ] || raw=95
+        printf '%d\n' "$raw"; return 0
+    fi
+    [ -f "$cfg" ] && raw="$(grep -oP '^boot_write_limit_pct="?\K[0-9]+' "$cfg" 2>/dev/null | head -1)"
+    case "$raw" in ''|*[!0-9]*) raw=95 ;; esac
+    if [ "$raw" -lt 80 ] || [ "$raw" -gt 99 ]; then raw=95; fi
+    printf '%d\n' "$raw"
+}
+
 # _boot_level_need_mb <path> <estimate_bytes> — #724 (R8): the free space in MB that a large write of
-# about <estimate_bytes> (+10 %) needs so that the boot disk stays at or below AICLI_BOOT_WRITE_LIMIT_PCT
-# (default 85, the level of the card and the push notice; the PHP twin is BootSpaceService::writeGuard).
+# about <estimate_bytes> (+10 %) needs so that the boot disk stays at or below the boot disk write limit
+# (_boot_write_limit_pct, default 95; the PHP twin is BootSpaceService::writeGuard).
 # free >= estimate + (100 - limit) % of the disk size. Prints 0 when <path> is not on the boot disk (the
 # file system of AICLI_BOOT_PATH, default /boot), when the size is unknown, or when the limit is 100 or more.
 # A small config write never calls this.
 _boot_level_need_mb() {
-    local path="${1:-}" est="${2:-0}" limit="${AICLI_BOOT_WRITE_LIMIT_PCT:-85}" bootp="${AICLI_BOOT_PATH:-/boot}" d1 d2 size_mb
+    local path="${1:-}" est="${2:-0}" limit bootp="${AICLI_BOOT_PATH:-/boot}" d1 d2 size_mb
     case "$est" in ''|*[!0-9]*) est=0 ;; esac
-    case "$limit" in ''|*[!0-9]*) limit=85 ;; esac
+    limit="$(_boot_write_limit_pct)"
     if [ "$limit" -ge 100 ] || [ -z "$path" ]; then printf '0\n'; return 0; fi
     d1="$(stat -c %d "$path" 2>/dev/null)"; d2="$(stat -c %d "$bootp" 2>/dev/null)"
     if [ -z "$d1" ] || [ "$d1" != "$d2" ]; then printf '0\n'; return 0; fi
@@ -496,7 +514,7 @@ _boot_level_need_mb() {
 }
 
 # _layer_fits_space <persist> <estimate_bytes> [save]
-# (the optional third argument "save" skips the 85 % level rule, see below)
+# (the optional third argument "save" skips the boot disk write limit rule, see below)
 # #338 (2026-09-26, .4 reached 100 % /boot): true when the persist target has
 # room for a new layer of about <estimate_bytes> (+10 %) plus a margin
 # (AICLI_LAYER_SPACE_MARGIN_MB, default 64). A bake or pack must not START when
@@ -509,14 +527,16 @@ _layer_fits_space() {
     case "$est" in ''|*[!0-9]*) est=0 ;; esac
     case "$margin" in ''|*[!0-9]*) margin=64 ;; esac
     _FIT_NEED_MB=$(( (est + est / 10 + 1048575) / 1048576 + margin ))
-    # #724 (R8): on the boot disk the write must also keep the use at or below 85 %. The figure is the
+    # #724 (R8): on the boot disk the write must also keep the use at or below the write limit. The figure is the
     # free space that this needs, so the callers' "needs about N MB, M MB free" text stays true.
     # John, 2026-10-24: "never hold back saves". The third argument "save" (a home bake, a home or agent
     # merge) skips the level rule: such a write keeps the old rule only (defer when the disk is really full).
     level_need=0
     [ "${3:-}" = "save" ] || level_need="$(_boot_level_need_mb "$persist" "$est")"
     case "$level_need" in ''|*[!0-9]*) level_need=0 ;; esac
-    [ "$level_need" -gt "$_FIT_NEED_MB" ] && _FIT_NEED_MB="$level_need"
+    # #1203: the callers read _FIT_LEVEL_MB to learn whether the boot disk write limit set the figure.
+    _FIT_LEVEL_MB=0
+    [ "$level_need" -gt "$_FIT_NEED_MB" ] && { _FIT_LEVEL_MB="$level_need"; _FIT_NEED_MB="$level_need"; }
     free="$(df -Pm "$persist" 2>/dev/null | awk 'NR==2 {print $4}')"
     _FIT_FREE_MB="${free:-unknown}"
     case "$free" in ''|*[!0-9]*) return 0 ;; esac

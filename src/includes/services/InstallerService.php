@@ -195,6 +195,26 @@ class InstallerService {
      *
      * @return array{status:string,message:string}|null
      */
+    /**
+     * The plain reason of an install that the boot disk space check refused (#1203). With the figures it names
+     * the limit, the space needed and the space free. Without them it keeps the older sentence. Pure.
+     * @param array{need_mb:int,free_mb:int,limit_pct:int}|null $detail
+     */
+    public static function noSpaceReason(?array $detail): string {
+        if ($detail !== null && (int)$detail['limit_pct'] <= 0) {
+            // The boot limit did not set the figure (pool storage, or a plain shortage of space): do not blame it.
+            return 'This upgrade needs about ' . (int)$detail['need_mb'] . ' MB of free space, and only '
+                . (int)$detail['free_mb'] . ' MB is free. Remove old versions, or restart workspaces that still use an old version.';
+        }
+        if ($detail !== null) {
+            return 'This upgrade would fill the boot disk past the ' . (int)$detail['limit_pct'] . ' % limit: about '
+                . (int)$detail['need_mb'] . ' MB needed, ' . (int)$detail['free_mb'] . ' MB free. '
+                . 'Remove old versions, or restart workspaces that still use an old version.';
+        }
+        return 'No space on the boot disk for the new version. The version in use is kept. '
+            . 'Open Storage, Boot disk space, or set Agent storage to Compressed layers. Then try again.';
+    }
+
     public static function stageFailure(Sources\AgentSource $source, string $agentId, array $agent): ?array {
         $staged = $source->stage($agentId, $agent);
         if (trim((string)$staged) !== '') return null;
@@ -386,8 +406,7 @@ class InstallerService {
                 // new version. Installing into the live tree instead would fill
                 // it half way (on .4 that failed the vendor's extraction and the
                 // settings saves too). Fail clearly; the version in use stays.
-                $reason = 'No space on the boot disk for the new version. The version in use is kept. '
-                    . 'Open Storage, Boot disk space, or set Agent storage to Compressed layers. Then try again.';
+                $reason = self::noSpaceReason(StorageMountService::lastStageDetail());
                 LogService::log("Install of $agentId not started: $reason", LogService::LOG_ERROR, "InstallerService");
                 setInstallStatus("Install failed", 0, $agentId, $reason);
                 return ['status' => 'error', 'message' => $reason];

@@ -114,6 +114,9 @@ HTML,
     'boot-space-critical-pct' => <<<'HTML'
 <p>The Unraid notice uses critical severity when the boot disk reaches this percent full. The default is 95. Keep this value above the other two levels.</p>
 HTML,
+    'boot-write-limit-pct' => <<<'HTML'
+<p>The plugin does not start a large write to the boot disk, such as an agent upgrade, that would fill the disk past this percent. The default is 95. Above 95 % leaves very little room; a later save can fill the disk. A higher value leaves less free space for Unraid itself. A lower value refuses upgrades earlier. When an upgrade is refused, the Activity tray says how much space it needs and how much is free, and offers Remove old versions. Only a person can raise this value. This limit is for the whole boot disk, so no workspace or agent has its own value.</p>
+HTML,
     'responsive-priority' => <<<'HTML'
 <p>Gives the Unraid web page and the terminals a higher priority than the plugin's own background work. Docker containers, virtual machines and the array are not changed. Off puts everything back.</p>
 HTML,

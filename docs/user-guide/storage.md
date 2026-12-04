@@ -595,12 +595,18 @@ Each agent keeps its last version so you can roll back. The old versions use spa
 
 This setting is in the **Configuration** tab, card **Storage**. The default is **Yes**: each agent keeps its last version, so you can roll back. Choose **No** to keep only the version in use. The plugin then removes the previous version at its next clean-up, and you save space on the boot disk. A version that a running workspace uses always stays.
 
+### When an upgrade is refused because the boot disk is too full
+
+An agent upgrade needs free space on the boot disk. The plugin does not start an upgrade that would push the boot disk above the **Boot disk write limit** (default 95 % full; change it in the **Storage** card on the **Configuration** tab, range 80 to 99). When it refuses, the Activity tray shows a failed card with the reason, for example: "This upgrade would fill the boot disk past the 95 % limit: about 3709 MB needed, 3699 MB free." The grey line says what to do: "Remove old versions, or restart workspaces that still use an old version." The card has the button **Remove old versions**. Press it to remove the old versions of all agents. The version in use stays. Then upgrade again. An agent can lower the limit, but only you can raise it.
+
 ### Remove old versions now
 
 Press **Remove old versions** in the storage line of an installed agent card in the **Agent Store** tab. The card **Boot disk space** shows the same action for all agents, on the line **Agents: old versions**. See "Boot disk space".
 
 1. Press **Remove old versions**. Expect: a dialog lists the old versions of the agent, the space the removal frees, and the versions that stay because a workspace uses them. The dialog names the workspace. It shows when the list was measured; press **Measure now** when the list is old.
 2. Press **Remove** to continue, or **Cancel** to stop. Expect: after **Remove**, the dialog says "Removal queued". The Activity tray shows the steps ("Checking the old versions", "Removing old versions") and ends with how much space you got back. The card measures again by itself.
+
+When a workspace still uses an old version, that version stays. The Activity tray then names the workspaces and the space they hold, for example: "Codex CLI (241 MB) is used by Build box. Restart those workspaces, then remove old versions again." Restart those workspaces, then run the action again.
 
 The action removes old version folders, old storage layers and the kept rollback copies. When the setting above is **Yes**, the newest kept rollback copy stays. After the removal, you cannot roll back to a removed version. A version that a workspace uses is never removed. If a clean-up of that agent already runs, the plugin leaves that item and says so; press the link again later.
 
@@ -775,6 +781,7 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 <details>
 <summary>Change history</summary>
 
+- **2026-12-03** — A failed agent upgrade card says why it failed and offers **Remove old versions** when the boot disk is too full. **Remove old versions** names the workspaces that keep old versions. The boot disk write limit is a setting, default 95 %. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1203.
 - **2026-12-02** — The plugin removes old unpacked agent versions (GitHub Copilot first) from the memory cache after an install and when a home starts. It shows one notice when the memory cache is over 90% full (docs/specs/BOOT_DISK_SPACE.md, #1188).
 
 - **2026-11-30** — A saved-layer problem offers **Check layers again**. The plugin checks every saved layer and clears the halt only when all layers pass. It records the person, time and result in the Activity tray. Spec `docs/specs/STORAGE_HALT_OVERLAY.md`, issue #1131.

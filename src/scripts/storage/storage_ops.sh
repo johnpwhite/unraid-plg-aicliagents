@@ -1369,8 +1369,14 @@ if ! _layer_fits_space "$persist" "$need_bytes"; then
     lifecycle_log "error" "stage" "direct_agent_stage_no_space" \
         "{\"id\":\"$id\",\"need_mb\":$_FIT_NEED_MB,\"free_mb\":\"$_FIT_FREE_MB\",\"current_bytes\":$cur_bytes}" 2>/dev/null || true
     write_defer_reason agent "$id" "no_space"
+    # #1203: the figures for the card. storagectl reads this file and hands it to PHP (payload).
+    # The limit figure is sent only when the boot disk write limit set the needed figure (0 = not the cause).
+    _lim=0; [ "${_FIT_LEVEL_MB:-0}" -gt 0 ] && _lim="$(_boot_write_limit_pct)"
+    printf '%s %s %s\n' "$_FIT_NEED_MB" "$_FIT_FREE_MB" "$_lim" \
+        > "${MOUNT_ROOT}/.bake_defer_detail_agent_${lock_id}" 2>/dev/null || true
     exit 2
 fi
+rm -f "${MOUNT_ROOT}/.bake_defer_detail_agent_${lock_id}" 2>/dev/null || true
 stage_dir="$(_pt_agent_stage_dir "$persist" "$id")"
 stage_mnt="$(agent_staging_mount "$id")"
 if mountpoint -q "$stage_mnt" 2>/dev/null; then
