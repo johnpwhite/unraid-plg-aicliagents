@@ -2630,7 +2630,10 @@ class SpawnService
         }
         $state = self::worktreeState($wt);
         if ($state['dirty'] > 0) {
-            $out['reason'] = $state['dirty'] . ' file(s) have changes that are not committed';
+            // #1205: name the files that were counted (the first few), so the parent sees what keeps the worktree.
+            $names = array_slice($state['files'], 0, 5);
+            $out['reason'] = $state['dirty'] . ' file(s) have changes that are not committed: ' . implode(', ', $names)
+                . ($state['dirty'] > count($names) ? ' and ' . ($state['dirty'] - count($names)) . ' more' : '');
             return $out;
         }
         if ($state['ahead'] > 0) {
@@ -2654,21 +2657,46 @@ class SpawnService
         return ['removed' => true, 'kept' => false, 'reason' => '', 'branch' => $branch];
     }
 
+    /**
+     * #1205: the ignored folders that the plugin and the CI harness write into a worktree. A git-ignored entry under one of
+     * these does not keep a merged worktree. Any other ignored file does (#865 decision I). Each entry says why.
+     * @var array<string,string> path prefix (with a trailing slash) => reason
+     */
+    public const IGNORED_EXEMPT = [
+        // The task folder: the spawn tool writes TASK.md, PROMPT.* and RESULT.json here, and its own .gitignore hides them.
+        '.aicli-task/' => 'the spawn tool writes the task files here',
+        // ci/run keeps the signed gate files, the server-run results and the e2e reports of a run here (.gitignore of the plugin).
+        '.ci-artifacts/' => 'ci/run writes the gate and e2e artefacts here',
+        // The e2e runner (ci/runners/e2e.sh) writes its Playwright reports under ui-build/test-results/.
+        'ui-build/test-results/' => 'the e2e runner writes its reports here',
+        // npm ci installs the locked packages here (ci/runners/npm-ci.sh and a local `npm install`); they can be installed again.
+        'ui-build/node_modules/' => 'npm installs the locked packages here',
+    ];
+
     /** The files that the plugin itself writes into `.aicli-task/`. */
     public const TASK_FILES = ['TASK.md', '.gitignore', 'PROMPT.once', 'PROMPT.consumed', 'RESULT.json'];
 
     /**
-     * True for a `git status --porcelain --ignored` line that is the plugin's own task file: exactly
-     * `!! .aicli-task/<a file the plugin writes>`. With `--untracked-files=all` git lists the ignored files one by one.
-     * A whole `!! .aicli-task/` line is NOT skipped: it could hide files of the sub-agent, so it counts as a change.
+     * True for a `git status --porcelain --ignored` line that is not work of the sub-agent: an ignored entry (`!! `) under
+     * a folder of IGNORED_EXEMPT, or exactly `?? .aicli-task/<a file the plugin writes>` (git lists such a file when the
+     * task folder is not ignored). With `--untracked-files=all` git lists the files one by one. A whole `?? .aicli-task/`
+     * line is NOT skipped: it could hide files of the sub-agent, so it counts as a change.
      * Any other line, also ` M .aicli-task/notes.md`, ` M sub/.aicli-task/keep.md` or `?? my.aicli-task/draft.txt`, is
      * work of the sub-agent and counts as a change.
      */
     private static function isPluginTaskLine(string $line): bool
     {
         $line = rtrim($line, "\r\n");
-        if (strpos($line, '!! ') !== 0) return false;
+        $ignored = strpos($line, '!! ') === 0;
+        if (!$ignored && strpos($line, '?? ') !== 0) return false;
         $path = substr($line, 3);
+        if ($ignored) {
+            // An ignored entry under a plugin or CI folder (also the folder line itself) is not work of the sub-agent.
+            foreach (array_keys(self::IGNORED_EXEMPT) as $ex) {
+                if ($path === $ex || $path === rtrim($ex, '/') || strpos($path, $ex) === 0) return true;
+            }
+            return false;
+        }
         $prefix = self::TASK_DIR . '/';
         return strpos($path, $prefix) === 0 && in_array(substr($path, strlen($prefix)), self::TASK_FILES, true);
     }
@@ -2678,26 +2706,31 @@ class SpawnService
      * does not count) and the number of commits that are on the branch but not in the base.
      *
      * @param array<string,mixed> $wt
-     * @return array{dirty:int,ahead:int,unknown:bool}
+     * @return array{dirty:int,ahead:int,unknown:bool,files:string[]}
      */
     public static function worktreeState(array $wt): array
     {
         $dir = (string)($wt['path'] ?? '');
         $base = (string)($wt['base'] ?? 'HEAD');
-        // #865 decision I: --ignored, so a file that the helper made and git ignores (a build folder) keeps the worktree.
-        // The plugin's own task folder is skipped below.
+        // #865 decision I: --ignored, so a file that the helper made and git ignores (a local .env, data, a build output)
+        // keeps the worktree. #1205: only the plugin's own and the CI harness's ignored files (IGNORED_EXEMPT) do not count.
         $st = self::git(['status', '--porcelain', '--untracked-files=all', '--ignored'], $dir);
         $unknown = $st['rc'] !== 0 || $base === 'HEAD';
         $dirty = 0;
+        $files = [];
         foreach (preg_split('/\R/', $st['out']) ?: [] as $line) {
             if (trim($line) === '' || self::isPluginTaskLine($line)) continue;
             $dirty++;
+            // The path starts after the two status letters and one space. A rename shows `old -> new`: name the new path.
+            $p = substr(rtrim($line, "\r\n"), 3);
+            if (strpos($p, ' -> ') !== false) $p = substr($p, strrpos($p, ' -> ') + 4);
+            $files[] = trim($p, '"');
         }
         $ahead = 0;
         $cnt = self::git(['rev-list', '--count', $base . '..HEAD'], $dir);
         if ($cnt['rc'] === 0 && preg_match('/^\d+$/D', trim($cnt['out'])) === 1) $ahead = (int)trim($cnt['out']);
         else $unknown = true;
-        return ['dirty' => $dirty, 'ahead' => $ahead, 'unknown' => $unknown];
+        return ['dirty' => $dirty, 'ahead' => $ahead, 'unknown' => $unknown, 'files' => $files];
     }
 
     /**
