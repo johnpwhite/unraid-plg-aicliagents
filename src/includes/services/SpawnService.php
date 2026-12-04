@@ -2471,6 +2471,57 @@ class SpawnService
         }
     }
 
+    /**
+     * #1216: when the supervisor sweep must next look at the helpers. The sweep script reads this small index before it loads
+     * the bootstrap (src/scripts/supervisor/spawn-sweep-gate.php), so a tick with nothing due costs almost nothing.
+     * `due` is the earliest time a helper needs the sweep (null: none): a close mark or a closed record is due now, a
+     * helper with a time limit is due at the limit. `soft` is the time after which a helper that is still starting may
+     * be a failed start (checked at most every few minutes). The write is best effort; a missing index means "run".
+     *
+     * @param array<int,mixed> $sessions
+     * @return array{v:int,due:?int,soft:?int}
+     */
+    public static function sweepIndexFor(array $sessions): array
+    {
+        $due = null;
+        $soft = null;
+        $min = static fn(?int $a, int $b): int => $a === null ? $b : min($a, $b);
+        foreach ($sessions as $w) {
+            if (!is_array($w) || !self::isHelper($w) || !is_array($w['spawn'] ?? null)) continue;
+            $s = $w['spawn'];
+            $state = (string)($s['state'] ?? '');
+            $startedAt = (int)($s['started_at'] ?? 0);
+            if (!empty($s['close_pending'])
+                || ($state === 'reported_done' && !empty($s['auto_close']) && is_array($s['report'] ?? null))
+                || ($state === 'closed' && (string)($s['run']['runId'] ?? '') === '' && empty($s['moved_at']))) {
+                $due = 0;
+                continue;
+            }
+            $max = (int)($s['max_minutes'] ?? 0);
+            if ($max > 0 && empty($s['overdue_at']) && !in_array($state, ['reported_done', 'closed'], true) && $startedAt > 0) {
+                $due = $min($due, $startedAt + $max * 60);
+            }
+            if ($state === 'starting' && !empty($s['auto_close']) && !is_array($s['report'] ?? null) && $startedAt > 0
+                && (string)($s['run']['runId'] ?? '') === '' && empty($s['moved_at'])) {
+                $soft = $min($soft, $startedAt + self::closeWaitSeconds());
+            }
+        }
+        return ['v' => 1, 'due' => $due, 'soft' => $soft];
+    }
+
+    /** #1216: write the sweep index for this list of workspaces. Best effort; never throws. @param array<int,mixed> $sessions */
+    public static function refreshSweepIndex(array $sessions): void
+    {
+        try {
+            $file = rtrim(SecretPaths::stateRoot(), '/') . '/spawn-sweep-index.json';
+            $tmp = $file . '.' . getmypid() . '.tmp';
+            if (@file_put_contents($tmp, json_encode(self::sweepIndexFor($sessions))) === false) return;
+            if (!@rename($tmp, $file)) @unlink($tmp);
+        } catch (\Throwable $e) {
+            // Advisory: a missing index makes the next tick run the full sweep.
+        }
+    }
+
     /** @var string|null Test seam: the folder of the queued clean-ups of sub-agents that a person closed. */
     public static ?string $cleanupDir = null;
 

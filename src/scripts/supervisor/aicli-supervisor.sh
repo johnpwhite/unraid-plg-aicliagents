@@ -4882,7 +4882,12 @@ _spawn_sweep_tick() {
         if [ -n "${SUP_LOCK_FD:-}" ]; then
             exec {SUP_LOCK_FD}>&-
         fi
-        timeout 60 php -d display_errors=0 "$sweeper" >/dev/null 2>&1
+        # #1216: lowest CPU and disk priority; the sweep returns early when nothing is due.
+        _low=""
+        command -v nice >/dev/null 2>&1 && _low="nice -n 19"
+        command -v ionice >/dev/null 2>&1 && _low="$_low ionice -c3"
+        # shellcheck disable=SC2086
+        timeout 60 $_low php -d display_errors=0 "$sweeper" >/dev/null 2>&1
     ) || true
 }
 

@@ -2438,6 +2438,7 @@ class ConfigService {
         $count = count($data['sessions'] ?? []);
         if (self::workspaceDataMatchesFile($file, $data)) {
             LogService::log("saveWorkspaces unchanged: count=$count path=$file", LogService::LOG_DEBUG, "ConfigService");
+            SpawnService::refreshSweepIndex($data['sessions'] ?? []);   // #1216: the supervisor sweep reads this before its bootstrap
             return true;
         }
         // Diagnostic INFO (not DEBUG) so the boundary is visible in default-level
@@ -2467,6 +2468,7 @@ class ConfigService {
             return false;
         }
         LogService::log("saveWorkspaces ok: count=$count path=$file", LogService::LOG_INFO, "ConfigService");
+        SpawnService::refreshSweepIndex($data['sessions'] ?? []);   // #1216
         self::recordGuardForNewHelpers($before['sessions'] ?? [], $data['sessions'] ?? []);
         self::releaseRemovedWorkspaceState($before['sessions'] ?? [], $data['sessions'] ?? [], $removedIds);
         if ($publish) self::publishWorkspaceDiff($before['sessions'] ?? [], $data['sessions'] ?? [], $removedIds);

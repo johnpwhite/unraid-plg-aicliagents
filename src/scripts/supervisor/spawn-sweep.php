@@ -12,6 +12,12 @@ declare(strict_types=1);
  * the tick; a helper that is busy waits for the next tick. It does nothing while the feature is off.
  */
 
+// #1216: a tick with nothing due returns here, before the bootstrap is loaded (see spawn-sweep-gate.php).
+require_once __DIR__ . '/spawn-sweep-gate.php';
+if (!(new AICliSpawnSweepGate())->shouldRun()) {
+    exit(0);
+}
+
 $_SERVER['DOCUMENT_ROOT'] = '/usr/local/emhttp';
 require_once dirname(__DIR__, 2) . '/includes/AICliAgentsManager.php';
 
@@ -19,6 +25,14 @@ use AICliAgents\Services\EventActor;
 use AICliAgents\Services\AgentRunService;
 use AICliAgents\Services\RunUserService;
 use AICliAgents\Services\SpawnService;
+
+// #1216: after the sweep, the index says when a helper is due next. A failed write only makes the next tick run in full.
+register_shutdown_function(static function (): void {
+    try {
+        SpawnService::refreshSweepIndex((array)(\AICliAgents\Services\ConfigService::getWorkspaces()['sessions'] ?? []));
+    } catch (\Throwable $e) {
+    }
+});
 
 if (class_exists('\AICliAgents\Services\EventActor')) {
     EventActor::$override = ['type' => 'system'];
