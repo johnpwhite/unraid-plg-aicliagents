@@ -1646,33 +1646,124 @@ final class SecretGuardService
         return null;
     }
 
-    /** @param array<string,mixed> $summary */
+    /**
+     * #1184: one summary of a secret check. The event ledger keeps every check, with the file lists as data.
+     * The Activity tray gets a record only when the check removed a secret, and a notice only when a check
+     * could not look at a file. A check that only skipped files in use (the normal case) shows nothing.
+     *
+     * @param array<string,mixed> $summary
+     */
     private static function recordSummary(string $scope, array $summary, string $user = ''): void
     {
-        if (($summary['changed'] ?? []) === [] && ($summary['skipped'] ?? []) === [] && !empty($summary['ok'])) return;
-        $changed = self::safeRelativeNames(array_slice(array_values($summary['changed'] ?? []), 0, 40));
-        $skipped = self::safeRelativeNames(array_slice(array_values($summary['skipped'] ?? []), 0, 40));
+        $ok = !empty($summary['ok']);
+        if ($ok && $scope === 'sweep' && class_exists(ActivityService::class)) {
+            try { ActivityService::dismiss(self::checkGapActivityId($user)); } catch (\Throwable $e) { /* the next check tries again */ }
+        }
+        if (($summary['changed'] ?? []) === [] && ($summary['skipped'] ?? []) === [] && $ok) return;
+        $changedAll = array_values($summary['changed'] ?? []);
+        $skippedAll = array_values($summary['skipped'] ?? []);
+        $changed = self::safeRelativeNames(array_slice($changedAll, 0, 40));
+        $skipped = self::safeRelativeNames(array_slice($skippedAll, 0, 40));
         $counts = $summary['counts'] ?? [];
-        $summaryText = 'Secret guard ' . $scope . ': ' . (int)array_sum($counts) . ' match(es) in ' . count($changed) . ' file(s)';
-        if ($changed !== []) $summaryText .= '; changed: ' . implode(', ', $changed);
-        if ($skipped !== []) $summaryText .= '; skipped: ' . implode(', ', $skipped);
+        $matches = (int)array_sum($counts);
+        $summaryText = 'Secret guard ' . $scope . ': ' . $matches . ' match(es) in ' . count($changedAll) . ' file(s)';
+        if ($skippedAll !== []) $summaryText .= '; ' . count($skippedAll) . ' skipped';
         $error = (string)($summary['error'] ?? '');
-        if (empty($summary['ok'])) $summaryText .= '; save refused' . ($error !== '' ? ': ' . $error : '');
-        $data = ['scope' => $scope, 'counts' => $counts, 'changed' => $changed, 'skipped' => $skipped, 'ok' => (bool)($summary['ok'] ?? false)];
+        if (!$ok) $summaryText .= '; save refused' . ($error !== '' ? ': ' . $error : '');
+        $data = ['scope' => $scope, 'counts' => $counts, 'changed' => $changed, 'skipped' => $skipped, 'ok' => $ok];
         if ($error !== '') $data['error'] = $error;
         try {
             if (class_exists(EventLedger::class)) EventLedger::append('secret_guard.scrubbed', [], $summaryText, $data, ['type' => 'system', 'user' => 'secret-guard']);
-            if (empty($summary['ok']) && $scope === 'snapshot') {
+            if (!$ok && $scope === 'snapshot') {
                 $relative = (string)($skipped[0] ?? 'home');
                 self::raiseSaveFailure($user, $relative, $error !== '' ? $error : 'text_redaction_failed');
-            } elseif (!empty($summary['ok']) && class_exists(ActivityService::class)) {
-                $op = 'secret_guard_' . preg_replace('/[^A-Za-z0-9]/', '', $scope) . '_' . bin2hex(random_bytes(4));
-                ActivityService::register($op, 'admin', 'Agent files checked for secrets', ['meta' => ['tool' => 'secret_guard', 'kind' => 'record']]);
-                ActivityService::finish($op, $summaryText);
+            } elseif (!$ok) {
+                self::raiseCheckGap($user, count($skippedAll), $error);
+            } elseif (($matches > 0 || $changedAll !== []) && class_exists(ActivityService::class)) {
+                self::recordRemoval($scope, $user, $matches, $changed, count($changedAll));
             }
         } catch (\Throwable $e) {
             if (class_exists(LogService::class)) LogService::log('secret guard activity record failed', LogService::LOG_WARN, 'SecretGuardService');
         }
+    }
+
+    /**
+     * The place of a file for a person: "Codex sessions", "Claude Code projects", "Home files". It names an agent and
+     * its top folder, never a file. A name that could carry a value is not used.
+     */
+    private static function fileGroup(string $relative): string
+    {
+        $names = ['.codex' => 'Codex', '.claude' => 'Claude Code', '.gemini' => 'Gemini', '.qwen' => 'Qwen', '.factory' => 'Factory',
+            '.pi' => 'Pi', '.copilot' => 'Copilot', '.kimi-code' => 'Kimi', '.grok' => 'Grok', '.aicli' => 'AI Cli Agents'];
+        $parts = explode('/', ltrim(str_replace('\\', '/', $relative), '/'));
+        $safe = static fn(string $s): bool => (bool)preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,23}$/D', $s);
+        if (isset($names[$parts[0]])) {
+            return $names[$parts[0]] . ' ' . (count($parts) > 2 && $safe($parts[1]) ? $parts[1] : 'files');
+        }
+        if (in_array($parts[0], ['.config', '.local'], true)) {
+            $i = $parts[0] === '.local' ? 2 : 1;
+            $app = $parts[$i] ?? '';
+            if (count($parts) > $i + 1 && $safe($app)) return ucfirst($app) . ' files';
+        }
+        return count($parts) === 1 ? 'Home files' : 'Other files';
+    }
+
+    /**
+     * @param list<string> $changed relative names, already redacted
+     * @return list<array{label:string,count:int,paths:list<string>}>
+     */
+    private static function groupChanged(array $changed, int $total): array
+    {
+        $groups = [];
+        foreach ($changed as $rel) {
+            $label = self::fileGroup($rel);
+            $groups[$label]['paths'][] = $rel;
+        }
+        $out = [];
+        foreach ($groups as $label => $g) $out[] = ['label' => $label, 'count' => count($g['paths']), 'paths' => $g['paths']];
+        usort($out, static fn(array $a, array $b): int => $b['count'] <=> $a['count']);
+        // A check that changed more files than the list holds: the biggest group carries the rest, so the counts add up.
+        $rest = $total - count($changed);
+        if ($rest > 0 && $out !== []) $out[0]['count'] += $rest;
+        return $out;
+    }
+
+    private static function plural(int $n, string $one, string $many): string
+    {
+        return $n . ' ' . ($n === 1 ? $one : $many);
+    }
+
+    /** One tray record per kind of check. A repeat check updates it: same record, a count, a new time. */
+    private static function recordRemoval(string $scope, string $user, int $matches, array $changed, int $changedTotal): void
+    {
+        $op = 'secret_guard_record_' . preg_replace('/[^A-Za-z0-9]/', '', $scope);
+        $groups = self::groupChanged($changed, $changedTotal);
+        $lead = $matches > 0 ? self::plural($matches, 'secret', 'secrets') . ' removed' : 'Secrets removed';
+        $where = count($groups) === 1 ? ' in ' . $groups[0]['label'] : (count($groups) > 1 ? ' in ' . count($groups) . ' places' : '');
+        $sentence = $lead . ' from ' . self::plural($changedTotal, 'file', 'files') . $where . '.';
+        $prior = ActivityService::get($op);
+        $count = (int)(($prior['meta']['count'] ?? 0)) + 1;
+        $step = $count > 1 ? $sentence . ' Found in ' . $count . ' checks; this is the newest.' : $sentence;
+        ActivityService::register($op, 'admin', 'Secrets removed from agent files', ['meta' => ['tool' => 'secret_guard', 'kind' => 'record', 'count' => $count, 'files' => $groups]]);
+        ActivityService::finish($op, $step);
+    }
+
+    private static function checkGapActivityId(string $user): string
+    {
+        return 'secret_guard_gap_' . substr(hash('sha256', $user !== '' ? $user : 'root'), 0, 24);
+    }
+
+    /** A check that could not look at a file for a real reason. It gives the count and the reason, never the names. */
+    private static function raiseCheckGap(string $user, int $files, string $reason): void
+    {
+        if ($reason === 'scrub_deadline_exceeded' || !class_exists(ActivityService::class)) return; // the next check continues where this one stopped
+        $files = max(1, $files);
+        $message = self::plural($files, 'file', 'files') . ' could not be checked for secrets: ' . self::failureReason($reason) . '.';
+        ActivityService::fail(self::checkGapActivityId($user), $message, 'The next check tries again.', [
+            'type' => 'admin',
+            'label' => 'Secret check needs attention',
+            'meta' => ['tool' => 'secret_guard', 'kind' => 'notice', 'user' => $user],
+        ]);
     }
 
     /** Remove token-shaped or vault values from paths before they enter activity records. */

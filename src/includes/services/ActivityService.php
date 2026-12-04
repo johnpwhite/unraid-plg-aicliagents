@@ -81,6 +81,8 @@ class ActivityService {
     /** meta.card limits (cleanCard): one text, and the lines of a process chain. */
     const CARD_MAX_TEXT = 4000;
     const CARD_MAX_LINES = 20;
+    const FILES_MAX_GROUPS = 12;
+    const FILES_MAX_PATHS = 20;
 
     /**
      * True while listAll() still runs its own evaluate() pass, one release
@@ -198,11 +200,39 @@ class ActivityService {
         if (array_key_exists('cancel', $meta)) {
             if ($meta['cancel'] === 'none') $meta['cancel'] = 'none'; else unset($meta['cancel']);
         }
+        if (array_key_exists('files', $meta)) {
+            $files = self::cleanFiles($meta['files']);
+            if ($files === []) unset($meta['files']); else $meta['files'] = $files;
+        }
         if (array_key_exists('card', $meta)) {
             $card = self::cleanCard($meta['card']);
             if ($card === null) unset($meta['card']); else $meta['card'] = $card;
         }
         return $meta;
+    }
+
+    /**
+     * #1184 meta.files: the files a notice is about, grouped by agent and folder, for the tray's closed "Show files" list.
+     * Each group is {label, count, paths[]}: a short label, the number of files, and at most FILES_MAX_PATHS paths.
+     * A summary string never carries these paths. At most FILES_MAX_GROUPS groups stay.
+     *
+     * @return list<array{label:string,count:int,paths:list<string>}>
+     */
+    private static function cleanFiles(mixed $files): array {
+        if (!is_array($files)) return [];
+        $out = [];
+        foreach (array_slice(array_values($files), 0, self::FILES_MAX_GROUPS) as $g) {
+            if (!is_array($g)) continue;
+            $label = self::cardText($g['label'] ?? '');
+            if ($label === '') continue;
+            $paths = [];
+            foreach (array_slice(is_array($g['paths'] ?? null) ? array_values($g['paths']) : [], 0, self::FILES_MAX_PATHS) as $p) {
+                $p = self::cardText($p);
+                if ($p !== '') $paths[] = $p;
+            }
+            $out[] = ['label' => $label, 'count' => max(count($paths), (int)($g['count'] ?? 0)), 'paths' => $paths];
+        }
+        return $out;
     }
 
     /** One string of a card: scalar only, trimmed, cut at CARD_MAX_TEXT characters. */

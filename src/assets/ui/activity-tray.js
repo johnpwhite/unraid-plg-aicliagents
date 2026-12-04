@@ -355,6 +355,63 @@
         });
     }
 
+    // #1184: the body text of a card is cut. A text of more than CLAMP_CHARS characters or CLAMP_LINES lines shows its
+    // start and a "Show more" button; the button shows all of it. A list of files never goes into this text: it sits in
+    // the closed "Show files" list (filesHtml).
+    var CLAMP_CHARS = 240;
+    var CLAMP_LINES = 3;
+    function clampText(text) {
+        var t = String(text == null ? '' : text);
+        var lines = t.split('\n');
+        if (t.length <= CLAMP_CHARS && lines.length <= CLAMP_LINES) return { short: t, cut: false };
+        var s = lines.slice(0, CLAMP_LINES).join('\n');
+        if (s.length > CLAMP_CHARS) {
+            s = s.slice(0, CLAMP_CHARS);
+            var sp = s.lastIndexOf(' ');
+            if (sp > CLAMP_CHARS * 0.6) s = s.slice(0, sp);
+        }
+        return { short: s.replace(/\s+$/, '') + '…', cut: true };
+    }
+    /** One text block of a row: the class `cls`, cut with a Show more button when it is long. `key` names the block for the open state. */
+    /** The chevron of a toggle: right-pointing when closed, down-pointing when open. The word beside it says the same. */
+    function chevHtml(open) {
+        return '<span class="chev" aria-hidden="true">' + (open ? '\u25BE' : '\u25B8') + '</span>';
+    }
+    function clampedHtml(cls, text, opId, key, open) {
+        var c = clampText(text);
+        // A short text keeps the plain markup. Only a cut text gets the button.
+        if (!c.cut) return '<div class="' + cls + '">' + esc(text) + '</div>';
+        var body = '<span data-testid="clamped-text">' + esc(c.cut && !open ? c.short : text) + '</span>';
+        var btn = '<button class="more" data-act="toggle_text" data-opid="' + esc(opId) + '" data-key="' + esc(key) + '" aria-expanded="' + (open ? 'true' : 'false') + '">'
+              + chevHtml(open) + '<span class="lbl">' + (open ? 'Show less' : 'Show more') + '</span></button>';
+        return '<div class="' + cls + ' clamped">' + body + btn + '</div>';
+    }
+    /**
+     * meta.files: [{label, count, paths[]}], grouped by agent and folder. Closed by default. The groups show
+     * "Codex sessions: 14 files"; the full paths are only inside this block. Everything goes through esc().
+     */
+    function filesOf(a) {
+        var f = a && a.meta && a.meta.files;
+        if (!Array.isArray(f)) return [];
+        return f.filter(function (g) { return g && typeof g.label === 'string' && g.label !== ''; });
+    }
+    function filesHtml(a, open) {
+        var groups = filesOf(a);
+        if (!groups.length) return '';
+        var h = '<details class="files" data-files-opid="' + esc(a.opId) + '"' + (open ? ' open' : '') + '><summary aria-expanded="' + (open ? 'true' : 'false') + '">' + chevHtml(open) + '<span class="lbl">Show files</span></summary>';
+        groups.forEach(function (g) {
+            var n = parseInt(g.count, 10) || 0;
+            var paths = Array.isArray(g.paths) ? g.paths : [];
+            h += '<div class="f-group"><div class="f-name">' + esc(g.label) + ': ' + n + (n === 1 ? ' file' : ' files') + '</div>';
+            if (paths.length) {
+                h += '<ul class="f-list">' + paths.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>';
+                if (n > paths.length) h += '<div class="f-more">and ' + (n - paths.length) + ' more</div>';
+            }
+            h += '</div>';
+        });
+        return h + '</details>';
+    }
+
     var TRAY_CSS = ''
         + ':host { all: initial; }'
         // #1: clear the Dynamix footer. The Unraid 7.3.1 #footer is fixed at
@@ -446,6 +503,17 @@
         // the "go and look" step that precedes it.
         + '.btn.force { border-color: #e68a00; color: color-mix(in srgb, #e68a00 50%, var(--text-color, #e0e0e0)); font-weight: 700; }'
         + '.row .step { margin-top: 4px; font-size: 11px; opacity: 0.65; word-break: break-word; }'
+        // One toggle look for Show more, Show less and Show files: a chevron, a label, a pointer, the same hover as Technical details.
+        + '.row .more, .row details.files summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; gap: 6px; font: inherit; font-size: 11px; color: inherit; opacity: 0.85; background: none; border: 0; padding: 0; list-style: none; }'
+        + '.row details.files summary::-webkit-details-marker { display: none; }'
+        + '.row .more:hover, .row details.files summary:hover { opacity: 1; text-decoration: underline; }'
+        + '.row .more:focus-visible, .row details.files summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; opacity: 1; }'
+        + '.row .chev { display: inline-block; width: 10px; font-size: 10px; text-align: center; }'
+        + '.row details.files { margin-top: 4px; font-size: 11px; }'
+        + '.row .f-group { margin-top: 4px; }'
+        + '.row .f-name { font-weight: 600; }'
+        + '.row .f-list { margin: 2px 0 0; padding-left: 16px; font-family: monospace; font-size: 10px; opacity: 0.8; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; }'
+        + '.row .f-more { font-size: 10px; opacity: 0.7; padding-left: 16px; }'
         + '.row .err { margin-top: 4px; font-size: 11px; color: color-mix(in srgb, #d9534f 60%, var(--text-color, #e0e0e0)); word-break: break-word; }'
         + '.row .consequence { margin-top: 4px; font-size: 11px; opacity: 0.85; word-break: break-word; }'
         // Structured approval card. Colour comes from the theme text colour (opacity and grey tints), so both themes read.
@@ -636,6 +704,9 @@
             this._relayNote = {};
             // opId -> true while the person has opened the Technical details of that card, so a redraw keeps it open.
             this._cardOpen = {};
+            // #1184: the open "Show files" lists and the opened (not cut) texts, so a redraw keeps them.
+            this._filesOpen = {};
+            this._textOpen = {};
             // UX_POLISH_2026_11.md R8: finished rows of this page session, and the rows already announced to a screen reader.
             this._hist = {};
             this._announced = {};
@@ -1294,6 +1365,20 @@
                 });
             });
 
+            this._root.querySelectorAll('details[data-files-opid]').forEach(function (d) {
+                d.addEventListener('toggle', function () {
+                    var id = d.getAttribute('data-files-opid');
+                    if (d.open) self._filesOpen[id] = true; else delete self._filesOpen[id];
+                    // The chevron and aria-expanded follow the state at once, with no redraw.
+                    var sm = d.querySelector('summary');
+                    if (sm) {
+                        sm.setAttribute('aria-expanded', d.open ? 'true' : 'false');
+                        var ch = sm.querySelector('.chev');
+                        if (ch) ch.textContent = d.open ? '\u25BE' : '\u25B8';
+                    }
+                });
+            });
+
             this._root.querySelectorAll('[data-act]').forEach(function (el) {
                 el.addEventListener('click', function (ev) {
                     ev.stopPropagation();
@@ -1301,6 +1386,13 @@
                     var opId = el.getAttribute('data-opid') || '';
                     var isLocal = el.getAttribute('data-local') === '1';
                     if (act === 'toggle') { self._open = !self._open; self._render(); return; }
+                    // #1184: Show more / Show less of a cut text.
+                    if (act === 'toggle_text') {
+                        var tk = opId + '|' + (el.getAttribute('data-key') || '');
+                        if (self._textOpen[tk]) delete self._textOpen[tk]; else self._textOpen[tk] = true;
+                        self._render();
+                        return;
+                    }
                     // #1199: the Debug Console opens in a new tab, so the open Activity list stays.
                     if (act === 'open_debug_console') { window.open(DEBUG_CONSOLE_URL, '_blank', 'noopener'); return; }
                     if (act === 'boot_fill_archive' || act === 'boot_fill_move') {
@@ -1594,6 +1686,10 @@
             var grey = pending ? '' : greyLine(a);
             var card = pending ? cardOf(a) : null;
             if (!this._cardOpen) this._cardOpen = {};
+            if (!this._textOpen) this._textOpen = {};
+            if (!this._filesOpen) this._filesOpen = {};
+            var self2 = this;
+            var tOpen = function (k) { return !!self2._textOpen[a.opId + '|' + k]; };
             // The pending item's full plain-language consequence (R6: meta.statement when the
             // title is a short question, else the label itself — an older proposal) is shown in
             // full below the title, never just in the hover tooltip, since a human must read
@@ -1606,9 +1702,10 @@
                 // The grey step line carries "from <sender> · held because <reason>" (R2); no separate reason line.
                 // What the last Force inject actually did — see _action().
                 + (this._relayNote[a.opId] ? '<div class="consequence">' + esc(this._relayNote[a.opId]) + '</div>' : '')
-                + (grey ? '<div class="step">' + esc(grey) + '</div>' : '')
+                + (grey ? (a.status === 'relay_waiting' ? '<div class="step">' + esc(grey) + '</div>' : clampedHtml('step', grey, a.opId, 'step', tOpen('step'))) : '')
                 + (actorLine(a) ? '<div class="step" data-testid="activity-actor">' + esc(actorLine(a)) + '</div>' : '')
-                + (a.error && a.status === 'failed' ? '<div class="err">' + esc(a.error) + '</div>' : '')
+                + (a.error && a.status === 'failed' ? clampedHtml('err', a.error, a.opId, 'error', tOpen('error')) : '')
+                + (pending ? '' : filesHtml(a, !!this._filesOpen[a.opId]))
                 + (active ? '<div class="bar' + (a.status === 'stalled' ? ' stalled' : '') + '"><div style="width:' + pct + '%"></div></div>' : '')
                 + (btns ? '<div class="btns">' + btns + '</div>' : '')
                 + '</div>';
@@ -1619,7 +1716,7 @@
     AicliActivityTray.layout = { clearAvoid: _clearAvoid, pillShortText: _pillShortText };
     // Pure row rules (ACTIVITY_TRAY_PLAIN_NOTICES.md), read by ui-build/src/__tests__/activityTrayRows.test.ts.
     AicliActivityTray.rules = {
-        stepText: stepText, failedActionOf: failedActionOf, pillWord: pillWord, greyLine: greyLine, actorLine: actorLine, ageText: ageText,
+        clampText: clampText, filesOf: filesOf, stepText: stepText, failedActionOf: failedActionOf, pillWord: pillWord, greyLine: greyLine, actorLine: actorLine, ageText: ageText,
         isRecord: isRecord, showsCancel: showsCancel, statementText: statementText, cardOf: cardOf, threeWay: threeWay,
         focusKeyOf: focusKeyOf, focusSelectorOf: focusSelectorOf, historyRemember: historyRemember, historyEarlier: historyEarlier, announcementFor: announcementFor,
         waitsForPerson: waitsForPerson, orderForTray: orderForTray, orderWhileOpen: orderWhileOpen
