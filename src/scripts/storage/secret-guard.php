@@ -78,6 +78,7 @@ switch ($command) {
         exit(0);
 
     case 'sweep':
+        SecretGuardService::lowerPriority(); // #1214: a sweep started by hand is as gentle as a launched one
         $result = SecretGuardService::runDueSweep();
         $json($result);
         exit(($result['status'] ?? '') === 'failed' ? 1 : 0);

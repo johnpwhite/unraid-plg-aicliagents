@@ -214,6 +214,11 @@ class ConfigService {
             'secret_live_sweep'                    => '1',
             'secret_sweep_interval_minutes'        => '15',
             'secret_sweep_limit_seconds'           => '300',
+            // SECRET_GUARD.md "Sweep speed" (#1214): low priority at any hour (default) or only in the off-peak hours; files per run; the hours.
+            'secret_sweep_speed'                   => 'low',
+            'secret_sweep_file_budget'             => '500',
+            'secret_sweep_offpeak_start'           => '1',
+            'secret_sweep_offpeak_end'             => '5',
             'secret_snapshot_limit_seconds'         => '1800',
             // UX_SAFETY_AND_RECOVERY.md R1: ask before Close stops an agent that is working. A person changes it on
             // Settings only (not on the Tier 2 allow-list). 1 = ask (default), 0 = close at once.
@@ -783,6 +788,18 @@ class ConfigService {
         }
         if (array_key_exists('secret_sweep_limit_seconds', $newConfig)) {
             $newConfig['secret_sweep_limit_seconds'] = (string)SecretGuardService::normaliseSweepLimitSeconds($newConfig['secret_sweep_limit_seconds']);
+        }
+        if (array_key_exists('secret_sweep_speed', $newConfig)) {
+            $newConfig['secret_sweep_speed'] = SecretGuardService::normaliseSweepSpeed($newConfig['secret_sweep_speed']);
+        }
+        if (array_key_exists('secret_sweep_file_budget', $newConfig)) {
+            $newConfig['secret_sweep_file_budget'] = (string)SecretGuardService::normaliseSweepFileBudget($newConfig['secret_sweep_file_budget']);
+        }
+        if (array_key_exists('secret_sweep_offpeak_start', $newConfig)) {
+            $newConfig['secret_sweep_offpeak_start'] = (string)SecretGuardService::normaliseOffPeakHour($newConfig['secret_sweep_offpeak_start'], 1);
+        }
+        if (array_key_exists('secret_sweep_offpeak_end', $newConfig)) {
+            $newConfig['secret_sweep_offpeak_end'] = (string)SecretGuardService::normaliseOffPeakHour($newConfig['secret_sweep_offpeak_end'], 5);
         }
         if (array_key_exists('secret_snapshot_limit_seconds', $newConfig)) {
             $newConfig['secret_snapshot_limit_seconds'] = (string)SecretGuardService::normaliseSnapshotLimitSeconds($newConfig['secret_snapshot_limit_seconds']);

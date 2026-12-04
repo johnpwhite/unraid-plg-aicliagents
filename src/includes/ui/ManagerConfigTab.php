@@ -634,6 +634,27 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('secret-sweep-limit')?>
                         </dd>
 
+                        <dt>Secret sweep speed <?=aicli_help_btn('secret-sweep-speed', 'Secret sweep speed')?></dt>
+                        <dd>
+                            <select name="secret_sweep_speed" aria-label="Secret sweep speed" data-testid="secret-sweep-speed" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option(\AICliAgents\Services\SecretGuardService::normaliseSweepSpeed($config['secret_sweep_speed'] ?? 'low'), "low", _('Low priority, any hour (default)'))?>
+                                <?=mk_option(\AICliAgents\Services\SecretGuardService::normaliseSweepSpeed($config['secret_sweep_speed'] ?? 'low'), "offpeak", _('Off-peak hours only'))?>
+                            </select>
+                            <?=aicli_help_panel('secret-sweep-speed')?>
+                        </dd>
+
+                        <dt>Secret sweep files per run <?=aicli_help_btn('secret-sweep-budget', 'Secret sweep files per run')?></dt>
+                        <dd>
+                            <div class="input-row"><label for="secret_sweep_file_budget">Files</label><input type="number" name="secret_sweep_file_budget" id="secret_sweep_file_budget" aria-label="Secret sweep files per run" data-testid="secret-sweep-budget" value="<?=htmlspecialchars((string)\AICliAgents\Services\SecretGuardService::sweepFileBudget(), ENT_QUOTES, 'UTF-8')?>" min="50" max="10000" step="1" style="width:7em;" <?=$autoSave?>></div>
+                            <?=aicli_help_panel('secret-sweep-budget')?>
+                        </dd>
+
+                        <dt>Secret sweep off-peak hours <?=aicli_help_btn('secret-sweep-offpeak', 'Secret sweep off-peak hours')?></dt>
+                        <dd>
+                            <div class="input-row"><label for="secret_sweep_offpeak_start">From hour</label><input type="number" name="secret_sweep_offpeak_start" id="secret_sweep_offpeak_start" aria-label="Secret sweep off-peak start hour" data-testid="secret-sweep-offpeak-start" value="<?=htmlspecialchars((string)\AICliAgents\Services\SecretGuardService::normaliseOffPeakHour($config['secret_sweep_offpeak_start'] ?? '1', 1), ENT_QUOTES, 'UTF-8')?>" min="0" max="23" step="1" style="width:5em;" <?=$autoSave?>><label for="secret_sweep_offpeak_end">To hour</label><input type="number" name="secret_sweep_offpeak_end" id="secret_sweep_offpeak_end" aria-label="Secret sweep off-peak end hour" data-testid="secret-sweep-offpeak-end" value="<?=htmlspecialchars((string)\AICliAgents\Services\SecretGuardService::normaliseOffPeakHour($config['secret_sweep_offpeak_end'] ?? '5', 5), ENT_QUOTES, 'UTF-8')?>" min="0" max="23" step="1" style="width:5em;" <?=$autoSave?>></div>
+                            <?=aicli_help_panel('secret-sweep-offpeak')?>
+                        </dd>
+
                         <dt>Secret check time limit for saves and backups <?=aicli_help_btn('secret-snapshot-limit', 'Secret check time limit for saves and backups')?></dt>
                         <dd>
                             <div class="input-row"><label for="secret_snapshot_limit_seconds">Seconds</label><input type="number" name="secret_snapshot_limit_seconds" id="secret_snapshot_limit_seconds" aria-label="Secret check time limit for saves and backups" data-testid="secret-snapshot-limit" value="<?=htmlspecialchars((string)\AICliAgents\Services\SecretGuardService::snapshotLimitSeconds(), ENT_QUOTES, 'UTF-8')?>" min="60" max="7200" step="1" style="width:7em;" <?=$autoSave?>></div>

@@ -520,6 +520,15 @@ HTML,
     'secret-sweep-limit' => <<<'HTML'
 <p>This setting limits how long a timed sweep can check live homes. Default: 300 seconds. Raise this limit when a sweep stops before it checks all changed files.</p>
 HTML,
+    'secret-sweep-speed' => <<<'HTML'
+<p>Every timed sweep runs at the lowest CPU and disk priority. Default: Low priority, any hour. Choose Off-peak hours only to run the sweep just in the hours you set below.</p>
+HTML,
+    'secret-sweep-budget' => <<<'HTML'
+<p>This setting limits how many files one sweep reads before it pauses. Default: 500. The next sweep continues where the last one stopped, so the whole home is still checked over time.</p>
+HTML,
+    'secret-sweep-offpeak' => <<<'HTML'
+<p>The hours when a sweep may run if the speed is Off-peak hours only. Default: from 1 to 5, in server time. The window may cross midnight. The same hour in both fields means all day.</p>
+HTML,
     'secret-snapshot-limit' => <<<'HTML'
 <p>This setting limits how long a home save, backup or bake can check saved files. Default: 1,800 seconds. Raise this limit when a save, backup or bake stops before its secret check finishes.</p>
 HTML,

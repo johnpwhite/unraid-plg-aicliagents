@@ -37,6 +37,15 @@ final class SecretGuardService
     public static $clockProbeForTests = null;
 
     private const SWEEP_LIMIT_KEY = 'secret_sweep_limit_seconds';
+    // SECRET_GUARD.md "Sweep speed" (#1214): how fast the live sweep runs, how many files one run reads, and the off-peak hours.
+    private const SPEED_KEY = 'secret_sweep_speed';
+    private const BUDGET_KEY = 'secret_sweep_file_budget';
+    private const OFFPEAK_START_KEY = 'secret_sweep_offpeak_start';
+    private const OFFPEAK_END_KEY = 'secret_sweep_offpeak_end';
+    /** @var int|null Test seam: the file budget of one sweep run, below the smallest real setting. */
+    public static ?int $sweepFileBudgetForTests = null;
+    private static int $scrubFilesRead = 0;
+    private static ?int $scrubFileBudget = null;
     private const SNAPSHOT_LIMIT_KEY = 'secret_snapshot_limit_seconds';
     private static ?int $scrubStartedAt = null;
     private static ?int $scrubLimitSeconds = null;
@@ -609,7 +618,8 @@ final class SecretGuardService
         self::$runningAgentsMemo = null;
         self::$runningAgentsMemoActive = !$detached;
         try {
-        foreach ($candidates as $file) {
+        $partialStop = null;
+        foreach ($candidates as $index => $file) {
             $rel = substr($file, strlen($realRoot) + 1);
             $stat = @lstat($file);
             if ($stat === false || (($stat['mode'] & 0170000) !== 0100000)) continue;
@@ -622,6 +632,13 @@ final class SecretGuardService
                 $skipped[] = $rel;
                 break;
             }
+            // #1214: one run reads a set number of files, then yields. The clean cache keeps the files that finished,
+            // so the next run continues after them. The stop point is saved, never dropped.
+            if (self::$scrubFileBudget !== null && self::$scrubFilesRead >= self::$scrubFileBudget) {
+                $partialStop = ['rel' => $rel, 'remaining' => count($candidates) - (int)$index];
+                break;
+            }
+            self::$scrubFilesRead++;
             if (!$detached) {
                 if ($openInodes === false) {
                     $failure = 'open_file_scan_failed';
@@ -675,6 +692,16 @@ final class SecretGuardService
         $summary = ['ok' => $failure === null, 'changed' => $changed, 'counts' => $total, 'skipped' => $skipped];
         if ($failure !== null) $summary['error'] = $failure;
         self::recordSummary($scope, $summary, $user);
+        if ($scope === 'sweep' && !$detached) {
+            if ($partialStop !== null && $failure === null) {
+                $summary['partial'] = true;
+                $summary['stopped_at'] = $partialStop['rel'];
+                $summary['deferred'] = $partialStop['remaining'];
+                self::saveSweepProgress($user, $partialStop['rel'], $partialStop['remaining']);
+            } elseif ($failure === null) {
+                self::clearSweepProgress($user);
+            }
+        }
         return $summary;
     }
 
@@ -682,6 +709,7 @@ final class SecretGuardService
     public static function runDueSweep(?int $now = null): array
     {
         $now = $now ?? time();
+        if (self::sweepDeferredBySpeed($now)) return ['status' => 'off_peak'];
         $config = ConfigService::getConfig();
         $minutes = self::normaliseInterval($config[self::INTERVAL_KEY] ?? 15);
         $state = rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep.ts';
@@ -718,11 +746,15 @@ final class SecretGuardService
                 }
             }
             if ($results === []) return ['status' => 'not_due'];
+            $partial = false;
+            foreach ($results as $result) if (!empty($result['partial'])) $partial = true;
             foreach ($results as $result) if (empty($result['ok'])) return ['status' => 'failed', 'homes' => $results];
             // A storage operation may be holding the home mount or bake lock.
             // Do not advance the global "last sweep" marker or that home's
             // interval; the supervisor will retry on its next work tick.
             if ($storageLockBusy) return ['status' => 'busy', 'homes' => $results];
+            // #1214: a run that reached its file budget continues on the next tick; the progress file says where it stopped.
+            if ($partial) return ['status' => 'partial', 'homes' => $results];
             $changedFiles = 0;
             foreach ($results as $result) $changedFiles += count($result['changed'] ?? []);
             @file_put_contents($state, json_encode(['at' => $now, 'files' => $changedFiles]), LOCK_EX);
@@ -749,6 +781,7 @@ final class SecretGuardService
     private static function sweepCanAdvanceInterval(array $result): bool
     {
         if (self::storageLockBlockedSweep($result)) return false;
+        if (!empty($result['partial'])) return false;
         return !empty($result['ok']) || ($result['error'] ?? '') === 'scrub_deadline_exceeded';
     }
 
@@ -757,6 +790,69 @@ final class SecretGuardService
         if (!is_scalar($value) || preg_match('/^\\d{1,4}$/D', (string)$value) !== 1) return 15;
         $minutes = (int)$value;
         return ($minutes >= 1 && $minutes <= 1440) ? $minutes : 15;
+    }
+
+    /** The sweep speed: 'low' (default, any hour, low priority) or 'offpeak' (only inside the off-peak hours). */
+    public static function normaliseSweepSpeed($value): string
+    {
+        return (is_string($value) && $value === 'offpeak') ? 'offpeak' : 'low';
+    }
+
+    public static function sweepSpeed(): string
+    {
+        return self::normaliseSweepSpeed(ConfigService::getConfig()[self::SPEED_KEY] ?? null);
+    }
+
+    /** Files one sweep run reads before it yields: 50 to 10000, default 500. */
+    public static function normaliseSweepFileBudget($value): int
+    {
+        if (!is_scalar($value) || preg_match('/^\d{1,5}$/D', (string)$value) !== 1) return 500;
+        $n = (int)$value;
+        return ($n >= 50 && $n <= 10000) ? $n : 500;
+    }
+
+    public static function sweepFileBudget(): int
+    {
+        if (self::$sweepFileBudgetForTests !== null) return self::$sweepFileBudgetForTests;
+        return self::normaliseSweepFileBudget(ConfigService::getConfig()[self::BUDGET_KEY] ?? null);
+    }
+
+    /** An hour of the day, 0 to 23. A bad value keeps the default. */
+    public static function normaliseOffPeakHour($value, int $default): int
+    {
+        if (!is_scalar($value) || preg_match('/^\d{1,2}$/D', (string)$value) !== 1) return $default;
+        $h = (int)$value;
+        return ($h >= 0 && $h <= 23) ? $h : $default;
+    }
+
+    /** True when $now (local server time) is inside the off-peak hours. A window that crosses midnight is allowed; start = end means all day. */
+    public static function inOffPeakWindow(?int $now = null, ?array $config = null): bool
+    {
+        $config = $config ?? ConfigService::getConfig();
+        $start = self::normaliseOffPeakHour($config[self::OFFPEAK_START_KEY] ?? null, 1);
+        $end = self::normaliseOffPeakHour($config[self::OFFPEAK_END_KEY] ?? null, 5);
+        if ($start === $end) return true;
+        $hour = (int)date('G', $now ?? self::now());
+        return $start < $end ? ($hour >= $start && $hour < $end) : ($hour >= $start || $hour < $end);
+    }
+
+    /** True when the speed is "offpeak" and it is not off-peak now: the sweep waits for its hours. */
+    public static function sweepDeferredBySpeed(?int $now = null): bool
+    {
+        $config = ConfigService::getConfig();
+        if (self::normaliseSweepSpeed($config[self::SPEED_KEY] ?? null) !== 'offpeak') return false;
+        return !self::inOffPeakWindow($now, $config);
+    }
+
+    /**
+     * Make this process low priority: nice 19 and I/O class idle. The helper script does it for a launched sweep;
+     * the CLI calls this too, so a sweep started by hand is as gentle.
+     */
+    public static function lowerPriority(): void
+    {
+        if (function_exists('proc_nice')) @proc_nice(19);
+        $pid = (int)getmypid();
+        if ($pid > 0) @exec('ionice -c3 -p ' . $pid . ' >/dev/null 2>&1');
     }
 
     /** Configured maximum time for one live-home sweep. Bad values keep the safe default. */
@@ -1383,6 +1479,7 @@ final class SecretGuardService
         $safe = preg_replace('/[^A-Za-z0-9_-]/', '_', $user) ?: 'root';
         @unlink(self::cleanCachePath($user));
         @unlink(rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep-' . $safe . '.ts');
+        @unlink(rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep-progress-' . $safe . '.json');
         @unlink(self::saveFailureMarker($user));
     }
 
@@ -1403,6 +1500,28 @@ final class SecretGuardService
             if (is_string($rel) && is_string($sig) && preg_match('/^\d+:\d+(?:;(?:\d+:\d+|-)){0,2}\|(?:\d+:\d+(?:;(?:\d+:\d+|-)){0,2})?$/D', $sig) === 1) $out[$rel] = $sig;
         }
         return $out;
+    }
+
+    private static function sweepProgressPath(string $user): string
+    {
+        $safe = preg_replace('/[^A-Za-z0-9_-]/', '_', $user !== '' ? $user : 'root');
+        return rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep-progress-' . $safe . '.json';
+    }
+
+    /** #1214: where a sweep that reached its file budget stopped. It holds a relative file name and a count, never a value. */
+    private static function saveSweepProgress(string $user, string $relative, int $remaining): void
+    {
+        $path = self::sweepProgressPath($user);
+        $tmp = $path . '.tmp-' . getmypid();
+        $json = json_encode(['at' => self::now(), 'stopped_at' => $relative, 'remaining' => $remaining, 'reason' => 'file_budget'], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        if (!is_string($json) || @file_put_contents($tmp, $json, LOCK_EX) === false) { @unlink($tmp); return; }
+        @chmod($tmp, 0600);
+        if (!@rename($tmp, $path)) @unlink($tmp);
+    }
+
+    private static function clearSweepProgress(string $user): void
+    {
+        @unlink(self::sweepProgressPath($user));
     }
 
     /** @param array<string,string> $files */
@@ -1523,6 +1642,8 @@ final class SecretGuardService
             ? self::$sweepRunStartedAt
             : ((is_string($started) && ctype_digit($started)) ? (int)$started : self::now());
         self::$scrubLimitSeconds = $scope === 'sweep' ? self::sweepLimitSeconds() : self::snapshotLimitSeconds();
+        self::$scrubFilesRead = 0;
+        self::$scrubFileBudget = $scope === 'sweep' ? self::sweepFileBudget() : null;
     }
 
     private static function textStageFailure(string $user, string $relative, string $reason): array

@@ -572,6 +572,7 @@ class AdminService {
         'notebook_allow_prod_secrets', 'secret_live_sweep', 'secret_mcp_only',
         'secret_snapshot_limit_seconds', 'secret_snapshot_redaction',
         'secret_sweep_interval_minutes', 'secret_sweep_limit_seconds',
+        'secret_sweep_speed', 'secret_sweep_file_budget', 'secret_sweep_offpeak_start', 'secret_sweep_offpeak_end',
     ];
 
     /**
@@ -669,6 +670,7 @@ class AdminService {
             'boot_space_early_pct'              => ['group' => 'storage', 'description' => 'Boot drive early warning level, in percent full (50 to 95, default 80). An agent may lower it to warn earlier.'],
             'boot_space_warn_pct'               => ['group' => 'storage', 'description' => 'Boot drive warning level, in percent full (55 to 97, default 85). An agent may lower it to warn earlier.'],
             'boot_space_critical_pct'           => ['group' => 'storage', 'description' => 'Boot drive critical level, in percent full (60 to 99, default 95). An agent may lower it to warn earlier.'],
+            'secret_sweep_file_budget'          => ['group' => 'general', 'description' => 'Files one timed secret sweep reads before it pauses (50 to 10000, default 500). The next sweep continues where it stopped. An agent may lower it to be stricter on the CPU, but only a person can raise it.'],
             'boot_write_limit_pct'              => ['group' => 'storage', 'description' => 'Boot disk write limit, in percent full (80 to 99, default 95): the plugin starts no large write to the boot disk, such as an agent upgrade, that would push the use above this. An agent may lower it to be stricter, but only a person can raise it.'],
             'boot_fill_warn_hours'              => ['group' => 'storage', 'description' => 'Warn when the boot drive may fill within this many hours (0 to 72, default 12; 0 turns the warning off). An agent may raise the value but cannot turn the warning off.'],
 
@@ -1198,6 +1200,8 @@ class AdminService {
         'boot_space_critical_pct'         => ['min' => 60, 'max' => 99],
         'boot_fill_warn_hours'            => ['min' => 0, 'max' => 72],
         'boot_write_limit_pct'            => ['min' => 80, 'max' => 99],
+        // SECRET_GUARD.md "Sweep speed" (#1214): a smaller budget reads fewer files per run.
+        'secret_sweep_file_budget'        => ['min' => 50, 'max' => 10000],
     ];
 
     /** AGENT_SELF_SERVICE.md R6: the one dynamic key family, `node_memory_<agentId>` (Store tab bounds). */
@@ -2169,6 +2173,8 @@ class AdminService {
         // #1203: a lower limit refuses more writes, so lower is stricter.
         // The agent path takes plain digits only and compares the EFFECTIVE values (writeLimitPct), so a stored value that the plugin reads as 95 counts as 95.
         'boot_write_limit_pct'            => ['kind' => 'lower', 'whole_number' => true, 'effective' => 'boot_write_limit_pct'],
+        // #1214: a lower file budget makes the sweep gentler, so lower is stricter. Plain digits only from an agent.
+        'secret_sweep_file_budget'        => ['kind' => 'lower', 'whole_number' => true],
     ];
 
     /**

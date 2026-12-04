@@ -4809,6 +4809,10 @@ _secret_guard_sweep_tick() {
     _SECRET_GUARD_SWEEP_LAST="$now"
     local sweeper="${AICLI_SECRET_GUARD_SWEEPER:-/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/storage/secret-guard.php}"
     [ -f "$sweeper" ] || return 0
+    # #1214: the one launcher of the sweep. It sets the lowest CPU and I/O priority (docs/specs/SECRET_GUARD.md, "Sweep speed").
+    local runner="${AICLI_SECRET_GUARD_RUNNER:-$(dirname "$sweeper")/secret-guard-sweep.sh}"
+    [ -f "$runner" ] || runner="/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/storage/secret-guard-sweep.sh"
+    [ -f "$runner" ] || return 0
     local sweep_limit sweep_timeout
     sweep_limit="$(_secret_guard_limit_seconds sweep "$sweeper")"
     sweep_timeout=$((sweep_limit + 30))
@@ -4820,7 +4824,7 @@ _secret_guard_sweep_tick() {
         if [ -n "${SUP_LOCK_FD:-}" ]; then
             exec {SUP_LOCK_FD}>&-
         fi
-        exec timeout "$sweep_timeout" php -d display_errors=0 "$sweeper" sweep >/dev/null 2>&1
+        exec timeout "$sweep_timeout" bash "$runner" "$sweeper" >/dev/null 2>&1
     ) >/dev/null 2>&1 &
     _SECRET_GUARD_SWEEP_PID=$!
     return 0

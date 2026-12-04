@@ -48,6 +48,11 @@ final class ProtectionChangeRecorder {
         'secret_live_sweep'             => 'Sweep live homes for secrets',
         'secret_sweep_interval_minutes' => 'Secret sweep interval (minutes)',
         'secret_sweep_limit_seconds'    => 'Secret sweep time limit (seconds)',
+        // SECRET_GUARD.md "Sweep speed" (#1214).
+        'secret_sweep_speed'            => 'Secret sweep speed',
+        'secret_sweep_file_budget'      => 'Secret sweep files per run',
+        'secret_sweep_offpeak_start'    => 'Secret sweep off-peak start (hour)',
+        'secret_sweep_offpeak_end'      => 'Secret sweep off-peak end (hour)',
         'secret_snapshot_limit_seconds' => 'Secret check time limit (saves and backups)',
         // Confirmations (UX_SAFETY_AND_RECOVERY.md).
         'confirm_close_busy'           => 'Ask before closing a busy workspace',
@@ -208,6 +213,7 @@ final class ProtectionChangeRecorder {
         'notebook_change_notices' => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
         'transient_error_continue' => ['recommended' => 'Recommended agents', 'all' => 'All agents', 'off' => 'Off'],
         'backup_quiesce' => ['cold' => 'Cold (sessions close first)', 'warm' => 'Warm (live copy)'],
+        'secret_sweep_speed' => ['low' => 'Low priority, any hour', 'offpeak' => 'Off-peak hours only'],
         'syslog_keep_location' => ['auto' => 'Automatic', 'flash' => 'On the boot disk', 'pool' => 'In a folder on a pool', 'off' => 'No copy'],
     ];
 
@@ -295,6 +301,7 @@ final class ProtectionChangeRecorder {
         $secretGuardSetting = in_array($key, [
             'secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'secret_sweep_interval_minutes',
             'secret_sweep_limit_seconds', 'secret_snapshot_limit_seconds',
+            'secret_sweep_speed', 'secret_sweep_file_budget', 'secret_sweep_offpeak_start', 'secret_sweep_offpeak_end',
             // #1032: a switch about credentials, not a credential. It showed "(hidden)" in the Activity tray.
             'guard_hide_credentials_helpers', 'guard_helper_secrets', 'hub_secret_launcher',
         ], true);
