@@ -1,1 +1,0 @@
-import{r as e,j as o}from"./react-DqsFzLrZ.js";import{M as m,r as t}from"./MermaidDiagram-D07kP78h.js";import{M as i,r as p,a as M}from"./markdown-DRIgDnTL.js";const x=e.memo(function({content:s,isDark:r}){const a=e.useMemo(()=>({pre:n=>o.jsx(m,{...n,isDark:r})}),[r]);return o.jsx(i,{remarkPlugins:[M,t],rehypePlugins:[p],components:a,children:s})});export{x as M};

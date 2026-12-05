@@ -365,7 +365,9 @@ final class QuotaDetectionService
     /** #1222: called by the scheduled-continue supervisor after it fires a `quota-detect` entry. */
     public static function recordFired(string $sessionId, int $now): void
     {
+        /** @var array<string, mixed> $state */
         $state = self::readState();
+        /** @var array<string, mixed> $fires */
         $fires = is_array($state['fires'] ?? null) ? $state['fires'] : [];
         foreach ($fires as $sid => $f) {
             if (!is_array($f) || $now - (int)($f['fired_at'] ?? 0) > 86400) unset($fires[$sid]);
