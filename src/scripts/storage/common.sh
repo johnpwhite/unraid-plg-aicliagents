@@ -83,6 +83,23 @@ guard_path() {
         "${PLUGIN_BASE}"|"${PLUGIN_BASE}/"*) allowed=1 ;;
     esac
 
+    # GitHub #47: a new install keeps its storage in <boot>/aicliagents/persistence, outside /boot/config
+    # (STORAGE_OUTSIDE_BOOT_CONFIG.md, #1090). The same formula as aicli_boot_storage_root in
+    # installer/storage_location.sh and SecretPaths::bootStorageRoot(); AICLI_BOOT_STORAGE_ROOT is the test seam.
+    if [ "$allowed" -ne 1 ]; then
+        local boot_root
+        if [ -n "${AICLI_BOOT_STORAGE_ROOT:-}" ]; then
+            boot_root="${AICLI_BOOT_STORAGE_ROOT%/}"
+        else
+            boot_root="${PLUGIN_BASE%/config/plugins/unraid-aicliagents}"
+            if [ "$boot_root" = "$PLUGIN_BASE" ]; then boot_root="$(dirname "$PLUGIN_BASE")/boot"; fi
+            boot_root="$boot_root/aicliagents/persistence"
+        fi
+        case "$path" in
+            "$boot_root"|"$boot_root/"*) allowed=1 ;;
+        esac
+    fi
+
     # User-configurable persistence paths under /mnt/. Allow any pool except the
     # mounts that aren't valid persistence roots. Rejecting only the explicit
     # system mounts means Unraid user-pools (e.g. /mnt/cache, /mnt/cache_nvme,
