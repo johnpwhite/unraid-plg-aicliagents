@@ -17,7 +17,14 @@ final class QuotaDetectionService
 {
     public const POLL_INTERVAL_SECONDS = 30;
     public const CODEX_FALLBACK_SECONDS = 5 * 60 * 60;
-    /** The state file: under the state root (the sandbox under test). */
+    /** #1222: the Continue is planned this long after the printed reset time, so Codex has reset when it arrives. */
+    public const CODEX_MARGIN_SECONDS = 100;
+    /** #1222: a time-only reset that passed less than this long ago means "now", not "tomorrow". */
+    public const CODEX_JUST_PASSED_SECONDS = 600;
+    /** #1222: a limit that shows again this soon after a quota Continue was fired is retried, not rolled to the next day. */
+    public const CODEX_RETRY_WINDOW_SECONDS = 900;
+    /** #1222: at most this many quota Continues in one run of retries; the wait doubles each time (margin, 2x, 4x). */
+    public const CODEX_RETRY_MAX = 3;    /** The state file: under the state root (the sandbox under test). */
     private static function statePath(): string { return SecretPaths::stateRoot() . '/quota-detection.json'; }
 
     private const CODEX_QUOTA_MESSAGE = '~(?:you(?:\'|’)?ve\s+hit\s+your\s+usage\s+limit|usage\s+limit(?:\s+(?:reached|exceeded)\b|(?=\s*(?:[.!?]|$)))|quota\s+(?:reached|exceeded)\b)~iu';
@@ -118,7 +125,7 @@ final class QuotaDetectionService
             if ($at !== null) {
                 return [
                     'source' => 'quota-detect',
-                    'at' => $at,
+                    'at' => $at + self::CODEX_MARGIN_SECONDS,
                     'reason' => 'Codex reported an explicit retry time.',
                     'fingerprint' => self::fingerprint($text, 'codex-date-reset'),
                 ];
@@ -126,7 +133,7 @@ final class QuotaDetectionService
         }
 
         if (preg_match(self::CODEX_CLOCK_RESET, $text, $m)) {
-            $at = self::nextClockTime($now, (int)$m[1], (int)($m[2] ?: 0), (string)$m[3], (string)($m[4] ?? ''));
+            $at = self::nextClockTime($now, (int)$m[1], (int)($m[2] ?: 0), (string)$m[3], (string)($m[4] ?? ''), self::CODEX_JUST_PASSED_SECONDS, self::CODEX_MARGIN_SECONDS);
             if ($at !== null) {
                 return [
                     'source' => 'quota-detect',
@@ -202,7 +209,8 @@ final class QuotaDetectionService
         callable $existing,
         callable $schedule,
         callable $clear,
-        ?int $now = null
+        ?int $now = null,
+        ?callable $recentFire = null
     ): array {
         $now ??= time();
         $result = [
@@ -230,6 +238,10 @@ final class QuotaDetectionService
 
             $detected = self::detect($agentId, $pane, $now);
             if ($detected === null) continue;
+            // #1222: the same limit again right after a Continue means the reset had not happened yet.
+            if ($agentId === 'codex-cli' && $recentFire !== null && ($detected['source'] ?? '') === 'quota-detect') {
+                $detected = self::applyFireRetry($detected, $recentFire($sid), $now);
+            }
             $result['detected']++;
             $detected['session_id'] = $sid;
             $detected['agent_id'] = $agentId;
@@ -316,6 +328,61 @@ final class QuotaDetectionService
         return null;
     }
 
+    /**
+     * #1222: the quota Continue of a workspace fired and the same limit shows again at once. Codex had
+     * not reset yet. Retry after the margin, then 2x and 4x, up to CODEX_RETRY_MAX fires in a run of
+     * retries; after that the detection stays as the printed time gave it.
+     *
+     * @param array<string,mixed> $detected
+     * @param array{fired_at:int,count:int}|null $recent
+     * @return array<string,mixed>
+     */
+    public static function applyFireRetry(array $detected, ?array $recent, int $now): array
+    {
+        if ($recent === null) return $detected;
+        $firedAt = (int)($recent['fired_at'] ?? 0);
+        $count = (int)($recent['count'] ?? 0);
+        if ($firedAt <= 0 || $count < 1 || $count > self::CODEX_RETRY_MAX) return $detected;
+        if ($now - $firedAt > self::CODEX_RETRY_WINDOW_SECONDS) return $detected;
+        $detected['at'] = $now + self::CODEX_MARGIN_SECONDS * (2 ** ($count - 1));
+        $detected['reason'] = 'Codex showed the usage limit again after a Continue; retrying shortly.';
+        return $detected;
+    }
+
+    /**
+     * #1222: the record of a fired quota Continue. A fire inside the retry window counts on from the
+     * one before; an older record starts again at 1.
+     *
+     * @param array{fired_at:int,count:int}|null $previous
+     * @return array{fired_at:int,count:int}
+     */
+    public static function nextFireRecord(?array $previous, int $now): array
+    {
+        $inWindow = $previous !== null && $now - (int)($previous['fired_at'] ?? 0) <= self::CODEX_RETRY_WINDOW_SECONDS;
+        return ['fired_at' => $now, 'count' => $inWindow ? (int)$previous['count'] + 1 : 1];
+    }
+
+    /** #1222: called by the scheduled-continue supervisor after it fires a `quota-detect` entry. */
+    public static function recordFired(string $sessionId, int $now): void
+    {
+        $state = self::readState();
+        $fires = is_array($state['fires'] ?? null) ? $state['fires'] : [];
+        foreach ($fires as $sid => $f) {
+            if (!is_array($f) || $now - (int)($f['fired_at'] ?? 0) > 86400) unset($fires[$sid]);
+        }
+        $prev = is_array($fires[$sessionId] ?? null) ? $fires[$sessionId] : null;
+        $fires[$sessionId] = self::nextFireRecord($prev, $now);
+        $state['fires'] = $fires;
+        self::writeState($state);
+    }
+
+    /** @return array{fired_at:int,count:int}|null */
+    public static function recentFire(string $sessionId): ?array
+    {
+        $f = self::readState()['fires'][$sessionId] ?? null;
+        return is_array($f) ? ['fired_at' => (int)($f['fired_at'] ?? 0), 'count' => (int)($f['count'] ?? 0)] : null;
+    }
+
     /** Run the live poll for every currently running session. */
     public static function pollAll(): array
     {
@@ -344,7 +411,8 @@ final class QuotaDetectionService
                 return !isset($r['error']);
             },
             static function (string $sid): void { ConfigService::clearScheduledContinue($sid, null, 'quota-detect'); },
-            $now
+            $now,
+            static fn(string $sid): ?array => self::recentFire($sid)
         );
 
         $state = self::readState();
@@ -747,7 +815,12 @@ final class QuotaDetectionService
         return null;
     }
 
-    private static function nextClockTime(int $now, int $hour, int $minute, string $meridiem, string $zone): ?int
+    /**
+     * The next time the clock shows $hour:$minute. A time that has passed means tomorrow, except
+     * when it passed less than $graceSeconds ago (#1222): that means "now". $marginSeconds is
+     * added after a printed time, and to "now" for a just-passed one.
+     */
+    private static function nextClockTime(int $now, int $hour, int $minute, string $meridiem, string $zone, int $graceSeconds = 0, int $marginSeconds = 0): ?int
     {
         if ($hour < 1 || $hour > 12 || $minute < 0 || $minute > 59) return null;
         $hour = strtolower($meridiem) === 'p' && $hour !== 12 ? $hour + 12 : $hour;
@@ -756,8 +829,11 @@ final class QuotaDetectionService
             $tz = $zone !== '' ? new \DateTimeZone($zone) : new \DateTimeZone(date_default_timezone_get());
             $current = (new \DateTimeImmutable('@' . $now))->setTimezone($tz);
             $candidate = $current->setTime($hour, $minute, 0);
-            if ($candidate->getTimestamp() <= $now) $candidate = $candidate->modify('+1 day');
-            return $candidate->getTimestamp();
+            if ($candidate->getTimestamp() <= $now) {
+                if ($now - $candidate->getTimestamp() <= $graceSeconds) return $now + $marginSeconds;
+                $candidate = $candidate->modify('+1 day');
+            }
+            return $candidate->getTimestamp() + $marginSeconds;
         } catch (\Throwable $e) {
             return null;
         }

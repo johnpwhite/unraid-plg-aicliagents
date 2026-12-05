@@ -27,13 +27,13 @@ require_once dirname(__DIR__, 2) . '/includes/AICliAgentsManager.php';
 
 use AICliAgents\Services\ConfigService;
 use AICliAgents\Services\ProcessManager;
+use AICliAgents\Services\QuotaDetectionService;
 use AICliAgents\Services\TmuxService;
 use AICliAgents\Services\TerminalService;
 use AICliAgents\Services\AutoLaunchService;
 use AICliAgents\Services\ActivityService;
 use AICliAgents\Services\EventActor;
 use AICliAgents\Services\TransientErrorService;
-use AICliAgents\Services\QuotaDetectionService;
 use AICliAgents\Services\AutoLaunchSuppression;
 
 // FEATURE_SWITCHES.md (#1010): with the Scheduled continue switch off, nothing is typed. The saved schedules stay.
@@ -217,6 +217,8 @@ try {
             // hard error leaves it to retry next tick.
             if ($ok || ($res['status'] ?? '') === 'busy') {
                 $typedThisTick = true;
+                // #1222: remember a fired quota Continue; a limit that shows again at once is then retried.
+                if ((string)($entry['source'] ?? '') === 'quota-detect') { try { QuotaDetectionService::recordFired($sid, $now); } catch (\Throwable $e) {} }
                 $next = scr_advance($at, $repeat, $now);
                 if ($next === null) {
                     ConfigService::clearScheduledContinue($sid, $entryId);
