@@ -3,6 +3,23 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.05.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.05.01
+
+**Fixes**
+
+- **Fix: a new install mounts its home again.** A new install keeps its storage in /boot/aicliagents/persistence, but a safety check refused that folder, so the home never mounted. Thanks to xreyuk for the report (GitHub #47).
+- **Fix: helper workspaces that an agent starts no longer stop by themselves after a few minutes,** and a helper that is starting shows "Starting", not "Closed".
+- **Fix: a Codex workspace that hit its usage limit continues by itself when the limit resets,** also when Codex gives the reset time without a date.
+- **Fix: moving the storage folder warns you before it closes your workspaces,** waits for them to close, and cleans up after itself.
+- **Fix: smaller fixes** to the boot disk write limit, the check of live agents, and the clean-up of finished helper folders.
+
+**Improvements**
+
+- **Improve: the drawer works better on a phone.** It is wider, each workspace name stays on one line and slides under your finger, and it fits beside the side menu of the Azure and Gray themes.
+- **Improve: sessions that a script started look like the other rows in the drawer.**
+- **Improve: the ChatGPT Remote card uses the full width, saves each change at once, and asks before you turn a protection off.**
+- **Improve: the workspace menu has clear groups.**
+
 ## 2026.12.02.01
 
 **Security**
