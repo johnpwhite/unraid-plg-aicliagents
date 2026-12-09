@@ -59,8 +59,13 @@ class FileLock {
      * earlier copy) before the caller replaces or removes it. Returns the copy's base name, or
      * null when the copy could not be made.
      */
-    public static function keepCorruptCopy(string $file): ?string {
-        $base = $file . '.corrupt-' . date('Ymd-His');
+    public static function keepCorruptCopy(string $file, ?string $dir = null): ?string {
+        // #1171: a copy that holds secrets goes into a root-only folder that every protected view masks.
+        if ($dir !== null) {
+            if (!is_dir($dir) && !@mkdir($dir, 0700, true)) return null;
+            @chmod($dir, 0700);
+        }
+        $base = ($dir !== null ? rtrim($dir, '/') . '/' . basename($file) : $file) . '.corrupt-' . date('Ymd-His');
         $copy = $base;
         for ($n = 2; file_exists($copy) && $n < 100; $n++) $copy = $base . '-' . $n;
         if (!@copy($file, $copy)) return null;

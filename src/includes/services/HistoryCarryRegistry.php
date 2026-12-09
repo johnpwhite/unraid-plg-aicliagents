@@ -17,7 +17,7 @@ namespace AICliAgents\Services;
 
 final class HistoryCarryRegistry {
     private const UNVERIFIED = 'layout not verified on a real install';
-    private const NO_RESUME = 'the plugin has no way to resume a conversation for this agent';
+    private const TRANSFER_UNVERIFIED = 'history transfer has not been verified';
 
     /** @return array<string,HistoryCarry> agent id => adapter */
     public static function all(): array {
@@ -36,8 +36,8 @@ final class HistoryCarryRegistry {
             new HistoryCarryUnverified('muse-code', 'partial', 'Not carried: ' . self::UNVERIFIED . ' (Muse Code).'),
             new HistoryCarryUnverified('gh-copilot', 'partial', 'Not carried: ' . self::UNVERIFIED . ' (GitHub Copilot CLI).'),
             new HistoryCarryUnverified('goose', 'partial', 'Not carried: ' . self::UNVERIFIED . ' (Goose).'),
-            new HistoryCarryUnverified('factory-cli', 'none', 'Not carried: ' . self::NO_RESUME . ' (Factory Droid).'),
-            new HistoryCarryUnverified('nanocoder', 'none', 'Not carried: ' . self::NO_RESUME . ' (NanoCoder).'),
+            new HistoryCarryUnverified('factory-cli', 'none', 'Not carried: ' . self::TRANSFER_UNVERIFIED . ' (Factory Droid).'),
+            new HistoryCarryUnverified('nanocoder', 'none', 'Not carried: ' . self::TRANSFER_UNVERIFIED . ' (NanoCoder).'),
         ];
         $out = [];
         foreach ($list as $a) $out[$a->agentId()] = $a;

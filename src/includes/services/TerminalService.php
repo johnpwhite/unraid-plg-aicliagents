@@ -918,6 +918,8 @@ class TerminalService {
         // #1009: the guard record is read by the START id, also when the store record is missing (a helper cannot start with no
         // store record: see startTerminalLocked). This copy carries the id for every guard decision below.
         $guardRecord = array_merge((array)$workspaceRecord, ["id" => (string)$id]);
+        // #1237: a finished read-only run gets its MCP file back (same read-only content) before its agent starts again.
+        if (is_array($workspaceRecord)) AgentRunService::ensureRunLaunchFiles($workspaceRecord);
         $spawnMeta = $runUserContext['spawn'];
         $runMeta = $runUserContext['runMeta'];
         $isRunUserSignIn = $runUserContext['isRunUserSignIn'];
@@ -1311,6 +1313,8 @@ class TerminalService {
             $shfsPlan = ShfsView::planForRecord($guardRecord, (string)$path, null, ShfsView::credentialHomes($username));
             // #1130: this workspace lives in a hidden view. An attach with no live session must never make one outside the view.
             $env['AICLI_GUARD_VIEW_WORKSPACE'] = '1';
+            $env['AICLI_ATTACH_HELPER'] = SpawnService::hasParent($guardRecord) ? '1' : '0';
+            $env['AICLI_ATTACH_NAME'] = (string)preg_replace('/[[:cntrl:]]/', '', (string)($guardRecord['name'] ?? $id));
             if ($guardOn['view']) {
                 $env['AICLI_GUARD_VIEW'] = '1';
                 $env['AICLI_GUARD_VIEW_DOCKER'] = $guardOn['viewDocker'] ? '1' : '0';

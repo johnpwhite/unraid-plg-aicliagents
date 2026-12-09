@@ -688,6 +688,7 @@ class ProcessManager {
     /** Forgejo #364: `$PLUGIN_SRC/...` references that run only when a new tmux session is made. */
     public const BRIDGE_LAUNCH_ONLY_FILES = [
         'scripts/relay-agent.php',
+        'scripts/opencode2-tabs.php',   // #1228: writes the OpenCode 2 session tabs switch at an OpenCode 2 start
         'scripts/admin-agent.php',
         'scripts/user/effective-env-export.php',
         'includes/AICliAgentsManager.php',

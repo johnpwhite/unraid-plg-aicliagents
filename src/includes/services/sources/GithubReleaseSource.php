@@ -132,9 +132,12 @@ class GithubReleaseSource implements AgentSource {
         }
 
         if (is_callable($progress)) $progress("Resolving release…", 22);
-        $release = $this->resolveRelease($repo, $targetVersion);
+        $release = $this->resolveRelease($repo, $targetVersion, $pattern);
         if (!$release) {
             LogService::log("GithubReleaseSource: no release found for $repo (target=$targetVersion)", LogService::LOG_ERROR, "GithubReleaseSource");
+            self::$lastError = 'Could not find ' . (string)($agent['name'] ?? $agentId) . ' '
+                . (($targetVersion && $targetVersion !== 'latest') ? "version $targetVersion" : 'a release')
+                . ' on GitHub. Check that this server can reach github.com, then try again.';
             return false;
         }
 
@@ -144,6 +147,9 @@ class GithubReleaseSource implements AgentSource {
         if (!$asset) {
             $names = array_map(fn($a) => $a['name'] ?? '', $release['assets'] ?? []);
             LogService::log("GithubReleaseSource: no asset matching '$resolvedPattern' in $repo@" . ($release['tag_name'] ?? '?') . ". Present: " . implode(', ', $names), LogService::LOG_ERROR, "GithubReleaseSource");
+            // #1236: say what is wrong and what to do, not "Check logs".
+            self::$lastError = (string)($agent['name'] ?? $agentId) . " $version has no download for this server ($resolvedPattern). "
+                . 'Choose an older version in the version list, or try again later.';
             return false;
         }
 
@@ -235,7 +241,7 @@ class GithubReleaseSource implements AgentSource {
             $release = $pre ?: $this->resolveLatestStable($repo);
             if ($pre === null) LogService::log("GithubReleaseSource: no prerelease in $repo; falling back to latest stable.", LogService::LOG_INFO, "GithubReleaseSource");
         } else {
-            $release = $this->resolveLatestStable($repo);
+            $release = $this->resolveLatestStable($repo, (string)($agent['source']['asset_pattern'] ?? ''));
         }
         if (!$release) return null;
 
@@ -267,6 +273,7 @@ class GithubReleaseSource implements AgentSource {
 
         $releases = $this->apiGet("/repos/$repo/releases?per_page=30");
         if (!is_array($releases)) return ['dist_tags' => [], 'versions' => []];
+        $pattern = (string)($agent['source']['asset_pattern'] ?? '');
 
         // Walk releases in API order (newest-first per GitHub default) so we can
         // pick up the freshest stable + prerelease in one pass.
@@ -287,7 +294,8 @@ class GithubReleaseSource implements AgentSource {
                 $latestPre = $tag;
                 $tags[]    = 'prerelease';
             }
-            if (!$isPre && $latestStable === null) {
+            // #1236: a release without this server's download is listed, but is never "latest".
+            if (!$isPre && $latestStable === null && ($pattern === '' || $this->releaseHasAsset($r, $pattern))) {
                 $latestStable = $tag;
                 $tags[]       = 'latest';
             }
@@ -313,8 +321,8 @@ class GithubReleaseSource implements AgentSource {
         ];
     }
 
-    private function resolveRelease(string $repo, ?string $targetVersion): ?array {
-        if (!$targetVersion || $targetVersion === 'latest') return $this->resolveLatestStable($repo);
+    private function resolveRelease(string $repo, ?string $targetVersion, string $pattern = ''): ?array {
+        if (!$targetVersion || $targetVersion === 'latest') return $this->resolveLatestStable($repo, $pattern);
         if ($targetVersion === 'beta') return $this->resolvePrerelease($repo) ?: $this->resolveLatestStable($repo);
         foreach (["v$targetVersion", $targetVersion] as $tag) {
             $r = $this->apiGet("/repos/$repo/releases/tags/" . rawurlencode($tag));
@@ -323,8 +331,29 @@ class GithubReleaseSource implements AgentSource {
         return null;
     }
 
-    private function resolveLatestStable(string $repo): ?array {
+    /**
+     * #1236: the newest stable release that has this server's download. Goose 1.62.0 shipped no Linux CLI file,
+     * so GitHub's own "latest" could not install. Without a pattern (or when no listed release has the file) it is
+     * GitHub's "latest", as before.
+     */
+    private function resolveLatestStable(string $repo, string $pattern = ''): ?array {
+        if ($pattern !== '') {
+            $releases = $this->apiGet("/repos/$repo/releases?per_page=30");
+            if (is_array($releases)) {
+                foreach ($releases as $r) {
+                    if (!is_array($r) || !empty($r['draft']) || !empty($r['prerelease'])) continue;
+                    if ($this->releaseHasAsset($r, $pattern)) return $r;
+                }
+            }
+        }
         return $this->apiGet("/repos/$repo/releases/latest");
+    }
+
+    /** @param array<string, mixed> $release */
+    private function releaseHasAsset(array $release, string $pattern): bool {
+        $version = ltrim((string)($release['tag_name'] ?? ''), 'v');
+        $resolved = $this->interpolate($pattern, ['arch' => $this->arch(), 'version' => $version]);
+        return $this->matchAsset(is_array($release['assets'] ?? null) ? $release['assets'] : [], $resolved) !== null;
     }
 
     private function resolvePrerelease(string $repo): ?array {
@@ -336,7 +365,11 @@ class GithubReleaseSource implements AgentSource {
         return null;
     }
 
+    /** Test seam (#1236): a callable(string $path): mixed that stands in for the GitHub API. */
+    public static $apiSeam = null;
+
     private function apiGet(string $path) {
+        if (is_callable(self::$apiSeam)) return (self::$apiSeam)($path);
         $url = self::API_BASE . $path;
         // WP #1083: HTTPS-only validation. API_BASE is hardcoded https today,
         // but the check defends against future refactor regressions.

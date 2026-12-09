@@ -41,6 +41,9 @@ final class WorkspaceOverrides {
             'text' => 'Choose Never to stop the plugin from typing Continue into this workspace after a restart. The server setting applies to every other workspace.'],
         'continueError'   => ['label' => 'Continue after a model error', 'values' => ['off'], 'server' => 'transient_error_continue',
             'text' => 'Choose Never to stop the plugin from typing Continue into this workspace after a temporary model error. The server setting applies to every other workspace.'],
+        // QUOTA_INJECTION_HOLD.md (#1210): a person-only protection. On or Off for this workspace; the server default decides without an override.
+        'quotaHold'       => ['label' => 'Hold automatic input at a usage limit', 'values' => ['on', 'off'], 'server' => 'quota_injection_hold',
+            'text' => 'While this agent is at its usage limit, the plugin types nothing on its own: no Relay notice, job notice, Notebook notice, scheduled continue or message from another agent. They are kept and delivered after the limit clears. What a person types, and the check at the reset time, are never held. Off lets everything through.'],
         // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5. The server switch move_enabled stays the master: an override of On never moves a workspace on a server where moving is off.
         'move'            => ['label' => 'Allow moving this workspace', 'values' => ['on', 'off'], 'server' => 'move_enabled',
             'text' => 'Whether this workspace may move to another server. Off removes Move to another server from its menu and refuses an agent\'s proposal. The server switch (Settings, Move workspaces) must be on for On to work.'],
@@ -79,6 +82,9 @@ final class WorkspaceOverrides {
             'text' => 'Maximum length of a line trigger pattern.'],
         'backgroundJobsRegexBudget' => ['label' => 'Line pattern time budget (ms)', 'values' => ['int:1-50'], 'server' => 'background_jobs_regex_budget_ms',
             'text' => 'Maximum matching time for one output line.'],
+        // OPENCODE2_SESSION_TABS.md (#1228). Shown only for an OpenCode 2 workspace (rows()).
+        'opencode2SessionTabs' => ['label' => 'Session tabs', 'values' => ['on', 'off'], 'server' => 'opencode2_session_tabs',
+            'text' => 'One conversation per workspace is easier to follow. Applies at the next start.'],
         'backgroundJobsCiLockDeadline' => ['label' => 'CI lock wait limit (minutes)', 'values' => ['int:1-120'], 'server' => 'background_jobs_ci_lock_deadline_minutes',
             'text' => 'Maximum time a helper CI job waits for another CI run on this plugin.'],
     ];
@@ -266,6 +272,8 @@ final class WorkspaceOverrides {
                 }
             }
         } catch (\Throwable $e) { /* the server setting decided already */ }
+        // QUOTA_INJECTION_HOLD.md: the supervisor and the home backup call this after they relaunch workspaces. That is automatic input,
+        // so it waits at a usage limit. (Restart and resume of a person goes through TerminalHandler::nudgeWithRetryLadder.)
         return TmuxService::submitContinueNudge($agentId, $sessionId);
     }
     /**
@@ -273,6 +281,14 @@ final class WorkspaceOverrides {
      * override says. An override of off turns it off for this workspace. Only a person writes the override.
      * @param array<string,mixed> $record
      */
+    /** #1228: 'on' or 'off' for the OpenCode 2 session tabs of one workspace: its override, else the server default (Off). @param array<string,mixed> $record */
+    public static function opencode2TabsMode(array $record, ?array $config = null): string {
+        $over = self::of($record)['opencode2SessionTabs'] ?? '';
+        if ($over === 'on' || $over === 'off') return $over;
+        $config = self::config($config);
+        return (string)($config['opencode2_session_tabs'] ?? 'off') === 'on' ? 'on' : 'off';
+    }
+
     public static function moveAllowed(array $record, ?array $config = null): bool {
         $config = self::config($config);
         if ((string)($config['move_enabled'] ?? '1') === '0') return false;
@@ -285,9 +301,11 @@ final class WorkspaceOverrides {
         'screenRead'      => ['on' => 'On', 'parent' => 'Only the workspace that started it', 'off' => 'Off'],
         'screenType'      => ['on' => 'On', 'parent' => 'Only the workspace that started it', 'off' => 'Off'],
         'spawn'           => ['on' => 'On', 'off' => 'Off'],
+        'opencode2SessionTabs' => ['on' => 'On', 'off' => 'Off'],
         'continueRestart' => ['off' => 'Never'],
         'continueError'   => ['off' => 'Never'],
         'move'            => ['on' => 'On', 'off' => 'Off'],
+        'quotaHold'       => ['on' => 'On', 'off' => 'Off'],
     ];
 
     /**
@@ -309,6 +327,7 @@ final class WorkspaceOverrides {
             'spawnMax' => $cfgNum('spawn_max_children', '8'),
             'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
             'move' => $cfgNum('move_enabled', '1') === '0' ? 'Off' : 'On',
+            'quotaHold' => $cfgNum('quota_injection_hold', '1') === '0' ? 'Off' : 'On',
             'continueError' => ucfirst(str_replace('recommended', 'recommended agents', $cfgNum('transient_error_continue', 'recommended'))),
             'backgroundJobs' => $cfgNum('background_jobs_enabled', '1') === '1' ? 'On' : 'Off',
             'backgroundJobsCI' => $cfgNum('background_jobs_ci_enabled', '0') === '1' ? 'On' : 'Off',
@@ -328,9 +347,11 @@ final class WorkspaceOverrides {
             'backgroundJobsMaxRegex' => $cfgNum('background_jobs_max_regex_chars', '256'),
             'backgroundJobsRegexBudget' => $cfgNum('background_jobs_regex_budget_ms', '10'),
             'backgroundJobsCiLockDeadline' => $cfgNum('background_jobs_ci_lock_deadline_minutes', '30'),
+            'opencode2SessionTabs' => $cfgNum('opencode2_session_tabs', 'off') === 'on' ? 'On' : 'Off',
         ];
         $rows = [];
         foreach (self::SPEC as $name => $spec) {
+            if ($name === 'opencode2SessionTabs' && (string)($record['agentId'] ?? '') !== 'opencode2') continue;
             $options = []; $range = null;
             foreach ($spec['values'] as $v) {
                 if (strpos($v, 'int:') === 0) {

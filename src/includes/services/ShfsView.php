@@ -15,7 +15,8 @@ class ShfsView
     public const MAX_HOST_PATHS = 16;
     public const MAX_TASK_PATHS = 16;
     /** Credential-bearing paths relative to each home inherited by a normal workspace. */
-    public const CREDENTIAL_PATHS = ['.git-credentials', '.claude/secrets', '.config/gh', '.ssh', '.netrc', '.docker/config.json', '.aws'];
+    // #1248: `.aicli-credentials` is the git login folder (GitLoginFolder), masked as a folder so a rename inside it keeps the mask.
+    public const CREDENTIAL_PATHS = ['.git-credentials', '.aicli-credentials', '.claude/secrets', '.config/gh', '.ssh', '.netrc', '.docker/config.json', '.aws'];
     public const CREDENTIAL_GLOB_PATHS = ['.config/forgejo*'];
     /**
      * #1083: the folder, relative to each inherited home, that holds the keys a helper may read (for example the
@@ -64,6 +65,25 @@ class ShfsView
         if (defined('AICLI_TEST_TMP')) return array_values(array_unique(self::$credentialHomesForTests ?? []));
         $work = rtrim(UtilityService::getWorkDir($username), '/');
         return array_values(array_unique(['/root', $work . '/home']));
+    }
+
+    /**
+     * HELPER_SECRET_GUARD.md G4 (#1248): a path inside a folder that is masked too is left out. The folder mask hides it, and
+     * a bind on it would fail after the tmpfs is on the folder (the view would refuse to start).
+     * @param list<string> $paths
+     * @return list<string>
+     */
+    public static function dropInsideMaskedFolders(array $paths): array
+    {
+        $folders = [];
+        foreach ($paths as $p) if (is_dir($p) && !is_link($p)) $folders[] = rtrim($p, '/') . '/';
+        $out = [];
+        foreach ($paths as $p) {
+            $inside = false;
+            foreach ($folders as $f) { if ($p !== rtrim($f, '/') && str_starts_with($p, $f)) { $inside = true; break; } }
+            if (!$inside) $out[] = $p;
+        }
+        return $out;
     }
 
     /**
@@ -120,7 +140,7 @@ class ShfsView
                 $paths[$resolved] = true;
             }
         }
-        $out = array_keys($paths);
+        $out = self::dropInsideMaskedFolders(array_keys($paths));
         sort($out);
         return ['paths' => $out, 'errors' => $errors];
     }
@@ -489,6 +509,13 @@ class ShfsView
         [$hostPaths] = self::validateHostPaths($hostRaw, $ctx);
         $task = [];
         foreach ($taskRaw as $p) if (is_string($p) && !self::badChars($p)) $task[] = $p;
+        if (!empty($protections['credentials'])) {
+            // HELPER_SECRET_GUARD.md G3 (#1248, #1149): move a plain ~/.git-credentials into the masked login folder first.
+            // It never stops the start; on any problem the file mask applies as before.
+            foreach (($credentialHomes ?? self::credentialHomes((string)(ConfigService::getConfig()['user'] ?? 'root'))) as $h) {
+                GitLoginFolder::ensure((string)$h);
+            }
+        }
         $maskInfo = !empty($protections['credentials'])
             ? self::credentialMaskPaths($credentialHomes ?? self::credentialHomes((string)(ConfigService::getConfig()['user'] ?? 'root')))
             : ['paths' => [], 'errors' => []];
@@ -569,6 +596,19 @@ class ShfsView
         foreach (self::otherRunScripts($id) as $p) $soft[] = $p;
         $private = rtrim(SecretPaths::stateRoot(), '/') . '/run-private';
         if (is_dir($private) && !is_link($private) && !self::badChars($private)) $soft[] = $private;
+        // #1171: a copy of a damaged vault holds every value. Copies from before the fix lay next to the vault: move them
+        // into the root-only damaged-copy folder, and mask that whole folder (a folder mask survives a file rename inside).
+        $damaged = SecretService::damagedCopyDir();
+        if (!self::badChars($damaged)) {
+            foreach (glob($vault . '.corrupt-*') ?: [] as $old) {
+                if (is_link($old) || !is_file($old)) continue;
+                if (!is_dir($damaged)) @mkdir($damaged, 0700, true);
+                @chmod($damaged, 0700);
+                $to = $damaged . '/' . basename($old);
+                if (!file_exists($to) && @rename($old, $to)) @chmod($to, 0600);
+            }
+            $soft[] = $damaged;
+        }
         $plan['softMasks'] = array_values(array_unique(array_merge((array)($plan['softMasks'] ?? []), $soft)));
         return $plan;
     }

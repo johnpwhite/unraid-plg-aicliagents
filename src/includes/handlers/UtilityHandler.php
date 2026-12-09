@@ -182,6 +182,8 @@ class UtilityHandler {
         }
         // NOTEBOOK_HANG_OBSERVABILITY.md R12: the Debug Console switch posts only 1 or 0.
         if (array_key_exists('perf_trace', $_POST)) $_POST['perf_trace'] = ((string)$_POST['perf_trace'] === '1') ? '1' : '0';
+        // QUOTA_INJECTION_HOLD.md: the hold posts only 1 or 0.
+        if (array_key_exists('quota_injection_hold', $_POST)) $_POST['quota_injection_hold'] = ((string)$_POST['quota_injection_hold'] === '0') ? '0' : '1';
         // SHFS_RECURSIVE_READ_GUARD.md R13: the guard switch posts only 1 or 0.
         if (array_key_exists('shfs_guard', $_POST)) $_POST['shfs_guard'] = ((string)$_POST['shfs_guard'] === '0') ? '0' : '1';
         // R18: each protection default posts only 1 or 0 (a missing value keeps the stored one).

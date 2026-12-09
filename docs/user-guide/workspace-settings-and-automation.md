@@ -319,7 +319,7 @@ Many agents stop at a usage limit. The plugin reads the message on the screen of
 | Agent | What the plugin does |
 | :-- | :-- |
 | Codex CLI | It reads the "try again at" time. Without a time, it uses 5 hours from now. It plans one continue for every running Codex workspace and shows the clock tag. When no workspace shows the limit message, it removes these schedules. |
-| Claude Code | Claude waits and continues by itself. The row shows a **native** tag. The plugin makes no schedule and types nothing while Claude waits. A schedule in that state is refused. Cancel the wait in Claude first. |
+| Claude Code | Two cases. When Claude says it **will continue automatically**, Claude waits and continues by itself: the row shows a **native** tag, the plugin makes no schedule and types nothing, and a schedule in that state is refused (cancel the wait in Claude first). When Claude shows **"You've hit your weekly limit · resets …"** (or your limit), Claude stops until someone types: the plugin plans one continue for the reset time, only for that workspace, and shows the clock tag. |
 | OpenCode and Kilo Code | It reads "Free usage exceeded … [retry in 1h 21m …]". It plans one continue for that workspace, 2 minutes after the retry time. It types nothing while the countdown shows. |
 | Other agents | The plugin does not read a limit. You can set a schedule by hand. |
 
@@ -447,6 +447,7 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
+- **2026-12-08** — A Claude Code workspace that shows its limit message ("resets 5am") now gets a continue at the reset time; only Claude's own automatic wait still gets none. Spec `docs/specs/SCHEDULED_CONTINUE.md`, issue #1241.
 - **2026-12-01** — New row **Time zone for agents** in the card **General**: every agent and every command of an agent gets the time zone of Unraid or the zone you choose. A `TZ` variable of a workspace wins. Spec `docs/specs/AGENT_TIMEZONE.md`.
 - **2026-11-16** — A schedule from an agent shows "set by an agent", is allowed only for its own workspace and its sub-agents, and types a tag that names the agent. Spec `docs/specs/AGENT_CHANGE_SCOPE.md`, issue #992.
 - **2026-11-02** — Two saves of secrets at the same time can no longer lose a key. A save that cannot run says the secret store is busy and keeps the old secrets. A secrets file that cannot be read is kept as a copy next to it, and the save goes on with a note. Spec `docs/specs/SECRET_VAULT_LOCK.md`, issue #890.

@@ -84,13 +84,34 @@ This applies to casual mentions too, not only files you create for the user.
 MD;
 
     /**
+     * #1261: the local-time paragraph, built from the setting Time zone for agents (TimezoneService::effective(): the
+     * server zone by default, or the zone a person chose). A workspace can still override it with its own TZ variable,
+     * so the text points at TZ as well.
+     */
+    public static function timeRule(string $zone): string {
+        $zone = $zone !== '' ? $zone : 'UTC';
+        return "**Times**\n"
+            . "Give every time in the person's local time zone and name the zone (for example `08:53 AEDT`). The zone is "
+            . $zone . " (the setting Time zone for agents); the TZ variable of your shell holds the zone of this workspace. "
+            . "Never give UTC unless the person asks. A tool that returns Unix seconds or UTC: convert it first (`date -d @<seconds>`).";
+    }
+
+    /** The whole policy block: the file-path rule, then the local-time rule (#1261). */
+    public static function body(?string $zone = null): string {
+        if ($zone === null) {
+            try { $zone = \AICliAgents\Services\TimezoneService::effective(); } catch (\Throwable $e) { $zone = 'UTC'; }
+        }
+        return self::BODY . "\n\n" . self::timeRule($zone);
+    }
+
+    /**
      * ALWAYS returns the constant block under the policy fence key — the
      * $servers argument (here, ['content' => ...]) is ignored entirely. This
      * is an always-on policy block, unlike the base class's content-gated
      * instruction fence, so it never returns [] (never removed by projection).
      */
     public function desired(array $servers): array {
-        return [self::FENCE_KEY => self::FENCE_OPEN . "\n" . self::BODY . "\n" . self::FENCE_CLOSE];
+        return [self::FENCE_KEY => self::FENCE_OPEN . "\n" . self::body() . "\n" . self::FENCE_CLOSE];
     }
 
     /** Overridden so self::FENCE_* resolve to THIS class's markers (see class docblock). */

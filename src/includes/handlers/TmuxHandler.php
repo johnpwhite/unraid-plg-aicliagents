@@ -170,7 +170,8 @@ class TmuxHandler {
         if (!is_string($text) || $text === '') {
             return ['status' => 'error', 'message' => 'text required (POST body)'];
         }
-        return TmuxService::pasteText($agentId, $id, $text);
+        // QUOTA_INJECTION_HOLD.md: a person's own input is never held.
+        return TmuxService::asOrigin('person', static fn(): array => TmuxService::pasteText($agentId, $id, $text));
     }
 
     // ---------- Mobile terminal redesign (docs/specs/TERMINAL_MOBILE_COPY_PASTE.md) ----------
@@ -205,7 +206,8 @@ class TmuxHandler {
         $text = $_POST['text'] ?? '';
         if (!is_string($key)) $key = '';
         if (!is_string($text)) $text = '';
-        return TmuxService::sendSpecialKey($agentId, $id, $key, $text);
+        // QUOTA_INJECTION_HOLD.md: the keys of the mobile terminal are a person's input.
+        return TmuxService::asOrigin('person', static fn(): array => TmuxService::sendSpecialKey($agentId, $id, $key, $text));
     }
 
     /**

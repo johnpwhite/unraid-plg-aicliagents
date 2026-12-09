@@ -115,6 +115,12 @@ class CommandApprovalService
             $rule = self::findRule($record, $caller, $key);
             if ($rule !== null) {
                 if (!$gapOpen()) return ['error' => "Typed into workspace '$name' too recently. Wait a few seconds and try again."];
+                // QUOTA_INJECTION_HOLD.md: say that the gate held it, not that the pane was busy. The command is not kept.
+                $held = QuotaHoldService::refusal($targetId, $agentId);
+                if ($held !== null) {
+                    return ['workspaceId' => $targetId, 'delivered' => false, 'deferred' => true, 'held' => true, 'command' => true, 'reset_at' => $held['reset_at'],
+                        'reason' => 'The agent is at its usage limit, so nothing was typed. The command is not kept. Send it again after the limit clears.', 'chars' => mb_strlen($line)];
+                }
                 if (!SpawnService::typeFirstLine($agentId, $targetId, $line, 0)) {
                     self::record('failed', $targetId, $agentId, $name, $caller, $line, $key, ['viaRule' => true, 'reason' => 'The pane was not ready.']);
                     return ['workspaceId' => $targetId, 'delivered' => false, 'deferred' => true, 'command' => true,

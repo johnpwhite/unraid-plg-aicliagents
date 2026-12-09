@@ -120,6 +120,9 @@ HTML,
     'responsive-priority' => <<<'HTML'
 <p>Gives the Unraid web page and the terminals a higher priority than the plugin's own background work. Docker containers, virtual machines and the array are not changed. Off puts everything back.</p>
 HTML,
+    'opencode2-tabs' => <<<'HTML'
+<p>OpenCode 2 can show each conversation in a tab. With Off, a workspace shows one conversation, and a restart or Continue goes on in that same conversation. With On, OpenCode 2 opens its saved tabs again at each start. The change applies the next time an OpenCode 2 workspace starts. A workspace can choose its own value in its menu, Agent rights and limits.</p>
+HTML,
     'agent-tmp-location' => <<<'HTML'
 <p>Where an agent keeps its temporary files, for example a downloaded repository. Memory is the default and is fast, but many temporary files use the server's memory and can make typing slow. A new session uses the new place. A running session keeps the old one.</p>
 HTML,
@@ -192,6 +195,11 @@ HTML,
 <p>Each protection below is a server default. A workspace can set its own value in its menu, under "Rights and protections, Share protections". A change applies when the workspace starts again.</p>
 <p><strong>What these protections do not stop.</strong> A normal workspace runs as root. These protections stop mistakes and agents that follow the rules. They do not stop an agent that tries to get past them. Such an agent can still change a file that the server runs later, read a disk directly, or stop programs and restart the server. The one real boundary is a restricted run (Script runs), which runs as a user without root.</p>
 HTML,
+    'quota-injection-hold' => <<<'HTML'
+<p>While an agent is at its usage limit, the plugin types nothing on its own into its terminal. That covers Relay notices, background job notices, Notebook notices, scheduled continues and messages from other agents. Each one would start a turn that fails at once, and the notice would be lost.</p>
+<p>The input is kept. After the check at the reset time shows that the limit is gone, it is delivered in order. The Activity tray shows how many messages are held and until when.</p>
+<p>What you type yourself is never held, and neither is the check at the reset time. A workspace can set its own value in its menu, under "Rights and protections". On by default. Only a person can turn it off.</p>
+HTML,
     'confirm-close-busy' => <<<'HTML'
 <p>On: Close asks "Close it anyway?" when the agent of a workspace is working. Off: Close stops the agent at once. On by default.</p>
 <p>After any close, an Undo notice stays for a few seconds. Undo opens the workspace again with its conversation. A sub-agent workspace has no Undo.</p>
@@ -237,10 +245,12 @@ HTML,
 HTML,
     'guard-hide-credentials' => <<<'HTML'
 <p>On: a sub-agent's private view of the shared home hides the existing credentials. These are Git credentials, GitHub and Forgejo settings, SSH keys, Docker and cloud credentials, and the plugin's secrets folder. A task cannot ask for these paths to be shown. This works when the hidden share view is Off. Missing paths stay missing. If the plugin cannot hide an existing path, the sub-agent does not start. On by default for helper workspaces.</p>
-<p>Limit: a program that rewrites a masked credential file removes the mask for helpers that are already running. Git does this after a login with the stored-credential helper. Restart the helper after such a login. A fix is planned.</p>
+<p>The git login file moves into the folder .aicli-credentials when a protected helper starts. The old path becomes a link, so git still finds the login. The helper cannot see the folder, even after git saves a new login.</p>
+<p>Limit: a program that rewrites another masked credential file, such as .netrc or the Docker login, removes its mask for helpers that are already running. Restart the helper after such a login.</p>
 HTML,
     'guard-helper-secrets' => <<<'HTML'
 <p>On: a helper workspace that an agent starts gets no shared secret from the vault. It also gets no general variable whose name or value looks like a secret (for example a name with TOKEN, PASSWORD or API_KEY). The agent that starts the helper may name the vault secrets that the helper needs. It may name only secrets that it has itself, and each grant is written to the Activity log. Inside the helper's private view, the vault file and the secrets folder show only the allowed names. Off: a new helper gets the same secrets as every other workspace. On by default for helpers made from this version on. An older helper keeps its secrets until a person turns this On for it in its Rights and protections.</p>
+<p>Some helpers are not filtered by default. A helper is not filtered when it runs the same agent and provider as its parent. An example is a Claude Code helper of a Claude Code workspace, with no other model. Such a helper sees what its parent sees. A helper on another agent is filtered. A helper that names a model on an agent with many providers, such as OpenCode, is also filtered. To filter one helper anyway, set On in its Share protections.</p>
 <p>A helper is still root, so this stops an honest agent from holding a token it was not given. It does not stop a determined one. Only a restricted run is a real boundary.</p>
 HTML,
     'hub-secret-launcher' => <<<'HTML'

@@ -1242,8 +1242,12 @@ class AgentRelayService {
             if (self::deliveryMode((string)($w['agentId'] ?? '')) !== 'paste') return ['status'=>'ok','notified'=>false,'reason'=>'agent receives Relay notices without a paste'];
             $item=self::pendingActorItem($sessionId,$topic);
             if ($item===null) return ['status'=>'ok','notified'=>false,'reason'=>'nothing pending for this actor on this topic'];
-            $result=TmuxService::notifyRelayActor((string)($w['agentId'] ?? ''),$sessionId,$topic,$item['kind'],$item['id']);
-            return ($result['status'] ?? '')==='ok' ? ['status'=>'ok','notified'=>true,'item'=>$item] : $result;
+            // #1110: the notice waits in the durable queue (like a direct message) and the drain types it when the pane is
+            // ready, so a busy or starting owner no longer loses it after a few short tries.
+            $agentId=(string)($w['agentId'] ?? '');
+            if (!TmuxService::queueRelayActor($agentId,$sessionId,$topic,$item['kind'],$item['id'])) return ['status'=>'error','message'=>'The topic notice could not be queued.'];
+            TmuxService::kickRelayDrain($agentId,$sessionId);
+            return ['status'=>'ok','notified'=>true,'queued'=>true,'item'=>$item];
         }
         return ['status'=>'error','message'=>'Topic actor is not running.'];
     }
@@ -2564,14 +2568,60 @@ class AgentRelayService {
             // A completed result must survive a late queued or stored write.
             if ($previous!==$state && in_array($previous,self::LOCAL_FINAL_STATES,true)) return true;
             $patch=['local_state'=>$state,'local_state_at'=>gmdate('c')];
-            $ok=AtomicWriteService::writeJson(self::path("direct/$threadId/$id.json"),array_merge($m,$patch));
+            // #1111: a final result ends the wait, so its reason goes.
+            $final=in_array($state,self::LOCAL_FINAL_STATES,true);
+            $new=array_merge($m,$patch); if ($final) unset($new['local_wait_reason'],$new['local_wait_at']);
+            $ok=AtomicWriteService::writeJson(self::path("direct/$threadId/$id.json"),$new);
             if ($sender!=='') foreach (glob(self::path("direct/_sent/$sender/*_$id.json")) ?: [] as $f) {
                 $entry=self::readJson($f,[]); if (!$entry) continue;
-                $ok=AtomicWriteService::writeJson($f,array_merge($entry,$patch)) && $ok;
+                $entry=array_merge($entry,$patch); if ($final) unset($entry['local_wait_reason'],$entry['local_wait_at']);
+                $ok=AtomicWriteService::writeJson($f,$entry) && $ok;
             }
             if ($ok && $previous!==$state && in_array($state,self::LOCAL_FINAL_STATES,true)) self::recordDeliveryUpdate(array_merge($m,$patch),$state,'');
             return $ok;
         }, false);
+    }
+
+    /**
+     * #1111: why a local notice waits (a pane rule id such as do-you-want, or own-notice-unsent). It is saved on the
+     * message and the sender's copy so relay_message_status can say it. The summary state stays as it is. A message
+     * that is already delivered or stored keeps no reason.
+     */
+    public static function setDirectLocalWait(string $threadId, string $id, string $reason): bool {
+        if (!preg_match('/^dm_[a-f0-9]{24}$/D',$threadId) || !preg_match('/^msg_[a-f0-9]{24}$/D',$id)) return false;
+        $reason=preg_replace('/[^a-z0-9-]/','',strtolower($reason)) ?? '';
+        if ($reason==='') return false;
+        return (bool)self::locked('direct-local-'.$id, function () use ($threadId, $id, $reason): bool {
+            $m=self::directMessageRecord($threadId,$id); if ($m===null) return false;
+            if (in_array((string)($m['local_state'] ?? ''),self::LOCAL_FINAL_STATES,true)) return true;
+            if ((string)($m['local_wait_reason'] ?? '')===$reason) return true;
+            $patch=['local_wait_reason'=>$reason,'local_wait_at'=>gmdate('c')];
+            $ok=AtomicWriteService::writeJson(self::path("direct/$threadId/$id.json"),array_merge($m,$patch));
+            $sender=self::cleanId((string)($m['sender_session'] ?? ''));
+            if ($sender!=='') foreach (glob(self::path("direct/_sent/$sender/*_$id.json")) ?: [] as $f) {
+                $entry=self::readJson($f,[]); if (!$entry) continue;
+                $ok=AtomicWriteService::writeJson($f,array_merge($entry,$patch)) && $ok;
+            }
+            return $ok;
+        }, false);
+    }
+
+    /** #1111: one plain phrase for a wait reason. No rule ids reach the sender. */
+    public static function waitReasonText(string $reason): string {
+        switch ($reason) {
+            case 'do-you-want': case 'yes-no': case 'proceed': case 'opencode-permission':
+                return 'the recipient has a question open on its screen (for example a permission prompt)';
+            case 'option-selector': case 'selector-cursor': case 'menu-nav-hint': case 'modal-overlay': case 'pager':
+                return "a menu or a dialog is open on the recipient's screen";
+            case 'auth-pending': return 'the recipient waits for a sign-in';
+            case 'agent-exited': return 'the agent of the recipient has stopped';
+            case 'opencode-retry-wait': case 'claude-native-continue': case 'quota':
+                return 'the recipient waits for its model or its usage limit';
+            case 'capture-failed': return "the recipient's screen could not be read";
+            case 'own-notice-unsent': case 'own-notice-stuck': case 'own-notice-queued':
+                return "an earlier notice is still on the recipient's input line";
+        }
+        return "the recipient's screen is not ready for input";
     }
 
     // ---- #1008: sent-message state, delivery updates and the duplicate guard (docs/specs/RELAY_LINKED_BOXES.md, 2026-11-16) ----
@@ -2663,6 +2713,11 @@ class AgentRelayService {
             'state_text'=>self::sentStateText($state,$linked,$reason),
             'preview'=>mb_strimwidth((string)($m['summary'] ?? ''),0,80,'...')];
         if ($reason!=='') $row['reason']=$reason;
+        $wait=(string)($m['local_wait_reason'] ?? '');
+        if (!$linked && $wait!=='' && !$row['final']) {
+            $row['waiting_reason']=self::waitReasonText($wait);
+            $row['state_text'].=' It waits because '.$row['waiting_reason'].'.';
+        }
         return $row;
     }
 

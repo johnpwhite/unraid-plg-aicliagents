@@ -53,6 +53,17 @@ final class TimezoneService {
         return self::normalise((string)(ConfigService::getConfig()['agent_timezone'] ?? self::FOLLOW_UNRAID));
     }
 
+    /**
+     * #1260: a Unix time in words in the zone of the setting (or $zone), for example "Tue 9 Dec 08:53 AEDT". Tool replies give
+     * this next to the raw seconds, so an agent never has to convert them (and never picks UTC). "" for 0 or less.
+     */
+    public static function localWords(int $at, ?string $zone = null): string {
+        if ($at <= 0) return '';
+        $zone = $zone ?? self::effective();
+        try { $tz = new \DateTimeZone($zone !== '' ? $zone : 'UTC'); } catch (\Throwable $e) { $tz = new \DateTimeZone('UTC'); }
+        return (new \DateTimeImmutable('@' . $at))->setTimezone($tz)->format('D j M H:i T');
+    }
+
     /** The zone that the setting gives now. */
     public static function effective(): string {
         $c = self::configured();

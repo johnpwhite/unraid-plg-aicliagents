@@ -14,6 +14,8 @@ class VersionCheckService {
     const LOCK_MAX_AGE = 600; // 10 minutes — stale lock threshold
     const PER_AGENT_TIMEOUT = 15; // seconds per npm view call
     const TOTAL_TIMEOUT = 120; // seconds total for all agents
+    /** #1238: npm view calls that run at the same time. */
+    const MAX_PARALLEL = 6;
     const MAX_DROPDOWN_ENTRIES = 20;
     /** #828: the Beta list shows at most this many builds, newest first. */
     const MAX_BETA_ENTRIES = 8;
@@ -84,6 +86,69 @@ class VersionCheckService {
      * @param bool $force Skip cache freshness check
      * @return array Version data keyed by agent ID
      */
+    /**
+     * #1238: the installed agents first, then the rest; each group keeps its registry order. Pure.
+     *
+     * @param array<string, mixed> $registry
+     * @return array<string, mixed>
+     */
+    public static function installedFirst(array $registry): array {
+        $installed = []; $rest = [];
+        foreach ($registry as $id => $agent) {
+            if (is_array($agent) && !empty($agent['is_installed'])) $installed[$id] = $agent;
+            else $rest[$id] = $agent;
+        }
+        return $installed + $rest;
+    }
+
+    /**
+     * #1238: run shell commands at the same time, at most $max at once, in the given order. A command that has
+     * not started when $totalSeconds have passed is not started (listed in 'skipped'); a running one ends by its
+     * own `timeout`. $onDone(id) runs as each one ends. Returns ['outputs' => [id => stdout], 'skipped' => [ids]].
+     *
+     * @param array<string, string> $cmds
+     * @return array{outputs: array<string, string>, skipped: list<string>}
+     */
+    public static function runParallel(array $cmds, int $max, int $totalSeconds, ?callable $onDone = null): array {
+        $queue = $cmds; $running = []; $outputs = []; $skipped = [];
+        $deadline = microtime(true) + max(1, $totalSeconds);
+        $max = max(1, $max);
+        while ($queue !== [] || $running !== []) {
+            while ($queue !== [] && count($running) < $max) {
+                $id = (string)array_key_first($queue);
+                $cmd = (string)$queue[$id];
+                unset($queue[$id]);
+                if (microtime(true) > $deadline) { $skipped[] = $id; continue; }
+                $proc = @proc_open(['/bin/sh', '-c', $cmd], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+                if (!is_resource($proc)) { $outputs[$id] = ''; if ($onDone) $onDone($id); continue; }
+                stream_set_blocking($pipes[1], false);
+                $running[$id] = ['proc' => $proc, 'out' => $pipes[1], 'buf' => ''];
+            }
+            foreach ($running as $id => &$job) {
+                $chunk = stream_get_contents($job['out']);
+                if (is_string($chunk) && $chunk !== '') $job['buf'] .= $chunk;
+                $st = proc_get_status($job['proc']);
+                if (!$st['running']) {
+                    $rest = stream_get_contents($job['out']);
+                    if (is_string($rest)) $job['buf'] .= $rest;
+                    fclose($job['out']);
+                    proc_close($job['proc']);
+                    $outputs[(string)$id] = $job['buf'];
+                    unset($running[$id]);
+                    if ($onDone) $onDone((string)$id);
+                }
+            }
+            unset($job);
+            if ($queue !== [] && microtime(true) > $deadline && count($running) < $max) {
+                // Nothing more may start: everything left in the queue is skipped.
+                foreach (array_keys($queue) as $id) $skipped[] = (string)$id;
+                $queue = [];
+            }
+            if ($running !== []) usleep(50000);
+        }
+        return ['outputs' => $outputs, 'skipped' => $skipped];
+    }
+
     public static function checkAllAgents(bool $force = false, array $seams = []): array {
         // FEATURE_SWITCHES.md (#1010): with the Agent version checks switch off, no registry is asked. The last result stays.
         if (!FeatureSwitches::enabled('versions')) return self::getCachedResults();
@@ -138,42 +203,63 @@ class VersionCheckService {
             $cache = self::getCachedResults();
             $updated = false;
 
-            $agentNo = 0; $agentTotal = count($registry);
+            // #1238: the installed agents first, so a slow registry or the total timeout never leaves them unasked.
+            $registry = self::installedFirst($registry);
+            $agentTotal = count($registry);
             // Agents the check was meant to ask, and how many of them the total
             // timeout left unasked. They decide the end row (trayOutcome()).
             $checkable = 0; $checkIds = []; $skipped = 0; $timedOut = false;
+            /** @var array<string, array{pkg:string, cmd:string, cacheDir:string, agent:array}> $jobs */
+            $jobs = [];
             foreach ($registry as $id => $agent) {
-                $agentNo++;
-                if ($trayOpen) {
-                    // #447: a heartbeat per agent, so a slow registry never reads as "stalled".
-                    try { ActivityService::update(self::TRAY_OP_ID, ['step' => self::trayAgentStep($agent, (string)$id, $agentNo, $agentTotal), 'progress' => (int)floor(100 * ($agentNo - 1) / max(1, $agentTotal))]); } catch (\Throwable $e) {}
-                }
                 $pkg = self::npmPackageOf($agent);
                 if (empty($pkg) || $id === 'terminal') continue;
                 $checkable++; $checkIds[] = (string)$id;
-
-                // Total timeout guard: an agent left unasked is counted, not forgotten.
-                if ($timedOut || ($now() - $startTime) > self::TOTAL_TIMEOUT) {
-                    if (!$timedOut) {
-                        $timedOut = true;
-                        LogService::log("Version check total timeout reached (" . self::TOTAL_TIMEOUT . "s). Remaining agents skipped.", LogService::LOG_WARN, "VersionCheck");
-                    }
-                    $skipped++;
-                    continue;
-                }
-
-                LogService::log("Checking versions for $id ($pkg)...", LogService::LOG_DEBUG, "VersionCheck");
-
                 // #549: a cache folder of its own, removed after the call (not ~/.npm in RAM).
                 $npmCache = isset($seams['npm_cache_dir'])
                     ? $seams['npm_cache_dir']((string)$id)
                     : UtilityService::npmCacheDir("view-$id");
                 $cmd = "export PATH=$pluginDir/bin:\$PATH; timeout " . self::PER_AGENT_TIMEOUT
                      . " npm view " . escapeshellarg($pkg) . " --json --cache " . escapeshellarg($npmCache) . " 2>/dev/null";
-                $output = isset($seams['npm_view']) ? $seams['npm_view']((string)$id, $pkg, $cmd) : shell_exec($cmd);
+                $jobs[(string)$id] = ['pkg' => $pkg, 'cmd' => $cmd, 'cacheDir' => $npmCache, 'agent' => $agent];
+            }
+            $removeCache = static function (string $npmCache) use ($seams): void {
                 if (isset($seams['remove_npm_cache'])) $seams['remove_npm_cache']($npmCache);
                 else UtilityService::removeNpmCacheDir($npmCache);
-
+            };
+            $done = 0;
+            $tick = function (string $id) use (&$done, $jobs, $trayOpen): void {
+                $done++;
+                if (!$trayOpen) return;
+                // #447: a heartbeat per answer, so a slow registry never reads as "stalled".
+                try { ActivityService::update(self::TRAY_OP_ID, ['step' => self::trayAgentStep($jobs[$id]['agent'] ?? [], $id, $done, max(1, count($jobs))), 'progress' => (int)floor(100 * $done / max(1, count($jobs)))]); } catch (\Throwable $e) {}
+            };
+            $outputs = [];
+            if (isset($seams['npm_view'])) {
+                // Test seam: one call at a time in the planned order, with the same total timeout.
+                foreach ($jobs as $id => $job) {
+                    if ($timedOut || ($now() - $startTime) > self::TOTAL_TIMEOUT) {
+                        if (!$timedOut) LogService::log("Version check total timeout reached (" . self::TOTAL_TIMEOUT . "s). Remaining agents skipped.", LogService::LOG_WARN, "VersionCheck");
+                        $timedOut = true; $skipped++; continue;
+                    }
+                    $outputs[$id] = (string)$seams['npm_view']($id, $job['pkg'], $job['cmd']);
+                    $removeCache($job['cacheDir']);
+                    $tick($id);
+                }
+            } else {
+                // #1238: up to MAX_PARALLEL registry calls at the same time; each answer is handled as it arrives.
+                $pool = self::runParallel(array_map(static fn(array $j): string => $j['cmd'], $jobs), self::MAX_PARALLEL,
+                    max(1, self::TOTAL_TIMEOUT - ($now() - $startTime)), $tick);
+                $outputs = $pool['outputs'];
+                foreach ($jobs as $id => $job) $removeCache($job['cacheDir']);
+                if ($pool['skipped'] !== []) {
+                    $timedOut = true; $skipped += count($pool['skipped']);
+                    LogService::log("Version check total timeout reached (" . self::TOTAL_TIMEOUT . "s). Not asked: " . implode(', ', $pool['skipped']), LogService::LOG_WARN, "VersionCheck");
+                }
+            }
+            foreach ($outputs as $id => $output) {
+                $id = (string)$id;
+                $pkg = $jobs[$id]['pkg'] ?? '';
                 if (empty($output)) {
                     LogService::log("Version check failed for $id: npm returned empty (timeout or registry unreachable).", LogService::LOG_WARN, "VersionCheck");
                     // Keep previous cache entry if it exists

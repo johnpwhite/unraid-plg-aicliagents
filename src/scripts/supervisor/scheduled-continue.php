@@ -92,7 +92,8 @@ try {
             if ($lastFired >= $at) continue;          // already fired this occurrence
 
             // Stale (missed while down): drop/advance without firing.
-            if ($now - $at > STALE_S) {
+            // QUOTA_INJECTION_HOLD.md: an occurrence that waits behind a usage limit is not stale; it fires after the limit clears.
+            if ($now - $at > STALE_S && !\AICliAgents\Services\QuotaHoldService::holdsNow($sid, (string)($byId[$sid]['agentId'] ?? ''))) {
                 $next = scr_advance($at, $repeat, $now);
                 if ($next === null) ConfigService::clearScheduledContinue($sid, $entryId);
                 else ConfigService::replaceScheduledContinue($sid, $entryId, array_merge($entry, ['at' => $next]));
@@ -203,14 +204,25 @@ try {
             // #320: submitContinueNudge() finishes our own unsent prompt with Enter only.
             if (empty($gate['ready']) && !$ownUnsent) {
                 // Busy / mid-prompt — try again next tick; do not consume the occurrence.
+                // #1241: a quota Continue that waits says so (5 minutes and an hour after it is due), never silently.
+                if ((string)($entry['source'] ?? '') === 'quota-detect' && QuotaDetectionService::waitLogDue($at, $now)) {
+                    \AICliAgents\Services\LogService::log(QuotaDetectionService::fireTraceLine($name, 'waiting', 'the agent screen does not accept input (' . (string)($gate['reason'] ?? 'busy') . ')'), \AICliAgents\Services\LogService::LOG_WARN, 'QuotaDetection');
+                }
                 continue;
             }
             // #831: an entry with a reason (or an operator message) types its own text.
             $text = ConfigService::scheduledContinueText($entry);
-            $res = ($text === null || $ownUnsent)
+            // QUOTA_INJECTION_HOLD.md: the schedule of the quota feature is the reset probe, the only input allowed at a usage limit.
+            $isProbe = ((string)($entry['source'] ?? '') === 'quota-detect');
+            $typeIt = static fn(): array => ($text === null || $ownUnsent)
                 ? TmuxService::submitContinueNudge($agentId, $sid)
                 : TmuxService::pasteAndConfirm($agentId, $sid, $text);
+            $res = $isProbe ? TmuxService::asOrigin('probe', $typeIt) : $typeIt();
             $ok = (($res['status'] ?? '') === 'ok');
+            // A probe that typed its text but got no confirmed Enter (busy) still used up its occurrence: the verdict waits for it too.
+            if ($isProbe && \AICliAgents\Services\QuotaHoldService::probeConsumed($res)) \AICliAgents\Services\QuotaHoldService::markProbe($sid, $agentId, $at);
+            // #1241: the result of every quota Continue goes to the log.
+            if ($isProbe) \AICliAgents\Services\LogService::log(QuotaDetectionService::fireTraceLine($name, $ok ? 'ok' : (string)($res['status'] ?? 'error'), (string)($res['message'] ?? $res['reason'] ?? '')), $ok ? \AICliAgents\Services\LogService::LOG_INFO : \AICliAgents\Services\LogService::LOG_WARN, 'QuotaDetection');
 
             // Consume this occurrence whether the nudge was accepted or the pane just
             // turned busy at the last moment (ok/deferred both count as "fired"); a

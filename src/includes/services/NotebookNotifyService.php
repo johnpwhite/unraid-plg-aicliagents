@@ -104,7 +104,7 @@ class NotebookNotifyService
             $text = self::compose($event, (string)($after['title'] ?? ''), $path, $id, $facts);
             $send = $seams['send'] ?? static function (string $w, string $t): array {
                 if (!class_exists('AICliAgents\Services\AdminService', false)) require_once __DIR__ . '/AdminService.php';
-                return AdminService::sendInput($w, $t, true, false);
+                return AdminService::sendInput($w, $t, true, false, false, false, '', false, true);   // QUOTA_INJECTION_HOLD.md: queued at a usage limit
             };
             $r = $send($ws, $text);
             $reply['notify'] = isset($r['error'])

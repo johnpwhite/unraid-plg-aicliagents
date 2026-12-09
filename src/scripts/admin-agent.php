@@ -499,7 +499,7 @@ const ADMIN_AGENT_USAGE = [
     'start-workspace' => 'start-workspace <id> -- CHANGES state; starts a closed workspace that you created (or any, for a person)',
     'stop-workspace' => 'stop-workspace <id> -- CHANGES state; closes a workspace that you created; a sub-agent with autoClose also leaves the list and its merged, clean worktree is removed',
     'finish-task' => 'finish-task <done|failed|blocked> <summary...> -- CHANGES state; a sub-agent workspace reports that its task is over; the parent gets a Relay message',
-    'background-job' => 'background-job start [--kind=command|ci] [--cwd=<path>] [--timeout-seconds=N] [--max-log-bytes=N] [--line-regex=<pattern>] [--quiet-seconds=N] [--no-on-exit] [--notify-parent] --command <shell text> | background-job start --kind=ci --ci-stages=docs,unit [--php-filter=<regex>] | background-job list [--status=<state>] [--limit=N] | background-job read-log <jobId> [--offset=N] [--max-bytes=N] | background-job stop <jobId> -- CHANGES state',
+    'background-job' => 'background-job start [--name=<name>] [--kind=command|ci] [--cwd=<path>] [--timeout-seconds=N] [--max-log-bytes=N] [--line-regex=<pattern>] [--quiet-seconds=N] [--no-on-exit] [--notify-parent] --command <shell text> | background-job start --name=<name> --kind=ci --ci-stages=docs,unit [--php-filter=<regex>] | background-job list [--status=<state>] [--limit=N] | background-job read-log <jobId> [--offset=N] [--max-bytes=N] | background-job stop <jobId> -- CHANGES state',
     'propose-pattern' => 'propose-pattern <agentId|all> <error|quota|busy|chrome> <name> <regex> [sample...] -- CHANGES state; adds an auto-continue pattern and prints its GitHub report URL',
     'delete-workspace' => 'delete-workspace <id> -- PROPOSES; a human must approve in the Manager UI, except for a workspace you created: that one is closed for good at once and a person gets a notice',
     'upgrade-agent' => 'upgrade-agent <agentId> [version] -- PROPOSES ONLY; a human must approve in the Manager UI',
@@ -1065,9 +1065,10 @@ try {
                 if ($bgArg === '--no-on-exit') { $bgNotify['onExit'] = false; continue; }
                 if ($bgArg === '--on-exit') { $bgNotify['onExit'] = true; continue; }
                 if ($bgArg === '--notify-parent') { $bgArgs['notifyParent'] = true; continue; }
-                if (preg_match('/^--(cwd|kind|timeout-seconds|max-log-bytes|line-regex|quiet-seconds|ci-stages|php-filter)=(.*)$/sD', $bgArg, $bgMatch)) {
+                if (preg_match('/^--(name|cwd|kind|timeout-seconds|max-log-bytes|line-regex|quiet-seconds|ci-stages|php-filter)=(.*)$/sD', $bgArg, $bgMatch)) {
                     $key = $bgMatch[1]; $value = $bgMatch[2];
-                    if ($key === 'cwd') $bgArgs['cwd'] = $value;
+                    if ($key === 'name') $bgArgs['name'] = $value;
+                    elseif ($key === 'cwd') $bgArgs['cwd'] = $value;
                     elseif ($key === 'kind') $bgArgs['kind'] = $value;
                     elseif ($key === 'timeout-seconds') $bgArgs['timeoutSeconds'] = (int)$value;
                     elseif ($key === 'max-log-bytes') $bgArgs['maxLogBytes'] = (int)$value;

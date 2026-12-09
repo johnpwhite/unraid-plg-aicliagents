@@ -1024,7 +1024,7 @@ class AgentRegistry {
                 'icon_url' => '/plugins/unraid-aicliagents/src/assets/icons/goose.png',
                 'source' => [
                     'type' => 'github_release',
-                    'repo' => 'block/goose',
+                    'repo' => 'aaif-goose/goose', // #1236: Goose moved from block/goose (GitHub answers 301).
                     'asset_pattern' => 'goose-{arch}-unknown-linux-gnu.tar.bz2',
                     'binary_in_archive' => 'goose',
                     'executable' => 'goose',
@@ -1039,7 +1039,7 @@ class AgentRegistry {
                 'resume_cmd' => "{binary} {args} session --resume -n {chatId}",
                 'resume_latest' => "{binary} {args} session --resume",
                 'env_prefix' => 'GOOSE',
-                'changelog_url' => 'https://github.com/block/goose/releases',
+                'changelog_url' => 'https://github.com/aaif-goose/goose/releases',
                 // Three-field envs: Provider + Model + one dynamic API key whose env
                 // name is resolved at save time based on the selected provider
                 // ({GOOSE_PROVIDER}_API_KEY → ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.).

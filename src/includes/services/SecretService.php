@@ -72,6 +72,19 @@ class SecretService {
         return ($e !== false && $e !== '') ? $e : SecretPaths::flashRoot() . '/secrets.cfg';
     }
 
+    /**
+     * #1171: the root-only folder for copies of a damaged vault. A copy holds every value, so it never lies next to
+     * the vault in the flash folder: every protected view masks this whole folder (ShfsView::addSecretBinds).
+     */
+    public static function damagedCopyDir(): string {
+        return dirname(self::getAgentSecretsPath()) . '/secrets-damaged';
+    }
+
+    /** #1171: where the damaged copy of $file goes: the vault into damagedCopyDir(); a workspace file stays in its own (viewed-as-a-copy) folder. */
+    private static function corruptCopyDir(string $file): ?string {
+        return $file === self::getAgentSecretsPath() ? self::damagedCopyDir() : null;
+    }
+
     public static function getWorkspaceSecretsDir(): string {
         return SecretPaths::flashRoot() . '/secrets';
     }
@@ -277,13 +290,13 @@ class SecretService {
             // #636: a file that exists but cannot be parsed is never replaced or removed unseen.
             // Keep a copy first, then go on, so one damaged file never blocks every save.
             if ($damaged) {
-                $copy = FileLock::keepCorruptCopy($file);
+                $copy = FileLock::keepCorruptCopy($file, self::corruptCopyDir($file));
                 if ($copy === null) {
                     self::$lastUpdateMessage = 'The ' . $what . ' file is damaged and a copy of it could not be made, so nothing was saved. Check the disk, then retry.';
                     LogService::log('Secret store: the damaged file ' . basename($file) . ' could not be copied; nothing was saved.', LogService::LOG_ERROR, 'SecretService');
                     return;
                 }
-                self::$lastUpdateNotice = 'The ' . $what . ' file was damaged and could not be read. It is kept as ' . $copy . ' next to it. Your change is saved in a new file. To get back an older value, open the copy in an editor and enter the value again.';
+                self::$lastUpdateNotice = 'The ' . $what . ' file was damaged and could not be read. It is kept as ' . $copy . (self::corruptCopyDir($file) !== null ? ' in the folder secrets-damaged next to it (only root can open it).' : ' next to it.') . ' Your change is saved in a new file. To get back an older value, open the copy in an editor and enter the value again.';
                 FileLock::notifyDamagedFile(self::$lastUpdateNotice);
                 LogService::log('Secret store: the existing file could not be parsed; a copy was kept at ' . $copy, LogService::LOG_WARN, 'SecretService');
             }
@@ -424,7 +437,7 @@ class SecretService {
         }
 
         if (!$copyKept && file_exists($file) && self::readIniStrict($file) === null) {
-            $copy = FileLock::keepCorruptCopy($file);
+            $copy = FileLock::keepCorruptCopy($file, self::corruptCopyDir($file));
             LogService::log('Secret store: the existing file could not be parsed; a copy was kept at ' . ($copy ?? '(no copy could be made)'), LogService::LOG_WARN, 'SecretService');
         }
 

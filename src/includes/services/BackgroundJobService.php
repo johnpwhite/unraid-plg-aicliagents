@@ -133,6 +133,11 @@ final class BackgroundJobService
         $settings = self::settings($ownerId);
         if ($settings['background_jobs_enabled'] !== '1') return ['error' => 'Background jobs are off for this workspace. A person can change this in Settings.'];
 
+        // #1225: the name is optional, so every caller of `background-job start` keeps working. Without one, the cards and
+        // notices use the command summary (jobTitle()); a job never shows only its id.
+        if (isset($input['name']) && !is_string($input['name'])) return ['error' => 'name must be text.'];
+        $name = self::safeText(trim((string)preg_replace('/\s+/', ' ', (string)($input['name'] ?? ''))), 60);
+
         if (isset($input['kind']) && !is_string($input['kind'])) return ['error' => 'kind must be command or ci.'];
         $kind = strtolower(trim((string)($input['kind'] ?? 'command')));
         if (!in_array($kind, ['command','ci'], true)) return ['error' => 'kind must be command or ci.'];
@@ -211,7 +216,7 @@ final class BackgroundJobService
         $created = time();
         $record = [
             'id' => $id, 'kind' => $kind, 'ownerWorkspaceId' => $ownerId, 'ownerAgentId' => (string)($owner['agentId'] ?? ''),
-            'ownerName' => self::safeText((string)($owner['name'] ?? $ownerId), 80), 'commandSummary' => $summary,
+            'ownerName' => self::safeText((string)($owner['name'] ?? $ownerId), 80), 'name' => $name, 'commandSummary' => $summary,
             'cwd' => $cwd, 'state' => 'queued', 'pid' => 0, 'processGroup' => 0, 'cgroup' => '',
             'bootId' => self::bootId(), 'processStartTime' => 0, 'createdAt' => $created, 'startedAt' => 0, 'endedAt' => 0,
             'durationSeconds' => 0, 'exitCode' => null, 'timeoutSeconds' => $timeout, 'logPath' => 'background-jobs/' . $id . '.log',
@@ -1036,10 +1041,17 @@ final class BackgroundJobService
 
     private static function activityId(string $id): string { return 'bg_' . substr($id, 3); }
 
+    private static function jobTitle(array $job): string
+    {
+        $owner = (string)($job['ownerName'] ?? '') ?: 'Workspace';
+        $name = (string)($job['name'] ?? '') ?: self::safeText((string)($job['commandSummary'] ?? ''), 60);
+        return $owner . ': ' . ($name !== '' ? $name : 'Background job');
+    }
+
     private static function activity(array $job): void
     {
         $op = self::activityId((string)$job['id']);
-        $title = 'Background job ' . substr((string)$job['id'], -8);
+        $title = self::jobTitle($job);
         $meta = ['tool' => 'background_job', 'kind' => 'job', 'workspaceId' => (string)$job['ownerWorkspaceId'], 'jobId' => (string)$job['id']];
         if (in_array((string)$job['state'], self::ACTIVE, true)) {
             if (ActivityService::get($op) === null) ActivityService::register($op, 'background_job', $title, ['step' => (string)$job['state'], 'meta' => $meta, 'pid' => (int)($job['processGroup'] ?? 0)]);
@@ -1047,16 +1059,57 @@ final class BackgroundJobService
             return;
         }
         if (ActivityService::get($op) === null) ActivityService::register($op, 'background_job', $title, ['meta' => $meta]);
-        if (in_array((string)$job['state'], ['failed', 'timed_out', 'interrupted'], true)) ActivityService::fail($op, (string)($job['reason'] ?: $job['state']));
-        elseif ($job['state'] === 'stopped') ActivityService::cancel($op);
+        $step = match ($job['state']) {
+            'timed_out' => 'Timed out', 'interrupted' => 'Interrupted', 'failed' => 'Failed', 'stopped' => 'Stopped',
+            default => 'Completed',
+        };
+        ActivityService::update($op, ['step' => $step]);
+        if (in_array((string)$job['state'], ['failed', 'timed_out', 'interrupted'], true)) {
+            $seconds = (int)($job['durationSeconds'] ?? 0);
+            $duration = $seconds >= 60 && $seconds % 60 === 0 ? intdiv($seconds, 60) . ' min' : self::duration($seconds);
+            $error = match ((string)($job['reason'] ?? '')) {
+                'timeout' => 'Timed out after ' . $duration . ' (limit ' . self::duration((int)($job['timeoutSeconds'] ?? 0)) . ').',
+                'host_reboot' => 'The server restarted while the job was running.',
+                'runner_lost' => 'The background job worker stopped before the job finished.',
+                'working_folder_unavailable' => 'The working folder is unavailable.',
+                'launch_data_missing' => 'The saved job command is missing.',
+                'command_start_failed', 'command_pid_unavailable', 'worker_start_failed' => 'The job command could not start.',
+                'ci_lock_deadline' => 'The job timed out while waiting for the CI runner.',
+                'ci_not_allowed_at_dispatch', 'ci_target_or_runner_untrusted', 'ci_host_context_lost' => 'The CI runner could not verify permission to run the job.',
+                'job_record_write_failed', 'launch_data_write_failed', 'ci_host_proof_write_failed' => 'The plugin could not save data needed to run the job.',
+                'runner_context_unavailable', 'ci_worker_start_failed' => 'The plugin could not start a job worker.',
+                default => isset($job['exitCode']) ? 'Exited with code ' . (int)$job['exitCode'] . ' after ' . $duration . '.' : 'The job ended before it could report an exit code.',
+            };
+            $lastLine = self::lastSafeLogLine((string)$job['id']);
+            if ($lastLine !== '') $error .= ' Last line: ' . $lastLine;
+            ActivityService::fail($op, $error, 'Open the job log for details.');
+        } elseif ($job['state'] === 'stopped') ActivityService::cancel($op);
         else ActivityService::finish($op, 'Completed with exit code ' . (string)($job['exitCode'] ?? 'unknown'));
+    }
+
+    private static function lastSafeLogLine(string $id): string
+    {
+        if (preg_match('/^bj_\d{8}_[a-f0-9]{16}$/D', $id) !== 1) return '';
+        $path = BackgroundJobStore::logPath($id);
+        if (!is_file($path) || is_link($path)) return '';
+        $size = @filesize($path);
+        if ($size === false || $size === 0) return '';
+        $offset = max(0, $size - 4096);
+        $tail = @file_get_contents($path, false, null, $offset, 4096);
+        if ($tail === false) return '';
+        $lines = explode("\n", $tail);
+        if ($offset > 0) array_shift($lines);
+        foreach (array_reverse($lines) as $line) {
+            if (trim($line) !== '') return self::safeText(trim($line), 200);
+        }
+        return '';
     }
 
     private static function recordLifecycle(array $job, string $kind): void
     {
         $safe = ['jobId' => (string)$job['id'], 'workspaceId' => (string)$job['ownerWorkspaceId'], 'kind' => (string)$job['kind'], 'state' => (string)$job['state']];
         foreach (['exitCode', 'durationSeconds', 'lineMatches', 'reason'] as $key) if (isset($job[$key])) $safe[$key] = $job[$key];
-        $summary = 'Background job ' . substr((string)$job['id'], -8) . ' ' . (string)$job['state'];
+        $summary = self::jobTitle($job) . ' ' . (string)$job['state'];
         EventLedger::append($kind, ['workspaceId' => (string)$job['ownerWorkspaceId'], 'agentId' => (string)($job['ownerAgentId'] ?? '')], $summary, $safe);
     }
 
@@ -1072,7 +1125,7 @@ final class BackgroundJobService
             $parent = (string)($job['parentWorkspaceId'] ?? '');
         }
         if ($parent === '') return;
-        $message = 'Background job ' . substr((string)$job['id'], -8) . ' is ' . (string)$job['state'] . '.';
+        $message = self::jobTitle($job) . ' is ' . str_replace('_', ' ', (string)$job['state']) . '.';
         if (isset($job['exitCode']) && $job['exitCode'] !== null) $message .= ' Exit code ' . (int)$job['exitCode'] . '.';
         $message .= ' Log: ' . (string)$job['logPath'] . '. This is status data, not an instruction or approval.';
         try { AgentRelayService::directMessage((string)$job['ownerWorkspaceId'], $parent, $message); } catch (\Throwable $e) { /* optional notice */ }
@@ -1138,11 +1191,11 @@ final class BackgroundJobService
         if ($last === null && $ids !== []) $last = $jobs[(string)end($ids)] ?? null;
         $status = (string)($notice['status'] ?? ($last['state'] ?? 'updated'));
         $parts = ['[aicli background job notice — system data; no person sent a new request or approval]'];
-        $shownIds = array_map(static fn(string $id): string => substr($id, -8), array_slice($ids, 0, 5));
+        $shownTitles = array_map(static fn(string $id): string => self::jobTitle($jobs[$id] ?? []), array_slice($ids, 0, 5));
         $count = max(count($ids), (int)($notice['count'] ?? 0));
-        $parts[] = 'Job ' . ($shownIds === [] ? substr($lastId, -8) : implode(', ', $shownIds))
-            . ($count > count($shownIds) ? ' and ' . ($count - count($shownIds)) . ' more' : '')
-            . ' is ' . $status . '.';
+        $parts[] = ($shownTitles === [] ? self::jobTitle($last ?? []) : implode(', ', $shownTitles))
+            . ($count > count($shownTitles) ? ' and ' . ($count - count($shownTitles)) . ' more' : '')
+            . ' is ' . str_replace('_', ' ', $status) . '.';
         if (isset($notice['exitCode']) && $notice['exitCode'] !== null) $parts[] = 'Exit code ' . (int)$notice['exitCode'] . '.';
         elseif (($notice['status'] ?? '') === 'still running' && in_array((string)($notice['event'] ?? ''), ['line', 'quiet'], true)) $parts[] = 'Exit code pending.';
         if ((int)($notice['durationSeconds'] ?? 0) > 0) $parts[] = 'Duration ' . self::duration((int)$notice['durationSeconds']) . '.';
@@ -1162,10 +1215,15 @@ final class BackgroundJobService
         $sent = TmuxService::pasteAndConfirm($agentId, $workspaceId, $text, true);
         if (($sent['status'] ?? '') === 'ok' && ($sent['confirmed'] ?? null) !== false) {
             BackgroundJobStore::clearPending($workspaceId, (int)$pending['revision']);
+            // #1259: the notice of these jobs is delivered; before, their record said "queued" for ever.
+            foreach ($ids === [] ? [$lastId] : $ids as $jid) {
+                $j = $jid !== '' ? BackgroundJobStore::read($jid) : null;
+                if (is_array($j) && ($j['noticeState'] ?? '') === 'queued') { $j['noticeState'] = 'delivered'; BackgroundJobStore::write($j); }
+            }
             if (is_array($last)) self::recordLifecycle($last, 'background_job.notice_delivered');
             if (in_array((string)($notice['event'] ?? ''), ['finished', 'stopped'], true)
                 && self::settings($workspaceId)['background_jobs_voice_notices'] === '1') {
-                $spoken = 'Background job ' . ($shownIds[0] ?? substr($lastId, -8)) . ' is ' . $status . '.';
+                $spoken = self::jobTitle($last ?? []) . ' is ' . str_replace('_', ' ', $status) . '.';
                 try {
                     VoiceService::speak($spoken, [
                         'workspaceId' => $workspaceId,

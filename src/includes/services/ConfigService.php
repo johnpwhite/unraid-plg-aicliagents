@@ -378,6 +378,7 @@ class ConfigService {
             // RESPONSIVE_PRIORITY.md: "Keep the terminal responsive" (1 = on). Off by default: a public plugin
             // must not change the priority of Unraid's own programs unless the user asks.
             'responsive_priority'                  => '0',
+            'opencode2_session_tabs'               => 'off',   // #1228: OpenCode 2 session tabs, Off by default
             // AGENT_TEMP_FOLDER.md (#554): "Agent temporary folder". ram (default) = /tmp as today; pool = the folder
             // agent_tmp_path on a mounted pool or disk; boot = a folder next to the persistence data (internal boot disk only).
             // agent_tmp_warn_mb: the Boot disk space card warns when the agent temporary folders in RAM pass this size.
@@ -406,6 +407,8 @@ class ConfigService {
             // one redacted pane sample paired with the gate's verdict, to build correct
             // idle profiles for agents nobody has observed yet. See RelayGateSampleService.
             'relay_gate_sampling_enabled'          => '0',
+            // QUOTA_INJECTION_HOLD.md (#1210): automatic input waits while an agent is at its usage limit. On by default. Only a person turns it off.
+            'quota_injection_hold'                 => '1',
             // AGENT_VOICE.md R3: empty tts_url means browser-speech mode. The
             // matching secret (tts_api_key) is NEVER a cfg key — it lives only
             // in secrets.cfg (SecretService::TOKEN_KEY = 'TTS_API_KEY').
@@ -772,6 +775,10 @@ class ConfigService {
             }
         }
 
+        // #1228: opencode2_session_tabs is on or off. Anything else is off.
+        if (array_key_exists('opencode2_session_tabs', $newConfig)) {
+            $newConfig['opencode2_session_tabs'] = ((string)$newConfig['opencode2_session_tabs'] === 'on') ? 'on' : 'off';
+        }
         // RESPONSIVE_PRIORITY.md: responsive_priority is 0 or 1. Anything else is 0.
         if (array_key_exists('responsive_priority', $newConfig)) {
             $newConfig['responsive_priority'] = ((string)$newConfig['responsive_priority'] === '1') ? '1' : '0';

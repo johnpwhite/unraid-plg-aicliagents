@@ -359,7 +359,7 @@ class NotebookService {
                 . ($note !== '' ? ' What changed: ' . $note : '');
             $send = $seams['send'] ?? static function (string $ws, string $t): array {
                 if (!class_exists('AICliAgents\Services\AdminService', false)) require_once __DIR__ . '/AdminService.php';
-                return AdminService::sendInput($ws, $t, true, false);
+                return AdminService::sendInput($ws, $t, true, false, false, false, '', false, true);   // QUOTA_INJECTION_HOLD.md: queued at a usage limit
             };
             $r = $send((string)$ctx['workspaceId'], $text);
             if (isset($r['error'])) return ['error' => (string)$r['error']];

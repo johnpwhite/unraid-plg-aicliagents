@@ -2810,6 +2810,13 @@ class StorageHandler {
                 aicli_log("Storage Migration: Successfully copied $name", AICLI_LOG_INFO);
                 $done++;
             }
+            // #1240: the agents installed as plain folders move too, before the setting changes.
+            $plainAgents = self::migrateAgentPlainTree($oldAgentPath, $newAgentPath);
+            if (empty($plainAgents['ok'])) {
+                $__migResult = ['status' => 'error', 'message' => (string)($plainAgents['message'] ?? 'Could not move the plain-folder agents.')];
+                aicli_log('Storage Migration: ' . $__migResult['message'], AICLI_LOG_ERROR);
+                return false;
+            }
         }
 
         // 3. Migrate Home sqsh files (individual copy, not rsync of entire directory)
@@ -3024,6 +3031,55 @@ class StorageHandler {
      * @param array<string,callable> $seams Test seams: mount_point and unmount.
      * @return array{ok:bool,message?:string}
      */
+    /**
+     * #1239: the mount points strictly below $mountPoint in a /proc/mounts table, deepest first. Pure.
+     *
+     * @return list<string>
+     */
+    public static function mountsBelow(string $table, string $mountPoint): array {
+        $base = rtrim($mountPoint, '/') . '/';
+        $found = [];
+        foreach (preg_split('/\R/', $table) ?: [] as $line) {
+            $cols = preg_split('/\s+/', trim((string)$line));
+            if (!is_array($cols) || count($cols) < 2) continue;
+            // /proc/mounts writes a space in a path as \040.
+            $mp = str_replace('\\040', ' ', (string)$cols[1]);
+            if (str_starts_with($mp, $base)) $found[$mp] = substr_count(rtrim($mp, '/'), '/');
+        }
+        uksort($found, static fn(string $a, string $b): int => ($found[$b] <=> $found[$a]) ?: strcmp($a, $b));
+        return array_keys($found);
+    }
+
+    /**
+     * #1240 (GitHub #48): agents installed as plain folders live in <path>/passthrough/agents (the .versions folders
+     * and the stable links). A path move copies that tree to the new path with its links (cp -a), verifies it, and
+     * keeps the old tree (a live bind may still use it until the next restart). Data that already sits at the new
+     * place and differs is never overwritten: the move stops and the setting does not change.
+     *
+     * @param array<string,callable> $seams overlay_tree_xattrs (tests)
+     * @return array{ok:bool,message?:string}
+     */
+    public static function migrateAgentPlainTree(string $oldPath, string $newPath, array $seams = []): array {
+        $source = rtrim($oldPath, '/') . '/passthrough/agents';
+        $destination = rtrim($newPath, '/') . '/passthrough/agents';
+        if (!is_dir($source) || is_link($source)) return ['ok' => true];
+        $seams += ['overlay_tree_xattrs' => static fn(string $path): array => []];
+        if (file_exists($destination) || is_link($destination)) {
+            if (is_dir($destination) && !is_link($destination) && self::directoryTreeMatches($source, $destination, $seams)) return ['ok' => true];
+            return ['ok' => false, 'message' => "There are other agent files at $destination already. Nothing was overwritten, and the storage path did not change. Move or remove that folder, then try again."];
+        }
+        $parent = dirname($destination);
+        if (!is_dir($parent) && !@mkdir($parent, 0755, true) && !is_dir($parent)) {
+            return ['ok' => false, 'message' => "Could not create $parent. The agents stay where they are, and the storage path did not change."];
+        }
+        exec(sprintf('cp -a -- %s %s', escapeshellarg($source), escapeshellarg($destination)), $out, $rc); // nosemgrep: php.lang.security.tainted-exec — both paths escaped
+        if ($rc !== 0 || !self::directoryTreeMatches($source, $destination, $seams)) {
+            return ['ok' => false, 'message' => 'Could not copy the agents that are installed as plain folders. They stay where they are, and the storage path did not change.'];
+        }
+        aicli_log("Storage Migration: copied the plain-folder agents from $source to $destination", AICLI_LOG_INFO);
+        return ['ok' => true];
+    }
+
     public static function migrateHomeStorageTrees(string $oldPath, string $newPath, string $user, array $seams = []): array {
         if ($oldPath === $newPath) return ['ok' => true];
         if ($oldPath === '' || $newPath === '' || $user === '.' || $user === '..' || preg_match('/^[a-zA-Z0-9_.-]+\z/', $user) !== 1) {
@@ -3042,6 +3098,19 @@ class StorageHandler {
         $mountPoint = (string)($seams['mount_point'] ?? (\AICliAgents\Services\UtilityService::getWorkDir($user) . '/home'));
         $unmount = $seams['unmount'] ?? static fn(string $path): bool =>
             \AICliAgents\Services\StorageMountService::unmountReal($path);
+        // #1239 (GitHub #48): the RAM cache binds (.npm, .cache, .claude/cache, tmp, ...) sit ON the home, so a plain
+        // umount of the home is EBUSY until they go. Release every mount below the home first, deepest first, the way
+        // the bash unmount path (home_cache_release_binds) does. The next home mount applies them again.
+        $mountTable = $seams['mount_table'] ?? static fn(): string => (string)@file_get_contents('/proc/self/mounts');
+        $unmountChild = $seams['unmount_child'] ?? static function (string $path): bool {
+            exec('umount ' . escapeshellarg($path) . ' 2>/dev/null', $o, $rc); // nosemgrep: php.lang.security.tainted-exec — path escaped
+            return $rc === 0;
+        };
+        foreach (self::mountsBelow((string)$mountTable(), $mountPoint) as $child) {
+            if (!$unmountChild($child)) {
+                return ['ok' => false, 'message' => "Could not release the cache folder $child on the old home. The storage path did not change; close any remaining sessions and retry."];
+            }
+        }
         if (!$unmount($mountPoint)) {
             return ['ok' => false, 'message' => "The old home mount is still busy at $mountPoint. The storage path did not change; close any remaining sessions and retry."];
         }

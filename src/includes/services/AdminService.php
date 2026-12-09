@@ -675,6 +675,7 @@ class AdminService {
             'boot_fill_warn_hours'              => ['group' => 'storage', 'description' => 'Warn when the boot drive may fill within this many hours (0 to 72, default 12; 0 turns the warning off). An agent may raise the value but cannot turn the warning off.'],
 
             // RESPONSIVE_PRIORITY.md
+            'opencode2_session_tabs'            => ['group' => 'general', 'description' => 'OpenCode 2 session tabs: off (default) shows one conversation per workspace; on lets OpenCode 2 open its saved tabs again at each start. Applies at the next start. A workspace can override it.'],
             'responsive_priority'               => ['group' => 'general', 'description' => 'Keep the terminal responsive: 1 gives the Unraid web page (nginx, php-fpm, emhttpd) and the plugin terminals (ttyd, tmux) a higher priority, and the plugin background work a lower one. 0 is off (default) and puts every changed process back. Docker containers, virtual machines and array services are never changed. Changes only on the Settings page — an agent cannot change it.'],
 
             // AGENT_TEMP_FOLDER.md
@@ -1185,6 +1186,8 @@ class AdminService {
         // switch off its own tool surface), storage paths, the user, schedules and
         // every *_API_KEY.
         'auto_continue_on_restart'        => ['0', '1'],
+        // QUOTA_INJECTION_HOLD.md: an agent may turn the hold on; it may not turn it off (see SETTING_DIRECTION).
+        'quota_injection_hold'            => ['0', '1'],
         'transient_error_continue'        => ['recommended', 'all', 'off'],
         'transient_error_backoff_minutes' => ['regex' => '/^(?:[1-9]\d?|1[01]\d|120)(?:,(?:[1-9]\d?|1[01]\d|120)){0,2}$/D', 'hint' => 'one to three whole minutes from 1 to 120, separated by commas (for example 1,5,15)'],
         'transient_error_max_continues'   => ['min' => 0, 'max' => 10],
@@ -1945,7 +1948,7 @@ class AdminService {
             $entryId = ConfigService::addScheduledContinue($sessionId, $entry, $error);
             if ($entryId === null) return ['error' => $error ?? 'Write failed.'];
             self::emitEvent('workspace.scheduled_continue', ['id' => $sessionId], "Scheduled continue set for '$sessionId'", ['at' => $at, 'repeat' => $repeat, 'entryId' => $entryId]);
-            return ['workspaceId' => $sessionId, 'entryId' => $entryId, 'at' => $at, 'repeat' => $repeat, 'scheduled' => true];
+            return ['workspaceId' => $sessionId, 'entryId' => $entryId, 'at' => $at, 'at_local' => TimezoneService::localWords($at), 'repeat' => $repeat, 'scheduled' => true];
         } catch (\Throwable $e) {
             return self::failure('setScheduledContinue', $e);
         }
@@ -1960,6 +1963,16 @@ class AdminService {
         try {
             $sessionId = trim($sessionId);
             $map = ConfigService::getScheduledContinueMap();
+            // #1260: each time also in words in the zone of the setting, so an agent never converts seconds itself.
+            foreach ($map as $sid => $entries) {
+                if (!is_array($entries)) continue;
+                foreach ($entries as $i => $e) {
+                    if (!is_array($e)) continue;
+                    foreach (['at', 'created_at', 'last_fired_at'] as $k) {
+                        if ((int)($e[$k] ?? 0) > 0) $map[$sid][$i][$k . '_local'] = TimezoneService::localWords((int)$e[$k]);
+                    }
+                }
+            }
             if ($sessionId !== '') {
                 return ['workspaceId' => $sessionId, 'entries' => $map[$sessionId] ?? []];
             }
@@ -2145,6 +2158,7 @@ class AdminService {
         'voice_enabled'                   => ['kind' => 'flag_off', 'message' => 'Voice is off. Turn it on with the speaker icon in the drawer.'],
         'relay_gate_sampling_enabled'     => ['kind' => 'flag_off'],
         'auto_continue_on_restart'        => ['kind' => 'flag_off'],
+        'quota_injection_hold'            => ['kind' => 'rank', 'order' => ['0', '1']],
         'upload_max_bytes'                => ['kind' => 'lower', 'zero_is_unlimited' => true],
         'transient_error_max_continues'   => ['kind' => 'lower'],
         'transient_error_continue'        => ['kind' => 'rank', 'order' => ['all', 'recommended', 'off']],
@@ -2695,7 +2709,7 @@ class AdminService {
      *
      * @return array<string,mixed>
      */
-    public static function sendInput(string $workspaceId, string $text, bool $enter = true, bool $force = false, bool $answerPrompt = false, bool $command = false, string $key = '', bool $fromAgentTool = false): array {
+    public static function sendInput(string $workspaceId, string $text, bool $enter = true, bool $force = false, bool $answerPrompt = false, bool $command = false, string $key = '', bool $fromAgentTool = false, bool $queueIfHeld = false, bool $preTagged = false): array {
         try {
             $session = self::findSession($workspaceId);
             if ($session === null) {
@@ -2747,11 +2761,27 @@ class AdminService {
                 return ['error' => 'There is nothing to type — text is empty.'];
             }
             $chars = function_exists('mb_strlen') ? mb_strlen($text) : strlen($text);
-            if ($chars > self::SEND_INPUT_MAX_CHARS) {
+            // A queued item (preTagged) passed these checks when it was queued, and the sender tag made it longer: the drain does not check again.
+            if (!$preTagged && $chars > self::SEND_INPUT_MAX_CHARS) {
                 return ['error' => 'Text is too long — the cap is ' . self::SEND_INPUT_MAX_CHARS . ' characters.'];
             }
-            if (preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $text)) {
+            if (!$preTagged && preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $text)) {
                 return ['error' => 'Text contains a control character other than newline/tab, which is not allowed.'];
+            }
+            // QUOTA_INJECTION_HOLD.md: at a usage limit nothing automatic is typed. $queueIfHeld (a caller with no durable source of
+            // its own: another agent, a Notebook notice) keeps the tagged text in the small queue of the workspace; the drain types it
+            // after the limit clears. A caller that keeps its own item pending gets the held answer and tries again by itself.
+            $held = QuotaHoldService::refusal($workspaceId, $agentId);
+            if ($held !== null) {
+                $queued = false;
+                if ($queueIfHeld) {
+                    $heldText = ($fromAgentTool && $caller !== '')
+                        ? AgentChangeGuard::senderTag($caller, $session) . $text
+                        : SpawnService::tagForTarget($session, $text);
+                    $queued = QuotaHoldService::enqueue($workspaceId, $heldText, $enter, $fromAgentTool ? 'agent' : 'notice', $caller)['queued'];
+                }
+                return ['workspaceId' => $workspaceId, 'delivered' => false, 'deferred' => true, 'held' => true, 'queued' => $queued, 'forced' => $force,
+                    'reason' => 'quota-hold', 'reset_at' => (int)$held['reset_at'], 'chars' => $chars];
             }
             if (!self::sendInputGateOpen($workspaceId)) {
                 return ['error' => "Typed into workspace '$name' too recently — wait a few seconds and try again."];
@@ -2759,9 +2789,11 @@ class AdminService {
             // AGENT_SPAWN_WORKSPACE.md R22: text that the parent of a helper types into it starts with a fixed tag that
             // the plugin writes, so the helper knows the words come from its parent and the terminal shows who typed them.
             // #992 R5: every text from an agent tool starts with the plugin's sender tag, for every target.
-            $text = ($fromAgentTool && $caller !== '')
-                ? AgentChangeGuard::senderTag($caller, $session) . $text
-                : SpawnService::tagForTarget($session, $text);
+            if (!$preTagged) {
+                $text = ($fromAgentTool && $caller !== '')
+                    ? AgentChangeGuard::senderTag($caller, $session) . $text
+                    : SpawnService::tagForTarget($session, $text);
+            }
 
             $gate = $force
                 ? TmuxService::paneIsAddressable($agentId, $workspaceId)
@@ -2772,6 +2804,10 @@ class AdminService {
             }
 
             $delivery = TmuxService::pasteAndConfirm($agentId, $workspaceId, $text, $enter);
+            if (($delivery['status'] ?? '') === 'pasted_unsent') {
+                // QUOTA_INJECTION_HOLD.md: typed but not sent. A caller that tries again must press Enter only, never type the text twice.
+                return ['workspaceId' => $workspaceId, 'delivered' => false, 'deferred' => true, 'pasted' => true, 'forced' => $force, 'reason' => 'enter-not-sent', 'chars' => $chars];
+            }
             if (($delivery['status'] ?? '') !== 'ok') {
                 return ['error' => (string)($delivery['message'] ?? 'Could not type into that workspace.')];
             }
@@ -4314,7 +4350,8 @@ class AdminService {
         $tool   = (string)($meta['tool'] ?? '');
         $params = is_array($meta['params'] ?? null) ? $meta['params'] : [];
         if ($tool === CommandApprovalService::TOOL) {
-            $result = CommandApprovalService::executeApproved($params, $mode !== '' ? $mode : 'once');
+            // QUOTA_INJECTION_HOLD.md: a person approved this command in the tray, so it is a person's input.
+            $result = TmuxService::asOrigin('person', static fn(): array => CommandApprovalService::executeApproved($params, $mode !== '' ? $mode : 'once'));
             if (isset($result['error'])) {
                 ActivityService::fail($opId, (string)$result['error'], null, ['step' => '']);
                 return ['error' => (string)$result['error']];

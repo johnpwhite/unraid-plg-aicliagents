@@ -33,7 +33,7 @@ final class GuardRecordStore
      * `plan` is null when the record holds no view plan inputs.
      * `secretScope` is true for a helper that was made from the version of HELPER_SECRET_GUARD.md on; `secretAllow` is the list of
      * vault key names that the spawning agent granted (or a person set).
-     * @return array{helper:bool,protections:array<string,string>,plan:?array{path:string,hostPaths:list<mixed>,taskPaths:list<string>,repo:string},secretScope:bool,secretAllow:list<string>}|null
+     * @return array{helper:bool,protections:array<string,string>,plan:?array{path:string,hostPaths:list<mixed>,taskPaths:list<string>,repo:string},secretScope:bool,secretAllow:list<string>, sameAsParent: bool}|null
      */
     public static function read(string $id): ?array
     {
@@ -62,7 +62,9 @@ final class GuardRecordStore
             ];
         }
         return ['helper' => (bool)$d['helper'], 'protections' => $over, 'plan' => $plan,
-            'secretScope' => !empty($d['secretScope']), 'secretAllow' => self::cleanNames($d['secretAllow'] ?? [])];
+            'secretScope' => !empty($d['secretScope']), 'secretAllow' => self::cleanNames($d['secretAllow'] ?? []),
+            // John, 9 Dec 2026: the helper runs the same agent and provider as its parent (decided at spawn, host side).
+            'sameAsParent' => !empty($d['sameAsParent'])];
     }
 
     /** A vault key name has the shape that SecretService accepts. */
@@ -114,7 +116,7 @@ final class GuardRecordStore
      * @param array<string,mixed>|null $plan
      * @param list<string>|null $secretAllow
      */
-    public static function write(string $id, bool $helper, array $overrides, ?array $plan = null, ?bool $secretScope = null, ?array $secretAllow = null): bool
+    public static function write(string $id, bool $helper, array $overrides, ?array $plan = null, ?bool $secretScope = null, ?array $secretAllow = null, ?bool $sameAsParent = null): bool
     {
         $f = self::path($id);
         if ($f === '') return false;
@@ -129,10 +131,12 @@ final class GuardRecordStore
         if ($plan === null) $plan = $old['plan'] ?? null;
         $scope = $secretScope ?? ($old['secretScope'] ?? false);
         $allow = $secretAllow !== null ? self::cleanNames($secretAllow) : ($old['secretAllow'] ?? []);
+        $same = $sameAsParent ?? ($old['sameAsParent'] ?? false);
         $doc = ['version' => 3, 'id' => $id, 'helper' => $helper, 'protections' => (object)$clean];
         if ($plan !== null) $doc['plan'] = $plan;
         if ($scope) $doc['secretScope'] = true;
         if ($allow !== []) $doc['secretAllow'] = $allow;
+        if ($same) $doc['sameAsParent'] = true;
         $json = json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
         if (!is_string($json)) return false;
         $tmp = $dir . '/.' . $id . '.' . getmypid() . '.tmp';
@@ -160,14 +164,14 @@ final class GuardRecordStore
      * @param array<string,mixed>|null $plan
      * @param list<string>|null $secretAllow
      */
-    public static function markHelper(string $id, ?array $plan = null, ?bool $secretScope = null, ?array $secretAllow = null): bool
+    public static function markHelper(string $id, ?array $plan = null, ?bool $secretScope = null, ?array $secretAllow = null, ?bool $sameAsParent = null): bool
     {
         $old = self::read($id);
         // A record that THIS version creates has the secret scope (a helper made now is a "new helper"). A helper that was made
         // before this version already has a seeded record and keeps no scope (HELPER_SECRET_GUARD.md R2, I3).
-        if ($old === null) return self::write($id, true, [], $plan, $secretScope ?? true, $secretAllow);
+        if ($old === null) return self::write($id, true, [], $plan, $secretScope ?? true, $secretAllow, $sameAsParent);
         if ($old['helper']) return true;
-        return self::write($id, true, $old['protections'], $old['plan'] ?? $plan, $secretScope, $secretAllow);
+        return self::write($id, true, $old['protections'], $old['plan'] ?? $plan, $secretScope, $secretAllow, $sameAsParent);
     }
 
     /**
@@ -235,7 +239,9 @@ final class GuardRecordStore
         $plan = null;
         $scope = false;
         $allow = [];
+        $same = false;
         if ($file !== null) {
+            $same = $file['sameAsParent'];
             $helper = $file['helper'];
             $over = $file['protections'];
             $plan = $file['plan'];
@@ -267,6 +273,8 @@ final class GuardRecordStore
         // HELPER_SECRET_GUARD.md R2, R5: the helper's own store cannot set these; only the host-side record counts.
         $record['_guardSecretScope'] = $scope;
         $record['_guardSecretAllow'] = $allow;
+        // Only the host-side record counts: a helper that edits its own store cannot claim to be like its parent.
+        $record['_guardSameAsParent'] = $same;
         return $record;
     }
 

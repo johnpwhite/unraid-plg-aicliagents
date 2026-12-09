@@ -3556,6 +3556,44 @@ final class AgentRunService
     }
 
     /**
+     * #1237: a finished read-only run keeps its workspace, but its MCP file (<runsDir>/<runId>.mcp.json) is removed
+     * at the report, and the runs folder is in RAM, so a reboot removes it too. The agent of that workspace starts
+     * with --strict-mcp-config --mcp-config=<that file> and exits at once without it. Before the workspace starts,
+     * a missing file is written again with the same read-only content (only the two plugin servers, mode 600). The
+     * protection stays: the flag is never dropped. Only a file directly in the runs folder is written.
+     * Returns true when it wrote the file.
+     *
+     * The run record is in RAM too, so after a reboot it is gone: then the path comes from the workspace's own saved
+     * start flags, and only when those flags carry --strict-mcp-config (a read-only start).
+     *
+     * @param array<string,mixed> $workspace the workspace record
+     * @param string|null $savedArgs the workspace's saved start flags (null = read them; a test passes them)
+     */
+    public static function ensureRunLaunchFiles(array $workspace, ?string $savedArgs = null): bool
+    {
+        $runId = (string)($workspace['spawn']['run']['runId'] ?? '');
+        if (preg_match('/^[A-Za-z0-9]{6,32}$/D', $runId) !== 1) return false;
+        $run = self::loadRun($runId);
+        if ($run !== null) {
+            if (empty($run['readOnly'])) return false;
+            $file = (string)($run['mcpConfig'] ?? '');
+        } else {
+            if ((string)($workspace['spawn']['run']['mode'] ?? '') !== 'read-only') return false;
+            $args = $savedArgs ?? ArgsService::getIdArgs((string)($workspace['id'] ?? ''));
+            if (strpos($args, '--strict-mcp-config') === false || preg_match('/--mcp-config=(\S+)/', $args, $m) !== 1) return false;
+            $file = trim($m[1], "'\"");
+        }
+        if ($file === '' || file_exists($file)) return false;
+        if (dirname($file) !== self::runsDir() || basename($file) !== $runId . '.mcp.json') return false;
+        $json = json_encode(AgentLaunchProfile::readOnlyMcpConfig(), JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+        if ($json === false) return false;
+        if (!is_dir(self::runsDir())) @mkdir(self::runsDir(), 0700, true);
+        if (!SpawnService::writeNoFollow($file, $json, 0600)) return false;
+        LogService::log("Run $runId: wrote its read-only MCP file again before the workspace starts (#1237).", LogService::LOG_INFO, 'AgentRunService');
+        return true;
+    }
+
+    /**
      * The run record as it is on disk now. Another process can change it between two calls (#786).
      * @phpstan-impure
      * @return array<string,mixed>|null

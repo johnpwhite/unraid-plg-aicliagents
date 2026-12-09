@@ -2345,6 +2345,24 @@ final class RunUserService
     public const SIGNIN_FILES = ['.claude.json', '.gemini/mcp-oauth-tokens.json', '.gemini/oauth_creds.json', '.codex/auth.json',
         '.local/share/opencode/auth.json', '.local/share/opencode2-xdg/data/opencode/auth.json', '.qwen/oauth_creds.json', '.grok/auth.json'];
 
+    /**
+     * #1183: .claude.json without any MCP server entry (top level and per project); the login and every other key stay.
+     * Null when the text is not a JSON object.
+     */
+    public static function stripClaudeMcp(string $json): ?string
+    {
+        $j = json_decode($json, true);
+        if (!is_array($j) || array_is_list($j) && $j !== []) return null;
+        unset($j['mcpServers']);
+        if (is_array($j['projects'] ?? null)) {
+            foreach ($j['projects'] as $p => $cfg) {
+                if (is_array($cfg)) unset($j['projects'][$p]['mcpServers']);
+            }
+        }
+        $out = json_encode($j, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        return is_string($out) ? $out . "\n" : null;
+    }
+
     /** Copy only known sign-in files between homes owned by the run user. Runs as aicli-run. */
     public static function copySigninFiles(string $sourceHome, string $targetHome, bool $replaceExisting = false): array
     {
@@ -2409,6 +2427,12 @@ final class RunUserService
             }
             $data = @file_get_contents($source, false, null, 0, 4194305);
             if (!is_string($data) || strlen($data) > 4194304) return ['ok' => false, 'reason' => 'signin_copy_failed'];
+            // #1183: Claude Code keeps its login AND its MCP servers (with the vault values of one run) in .claude.json. Only the
+            // login may travel between runs: every MCP server entry is removed, both ways. A file that is not valid JSON is not copied.
+            if ($rel === '.claude.json') {
+                $data = self::stripClaudeMcp($data);
+                if ($data === null) continue;
+            }
             $tmp = dirname($target) . '/.aicli-signin-' . bin2hex(random_bytes(8));
             $oldUmask = umask(0077);
             try { $handle = @fopen($tmp, 'xb'); }

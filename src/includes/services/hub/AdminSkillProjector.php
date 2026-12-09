@@ -620,7 +620,7 @@ common stop control, access across workspaces, or an output condition. Never
 start the same command in both systems.
 
 `aicli_start_background_job` runs a command in your workspace without a
-terminal or interactive input. Its `command` is shell text. `cwd` must be
+terminal or interactive input. Give each job a short name. Its `command` is shell text. `cwd` must be
 inside your workspace. `timeoutSeconds` and `maxLogBytes` are capped by the
 person's settings; a job may request lower values.
 `notify` accepts `onExit`, `lineRegex`, and `quietSeconds`; choose at least one
@@ -651,8 +651,8 @@ stages are not allowed.
 CLI forms when MCP is not available:
 
 ```text
-background-job start [--cwd=<path>] [--timeout-seconds=N] [--max-log-bytes=N] [--line-regex=<pattern>] [--quiet-seconds=N] [--no-on-exit] [--notify-parent] --command <shell text>
-background-job start --kind=ci --ci-stages=docs,unit [--php-filter=<pattern>] [--timeout-seconds=N] [--max-log-bytes=N]
+background-job start [--name=<name>] [--cwd=<path>] [--timeout-seconds=N] [--max-log-bytes=N] [--line-regex=<pattern>] [--quiet-seconds=N] [--no-on-exit] [--notify-parent] --command <shell text>
+background-job start [--name=<name>] --kind=ci --ci-stages=docs,unit [--php-filter=<pattern>] [--timeout-seconds=N] [--max-log-bytes=N]
 background-job list [--status=<state>] [--limit=N]
 background-job read-log <jobId> [--offset=N] [--max-bytes=N]
 background-job stop <jobId>

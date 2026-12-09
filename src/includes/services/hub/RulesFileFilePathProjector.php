@@ -31,7 +31,7 @@ class RulesFileFilePathProjector extends FilePathConventionProjector {
      * (always-on policy, same contract as the fenced variant's desired()).
      */
     public function desired(array $servers): array {
-        return [self::FENCE_KEY => rtrim(self::BODY, "\n") . "\n"];
+        return [self::FENCE_KEY => rtrim(self::body(), "\n") . "\n"];
     }
 
     /** Whole-file content as the managed key (absent file → key omitted). */

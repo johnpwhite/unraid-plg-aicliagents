@@ -140,6 +140,7 @@ final class QuotaDetectionService
                     'at' => $at,
                     'reason' => 'Codex reported an explicit retry time.',
                     'fingerprint' => self::fingerprint($text, 'codex-clock-reset'),
+                    'clockOnly' => true,
                 ];
             }
         }
@@ -149,6 +150,7 @@ final class QuotaDetectionService
             'at' => $now + self::CODEX_FALLBACK_SECONDS,
             'reason' => 'Codex reported a usage limit without an explicit retry time; using the five-hour fallback.',
             'fingerprint' => self::fingerprint($text, 'codex-fallback'),
+                    'clockOnly' => true,
         ];
     }
 
@@ -180,6 +182,7 @@ final class QuotaDetectionService
                     'at' => $at,
                     'reason' => 'Muse Code reported an explicit usage reset time.',
                     'fingerprint' => self::fingerprint($text, 'muse-clock-reset'),
+                    'clockOnly' => true,
                 ];
             }
         }
@@ -192,6 +195,7 @@ final class QuotaDetectionService
             'at' => $now + self::CODEX_FALLBACK_SECONDS,
             'reason' => 'Muse Code reported a usage limit without a reset time; using the five-hour fallback.',
             'fingerprint' => self::fingerprint($text, 'muse-fallback'),
+                    'clockOnly' => true,
         ];
     }
 
@@ -201,7 +205,9 @@ final class QuotaDetectionService
      * `$clear` perform the side effects in the live supervisor path.
      *
      * @param array<int,array{id:string,agentId:string}> $sessions
-     * @return array{polled:int,detected:int,native_owned:int,scheduled:int,cleared:int,detections:array<string,array<string,mixed>>}
+     * @param array<string,array<string,mixed>>|null $previous The stored state rows (workspace id => row). A reset time that only has a clock
+     *     and no date does not roll to the next day while the same message is still on screen (QUOTA_INJECTION_HOLD.md).
+     * @return array{polled:int,detected:int,native_owned:int,scheduled:int,cleared:int,detections:array<string,array<string,mixed>>,captured:array<string,bool>}
      */
     public static function pollSessions(
         array $sessions,
@@ -210,7 +216,8 @@ final class QuotaDetectionService
         callable $schedule,
         callable $clear,
         ?int $now = null,
-        ?callable $recentFire = null
+        ?callable $recentFire = null,
+        ?array $previous = null
     ): array {
         $now ??= time();
         $result = [
@@ -220,6 +227,8 @@ final class QuotaDetectionService
             'scheduled' => 0,
             'cleared' => 0,
             'detections' => [],
+            'captured' => [],
+            'resumed' => [],
         ];
         $byAgent = [];
         $detectionsByAgent = [];
@@ -236,8 +245,13 @@ final class QuotaDetectionService
             if ($pane === '') continue;
             $captured[$sid] = true;
 
+            $result['captured'][$sid] = true;
             $detected = self::detect($agentId, $pane, $now);
-            if ($detected === null) continue;
+            if ($detected === null) {
+                if (self::resumedAfterLimit($agentId, $pane)) $result['resumed'][$sid] = true;
+                continue;
+            }
+            $detected = self::keepStoredReset($detected, $previous[$sid] ?? null);
             // #1222: the same limit again right after a Continue means the reset had not happened yet.
             if ($agentId === 'codex-cli' && $recentFire !== null && ($detected['source'] ?? '') === 'quota-detect') {
                 $detected = self::applyFireRetry($detected, $recentFire($sid), $now);
@@ -256,6 +270,12 @@ final class QuotaDetectionService
                         $clear($sid);
                         $result['cleared']++;
                     }
+                }
+                // #1241: only Claude's automatic wait ("will continue automatically") continues by itself. After the limit message
+                // ("You've hit your weekly limit · resets 5am"), Claude stops and waits for input, so the plugin plans the Continue for
+                // the reset time. Only the session that shows the message gets it: each Claude workspace at the limit shows its own.
+                if (($detected['nativeState'] ?? '') === 'reset' && (int)($detected['at'] ?? 0) > $now) {
+                    $sessionOnly[$sid] = $detected;
                 }
                 continue;
             }
@@ -314,6 +334,94 @@ final class QuotaDetectionService
     }
 
     /**
+     * A pane that was read and shows no limit any more drops its stored row. A row that stays would hold input for a limit that is gone.
+     *
+     * @param array<string,array<string,mixed>> $rows
+     * @param array<string,mixed> $result The result of pollSessions().
+     * @return array<string,array<string,mixed>>
+     */
+    public static function pruneClearedRows(array $rows, array $result, ?int $now = null): array
+    {
+        $now ??= time();
+        foreach (array_keys((array)($result['captured'] ?? [])) as $readSid) {
+            if (isset($result['detections'][$readSid])) continue;
+            // A row whose reset time is still ahead stays. A clear, a relaunch or a scrolled-off message shows no limit, and the limit is
+            // still real. The row goes when its time has passed, or when the pane shows that the task went on after the message.
+            $resetAt = (int)($rows[$readSid]['reset_at'] ?? 0);
+            if (!empty($result['resumed'][$readSid]) || $resetAt <= $now) unset($rows[$readSid]);
+        }
+        return $rows;
+    }
+
+    /**
+     * The stored state after one poll: the time of the poll, the rows of the panes that were read and show no limit any more, and a row
+     * for each detection. One place for pollAll() and for a test.
+     *
+     * @param array<string,mixed> $state
+     * @param array<string,mixed> $result The result of pollSessions().
+     * @param array<string,string> $captures workspace id => the pane that was read
+     * @return array<string,mixed>
+     */
+    public static function stateAfterPoll(array $state, array $result, array $captures, int $now): array
+    {
+        $state['last_poll_at'] = $now;
+        $state['sessions'] = self::pruneClearedRows((array)($state['sessions'] ?? []), $result, $now);
+        foreach ((array)($result['detections'] ?? []) as $sid => $detection) {
+            $state['sessions'][$sid] = [
+                'agent_id' => (string)($detection['agent_id'] ?? ''),
+                'state' => (string)($detection['nativeState'] ?? $detection['source'] ?? ''),
+                'reset_at' => isset($detection['at']) ? (int)$detection['at'] : null,
+                'fingerprint' => (string)($detection['fingerprint'] ?? ''),
+                'matchCount' => (int)($detection['matchCount'] ?? 0),
+                // #908: the provider the screen shows ("provider: x"), or empty. activeLimit compares it with a new sub-agent's provider.
+                'provider' => strtolower((string)(WorkspaceScreenService::detectModel(preg_split('/\R/u', TmuxService::plainPaneText((string)($captures[$sid] ?? ''))) ?: [])['provider'] ?? '')),
+                'seen_at' => (int)($detection['seen_at'] ?? $now),
+            ];
+        }
+        return $state;
+    }
+
+    /** True when the pane shows a limit message and the task went on after it, so the limit is over (the message is only old text). */
+    public static function resumedAfterLimit(string $agentId, string $raw): bool
+    {
+        if ($agentId === 'claude-code') {
+            $pick = self::claudeNewestMessage($raw);
+            return $pick !== null && self::claudeAnswerBelow($raw, $pick[1]['end']);
+        }
+        if ($agentId === 'codex-cli') return self::codexLastLimitRow(self::codexTail($raw)) >= 0 && self::codexResumedAfterLimit($raw);
+        if ($agentId === 'muse-code') return self::museLastStopRow(self::codexTail($raw)) >= 0 && self::museResumedAfterLimit($raw);
+        if (in_array($agentId, self::OPENCODE_AGENTS, true)) {
+            $q = self::opencodeQuota($raw);
+            return $q !== null && !empty($q['newer']);
+        }
+        return false;
+    }
+
+    /**
+     * A reset time that has only a clock ("resets 3pm") or no time at all (the five-hour fallback) is worked out again at each poll, so
+     * once it has passed, the same message would give the next day, and the usage limit would never end. When the stored row has the
+     * same message (same fingerprint), the first reset time stays.
+     *
+     * @param array<string,mixed> $detected
+     * @param array<string,mixed>|null $row
+     * @return array<string,mixed>
+     */
+    public static function keepStoredReset(array $detected, ?array $row): array
+    {
+        if (!is_array($row)) return $detected;
+        $stored = (int)($row['reset_at'] ?? 0);
+        if ($stored <= 0 || (string)($row['fingerprint'] ?? '') !== (string)($detected['fingerprint'] ?? '')) return $detected;
+        // Every form keeps the stored time, a dated one too: once it has passed, the same words must not give next year.
+        // A copy of the same words is a NEW limit only when input was typed into the pane after the row was written ('typed_at') and
+        // the count of copies on screen grew past the stored count. A taller pane, a redraw or a resize types nothing, so it never counts.
+        $typedAfter = (int)($row['typed_at'] ?? 0) > (int)($row['seen_at'] ?? 0);
+        $grown = (int)($detected['matchCount'] ?? 0) > (int)($row['matchCount'] ?? 1);
+        if ($typedAfter && $grown) return $detected;
+        $detected['at'] = $stored;
+        return $detected;
+    }
+
+    /**
      * #831: the entry of one source in a workspace's list, or null. A workspace holds at most one
      * `quota-detect` entry, so the first match is the entry.
      *
@@ -363,6 +471,36 @@ final class QuotaDetectionService
     }
 
     /** #1222: called by the scheduled-continue supervisor after it fires a `quota-detect` entry. */
+    /**
+     * #1241: the plain log line for a planned quota Continue (or a plan that failed). Pure.
+     */
+    public static function scheduleTraceLine(string $name, int $at, ?string $error): string
+    {
+        $when = date('D j M H:i', $at);
+        if ($error !== null && $error !== '') {
+            return "Usage limit in $name: could not plan the Continue for $when. Reason: $error";
+        }
+        return "Usage limit in $name: a Continue is planned for $when, when the limit resets.";
+    }
+
+    /** #1241: the plain log line for a quota Continue at its time: 'ok' sent, 'busy' typed but not confirmed, 'waiting'. Pure. */
+    public static function fireTraceLine(string $name, string $status, string $detail): string
+    {
+        if ($status === 'ok') return "Usage limit in $name: sent the Continue at the reset time.";
+        if ($status === 'waiting') return "Usage limit in $name: the Continue is due but waits, because $detail. It is sent when the screen is ready.";
+        return "Usage limit in $name: tried to send the Continue, but " . ($detail !== '' ? $detail : $status) . '.';
+    }
+
+    /** #1241: log a waiting Continue once 5 minutes after it is due and once after an hour, not on every tick. Pure. */
+    public static function waitLogDue(int $at, int $now, int $tickSeconds = 60): bool
+    {
+        $late = $now - $at;
+        foreach ([300, 3600] as $mark) {
+            if ($late >= $mark && $late < $mark + max(1, $tickSeconds)) return true;
+        }
+        return false;
+    }
+
     public static function recordFired(string $sessionId, int $now): void
     {
         /** @var array<string, mixed> $state */
@@ -398,6 +536,10 @@ final class QuotaDetectionService
         }
 
         $sessions = self::runningSessions();
+        $previousRows = self::readState()['sessions'] ?? [];
+        foreach ($previousRows as $prevSid => $prevRow) {
+            if (is_array($prevRow)) $previousRows[$prevSid]['typed_at'] = QuotaHoldService::lastTyped((string)$prevSid);
+        }
         $map = ConfigService::getScheduledContinueMap();
         // #312: capture each pane once; the transient-error pass reuses it.
         $captures = [];
@@ -410,26 +552,19 @@ final class QuotaDetectionService
             static fn(string $sid): ?array => self::entryOfSource($map[$sid] ?? [], 'quota-detect'),
             static function (string $sid, int $at, string $reason, string $fingerprint): bool {
                 $r = AdminService::setScheduledContinue($sid, $at, 'none', $reason, 'quota-detect');
-                return !isset($r['error']);
+                // #1241: every plan (and every failed plan) leaves one plain line, so a missed reset can be traced.
+                $err = isset($r['error']) ? (string)$r['error'] : null;
+                LogService::log(self::scheduleTraceLine(ConfigService::workspaceName($sid) ?: $sid, $at, $err),
+                    $err === null ? LogService::LOG_INFO : LogService::LOG_WARN, 'QuotaDetection');
+                return $err === null;
             },
             static function (string $sid): void { ConfigService::clearScheduledContinue($sid, null, 'quota-detect'); },
             $now,
-            static fn(string $sid): ?array => self::recentFire($sid)
+            static fn(string $sid): ?array => self::recentFire($sid),
+            $previousRows
         );
 
-        $state = self::readState();
-        $state['last_poll_at'] = $now;
-        foreach ($result['detections'] as $sid => $detection) {
-            $state['sessions'][$sid] = [
-                'agent_id' => (string)($detection['agent_id'] ?? ''),
-                'state' => (string)($detection['nativeState'] ?? $detection['source'] ?? ''),
-                'reset_at' => isset($detection['at']) ? (int)$detection['at'] : null,
-                'fingerprint' => (string)($detection['fingerprint'] ?? ''),
-                // #908: the provider the screen shows ("provider: x"), or empty. activeLimit compares it with a new sub-agent's provider.
-                'provider' => strtolower((string)(WorkspaceScreenService::detectModel(preg_split('/\R/u', TmuxService::plainPaneText((string)($captures[$sid] ?? ''))) ?: [])['provider'] ?? '')),
-                'seen_at' => (int)($detection['seen_at'] ?? $now),
-            ];
-        }
+        $state = self::stateAfterPoll(self::readState(), $result, $captures, $now);
         self::writeState($state);
 
         // TRANSIENT_ERROR_AUTO_CONTINUE.md (#312): the second detection kind. It
@@ -439,6 +574,12 @@ final class QuotaDetectionService
             $transient = TransientErrorService::pollAll($sessions, $captures);
             $result['transient_scheduled'] = (int)($transient['scheduled'] ?? 0);
             $result['transient_exhausted'] = (int)($transient['exhausted'] ?? 0);
+        } catch (\Throwable $e) {
+            // Advisory: never disturb the quota result.
+        }
+        // OPENCODE_V2_AGENT.md (#1265): save evidence of an OpenCode 2 queue that is stuck, from the same captures.
+        try {
+            $result['oc2_stall_bundles'] = count(Opencode2StallCapture::tick($sessions, $captures, $now));
         } catch (\Throwable $e) {
             // Advisory: never disturb the quota result.
         }
@@ -499,6 +640,7 @@ final class QuotaDetectionService
         foreach ($stateSessions as $sid => $row) {
             if (!is_array($row) || (string)($row['agent_id'] ?? '') !== $agentId) continue;
             if (($row['state'] ?? '') === 'native-agent-owned' || ($row['state'] ?? '') === 'cancelled') continue;
+            if ((int)($row['reset_at'] ?? 0) <= $now) continue;       // a reset that has passed counts for nothing: skip the liveness check
             if (!isset($agentBySession[(string)$sid]) || !$isRunning((string)$sid)) continue;
             if ($differs((string)$sid)) continue;
             $consider((int)($row['reset_at'] ?? 0), (string)$sid);
@@ -667,7 +809,13 @@ final class QuotaDetectionService
         $hit = self::codexLastLimitRow($lines);
         if ($hit < 0) return false;
         $busy = TransientErrorService::patterns()['busy']['esc-to-interrupt'];
-        foreach (array_slice($lines, $hit + 1) as $row) {
+        // The last row that starts with the input mark is the input box. Text that a person typed there and did not send is not new work.
+        $inputRow = -1;
+        foreach ($lines as $i => $line) {
+            if (preg_match('/^\s*›/u', (string)$line)) $inputRow = $i;
+        }
+        foreach (array_slice($lines, $hit + 1, null, true) as $at => $row) {
+            if ($at === $inputRow) continue;
             $t = trim((string)$row);
             if ($t === '') continue;
             if (PaneInputRules::safeMatch($busy, $t) || preg_match('/^Working\s*\(/u', ltrim($t, " \t•●·"))) return true;
@@ -768,55 +916,95 @@ final class QuotaDetectionService
         return $total > 0 ? $total : null;
     }
 
+    /**
+     * The LAST match of a pattern in the text, with its groups as plain strings (a group that did not match is an empty string), where it
+     * starts and ends, and how many matches the pattern has. Null when there is none.
+     *
+     * @return array{g:list<string>,start:int,end:int,count:int,text:string}|null
+     */
+    private static function lastMatch(string $re, string $text): ?array
+    {
+        if (preg_match_all($re, $text, $all, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) return null;
+        $last = $all[count($all) - 1];
+        $g = [];
+        for ($i = 0; $i <= 8; $i++) $g[$i] = isset($last[$i]) ? (string)$last[$i][0] : '';
+        return ['g' => $g, 'start' => (int)$last[0][1], 'end' => (int)$last[0][1] + strlen((string)$last[0][0]), 'count' => count($all), 'text' => (string)$last[0][0]];
+    }
+
+    /**
+     * Claude: the newest limit message on screen, or null. Only the LAST message counts. A message that has an answer of the agent
+     * below it (a row that starts with the Claude answer mark) is old: the task went on after it. Text that a person typed below it,
+     * and a clear or a relaunch that removes the screen, do not end a limit by themselves (QUOTA_INJECTION_HOLD.md).
+     */
     private static function detectClaude(string $text, int $now): ?array
     {
-        if (preg_match(self::CLAUDE_NATIVE_CANCELLED, $text)) {
+        $pick = self::claudeNewestMessage($text);
+        // A cancel line that is NEWER than the newest limit message ends the limit: the person chose to stop it. An older cancel line is history.
+        $cancel = self::lastMatch(self::CLAUDE_NATIVE_CANCELLED, $text);
+        if ($cancel !== null && ($pick === null || $cancel['start'] > $pick[1]['start'])) {
             return [
                 'source' => 'native-agent-owned',
                 'nativeState' => 'cancelled',
                 'reason' => 'Claude cancelled its own automatic continue. No plugin schedule was created.',
-                'fingerprint' => self::fingerprint($text, 'claude-cancelled'),
+                'fingerprint' => self::fingerprint($cancel['text'], 'claude-cancelled'),
             ];
         }
-        if (preg_match(self::CLAUDE_NATIVE_WAIT, $text, $m)) {
-            $at = self::namedDateTime($now, (string)$m[1], (int)$m[2], (int)$m[3], (int)($m[4] ?: 0), (string)$m[5], (string)($m[6] ?? ''));
+        if ($pick === null) return null;
+        [$kind, $hit] = $pick;
+        if (self::claudeAnswerBelow($text, $hit['end'])) return null;
+        $m = $hit['g'];
+        $fp = self::fingerprint($hit['text'], 'claude-' . $kind);
+        if ($kind === 'native-wait') {
+            $at = self::namedDateTime($now, $m[1], (int)$m[2], (int)$m[3], (int)($m[4] ?: 0), $m[5], $m[6]);
             $d = [
-                'source' => 'native-agent-owned',
-                'nativeState' => 'waiting',
+                'source' => 'native-agent-owned', 'nativeState' => 'waiting',
                 'reason' => 'Claude owns the automatic continue; the plugin must not send a duplicate Continue.',
-                'fingerprint' => self::fingerprint($text, 'claude-native-wait'),
-                'label' => trim((string)$m[1] . ' ' . $m[2] . ', ' . $m[3] . ($m[4] !== '' ? ':' . $m[4] : '') . strtolower((string)$m[5]) . 'm' . (!empty($m[6]) ? ' (' . $m[6] . ')' : '')),
+                'fingerprint' => $fp, 'matchCount' => $hit['count'],
+                'label' => trim($m[1] . ' ' . $m[2] . ', ' . $m[3] . ($m[4] !== '' ? ':' . $m[4] : '') . strtolower($m[5]) . 'm' . ($m[6] !== '' ? ' (' . $m[6] . ')' : '')),
             ];
-            if ($at !== null) $d['at'] = $at;
-            return $d;
-        }
-        if (preg_match(self::CLAUDE_RESET, $text, $m)) {
-            $at = self::namedDateTime($now, (string)$m[1], (int)$m[2], (int)$m[3], (int)($m[4] ?: 0), (string)$m[5], (string)$m[6]);
+        } elseif ($kind === 'reset') {
+            $at = self::namedDateTime($now, $m[1], (int)$m[2], (int)$m[3], (int)($m[4] ?: 0), $m[5], $m[6]);
             $d = [
-                'source' => 'native-agent-owned',
-                'nativeState' => 'reset',
+                'source' => 'native-agent-owned', 'nativeState' => 'reset',
                 'reason' => 'Claude reported a native quota reset; provider-owned waiting remains separate from plugin scheduling.',
-                'fingerprint' => self::fingerprint($text, 'claude-reset'),
-                'label' => trim((string)$m[1] . ' ' . $m[2] . ', ' . $m[3] . ($m[4] !== '' ? ':' . $m[4] : '') . strtolower((string)$m[5]) . 'm (' . $m[6] . ')'),
+                'fingerprint' => $fp, 'matchCount' => $hit['count'],
+                'label' => trim($m[1] . ' ' . $m[2] . ', ' . $m[3] . ($m[4] !== '' ? ':' . $m[4] : '') . strtolower($m[5]) . 'm (' . $m[6] . ')'),
             ];
-            if ($at !== null) $d['at'] = $at;
-            return $d;
-        }
-        if (preg_match(self::CLAUDE_CLOCK_RESET, $text, $m)) {
-            $at = self::nextClockTime($now, (int)$m[1], (int)($m[2] ?: 0), (string)$m[3], (string)($m[4] ?? ''));
+        } else {
+            $at = self::nextClockTime($now, (int)$m[1], (int)($m[2] ?: 0), $m[3], $m[4]);
             $d = [
-                'source' => 'native-agent-owned',
-                'nativeState' => 'reset',
+                'source' => 'native-agent-owned', 'nativeState' => 'reset',
                 'reason' => 'Claude reported a native quota reset; provider-owned waiting remains separate from plugin scheduling.',
-                'fingerprint' => self::fingerprint($text, 'claude-clock-reset'),
-                'label' => trim((string)$m[1] . ($m[2] !== '' ? ':' . $m[2] : '') . strtolower((string)$m[3]) . 'm' . (!empty($m[4]) ? ' (' . $m[4] . ')' : '')),
+                'fingerprint' => $fp, 'clockOnly' => true, 'matchCount' => $hit['count'],
+                'label' => trim($m[1] . ($m[2] !== '' ? ':' . $m[2] : '') . strtolower($m[3]) . 'm' . ($m[4] !== '' ? ' (' . $m[4] . ')' : '')),
             ];
-            if ($at !== null) $d['at'] = $at;
-            return $d;
         }
-        return null;
+        if ($at !== null) $d['at'] = $at;
+        return $d;
     }
 
+    /** @return array{0:string,1:array{g:list<string>,start:int,end:int,count:int,text:string}}|null the kind and the match that starts last */
+    private static function claudeNewestMessage(string $text): ?array
+    {
+        $best = null;
+        foreach (['native-wait' => self::CLAUDE_NATIVE_WAIT, 'reset' => self::CLAUDE_RESET, 'clock-reset' => self::CLAUDE_CLOCK_RESET] as $kind => $re) {
+            $hit = self::lastMatch($re, $text);
+            if ($hit !== null && ($best === null || $hit['start'] > $best[1]['start'])) $best = [$kind, $hit];
+        }
+        return $best;
+    }
+
+    /** True when a row of the agent (Claude's answer mark, then text) comes after the offset. */
+    private static function claudeAnswerBelow(string $text, int $offset): bool
+    {
+        $after = TmuxService::plainPaneText(substr($text, $offset));
+        // Only the rows above the top rule of the input box are work. The box and the footer under it carry marks of their own.
+        foreach (preg_split('/\R/u', $after) ?: [] as $row) {
+            if (preg_match('/^\s*[─━]{8,}\s*$/Du', (string)$row)) break;
+            if (preg_match('/^\s*[●⏺]\s*\S/u', (string)$row)) return true;
+        }
+        return false;
+    }
     /**
      * The next time the clock shows $hour:$minute. A time that has passed means tomorrow, except
      * when it passed less than $graceSeconds ago (#1222): that means "now". $marginSeconds is

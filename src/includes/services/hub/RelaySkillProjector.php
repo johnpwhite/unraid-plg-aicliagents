@@ -53,6 +53,9 @@ root): keep to it.
   recipient is not running, `will_deliver_on_start: true` confirms that its
   notice is queued. **Do not send the message again**: a second send makes a
   duplicate. Use `relay_message_status` to read the final state.
+- **Name a workspace by its name when you talk to the person.** Write
+  "home-homelab", not "sr8epj". The inbox (`sender_name`) and `contacts` give the
+  name. The id is for tool calls only; give it to the person only when they ask.
 - **A workspace id stays the same when the workspace restarts.** Run `contacts`
   before a send to find the right id, and to see that the workspace exists. A name
   that fails to resolve is a strong signal that the workspace is gone (a missing

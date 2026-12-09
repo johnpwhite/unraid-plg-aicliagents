@@ -23,4 +23,9 @@ try {
 } catch (\Throwable $e) {
     // Quota observation is advisory and must never disturb the supervisor.
 }
+// QUOTA_INJECTION_HOLD.md: give each reset probe its verdict, then deliver what was held. Never disturbs the supervisor either.
+try {
+    \AICliAgents\Services\QuotaHoldService::drainTick();
+} catch (\Throwable $e) {
+}
 exit(0);

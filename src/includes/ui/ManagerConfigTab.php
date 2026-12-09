@@ -476,6 +476,16 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('shfs-guard')?>
                         </dd>
 
+                        <?php /* QUOTA_INJECTION_HOLD.md (#1210): hold automatic input while an agent is at its usage limit. On by default. It saves through aicliProtectionChanged() (a question first when it turns Off), then autoSaveConfig(). */ ?>
+                        <dt>Hold automatic input at a usage limit <?=aicli_help_btn('quota-injection-hold', 'Hold automatic input at a usage limit')?></dt>
+                        <dd>
+                            <select name="quota_injection_hold" data-aicli-weaker="0" data-aicli-protection="Hold automatic input at a usage limit" data-aicli-confirm-text="The plugin may then type Relay notices, job notices and other automatic input into an agent that is at its usage limit. Each one starts a turn that fails, and the notice is lost." aria-label="Hold automatic input at a usage limit" data-testid="quota-injection-hold" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['quota_injection_hold'] ?? '1', "1", _('On (recommended)'))?>
+                                <?=mk_option($config['quota_injection_hold'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('quota-injection-hold')?>
+                        </dd>
+
                         <?php /* SHFS_RECURSIVE_READ_GUARD.md R18 (#972): one server default for each protection of the guard. A workspace overrides each one in its own "Rights and protections" dialog. The master row above turns all of them off. They save through autoSaveConfig() like the row above. */ ?>
                         <dt>Shell guard <?=aicli_help_btn('guard-shell', 'Shell guard')?></dt>
                         <dd>
@@ -582,7 +592,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['guard_helper_secrets'] ?? '1', "1", _('On (recommended)'))?>
                                 <?=mk_option($config['guard_helper_secrets'] ?? '1', "0", _('Off'))?>
                             </select>
-                            <div class="aicli-settings-help">A helper that an agent starts gets no shared secret from the vault, and no general variable that looks like a secret. The agent that starts it may pass the names of secrets it has itself. Applies to helpers made from this version on.</div>
+                            <div class="aicli-settings-help">A helper that an agent starts gets no shared secret from the vault, and no general variable that looks like a secret. The agent that starts it may pass the names of secrets it has itself. A helper that runs the same agent and provider as the agent that started it is not filtered, because it sees what that agent sees. Applies to helpers made from this version on.</div>
                             <?=aicli_help_panel('guard-helper-secrets')?>
                         </dd>
                         <?php /* HUB_SECRET_LAUNCHER.md (#1126): a server setting only. A person changes it here; no agent tool can. */ ?>
@@ -1008,6 +1018,16 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['responsive_priority'] ?? '0', '0', _('Off (default)'))?>
                             </select>
                             <?=aicli_help_panel('responsive-priority')?>
+                        </dd>
+
+                        <?php /* OPENCODE2_SESSION_TABS.md (#1228): the setting opencode2_session_tabs. */ ?>
+                        <dt>OpenCode 2 session tabs <?=aicli_help_btn('opencode2-tabs', 'OpenCode 2 session tabs')?></dt>
+                        <dd>
+                            <select name="opencode2_session_tabs" aria-label="OpenCode 2 session tabs" data-testid="opencode2-session-tabs" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['opencode2_session_tabs'] ?? 'off', 'off', _('Off (default)'))?>
+                                <?=mk_option($config['opencode2_session_tabs'] ?? 'off', 'on', _('On'))?>
+                            </select>
+                            <?=aicli_help_panel('opencode2-tabs')?>
                         </dd>
                     </dl>
             <?=aicli_card_close()?>

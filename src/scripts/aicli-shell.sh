@@ -457,6 +457,41 @@ sanitize_tmux_uid_dir
 # (pgrep unavailable / renamed) the whole pass is skipped, so we never detach
 # every client. Separate from prune_excess_tmux_clients (which caps by count) so
 # each stays independently testable.
+# #1243: the tmux server of this workspace still runs, but its socket file is gone (a cleaned tmp folder, a view that
+# ended). `has-session` then fails, and the start would make a SECOND session with a second agent. tmux creates its
+# socket again on SIGUSR1, so the existing session, and the agent in it, is used. The server pid is only valid in the
+# PID space it was written from (#1130), so a pid of another space is never signalled. Returns 0 when the session is back.
+aicli_recover_lost_socket() {
+    local _dir="${TMUX_TMPDIR:-${MOUNT_ROOT}/tmux/s-$ID}" _pid _ns _i
+    [ -r "$_dir/server.pid" ] || return 1
+    _pid="$(cat "$_dir/server.pid" 2>/dev/null)"
+    [[ "$_pid" =~ ^[0-9]+$ ]] || return 1
+    _ns="$(cat "$_dir/server.pidns" 2>/dev/null)"
+    [ -n "$_ns" ] && [ "$_ns" = "$(readlink /proc/self/ns/pid 2>/dev/null)" ] || return 1
+    kill -0 "$_pid" 2>/dev/null || return 1
+    kill -USR1 "$_pid" 2>/dev/null || return 1
+    for _i in 1 2 3 4 5; do
+        tmux has-session -t "$1" 2>/dev/null && return 0
+        sleep 0.2
+    done
+    return 1
+}
+
+# #1243: the pids of a run script of workspace $1 that still runs (its agent lives on although its session is gone).
+# The run script name aicli-run-<id>.sh is unique per workspace (ProcessManager::resolveOwningSessionId uses it too).
+aicli_live_run_pids() {
+    local _p _cmd
+    for _p in "${AICLI_PROC_ROOT:-/proc}"/[0-9]*; do
+        [ -r "$_p/cmdline" ] || continue
+        _cmd="$(tr '\0' ' ' < "$_p/cmdline" 2>/dev/null)" || continue
+        # Only the run script itself (bash or sh running it), never a grep or pgrep that names it.
+        case "${_cmd%% *}" in */bash|bash|*/sh|sh) ;; *) continue ;; esac
+        case "$_cmd" in
+            *"/aicli-run-$1.sh"*) [ "${_p##*/}" = "$$" ] || echo "${_p##*/}" ;;
+        esac
+    done
+}
+
 detach_dead_ttyd_clients() {
     local session="$1" live_ttyds cpid ctty walk hops alive
     live_ttyds="$(pgrep -x ttyd 2>/dev/null | tr '\n' ' ')"
@@ -913,6 +948,8 @@ if ! command -v tmux >/dev/null 2>&1; then
     exit 1
 fi
 
+# #1243: a running server whose socket file is gone gets its socket back first, so the session is not made twice.
+tmux has-session -t "$SESSION" 2>/dev/null || { aicli_recover_lost_socket "$SESSION" && log_aicli "WARN" 2 "The tmux socket of $SESSION was gone while its server still ran. The socket is back, and the running agent is kept."; }
 if ! tmux has-session -t "$SESSION" 2>/dev/null; then
     # AGENT_RUN_ENTRY_POINT.md R17: a run as the run user lives in a private disk view that only the plugin's
     # ensure-session step builds. The browser attach runs OUTSIDE that view, so it must never start a session. It
@@ -921,7 +958,13 @@ if ! tmux has-session -t "$SESSION" 2>/dev/null; then
     # on the host, so a session that it made would run OUTSIDE the view.
     if { [ "${AICLI_RESTRICTED_RUN:-}" = "1" ] || [ "${AICLI_GUARD_VIEW:-}" = "1" ] || [ "${AICLI_GUARD_VIEW_WORKSPACE:-}" = "1" ]; } && [ "$AICLI_ENSURE_ONLY" -eq 0 ]; then
         log_aicli "ERROR" 1 "Workspace $ID has no live session. The attach does not start one outside its private view."
-        echo "This script run has no live session. Restart the workspace from the plugin."
+        if [ "${AICLI_RESTRICTED_RUN:-}" = "1" ]; then
+            echo "This script run has no live session. Restart the workspace from the plugin."
+        elif [ "${AICLI_ATTACH_HELPER:-}" = "1" ]; then
+            printf 'The helper %s is not running. Open its menu and choose Start.\n' "${AICLI_ATTACH_NAME:-$ID}"
+        else
+            printf 'The workspace %s is not running. Open its menu and choose Start.\n' "${AICLI_ATTACH_NAME:-$ID}"
+        fi
         sleep 5
         exit 1
     fi
@@ -938,6 +981,15 @@ if ! tmux has-session -t "$SESSION" 2>/dev/null; then
         if [ -n "$_OLD_SRV_PID" ] && [ "$_OLD_SRV_PIDNS" = "$_MY_PIDNS" ] && ! kill -0 "$_OLD_SRV_PID" 2>/dev/null; then
             log_aicli "WARN" 2 "The tmux server (pid $_OLD_SRV_PID) that held session $SESSION ended with no 'session closed' record. It was killed from outside or the box restarted. Last kernel kill lines: $(dmesg 2>/dev/null | grep -i -E 'killed process|out of memory' | tail -n 2 | tr '\n' ';')"
         fi
+    fi
+    # #1243: no session, but the agent of this workspace still runs (its session or view died, the agent did not).
+    # A second agent would work on the same task beside the first, so none is started. Stop ends the old one.
+    _LIVE_RUN_PIDS="$(aicli_live_run_pids "$ID" | head -n 3 | tr '\n' ' ')"
+    if [ -n "$_LIVE_RUN_PIDS" ]; then
+        log_aicli "ERROR" 1 "Workspace $ID has no session, but its agent still runs (pid ${_LIVE_RUN_PIDS% }). No second agent is started. Stop the workspace, then start it."
+        printf 'The agent of %s still runs without its screen, so no second agent is started.\nOpen its menu, choose Stop, then Start.\n' "${AICLI_ATTACH_NAME:-$ID}"
+        [ "$AICLI_ENSURE_ONLY" -eq 1 ] || sleep 5
+        exit 1
     fi
     if [ "${AICLI_RESTRICTED_RUN:-}" = "1" ]; then
         # The run user's home is the only writable state path bound into its view.
@@ -1050,6 +1102,20 @@ PRIOEOF
         printf 'export XDG_STATE_HOME=%q\n' "$_oc2_root/state" >> "$RUN_SCRIPT"
         printf 'export XDG_CONFIG_HOME=%q\n' "$_oc2_root/config" >> "$RUN_SCRIPT"
         printf 'export XDG_CACHE_HOME=%q\n' "$HOME_DIR/.cache/opencode2-xdg" >> "$RUN_SCRIPT"
+        # #1263: OpenCode 2 runs its shell tool through an opencode-pty daemon. Without this, every OpenCode 2 workspace of
+        # the user shared ONE daemon (/tmp/opencode-pty-<uid>/<hash>.sock), started by the first workspace, so a command of
+        # another workspace ran with the first one's environment (AICLI_SESSION_ID: the Relay and admin-tool identity). A
+        # private socket folder per workspace gives each its own daemon. A run user that cannot make the folder keeps the default.
+        _oc2_pty="$MOUNT_ROOT/opencode-pty/$ID"
+        [ ${#_oc2_pty} -le 60 ] || _oc2_pty="$MOUNT_ROOT/opencode-pty/$(printf '%s' "$ID" | md5sum | cut -c1-16)"
+        printf 'mkdir -p -m 700 %q 2>/dev/null\n' "$_oc2_pty" >> "$RUN_SCRIPT"
+        printf '[ -d %q ] && [ -w %q ] && export OPENCODE_PTY_SOCKET_DIR=%q\n' "$_oc2_pty" "$_oc2_pty" "$_oc2_pty" >> "$RUN_SCRIPT"
+        unset _oc2_pty
+        # OPENCODE2_SESSION_TABS.md (#1228): write the session tabs switch (the workspace override, else the server
+        # default Off) into cli.json before the agent starts. It never stops the launch.
+        if [ -f "$PLUGIN_SRC/scripts/opencode2-tabs.php" ] && [ -n "$(type -P php)" ]; then
+            timeout 10 "$(type -P php)" -d display_errors=0 "$PLUGIN_SRC/scripts/opencode2-tabs.php" "$ID" "$HOME_DIR" >/dev/null 2>&1 || true
+        fi
         unset _oc2_root
     fi
     # OPENCODE2_XDG end
@@ -2377,6 +2443,12 @@ while true; do
         # #610: Kilo Code keeps every session in one SQLite file (kilo.db).
         # 'kilo --continue' resumes the last session; same fall-through as codex.
         if [ -s "$HOME_DIR/.local/share/kilo/kilo.db" ]; then
+            can_resume=1
+        fi
+    elif [ "$AGENT_ID" == "opencode2" ]; then
+        # #1262: OpenCode 2 keeps every session in one SQLite file in its own XDG data folder (OPENCODE2_XDG above).
+        # '--continue' resumes the last session, so a relaunch after Ctrl-C or an exit returns to the same chat.
+        if [ -s "$HOME_DIR/.local/share/opencode2-xdg/data/opencode/opencode.db" ]; then
             can_resume=1
         fi
     elif [ "$AGENT_ID" == "goose" ]; then

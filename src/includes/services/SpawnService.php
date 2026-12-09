@@ -627,6 +627,20 @@ class SpawnService
      * @param array<string,mixed> $p
      * @return array<string,mixed>
      */
+    /** Agents that always talk to one provider, whatever model a helper names. */
+    public const SINGLE_PROVIDER_AGENTS = ['claude-code', 'codex-cli', 'gemini-cli'];
+
+    /**
+     * John, 9 Dec 2026: true when a helper runs the same agent and the same provider as its parent, so it may see what its
+     * parent sees. Same agent, and either no model of its own (the agent default, as the parent) or a single-provider agent.
+     * A helper that names a model on a multi-provider agent (OpenCode, Kilo and others) may reach another provider: false.
+     */
+    public static function sameAgentAndProvider(string $helperAgent, string $parentAgent, string $helperModel): bool
+    {
+        if ($helperAgent === '' || $helperAgent !== $parentAgent) return false;
+        return trim($helperModel) === '' || in_array($helperAgent, self::SINGLE_PROVIDER_AGENTS, true);
+    }
+
     public static function spawn(array $p): array
     {
         try {
@@ -1042,11 +1056,15 @@ class SpawnService
             // first host-side start writes the record with the scope (TerminalService), after it checks the names again against
             // what the PARENT receives (deferredSecretKeys()).
             $secretDeferred = false;
+            // John, 9 Dec 2026: a helper on the same agent and provider as its parent is not protected by default (host side,
+            // decided here; the helper cannot change it). A run has no parent workspace, so it stays protected.
+            $parentRec = self::findRecord((string)$callerId);
+            $sameAsParent = self::sameAgentAndProvider($agentId, (string)($parentRec['agentId'] ?? ''), (string)$model);
             if (!$scoped) {
                 // Written here, so the default scope of a record that THIS version makes does not reach a run (its approval lists its own keys).
-                GuardRecordStore::markHelper($id, GuardRecordStore::planOf($record), false, []);
+                GuardRecordStore::markHelper($id, GuardRecordStore::planOf($record), false, [], $sameAsParent);
             } else {
-                if (!GuardRecordStore::markHelper($id, GuardRecordStore::planOf($record), true, $secretGrant)) {
+                if (!GuardRecordStore::markHelper($id, GuardRecordStore::planOf($record), true, $secretGrant, $sameAsParent)) {
                     GuardRecordStore::remove($id);
                     $secretDeferred = true;
                     if ($secretGrant !== []) $record['spawn']['secretKeys'] = $secretGrant;
@@ -1264,20 +1282,14 @@ class SpawnService
         $delivery = $promptMode !== AgentLaunchProfile::PROMPT_NONE ? 'initial_prompt' : 'pane_input';
         $deliveryNote = '';
         if ($started['ok'] && $promptMode === AgentLaunchProfile::PROMPT_NONE) {
-            $typed = self::typeFirstLine($agentId, $id, $firstLine);
+            // #1226: an OpenCode 2 sub-agent closes its own "What's new" box before its task is typed; a person's workspace keeps it.
+            $closeReleaseNotes = $agentId === 'opencode2' && $noun === 'sub-agent workspace';
+            $typed = self::typeFirstLine($agentId, $id, $firstLine, null, $closeReleaseNotes);
             if (!$typed) {
                 $delivery = 'pane_input_pending';
                 $deliveryNote = 'The pane was not ready in time, so the first line was not typed. Use aicli_send_input to send: ' . $firstLine;
             } else {
-                // #966: a full-screen dialog (OpenCode 2 "What's new") can swallow the typed line. Check that the
-                // line shows in the pane. OpenCode 2 gets one Escape and one more try; any other agent is reported.
                 $seen = self::firstLineVisible($agentId, $id, $firstLine);
-                if ($seen === false && $agentId === 'opencode2') {
-                    self::pressKey($agentId, $id, 'Escape');
-                    (self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); })(800);
-                    self::typeFirstLine($agentId, $id, $firstLine, 5);
-                    $seen = self::firstLineVisible($agentId, $id, $firstLine);
-                }
                 if ($seen === false) {
                     $delivery = 'pane_input_lost';
                     $deliveryNote = 'The first line is not visible in the pane. A dialog may have taken it. Press Escape with aicli_send_input key:"Escape", then send: ' . $firstLine;
@@ -1406,17 +1418,41 @@ class SpawnService
         return $needle === '' ? null : strpos($norm($screen), $needle) !== false;
     }
 
+    private static function releaseNotesVisible(string $agentId, string $id): bool
+    {
+        try {
+            $screen = self::$paneCapture !== null
+                ? (string)(self::$paneCapture)($agentId, $id)
+                : TmuxService::plainPaneText(TmuxService::capturePaneRaw($agentId, $id));
+        } catch (\Throwable $e) {
+            return false;
+        }
+
+        return preg_match("/What['’]s new in v?\d+\.\d+[^\r\n]*\R/i", $screen) === 1
+            && preg_match('/\bok\s+enter\b[^\r\n]*\besc\b/i', $screen) === 1;
+    }
+
     /**
      * Type the fixed first line into the pane of an agent that has no prompt flag (R22), as soon as the pane
      * is ready. The wait is bounded; the call does not block longer than PANE_WAIT_SECONDS (or $waitSeconds, 0 for
      * one check). CommandApprovalService types an approved command line through this method too.
      */
-    public static function typeFirstLine(string $agentId, string $id, string $firstLine = self::FIRST_LINE, ?int $waitSeconds = null): bool
+    public static function typeFirstLine(string $agentId, string $id, string $firstLine = self::FIRST_LINE, ?int $waitSeconds = null, bool $closeReleaseNotes = false): bool
     {
         $wait = $waitSeconds ?? self::$paneWaitSeconds ?? self::PANE_WAIT_SECONDS;
         $deadline = self::now() + $wait;
         $sleep = self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); };
+        $escapeSent = false;
         do {
+            if ($closeReleaseNotes && self::releaseNotesVisible($agentId, $id)) {
+                if (!$escapeSent) {
+                    $escapeSent = true;
+                    if ((self::pressKey($agentId, $id, 'Escape')['status'] ?? '') !== 'ok') return false;
+                    LogService::log("Closed OpenCode 2 release notes for helper $id.", LogService::LOG_DEBUG, "SpawnService");
+                }
+                $sleep(1000);
+                continue;
+            }
             $gate = self::gate($agentId, $id);
             if ($gate['ready']) {
                 $res = self::$paneTyper !== null
@@ -3170,6 +3206,9 @@ class SpawnService
     /** One allow-listed key press into a pane (Enter or Escape). @return array<string,mixed> */
     private static function pressKey(string $agentId, string $id, string $key): array
     {
+        // QUOTA_INJECTION_HOLD.md: a key from an agent (a parent pressing a key in a helper) is automatic input. A person's keys do not come here.
+        $held = QuotaHoldService::refusal($id, $agentId);
+        if ($held !== null) return ['status' => 'held_quota', 'message' => $held['message'], 'reset_at' => $held['reset_at']];
         return self::$paneKeyer !== null ? (self::$paneKeyer)($agentId, $id, $key) : TmuxService::sendKey($agentId, $id, $key);
     }
 

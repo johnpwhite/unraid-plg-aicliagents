@@ -162,6 +162,9 @@ class GuardPolicy
             // HELPER_SECRET_GUARD.md R2: the server default of helperSecrets applies only to a helper whose protection record
             // has `secretScope: true` (a helper made from this version on). An older helper reads the default as Off.
             if ($name === 'helperSecrets' && !isset($over[$name]) && empty($workspaceRecord['_guardSecretScope'])) $value = false;
+            // John, 9 Dec 2026: a helper on the SAME agent and provider as its parent sees what its parent sees, so the server
+            // default of helperSecrets does not apply to it. A person's override for the helper still wins (it is set above).
+            if ($name === 'helperSecrets' && !isset($over[$name]) && !empty($workspaceRecord['_guardSameAsParent'])) $value = false;
             // The share-guard master switch controls only share protections. The
             // independent secret protections stay on when the share guard is off.
             if (!$value || (in_array($name, self::SHARE_NAMES, true) && !self::masterOn($config))) {

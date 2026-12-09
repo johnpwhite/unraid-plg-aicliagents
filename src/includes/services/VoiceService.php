@@ -1122,6 +1122,8 @@ class VoiceService {
      * @return array{workspaceId?:string,delivered?:bool,sent?:bool,deferred?:bool,reason?:string,chars?:int,key?:string,count?:int,error?:string}
      */
     public static function dictate(string $workspaceId, string $text, bool $send, ?string $key = null, int $count = 1): array {
+        // QUOTA_INJECTION_HOLD.md: a person's own input is never held (asOrigin('person') in effect, restored in finally).
+        $previousOrigin = TmuxService::setInjectionOrigin('person');
         try {
             $workspace = self::findWorkspace($workspaceId);
             if ($workspace === null) {
@@ -1193,6 +1195,8 @@ class VoiceService {
                 $message = RedactionService::redact($message);
             }
             return ['error' => 'Dictation failed: ' . $message];
+        } finally {
+            TmuxService::setInjectionOrigin($previousOrigin);
         }
     }
 
@@ -1211,6 +1215,8 @@ class VoiceService {
      * @return array{workspaceId?:string,delivered?:bool,sent?:bool,deferred?:bool,reason?:string,chars?:int,error?:string}
      */
     public static function dictateSubmit(string $workspaceId): array {
+        // QUOTA_INJECTION_HOLD.md: a person's own input is never held (asOrigin('person') in effect, restored in finally).
+        $previousOrigin = TmuxService::setInjectionOrigin('person');
         try {
             $workspace = self::findWorkspace($workspaceId);
             if ($workspace === null) {
@@ -1249,6 +1255,8 @@ class VoiceService {
                 $message = RedactionService::redact($message);
             }
             return ['error' => 'Dictation failed: ' . $message];
+        } finally {
+            TmuxService::setInjectionOrigin($previousOrigin);
         }
     }
 

@@ -36,12 +36,17 @@ The **Stop jobs when a workspace closes** setting applies when its workspace clo
 
 When a helper has a running job, the default is to refuse its completion report. It must stop the job or wait for it to finish first.
 
+The **Activity** tray shows the workspace and job names. A failed card shows why
+the job stopped. Choose **Open log** for details.
+
 ## If a job stops unexpectedly
 
 The plugin records whether the job completed, failed, timed out, stopped, or was interrupted. A host reboot or a lost process identity marks the job interrupted. The plugin does not run an interrupted command again. Read the job log for the last saved output.
 
 <details>
 <summary>Change history</summary>
+
+- **2026-12-08** — Failed background jobs name the work and give the reason. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1225.
 
 - **2026-12-03** — **Background jobs…** opens a dialog with the job list. Nothing expands inside the drawer row. The row menu has new groups. Spec `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, issue #1207.
 - **2026-11-24** — The Settings card is named **Background jobs**, and the phone submenu fills the screen. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1076.

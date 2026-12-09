@@ -163,13 +163,15 @@ class ActivityHandler
         // and an agent that ships a new TUI can defer for ever on a shape no regex
         // knows yet. Every automatic drain (delivery path, drawer poll, supervisor
         // tick) still passes the full gate.
-        $r = TmuxService::drainPendingRelay($agentId, $sessionId, true);
+        // QUOTA_INJECTION_HOLD.md: a person's own input is never held.
+        $r = TmuxService::asOrigin('person', static fn(): array => TmuxService::drainPendingRelay($agentId, $sessionId, true));
         switch ($r['status'] ?? '') {
             case 'ok':
                 return ['status' => 'ok', 'delivered' => true, 'senders' => $r['senders'] ?? 0];
             case 'empty':
                 // #791: no queued notice, but a continue message may sit unsent: Enter only.
-                if (TmuxService::pressStuckContinue($agentId, $sessionId)) {
+                // QUOTA_INJECTION_HOLD.md: the Press Enter of the tray is a person's input.
+                if (TmuxService::asOrigin('person', static fn(): bool => TmuxService::pressStuckContinue($agentId, $sessionId))) {
                     return ['status' => 'ok', 'delivered' => true, 'senders' => 0];
                 }
                 return ['status' => 'ok', 'delivered' => false, 'message' => 'Nothing left to deliver'];

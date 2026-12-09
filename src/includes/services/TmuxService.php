@@ -489,6 +489,9 @@ class TmuxService {
      * counts only. (Guarded by source assertion in TmuxPasteTextTest.)
      */
     public static function pasteText(string $agentId, string $sessionId, string $text): array {
+        // QUOTA_INJECTION_HOLD.md: the one gate. Automatic input waits while the agent is at its usage limit.
+        $held = QuotaHoldService::refusal($sessionId, $agentId);
+        if ($held !== null) return $held;
         $bytes = strlen($text);
         if ($bytes === 0) {
             return ['status' => 'error', 'message' => 'Nothing to paste'];
@@ -516,7 +519,39 @@ class TmuxService {
             return ['status' => 'error', 'message' => 'tmux paste-buffer failed'];
         }
         LogService::log("Pasted $bytes bytes into $name", LogService::LOG_INFO, "TmuxService");
+        QuotaHoldService::noteTyped($sessionId);
         return ['status' => 'ok', 'bytes' => $bytes];
+    }
+
+    /**
+     * QUOTA_INJECTION_HOLD.md: press Enter on a text that the drain pasted earlier. The pane must accept a typed submit (the same
+     * readiness gate as a paste), and the input line must still hold the text. When it does not (a person cleared it), the answer is
+     * 'gone' and the caller pastes again. A failed capture is deferred. A paste placeholder means the text is still there. A sent echo
+     * in the pane means it was already delivered.
+     *
+     * @return array{status:string,message?:string,reason?:string}
+     */
+    public static function submitQueuedText(string $agentId, string $sessionId, string $text): array {
+        $gate = self::paneAcceptsTypedSubmit($agentId, $sessionId);
+        if ($gate['ready'] !== true) return ['status' => 'deferred', 'reason' => (string)($gate['reason'] ?? '')];
+        [$name, $sock] = self::resolveSession($agentId, $sessionId);
+        if ($name === '') return ['status' => 'error', 'message' => 'Session not found'];
+        $cap = self::captureForConfirm($sock, $name);
+        if ($cap === null) return ['status' => 'deferred', 'reason' => 'the screen could not be read'];
+        $typed = self::typedInputOnLine($cap);
+        $marker = self::noticeMarker($text);
+        $markerFlat = self::squashSpace($marker);
+        $typedFlat = $typed === null ? '' : self::squashSpace($typed);
+        $present = $markerFlat !== '' && $typed !== null && (strpos($typedFlat, $markerFlat) === 0 || self::isPastePlaceholder($typed));
+        if (!$present) {
+            // The text left the input line. If the pane already shows it as a sent echo, it was delivered.
+            $plainFlat = self::squashSpace(self::plainPaneText($cap));
+            if ($markerFlat !== '' && strpos($plainFlat, $markerFlat) !== false) {
+                return ['status' => 'ok', 'already_sent' => true];
+            }
+            return ['status' => 'gone'];
+        }
+        return self::submitTypedInput($agentId, $sessionId);
     }
 
     /**
@@ -787,6 +822,9 @@ class TmuxService {
             }
         }
 
+        // QUOTA_INJECTION_HOLD.md: a key or text of the mobile keys is automatic input unless the handler of a person set the origin.
+        $held = QuotaHoldService::refusal($sessionId, $agentId);
+        if ($held !== null) return $held;
         [$name, $sock] = self::resolveSession($agentId, $sessionId);
         if ($name === '') {
             return ['status' => 'error', 'message' => 'Session not found'];
@@ -806,6 +844,7 @@ class TmuxService {
         if (($r['rc'] ?? -1) !== 0) {
             return ['status' => 'error', 'message' => 'tmux send-keys failed'];
         }
+        QuotaHoldService::noteTyped($sessionId);   // a key of the mobile pad is typed input
         return ['status' => 'ok'];
     }
 
@@ -854,6 +893,45 @@ class TmuxService {
         $tail = substr($text, -$maxBytes);
         $nl = strpos($tail, "\n");
         return $nl !== false ? substr($tail, $nl + 1) : $tail;
+    }
+
+    /** @var string QUOTA_INJECTION_HOLD.md: who started the input being typed. automatic (the default, held at a usage limit), person, probe or drain. */
+    private static string $injectionOrigin = 'automatic';
+
+    public static function injectionOrigin(): string { return self::$injectionOrigin; }
+
+    /** Set the origin and return the one that was in effect. The caller restores it in a finally block. */
+    public static function setInjectionOrigin(string $origin): string {
+        $previous = self::$injectionOrigin;
+        self::$injectionOrigin = $origin;
+        return $previous;
+    }
+
+    /**
+     * Run $work with an origin marker. A person path, the reset probe and the drain use it; the marker is restored afterwards.
+     * @template T
+     * @param callable():T $work
+     * @return T
+     */
+    public static function asOrigin(string $origin, callable $work) {
+        $previous = self::$injectionOrigin;
+        self::$injectionOrigin = $origin;
+        try {
+            return $work();
+        } finally {
+            self::$injectionOrigin = $previous;
+        }
+    }
+
+    /** How many senders wait in the pending Relay queue of a workspace (QUOTA_INJECTION_HOLD.md, the tray count). */
+    public static function pendingRelaySenderCount(string $sessionId): int {
+        $s = preg_replace('/[^A-Za-z0-9_-]/', '', $sessionId);
+        $n = 0;
+        foreach (glob(self::relayPendingDir() . "/*__{$s}.json") ?: [] as $file) {
+            $data = json_decode((string)@file_get_contents($file), true);
+            $n += is_array($data['senders'] ?? null) ? count($data['senders']) : 0;
+        }
+        return $n;
     }
 
     /**
@@ -1057,6 +1135,8 @@ class TmuxService {
     }
 
     private static function submitFixedRelayNoticeLocked(string $agentId, string $sessionId, string $notice, bool $force = false): array {
+        // QUOTA_INJECTION_HOLD.md: the sender stays in the pending queue; the drain after the limit clears sends one notice.
+        if (QuotaHoldService::refusal($sessionId, $agentId) !== null) return ['status'=>'deferred', 'reason'=>'quota-hold'];
         // RELAY_TOKEN_SAVINGS.md R10: one notice per unread batch. A notice went out lately
         // and the inbox was not read since, so type nothing; the item is saved already.
         if (!$force && !RelayNoticeLedger::shouldSend($sessionId)) {
@@ -1126,7 +1206,7 @@ class TmuxService {
             if (!$force && self::unsentNoticeStuck($agentId, $sessionId)) {
                 return ['status'=>'deferred', 'reason'=>'own-notice-stuck'];
             }
-            $enter = self::submitUnsentOwnNotice($name, $sock, $unsent);
+            $enter = self::submitUnsentOwnNotice($name, $sock, $unsent, $agentId, $sessionId);
             if (!$enter['sent']) return ['status'=>'error','message'=>'Could not submit Relay notice'];
             if ($enter['confirmed'] === true) self::clearUnsentState($agentId, $sessionId);
             elseif (($enter['held'] ?? '') !== 'foreign-text') self::noteUnsentTryFailed($agentId, $sessionId);
@@ -1155,7 +1235,7 @@ class TmuxService {
         if (($pasted['status'] ?? '') !== 'ok') return $pasted;
         [$name, $sock] = self::resolveSession($agentId, $sessionId);
         if ($name === '') return ['status'=>'error','message'=>'Session not found'];
-        $enter = self::pressEnterAndConfirm($name, $sock, self::noticeMarker($notice));
+        $enter = self::pressEnterAndConfirm($name, $sock, self::noticeMarker($notice), $agentId, $sessionId);
         if (!$enter['sent']) return ['status'=>'error','message'=>'Could not submit Relay notice'];
         self::logSubmitOutcome('fixed Relay notice', $name, $enter);
         if ($enter['confirmed'] === true) RelayNoticeLedger::recordSent($sessionId);   // R9: an unconfirmed Enter may be retried
@@ -1250,9 +1330,9 @@ class TmuxService {
      * @param array{kind:string,marker:string} $unsent
      * @return array{sent:bool,confirmed:?bool,attempts:int,held?:string,queued?:bool}
      */
-    private static function submitUnsentOwnNotice(string $name, string $sock, array $unsent): array {
+    private static function submitUnsentOwnNotice(string $name, string $sock, array $unsent, ?string $quotaAgentId = null, ?string $quotaSessionId = null): array {
         LogService::log("An earlier {$unsent['kind']} notice is still typed, unsent, in the input box of $name — pressing Enter only, with no second paste", LogService::LOG_INFO, 'TmuxService');
-        $enter = self::pressEnterAndConfirm($name, $sock, $unsent['marker']);
+        $enter = self::pressEnterAndConfirm($name, $sock, $unsent['marker'], $quotaAgentId, $quotaSessionId);
         if ($enter['sent']) self::logSubmitOutcome("unsent {$unsent['kind']} notice", $name, $enter);
         return $enter;
     }
@@ -1286,7 +1366,7 @@ class TmuxService {
             // A Continue or a Relay notice already typed there: either one sets the
             // agent working again, which is all a Continue asks. Never type a second
             // prompt after it.
-            $enter = self::submitUnsentOwnNotice($name, $sock, $unsent);
+            $enter = self::submitUnsentOwnNotice($name, $sock, $unsent, $agentId, $sessionId);
             if (!$enter['sent']) return ['status'=>'error','message'=>'Could not submit continue'];
             return self::continueResult($agentId, $sessionId, $enter) + ['resubmitted'=>$unsent['kind']];
         }
@@ -1294,7 +1374,7 @@ class TmuxService {
         if (($pasted['status'] ?? '') !== 'ok') return $pasted;
         [$name, $sock] = self::resolveSession($agentId, $sessionId);
         if ($name === '') return ['status'=>'error','message'=>'Session not found'];
-        $enter = self::pressEnterAndConfirm($name, $sock, self::noticeMarker(self::CONTINUE_PROMPT));
+        $enter = self::pressEnterAndConfirm($name, $sock, self::noticeMarker(self::CONTINUE_PROMPT), $agentId, $sessionId);
         if (!$enter['sent']) return ['status'=>'error','message'=>'Could not submit continue'];
         self::logSubmitOutcome('continue nudge', $name, $enter);
         return self::continueResult($agentId, $sessionId, $enter) + ['pasted'=>true];
@@ -1396,7 +1476,9 @@ class TmuxService {
         if ($name === '') return 'waiting';
         $unsent = self::unsentOwnNoticeOnPane($agentId, $name, $sock);
         if ($unsent === null) return 'waiting';
-        $enter = self::submitUnsentOwnNotice($name, $sock, $unsent);
+        $enter = self::submitUnsentOwnNotice($name, $sock, $unsent, $agentId, $sessionId);
+        // QUOTA_INJECTION_HOLD.md: an Enter held at a usage limit is not a failed try. The marker and the count stay as they were.
+        if (!empty($enter['held_quota'])) return 'waiting';
         if ($enter['sent'] && $enter['confirmed'] !== false) {
             self::clearStuckContinue($agentId, $sessionId);
             return 'cleared';
@@ -1422,7 +1504,7 @@ class TmuxService {
         if ($name === '') return false;
         $unsent = self::unsentOwnNoticeOnPane($agentId, $name, $sock);
         if ($unsent === null) { self::clearStuckContinue($agentId, $sessionId); return false; }
-        $enter = self::submitUnsentOwnNotice($name, $sock, $unsent);
+        $enter = self::submitUnsentOwnNotice($name, $sock, $unsent, $agentId, $sessionId);
         if ($enter['sent'] && $enter['confirmed'] !== false) { self::clearStuckContinue($agentId, $sessionId); return true; }
         return false;
     }
@@ -1501,8 +1583,9 @@ class TmuxService {
         if (!$enter) return ['status' => 'ok', 'confirmed' => null];
         [$name, $sock] = self::resolveSession($agentId, $sessionId);
         if ($name === '') return ['status' => 'error', 'message' => 'Session not found'];
-        $result = self::pressEnterAndConfirm($name, $sock, self::noticeMarker($text));
-        if (!$result['sent']) return ['status' => 'error', 'message' => 'Could not submit input'];
+        $result = self::pressEnterAndConfirm($name, $sock, self::noticeMarker($text), $agentId, $sessionId);
+        // The text is in the input box and the Enter did not go: say so, so that a caller that tries again presses Enter only.
+        if (!$result['sent']) return ['status' => 'pasted_unsent', 'message' => 'The text was typed, but the Enter could not be sent'];
         self::logSubmitOutcome('admin input', $name, $result);
         return ['status' => 'ok', 'confirmed' => $result['confirmed']];
     }
@@ -1523,7 +1606,7 @@ class TmuxService {
     public static function confirmEnterAfterPaste(string $agentId, string $sessionId, string $text): array {
         [$name, $sock] = self::resolveSession($agentId, $sessionId);
         if ($name === '') return ['status' => 'error', 'message' => 'Session not found'];
-        $result = self::pressEnterAndConfirm($name, $sock, self::noticeMarker($text));
+        $result = self::pressEnterAndConfirm($name, $sock, self::noticeMarker($text), $agentId, $sessionId);
         if (!$result['sent']) return ['status' => 'error', 'message' => 'Could not submit input'];
         self::logSubmitOutcome('voice dictation', $name, $result);
         return ['status' => 'ok', 'confirmed' => $result['confirmed']];
@@ -1571,7 +1654,20 @@ class TmuxService {
      *
      * @return array{sent:bool,confirmed:?bool,attempts:int,held?:string,queued?:bool}
      */
-    private static function pressEnterAndConfirm(string $name, string $sock, string $marker = ''): array {
+    private static function pressEnterAndConfirm(string $name, string $sock, string $marker = '', ?string $quotaAgentId = null, ?string $quotaSessionId = null): array {
+        // QUOTA_INJECTION_HOLD.md: the second primitive. An Enter that would send held text waits too.
+        // The ids come from the caller when known: the session name cannot be split reliably
+        // (both the agent and the workspace id may hold dashes). Parsing $name is the fallback only.
+        $refAgent = $quotaAgentId; $refSession = $quotaSessionId;
+        if ($refAgent === null || $refSession === null) {
+            if (preg_match('/^aicli-agent-(.+)-([A-Za-z0-9_-]+)$/D', $name, $nm) === 1) {
+                if ($refAgent === null) $refAgent = $nm[1];
+                if ($refSession === null) $refSession = $nm[2];
+            }
+        }
+        if ($refAgent !== null && $refSession !== null && QuotaHoldService::refusal($refSession, $refAgent) !== null) {
+            return ['sent' => false, 'confirmed' => null, 'attempts' => 0, 'held_quota' => true];
+        }
         // 2026-09-30: read the agent's input box only (a ruled box for Claude Code), never
         // its transcript, where every sent message carries the same "❯" mark.
         $agentId = self::agentIdFromSessionName($name);
@@ -1615,11 +1711,17 @@ class TmuxService {
             }
             // #371: a busy Claude Code QUEUES the text instead of sending it. It has left
             // the input box all the same, and Claude Code sends it later: queuedFlag() says so.
-            if ($onLine === false) return ['sent' => true, 'confirmed' => true, 'attempts' => $attempt] + self::queuedFlag($marker, $after, $agentId);
+            if ($onLine === false) {
+                if ($refSession !== null) { QuotaHoldService::noteTyped($refSession); }
+                return ['sent' => true, 'confirmed' => true, 'attempts' => $attempt] + self::queuedFlag($marker, $after, $agentId);
+            }
             if ($onLine === null) {
                 // No input line to read: the original rule — ONE retry, only into an unchanged pane.
                 if ($before === null) return ['sent' => true, 'confirmed' => null, 'attempts' => $attempt];
-                if ($tookEffect) return ['sent' => true, 'confirmed' => true, 'attempts' => $attempt];
+                if ($tookEffect) {
+                    if ($refSession !== null) { QuotaHoldService::noteTyped($refSession); }
+                    return ['sent' => true, 'confirmed' => true, 'attempts' => $attempt];
+                }
                 if ($attempt >= 2) return ['sent' => true, 'confirmed' => false, 'attempts' => $attempt];
             }
             // Our own text is still on the input line: pressing again can only submit it.
@@ -2507,7 +2609,7 @@ class TmuxService {
         $cap = self::captureForConfirm($sock, $name);
         $typed = $cap === null ? null : self::typedInputOnLine($cap);
         $marker = self::typedInputMarker($typed);
-        $result = self::pressEnterAndConfirm($name, $sock, $marker);
+        $result = self::pressEnterAndConfirm($name, $sock, $marker, $agentId, $sessionId);
         if (!$result['sent']) return ['status' => 'error', 'message' => 'Could not submit input'];
         self::logSubmitOutcome('voice dictation', $name, $result);
         return ['status' => 'ok', 'confirmed' => $result['confirmed']];
@@ -2568,6 +2670,12 @@ class TmuxService {
             return ($agentId !== null && $agentId !== '')
                 ? ['ready'=>false, 'reason'=>'pane-blank']
                 : ['ready'=>true, 'reason'=>'idle'];
+        }
+        // #1259: OpenCode 2 puts text typed during a turn into its own queue, and that queue can stall (a compaction it
+        // queued itself never runs; queued items are never sent; anomalyco/opencode #62531 #63376 #65993). Text that the
+        // plugin types then waits for ever. So nothing is typed while a turn runs or while anything is queued.
+        if ($agentId === 'opencode2' && ($busy = self::opencode2NotReady($raw, $capture)) !== null) {
+            return ['ready'=>false, 'reason'=>$busy];
         }
         $lines = preg_split('/\R/', $capture);
         $tailLines = array_slice($lines, -12);
@@ -2691,6 +2799,27 @@ class TmuxService {
      * pane from looking idle, and a reported sub-agent then waited for the maximum close wait
      * (#984). This pattern reads that one footer item.
      */
+    /**
+     * #1259: why an OpenCode 2 pane must not get typed text now, or null. A running turn (the busy patterns of the auto-close
+     * rule, where a listed background shell alone does not count), "Compaction queued", or a queued message at the bottom
+     * (OpenCode 2 draws a queued message with a grey bar, rgb 72,72,72; a sent one has a blue bar).
+     */
+    public static function opencode2NotReady(string $raw, string $plain): ?string {
+        $rows = preg_split('/\R/', $plain) ?: [];
+        $tail = implode("\n", array_slice($rows, -6));
+        $listsShell = preg_match(self::BACKGROUND_SHELL_FOOTER_RE, $tail) === 1;
+        $modelStatus = preg_match('/\x{25AA}\s+(?:Running|Working|Thinking|Starting|Stopping|Reconnecting)\b/iu', $tail) === 1;
+        if (preg_match(self::RUNNING_TURN_RE, $tail) === 1 && !($listsShell && preg_match(self::TURN_RETRY_RE, $tail) !== 1 && !$modelStatus)) {
+            return 'agent-busy';
+        }
+        if (preg_match('/\bCompaction queued\b/u', implode("\n", array_slice($rows, -40))) === 1) return 'agent-queue';
+        $rawRows = array_slice(preg_split('/\R/', $raw) ?: [], -40);
+        foreach ($rawRows as $row) {
+            if (preg_match('/\x1b\[38;2;72;72;72m(?:\x1b\[[0-9;]*m)*\x{2503}/u', (string)$row) === 1) return 'agent-queue';
+        }
+        return null;
+    }
+
     private const BACKGROUND_SHELL_FOOTER_RE = '/\b\d{1,2}\s+shells?\b/u';
 
     /**
@@ -3187,6 +3316,35 @@ class TmuxService {
      * cadence. Both are best-effort: a missed publish/wake still converges on
      * the tray's own reconcile poll and the supervisor's own tick.
      */
+    /**
+     * #1110: the one notice for a drained queue. A direct message wins: its notice sends the agent to the whole inbox,
+     * which holds the topic items too. When only topic-owner notices wait, the topic notice of the first one is typed.
+     */
+    private static function relayQueuedNotice(string $agentId, string $sessionId, array $entries): string {
+        $direct = array_values(array_filter($entries, static fn(array $e): bool => !is_array($e['actor'] ?? null)));
+        if ($direct !== [] || $entries === []) return self::relayDirectNotice($direct, RelayNoticeWording::resolve($agentId, null, $sessionId));
+        $a = (array)$entries[0]['actor'];
+        return self::relayActorNotice((string)($a['topic'] ?? ''), (string)($a['kind'] ?? ''), (string)($a['id'] ?? ''), RelayNoticeWording::resolve($agentId));
+    }
+
+    /**
+     * #1110: queue a topic-owner notice in the durable queue, the same way as a direct-message notice. A busy owner
+     * (a question open, still starting) gets it from the drain when its pane is ready; before, ten tries in 20 seconds
+     * ended with no record. One entry per topic, so a repeat adds no second notice.
+     */
+    public static function queueRelayActor(string $agentId, string $sessionId, string $topic, string $itemKind = '', string $itemId = ''): bool {
+        if ($agentId === '' || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId) || !preg_match('/^[a-z][a-z0-9_.-]{1,127}$/D', $topic)) return false;
+        $key = 'topic_' . substr(preg_replace('/[^A-Za-z0-9_-]/', '_', $topic) ?? '', 0, 100);
+        if (!self::enqueuePendingRelay($agentId, $sessionId, $key, 'topic ' . $topic, 'queued-for-delivery')) return false;
+        $file = self::pendingFile($agentId, $sessionId);
+        return (bool)self::withPendingLock($file, static function () use ($file, $key, $topic, $itemKind, $itemId): bool {
+            $cur = json_decode((string)@file_get_contents($file), true);
+            if (!is_array($cur) || !is_array($cur['senders'][$key] ?? null)) return false;
+            $cur['senders'][$key]['actor'] = ['topic' => $topic, 'kind' => $itemKind, 'id' => $itemId];
+            return \AICliAgents\Services\AtomicWriteService::writeJson($file, $cur);
+        });
+    }
+
     private static function enqueuePendingRelay(string $agentId, string $sessionId, string $sender, string $senderName, string $reason, bool $announce = true, string $messageId = '', string $threadId = '', bool $urgent = false): bool {
         if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sender)) return false;
         $file = self::pendingFile($agentId, $sessionId);
@@ -3245,6 +3403,16 @@ class TmuxService {
      * @param array<string,mixed> $sendersMap
      * @return list<array{id:string,name:string,count:int,reason:string,at:string,messages:array<string,string>}>
      */
+    /** #1111: save on each waiting message why its notice waits, so the sender can see it (relay_message_status). */
+    private static function noteRelayWait(array $sendersMap, string $reason): void {
+        if ($reason === '') return;
+        foreach (self::normalizeSenders($sendersMap) as $sender) {
+            foreach ($sender['messages'] as $messageId => $threadId) {
+                try { AgentRelayService::setDirectLocalWait((string)$threadId, (string)$messageId, $reason); } catch (\Throwable $e) { /* the status only lacks its reason */ }
+            }
+        }
+    }
+
     private static function normalizeSenders(array $sendersMap): array {
         $out = [];
         foreach ($sendersMap as $id => $meta) {
@@ -3257,6 +3425,8 @@ class TmuxService {
                 'at'     => (string)(is_array($meta) ? ($meta['at'] ?? '') : ''),
                 'wait_notified' => is_array($meta) && !empty($meta['wait_notified']),
                 'messages' => is_array($meta) && is_array($meta['messages'] ?? null) ? $meta['messages'] : [],
+                // #1110: a topic-owner notice waits in the same queue; it carries its topic and item instead of a message.
+                'actor'  => is_array($meta) && is_array($meta['actor'] ?? null) ? $meta['actor'] : null,
             ];
         }
         return $out;
@@ -3357,7 +3527,7 @@ class TmuxService {
         $data = json_decode((string)@file_get_contents($file), true);
         $sendersMap = is_array($data['senders'] ?? null) ? $data['senders'] : [];
         $entries = array_map(
-            static fn (array $s): array => ['id' => $s['id'], 'name' => $s['name']],
+            static fn (array $s): array => ['id' => $s['id'], 'name' => $s['name'], 'actor' => $s['actor']],
             self::normalizeSenders($sendersMap)
         );
         if ($entries === []) { self::unlinkPendingFile($file); self::publishRelayWaitingCleared($agentId, $sessionId); return ['status'=>'empty']; }
@@ -3386,10 +3556,11 @@ class TmuxService {
         // #371: our notice already waits in Claude Code's message queue — it covers every
         // queued sender, so submitFixedRelayNotice() finishes this drain without a key.
         if ($gate['ready'] !== true && !in_array($gate['reason'] ?? '', ['own-notice-unsent', 'own-notice-queued'], true)) {
+            self::noteRelayWait($sendersMap, (string)($gate['reason'] ?? ''));
             return ['status'=>'deferred', 'reason'=>$gate['reason'], 'senders'=>count($entries)];
         }
 
-        $res = self::submitFixedRelayNotice($agentId, $sessionId, self::relayDirectNotice($entries, RelayNoticeWording::resolve($agentId, null, $sessionId)), $force);
+        $res = self::submitFixedRelayNotice($agentId, $sessionId, self::relayQueuedNotice($agentId, $sessionId, $entries), $force);
         if (($res['status'] ?? '') === 'ok' && ($res['confirmed'] ?? null) === false) {
             // #320: typed, but no Enter took. Keep the queue so the next drain presses
             // Enter on it again (Enter only), and say why on the pill.
@@ -3399,6 +3570,7 @@ class TmuxService {
             return ['status'=>'unconfirmed', 'reason'=>$why, 'senders'=>count($entries)];
         }
         if (($res['status'] ?? '') === 'deferred') {
+            self::noteRelayWait($sendersMap, (string)($res['reason'] ?? ''));
             return ['status'=>'deferred', 'reason'=>($res['reason'] ?? ''), 'senders'=>count($entries)];
         }
         if (($res['status'] ?? '') === 'ok') {
@@ -3852,6 +4024,9 @@ class TmuxService {
             'own-notice-stuck'   => 'a Relay notice could not be submitted — open the workspace to check',
             // #371: Claude Code holds our notice in its message queue while it is busy.
             'own-notice-queued'  => 'the agent is busy — the notice is queued and is sent when its current step ends',
+            // #1259: OpenCode 2 is in a turn, or its own queue holds something. Nothing is typed until it is idle and empty.
+            'agent-busy'         => 'the agent is working on a step',
+            'agent-queue'        => 'the agent has messages or a compaction waiting in its own queue',
             // 2026-10-02: our notice is in the input box and other text follows it. Enter is
             // never pressed on words a person typed, so a person decides.
             'own-notice-with-text' => 'the notice is in the input box with other text after it — press Enter in the workspace to send both, or clear the box',

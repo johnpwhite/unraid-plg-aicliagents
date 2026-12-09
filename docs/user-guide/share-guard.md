@@ -110,7 +110,7 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 | **Shell guard** | The same part | On | Off turns off the shell wrapper for workspaces that have no own choice. |
 | **Agent tool guard** | The same part | On | Off turns off the agent hooks for workspaces that have no own choice. |
 | **Keep the parent checkout read-only** | The same part | On | Off lets a helper write to the whole checkout of its parent project. |
-| **Hide credentials from sub-agents** | The same part | On for helpers | Off lets helpers read existing credentials in the shared home. It works when the hidden share view is off. A program that rewrites a masked credential file, for example git after a login with the stored-credential helper, removes the mask for helpers that are already running; restart the helper after such a login. A fix is planned. |
+| **Hide credentials from sub-agents** | The same part | On for helpers | Off lets helpers read existing credentials in the shared home. It works when the hidden share view is off. The git login moves into the hidden folder `~/.aicli-credentials` when such a helper starts; the old path becomes a link, so git still finds it, and a new git login stays hidden from running helpers. A program that rewrites another masked credential file, such as `.netrc` or the Docker login, removes its mask for helpers that are already running; restart the helper after such a login. |
 | **Hidden share view for helper workspaces** | The same part | On | Off lets helpers see the shares. |
 | **Hidden share view for top-level workspaces** | The same part | Off | On hides the shares from top-level workspaces. |
 | **Hide ssh keys** | The same part | On | Off keeps the ssh keys visible in the hidden view. |
@@ -139,6 +139,7 @@ A helper cannot read `~/.claude/secrets`. To give helpers one key (for example t
 <details>
 <summary>Change history</summary>
 
+- **2026-12-09** — The git login moves into a hidden folder when a protected helper starts, so a new git login no longer uncovers it for running helpers (docs/specs/HELPER_SECRET_GUARD.md, #1248, #1149).
 - **2026-12-03** — The row menu item **Protection settings…** is now **Share protections…** in the fly-out **Rights and protections**. Spec `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, issue #1207.
 - **2026-11-30** — **Separate process list** also hides the terminal sessions of other workspaces and always drops the powers to mount and to trace programs. **Docker mount check** also refuses the Docker socket and the options that give a container the server's programs or more power. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1130.
 - **2026-11-30** — New protection **Separate process list**: the hidden view shows only the programs of its own workspace, so an agent in it cannot read the secrets of another workspace's programs or stop a program of the server. On by default. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1130.

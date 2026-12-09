@@ -346,6 +346,11 @@ The workspace working directory rule has one effect to know. Claude Code and Ope
 
 Each workspace runs in a tmux session (the session manager that keeps a terminal alive on the server). The browser terminal attaches to it. Several browsers can attach to one session. The plugin keeps the list of workspaces, the order, the names and the resume records in your home, and it saves them with the rest of the home. See C4 Component: Session Process Management for the lifecycle of a workspace and C4 Component: React Terminal Spa for the drawer and the picker.
 
+A stopped helper terminal names the helper. Open its workspace menu and choose **Start**.
+
+The workspace move dialog explains when chat history stays on the source server.
+For Factory Droid and NanoCoder, the dialog says that history transfer is unverified.
+
 ## If something goes wrong
 
 | What you see | What it means | What to do |
@@ -386,6 +391,8 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 
 <details>
 <summary>Change history</summary>
+
+- **2026-12-08** — A stopped helper terminal gives the Start action. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #1229.
 
 - **2026-12-05** — On a phone the drawer is wider, a name has one line and slides under your finger, and the voice mail count and the clock are marks. The row menu has **Play N unheard**. Spec `docs/specs/DRAWER_ROW_PHONE_DENSITY.md`.
 - **2026-12-03** — The row menu has the groups **Agent**, **Workspace**, **Messages**, **Files** and **Settings**, and one rule: an arrow opens a side menu, "…" opens a dialog, no mark acts at once. **Background jobs…** opens a dialog. A sub-agent that is still starting shows "Starting…" with its step and no **Start** button, and connects by itself. Specs `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, `docs/specs/DRAWER_LOADING_STATE.md`, issues #1207, #1206.
