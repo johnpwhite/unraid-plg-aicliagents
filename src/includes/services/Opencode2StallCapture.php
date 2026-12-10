@@ -164,8 +164,8 @@ final class Opencode2StallCapture
         if (@file_put_contents($file, (string)json_encode($bundle, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) === false) return null;
         @chmod($file, 0600);
         self::prune($dir);
-        LogService::log("OpenCode 2 workspace $name: a queued item has waited " . $bundle['minutesQueued']
-            . " min. The plugin saved the evidence for the OpenCode report in $file (no conversation text).",
+        LogService::log(self::stallNotice($name, (int)$bundle['minutesQueued'])
+            . " Details for the OpenCode report (no conversation text): $file",
             LogService::LOG_WARN, 'Opencode2Stall');
         return $file;
     }
@@ -210,6 +210,17 @@ final class Opencode2StallCapture
             if (is_array($w) && (string)($w['id'] ?? '') === $sid) return (string)($w['path'] ?? '');
         }
         return '';
+    }
+
+    /**
+     * The plain-English stall notice (#1272): the cause and the next step. OpenCode 2 cannot move or delete a stuck
+     * "Pending steer" (both give 409); a Restart of the workspace clears it and OpenCode 2 comes back in its last chat.
+     */
+    public static function stallNotice(string $name, int $minutes): string
+    {
+        return "OpenCode 2 in $name: a message has waited $minutes minutes and cannot be sent or deleted. "
+            . "Restart the workspace from its menu: the chat comes back and the stuck message goes away. "
+            . "Type it again if you still need it.";
     }
 
     /** Keep the newest MAX_BUNDLES bundles. */
