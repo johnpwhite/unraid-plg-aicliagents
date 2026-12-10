@@ -566,6 +566,18 @@ function adminAgentSplitFlags(array $args, array $known): array {
  * A body for an artefact: the file named by --file, else stdin when stdin is
  * not a terminal, else null. Never reads a terminal.
  */
+/**
+ * #1275: a --file that cannot be read must stop the command with the cause. Before, it became "no body", and
+ * artefact-new saved a page that held only its title heading while it reported success.
+ */
+function adminAgentFileError($file): ?string {
+    if ($file === null) return null;
+    if (!is_string($file) || $file === '') return 'Give the file as --file=<path> (with "=").';
+    if (!is_file($file)) return 'Cannot read the file ' . $file . ': it does not exist in this folder (' . (getcwd() ?: '?') . '). Give the full path.';
+    if (!is_readable($file)) return 'Cannot read the file ' . $file . ': no read permission.';
+    return null;
+}
+
 function adminAgentReadBody($file): ?string {
     if (is_string($file) && $file !== '') {
         $real = @file_get_contents($file);
@@ -1339,7 +1351,16 @@ try {
             $result = AdminMcpTools::call('aicli_journal_artefact', ['text' => implode(' ', $apos)] + (!empty($afl['global']) ? ['scope' => 'global'] : []));
             break;
         case 'artefact-new':
-            [$afl] = adminAgentSplitFlags(array_slice($argv, 2), ['type', 'title', 'area', 'tags', 'template', 'needs-you', 'open', 'global', 'confirm-secret', 'file', 'username', 'notes', 'urls']);
+            [$afl, $anPos] = adminAgentSplitFlags(array_slice($argv, 2), ['type', 'title', 'area', 'tags', 'template', 'needs-you', 'open', 'global', 'confirm-secret', 'file', 'username', 'notes', 'urls']);
+            if (($anFileErr = adminAgentFileError($afl['file'] ?? null)) !== null) {
+                $result = ['status' => 'error', 'message' => $anFileErr . ' Nothing was saved.'];
+                break;
+            }
+            if ($anPos !== []) {
+                // "--file page.md" (a space, not "=") left the path here and the page empty.
+                $result = ['status' => 'error', 'message' => 'artefact-new does not take "' . $anPos[0] . '". Write each option as --name=value, for example --file=' . $anPos[0] . '. Nothing was saved.'];
+                break;
+            }
             $anBody = adminAgentReadBody($afl['file'] ?? null);
             $anArgs = ['type' => (string)($afl['type'] ?? '')];
             $anTitle = isset($afl['title']) && is_string($afl['title']) ? trim($afl['title']) : '';

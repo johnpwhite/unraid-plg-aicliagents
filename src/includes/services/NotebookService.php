@@ -697,7 +697,8 @@ class NotebookService {
             }
             $m = self::metaOne($ctx, $id);
             if (isset($m['error'])) return $m;
-            return ['artefact' => $m, 'link' => 'artefact:' . $id, 'open' => $open];
+            // #1275: the saved body size lets a caller check that its text arrived (an empty page once looked like a success).
+            return ['artefact' => $m, 'link' => 'artefact:' . $id, 'open' => $open, 'bodyBytes' => strlen($body)];
         } catch (\Throwable $e) {
             self::log('create failed: ' . $e->getMessage());
             return ['error' => 'The artefact could not be created.'];
