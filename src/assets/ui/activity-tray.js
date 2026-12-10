@@ -727,6 +727,12 @@
             super();
             this._activities = [];   // server entries
             this._local = {};        // client-only entries (e.g. auto-launch fetch .catch) keyed by opId
+            // #1274: opId -> {sent, confirmedAt} for a Dismiss the person clicked. The row is hidden at
+            // once and stays hidden against a list read that started before the server confirmed it.
+            // A read that started after the confirmation is server truth and ends the entry.
+            this._dismissing = {};
+            this._pollSeq = 0;       // #1274: each list read gets a number; an older reply never overwrites a newer one
+            this._pollApplied = 0;
             // relay_waiting (RELAY_WAITING_PILL.md): opId -> count at the moment the
             // operator clicked Dismiss. NEVER discards the underlying message — the
             // durable queue is untouched — this only suppresses the pill until a new
@@ -1015,11 +1021,22 @@
             var self = this;
             // A tray that is not in the page asks the server for nothing.
             if (!this._connected) return;
+            var seq = ++this._pollSeq;
+            var startedAt = Date.now();
             fetch(ajaxUrl('list_activities'))
                 .then(function (r) { return r.json(); })
                 .then(function (data) {
                     if (!self._connected) return;
+                    // #1274: a reply to an older read that lands after a newer one is out of date.
+                    if (seq < self._pollApplied) return;
                     if (data && data.status === 'ok' && Array.isArray(data.activities)) {
+                        self._pollApplied = seq;
+                        // #1274: a read that started after the server confirmed a Dismiss is the truth for
+                        // that row, so the client-side hiding ends. An older read keeps the row hidden.
+                        Object.keys(self._dismissing).forEach(function (k) {
+                            var d = self._dismissing[k];
+                            if ((d.confirmedAt && startedAt >= d.confirmedAt) || Date.now() - d.sent > 120000) delete self._dismissing[k];
+                        });
                         // R4/R5: the read's own `ts` (server epoch ms) becomes the new
                         // reconcile snapshot time; a payload with no `ts` (an older
                         // server) falls back to now.
@@ -1069,7 +1086,9 @@
             this._activities.forEach(function (a) { ids[a.opId] = 1; });
             var locals = Object.keys(this._local).filter(function (k) { return !ids[k]; }, this);
             var self = this;
-            return this._activities.concat(locals.map(function (k) { return self._local[k]; }));
+            return this._activities.concat(locals.map(function (k) { return self._local[k]; }))
+                // #1274. A held Relay message row keeps its own rule (_relayDismissed): a new message shows it again.
+                .filter(function (a) { return !self._dismissing[a.opId] || a.status === 'relay_waiting'; });
         }
 
         /** Re-broadcast merged state for page-level consumers (React cold-start overlay, T-09). */
@@ -1092,7 +1111,15 @@
             // A reply that is not OK must show in the row. The person pressed a button
             // (often Approve on a destructive change) and has to know what happened.
             var isDeliver = action === 'deliver_relay_waiting';
+            var isDismiss = action === 'dismiss_activity';
+            if (isDismiss) {
+                // #1274: hide the row at the click. It comes back only if the server refuses.
+                this._dismissing[opId] = { sent: Date.now(), confirmedAt: 0 };
+                this._emit();
+                this._render();
+            }
             var showFailure = function (res, unreadable) {
+                if (isDismiss) { delete self._dismissing[opId]; self._emit(); }
                 if (unreadable) {
                     self._relayNote[opId] = isDeliver
                         ? 'Could not reach the server — nothing was injected.'
@@ -1132,6 +1159,7 @@
                         delete self._relayNote[opId];
                         window.dispatchEvent(new Event('aicli-background-jobs-refresh'));
                     }
+                    if (isDismiss && self._dismissing[opId]) self._dismissing[opId].confirmedAt = Date.now();
                     // Draw the new note (or the cleared one) now. The list read below
                     // draws again when it lands, but it may be slow or may fail.
                     self._render();
