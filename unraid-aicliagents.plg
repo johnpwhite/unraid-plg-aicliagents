@@ -3,6 +3,43 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.10.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.10.01
+
+**OpenCode 2**
+
+- **Fix: each OpenCode 2 workspace has its own background server,** so one workspace can no longer act or send messages under another's name. After Ctrl-C, OpenCode 2 starts again in its last chat.
+- **Improve: OpenCode 2 session tabs are off by default,** with a choice per workspace.
+- **Fix: the plugin no longer types a notice into a busy OpenCode 2 or into an open OpenCode 2 dialog.**
+- **Feat: when a queued OpenCode 2 message stays stuck for 10 minutes,** the plugin tells you to restart the workspace to clear it, and saves evidence for the OpenCode developers (no conversation text; nothing is sent).
+- **Fix: an OpenCode 2 helper starts on the model set for it,** and a helper can be given its model and effort when it is started.
+
+**Workspaces**
+
+- **Fix: Start brings back a workspace whose terminal and agent came apart,** instead of saying "already running" and showing nothing.
+- **Fix: a workspace whose agent ends records why** (exit code, or the signal that stopped it), and a failed start names the workspace, why it was started, and the real cause.
+- **Fix: a restart never starts a second agent beside one that still runs.**
+- **Fix: typing can no longer reach a hidden terminal after a workspace switch.**
+- **Fix: a finished helper no longer gets the automatic Continue prompt after each restart,** and a script run whose settings file comes back starts again by itself.
+
+**Usage limits**
+
+- **Feat: all automatic input is held while an agent is at its usage limit.** A Claude Code workspace at its weekly limit continues by itself when the limit resets.
+
+**Helpers and secrets**
+
+- **Feat: a helper that runs the same agent and provider as its parent sees its parent's secrets;** a helper on another model stays protected.
+- **Fix: protected helpers can no longer read a login that git saved,** and one restricted script run can no longer read the secrets of another.
+- **Fix: the card of an uninstalled agent lists the variables and secrets it still keeps, and you can remove them.** The main settings file no longer keeps an API key.
+
+**Other fixes and improvements**
+
+- **Fix: a row you dismiss in the Activity pop-up stays gone.**
+- **Fix: a Notebook page made from a file that cannot be read is refused,** instead of being saved empty.
+- **Feat: agents give times in your time zone and name other workspaces by name.**
+- **Improve: the drawer footer has a Scripts button, script runs show as rows, and the welcome guide is a small icon.**
+- **Fix: moving the storage works with the RAM caches mounted, Goose installs again, and the agent version check is faster.**
+- **Fix: failed background jobs show their name and why they stopped.**
+
 ## 2026.12.05.01
 
 **Fixes**
