@@ -123,6 +123,24 @@
     function isRecord(a) {
         return !!(a.meta && a.meta.kind === 'record');
     }
+    // SCRIPTS_LIST_ROWS.md R2 (#1271): one status set for a script run, always an icon AND a word. Inline SVG: the tray
+    // lives in a shadow root, so the page's icon font does not reach it.
+    var RUN_SVG = function (path) {
+        return '<svg aria-hidden="true" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">' + path + '</svg>';
+    };
+    var RUN_STATUS = {
+        working: { word: 'Working', icon: RUN_SVG('<path d="M21 12a9 9 0 1 1-6.2-8.6"/>') },
+        time_limit: { word: 'Time limit reached', icon: RUN_SVG('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>') },
+        done: { word: 'Done', icon: RUN_SVG('<path d="M5 12l5 5L20 7"/>') },
+        blocked: { word: 'Blocked', icon: RUN_SVG('<path d="M12 3l10 18H2z"/><path d="M12 10v4"/><path d="M12 17.5v.5"/>') },
+        failed: { word: 'Failed', icon: RUN_SVG('<path d="M6 6l12 12M18 6L6 18"/>') },
+        timed_out: { word: 'Timed out', icon: RUN_SVG('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>') }
+    };
+    function runStatusOf(key) {
+        var k = Object.prototype.hasOwnProperty.call(RUN_STATUS, key) ? key : 'working';
+        return { key: k, word: RUN_STATUS[k].word, icon: RUN_STATUS[k].icon };
+    }
+
     function ageText(a, nowS) {
         var t = parseInt(a.heartbeatAt, 10) || parseInt(a.startedAt, 10) || nowS;
         var d = Math.max(0, nowS - t);
@@ -549,6 +567,28 @@
         + '.card .c-techlist dd.mono { font-family: monospace; }'
         + '.card .c-chain { margin: 0; padding-left: 16px; }'
         + '@media (pointer: coarse) { .btn { min-height: 44px; } }'
+        // #1271: the script run card. The status is an icon and a word; the colour only repeats it.
+        + '.run-status { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; border: 1px solid currentColor; white-space: nowrap; }'
+        + '.run-status.run-done { color: var(--green, #3d9970); }'
+        + '.run-status.run-blocked, .run-status.run-time_limit, .run-status.run-timed_out { color: #d08a1e; }'
+        + '.run-status.run-failed { color: #d9534f; }'
+        + '.run-status.run-working { color: var(--text-color, #e0e0e0); opacity: 0.85; }'
+        + '.run-status.run-working svg { animation: aicli-run-spin 1.2s linear infinite; }'
+        + '@keyframes aicli-run-spin { to { transform: rotate(360deg); } }'
+        + '@media (prefers-reduced-motion: reduce) { .run-status.run-working svg { animation: none; } }'
+        + '.run-row .run-age { opacity: 0.7; }'
+        + '.run-btns { align-items: center; }'
+        + '.run-btns .btn { min-height: 32px; white-space: nowrap; }'
+        + '.run-more { margin-left: auto; position: relative; }'
+        + '.run-more > summary { list-style: none; cursor: pointer; min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; font-size: 16px; }'
+        + '.run-more > summary::-webkit-details-marker { display: none; }'
+        + '.run-more > summary:hover, .run-more[open] > summary { background: rgba(255,255,255,0.08); }'
+        + '.run-more > summary:focus-visible, .run-menu .mi:focus-visible { outline: 2px solid var(--orange, #e68a00); outline-offset: 1px; }'
+        + '.run-menu { position: absolute; right: 0; bottom: calc(100% + 4px); z-index: 5; min-width: 230px; display: flex; flex-direction: column; padding: 4px; border-radius: 6px;'
+        + '  background: var(--background-color, #262626); border: 1px solid var(--border-color, #555); box-shadow: 0 6px 20px rgba(0,0,0,0.35); }'
+        + '.run-menu .mi { text-align: left; min-height: 32px; padding: 6px 10px; font-size: 12px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; white-space: nowrap; }'
+        + '.run-menu .mi:hover { background: rgba(255,255,255,0.08); }'
+        + '@media (pointer: coarse) { .run-btns .btn, .run-more > summary, .run-menu .mi { min-height: 44px; } .run-more > summary { min-width: 44px; } }'
         + '.btn.approve { border-color: #9b59b6; color: color-mix(in srgb, #9b59b6 50%, var(--text-color, #e0e0e0)); font-weight: 700; }'
         + '.bar { margin-top: 6px; height: 4px; border-radius: 2px; overflow: hidden;'
         + '  background: rgba(255,255,255,0.08); }'
@@ -1444,6 +1484,22 @@
                         self._action('dismiss_activity', opId, isLocal);
                         return;
                     }
+                    // #1271: closing a run, or closing every later run of a script, asks first and says what it changes.
+                    if ((act === 'run_close_workspace' || act === 'run_always_close' || act === 'run_close_time_limit') && !el.hasAttribute('data-confirmed')) {
+                        var rName = el.getAttribute('data-name') || 'this run';
+                        var always = act === 'run_always_close';
+                        trayConfirm({
+                            title: always ? 'Always close runs of ' + rName + '?' : 'Close ' + rName + '?',
+                            html: '<div style="text-align:left;line-height:1.6">' + (always
+                                ? 'This closes the workspace of this run now. Later runs of <b>' + esc(rName) + '</b> close by themselves after they report. Their reports stay in the Notebook. You can change this in Settings, Script runs.'
+                                : 'This closes the workspace of the run. Its report stays in the Notebook.') + '</div>',
+                            plain: always
+                                ? 'Close this run now, and close later runs of ' + rName + ' after they report? You can change this in Settings, Script runs.'
+                                : 'Close ' + rName + '? Its report stays in the Notebook.',
+                            confirmText: always ? 'Always close' : 'Close',
+                        }, function () { self._action(act, opId, isLocal, ''); });
+                        return;
+                    }
                     if (act === 'goto_run_workspace') {
                         var runWs = el.getAttribute('data-session') || '';
                         var runWhy = self._gotoWorkspace(runWs);
@@ -1538,7 +1594,59 @@
             });
         }
 
+        // SCRIPTS_LIST_ROWS.md R4-R8 (#1271): the one card of a script run. The run name, the status (icon AND word), one
+        // plain line and ONE button; a decision card (time limit) has its two decision buttons instead. The rest is in "⋯".
+        _runRow(a) {
+            var m = a.meta || {};
+            var isLocal = !!this._local[a.opId] && this._activities.every(function (sa) { return sa.opId !== a.opId; });
+            var st = runStatusOf(m.runStatus);
+            var name = m.runName || a.label || 'Script run';
+            var line = m.runLine || a.step || '';
+            var wsId = String(m.workspaceId || '');
+            var wsOk = !!m.runWorkspaceExists && /^[A-Za-z0-9_-]{1,128}$/.test(wsId);
+            var timeLimit = m.runAction === 'time_limit' && m.runStatus === 'time_limit' && wsOk;
+            var noteId = String(m.artefactId || '');
+            var hasNote = /^[A-Za-z0-9_-]{1,128}$/.test(noteId) && (m.noteNotebook === 'global' || wsOk);
+            var noteBtn = function (cls, label) {
+                return m.noteNotebook === 'global'
+                    ? '<button class="' + cls + '" data-act="open_global_note" data-opid="' + esc(a.opId) + '" data-note="' + esc(noteId) + '" title="Opens the report of this run in the Notebook.">' + label + '</button>'
+                    : '<button class="' + cls + '" data-act="goto_note" data-opid="' + esc(a.opId) + '" data-session="' + esc(wsId) + '" data-note="' + esc(noteId) + '" title="Opens the report of this run in the Notebook.">' + label + '</button>';
+            };
+            var btns = '';
+            var more = '';
+            if (timeLimit) {
+                var words = m.runExtendWords ? String(m.runExtendWords) : 'one more period';
+                btns += '<button class="btn approve" data-act="run_extend_time_limit" data-opid="' + esc(a.opId) + '" title="Gives the run ' + esc(words) + ' more.">Give more time</button>';
+                btns += '<button class="btn" data-act="run_close_time_limit" data-opid="' + esc(a.opId) + '" data-name="' + esc(name) + '" title="Closes the workspace of this run.">Close</button>';
+                more += '<button class="mi" data-act="goto_run_workspace" data-opid="' + esc(a.opId) + '" data-session="' + esc(wsId) + '">Open workspace</button>';
+            } else if (wsOk) {
+                btns += '<button class="btn deliver" data-act="goto_run_workspace" data-opid="' + esc(a.opId) + '" data-session="' + esc(wsId) + '" title="Opens the workspace of this run. Its details are there.">Open workspace</button>';
+            } else if (hasNote) {
+                btns += noteBtn('btn deliver', 'Open report');
+            }
+            if (hasNote && (wsOk || timeLimit)) more += noteBtn('mi', 'Open report');
+            if (wsOk && !timeLimit && m.runAction === 'done') {
+                more += '<button class="mi" data-act="run_close_workspace" data-opid="' + esc(a.opId) + '" data-name="' + esc(name) + '">Close the run</button>';
+                more += '<button class="mi" data-act="run_always_close" data-opid="' + esc(a.opId) + '" data-name="' + esc(m.scriptLabel || 'this script') + '">Always close runs of this script&hellip;</button>';
+            }
+            if (!ACTIVE[a.status]) {
+                more += '<button class="mi" data-act="dismiss_activity" data-opid="' + esc(a.opId) + '"' + (isLocal ? ' data-local="1"' : '') + '>Dismiss</button>';
+            }
+            var menu = more ? '<details class="run-more"><summary aria-label="More actions for ' + esc(name) + '" title="More actions">&#8943;</summary><div class="run-menu" role="menu">' + more + '</div></details>' : '';
+            var tOpen = !!(this._textOpen && this._textOpen[a.opId + '|step']);
+            return '<div class="row run-row" data-testid="run-card" data-run-status="' + esc(st.key) + '">'
+                + '<div class="top"><span class="label" title="' + esc(name) + '">' + esc(name) + '</span>'
+                + '<span class="run-status run-' + esc(st.key) + '" data-testid="run-status">' + st.icon + '<span>' + esc(st.word) + '</span></span></div>'
+                + (line ? clampedHtml('step', line, a.opId, 'step', tOpen) : '')
+                + '<div class="step run-age">' + esc(ageText(a, Math.floor(Date.now() / 1000))) + '</div>'
+                + (this._relayNote[a.opId] ? '<div class="consequence">' + esc(this._relayNote[a.opId]) + '</div>' : '')
+                + ((btns || menu) ? '<div class="btns run-btns">' + btns + menu + '</div>' : '')
+                + '</div>';
+        }
+
         _row(a) {
+            // #1271: a script run has its own card (one name, one status, one button); a pending approval keeps its card.
+            if (a.meta && a.meta.tool === 'aicli_run' && a.meta.runStatus && a.status !== 'pending_approval') return this._runRow(a);
             var isLocal = !!this._local[a.opId] && this._activities.every(function (sa) { return sa.opId !== a.opId; });
             var active = !!ACTIVE[a.status];
             // Tier 3 (PLUGIN_MANAGEMENT_TOOLS.md "Phase 3 as built", 2026-09-09): a

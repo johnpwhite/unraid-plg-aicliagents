@@ -1065,6 +1065,17 @@ final class AgentRunService
             $entry['originalPath'] = $isCopy ? RunCallerIdentity::originalForUserScriptsCopy($entry['path']) : '';
             $entry['originalExists'] = $isCopy && !empty($info['hasScript']);
             $entry['attention'] = $isCopy ? 'staleCopy' : ($entry['fileState'] === 'missing' ? 'missing' : ($entry['fileState'] === 'changed' ? 'changed' : ''));
+            // #1271 R17: the row says how the last run went and how many of today's runs are used.
+            $entry['runsToday'] = count(self::runsSince(self::now() - 86400, $entry['path']));
+            $last = null;
+            foreach (self::runsSince(self::now() - 30 * 86400, $entry['path']) as $r) {
+                if ($last === null || (int)($r['ts'] ?? 0) > (int)($last['ts'] ?? 0)) $last = $r;
+            }
+            $lastState = (string)($last['state'] ?? '');
+            $entry['lastRun'] = $last === null ? null : [
+                'status' => in_array($lastState, ['done', 'failed', 'blocked', 'timed_out', 'time_limit'], true) ? $lastState : 'working',
+                'at' => (int)($last['reportedAt'] ?? $last['startedAt'] ?? $last['ts'] ?? 0),
+            ];
 
             $labelIsSet = $entry['label'] !== basename($entry['path']);
             if ($labelIsSet) {
@@ -1737,6 +1748,10 @@ final class AgentRunService
         if ($clipped) $record['summaryClipped'] = true;
         $record['notebookCard'] = self::upsertNotebookCard($record);
         $record['notebookScope'] = self::$lastCardScope;
+        // SCRIPTS_LIST_ROWS.md data contract: the drawer's Open report needs the card on the workspace record.
+        if (preg_match('/^artefact:(a_[0-9a-f]{12})$/D', (string)$record['notebookCard'], $cm)) {
+            self::updateWorkspaceRunFields($runId, ['card' => $cm[1], 'cardScope' => (string)$record['notebookScope'] ?: 'global']);
+        }
         if (!self::storeRun($record)) return self::reply('error', 'The report file was saved, but the run record could not be updated.', self::EXIT_INTERNAL, $runId, $workspaceId);
         self::removeReportFiles($record);
 
@@ -1749,18 +1764,20 @@ final class AgentRunService
         $noticeSummary = preg_replace('/\s+/u', ' ', $summary);
         if (!is_string($noticeSummary)) $noticeSummary = $summary;
         $noticeSummary = self::cut(trim($noticeSummary), 2000);
+        // SCRIPTS_LIST_ROWS.md R16: the subject names the run and its status.
+        $runName = self::runNameParts($record)['name'];
         if ($status === 'done') {
             if (self::settings()['run_notify_routine'] === '1') {
-                self::notifyOnce(self::noticeKey($record), 'done', 'AICliAgents: a run is done', $noticeSummary, 'normal');
+                self::notifyOnce(self::noticeKey($record), 'done', 'AICliAgents: ' . $runName . ' is done', $noticeSummary, 'normal');
             }
         } else {
             $subjectState = match ($status) {
-                'failed' => 'a run failed',
-                'blocked' => 'a run is blocked',
-                'timed_out' => 'a run ran out of time',
-                default => 'a run reported an unknown result',
+                'failed' => 'failed',
+                'blocked' => 'is blocked',
+                'timed_out' => 'ran out of time',
+                default => 'reported an unknown result',
             };
-            self::notifyOnce(self::noticeKey($record), $status, 'AICliAgents: ' . $subjectState, $noticeSummary, 'warning');
+            self::notifyOnce(self::noticeKey($record), $status, 'AICliAgents: ' . $runName . ' ' . $subjectState, $noticeSummary, 'warning');
         }
         return self::waitReply($record);
     }
@@ -1889,11 +1906,12 @@ final class AgentRunService
             }
             $clip = !empty($record['summaryClipped'])
                 ? "\n\nThe report is longer than " . self::REPORT_MAX_CHARS . " characters. This card holds the first " . self::REPORT_MAX_CHARS . " characters.\n" : '';
-            $body = "# " . $title . "\n\n" . $where . "State: " . $state . ($key !== '' ? "\n\nKey: " . self::safeText($key, 200) : '') . "\n\n" . $report . $clip . "\n\nRun ID: " . (string)($record['runId'] ?? '') . "\n";
             $author = NotebookService::author((string)($record['workspaceId'] ?? ''));
             $id = self::notebookCardId($cardKey);
+            $current = $id !== '' ? NotebookService::get($ctx, $id) : ['error' => 'none'];
+            $previous = isset($current['error']) ? '' : (string)($current['artefact']['body'] ?? '');
+            $body = self::notebookCardBody($record, $title, $state, $report . $clip, $where, $previous);
             if ($id !== '') {
-                $current = NotebookService::get($ctx, $id);
                 if (!isset($current['error'])) {
                     $saved = NotebookService::save($ctx, $id, $body, (string)($current['artefact']['version'] ?? ''), $author);
                     return isset($saved['error']) ? '' : 'artefact:' . $id;
@@ -1936,18 +1954,16 @@ final class AgentRunService
     {
         try {
             $opId = 'runreport_' . $runId;
-            $meta = [
-                'tool' => 'aicli_run', 'kind' => 'record', 'workspaceId' => $workspaceId,
-                'runId' => $runId, 'runAction' => 'done', 'runWorkspaceExists' => true,
-                'by' => ['agentName' => 'Script run', 'workspaceName' => ''],
-            ];
-            // #915: the Open note button. noteNotebook is 'global' or the workspace of the project Notebook.
-            if (preg_match('/^artefact:(a_[0-9a-f]{12})$/D', (string)($record['notebookCard'] ?? ''), $m)) {
-                $meta['artefactId'] = $m[1];
-                $meta['noteNotebook'] = (string)($record['notebookScope'] ?? 'global') ?: 'global';
-            }
-            ActivityService::register($opId, 'admin', 'Script run ' . $status, ['actor' => 'script ' . (string)($record['script'] ?? ''), 'meta' => $meta]);
-            ActivityService::finish($opId, self::safeText($summary, 300) ?: 'The run reported ' . $status . '.');
+            // SCRIPTS_LIST_ROWS.md R5: the run name is the headline, the status is its own field, the line is the first
+            // line of the report. #915: artefactId and noteNotebook (in runCardMeta) give the Open report action.
+            $line = self::safeText(self::reportFirstLine($summary), 300) ?: 'The run reported ' . $status . '.';
+            $meta = ['kind' => 'record', 'runAction' => 'done', 'runSummary' => self::safeText($summary, 1200)]
+                + self::runCardMeta(['workspaceId' => $workspaceId, 'runId' => $runId] + $record, $status, $line);
+            $parts = self::runNameParts($record);
+            // The actor stays the script path (the ledger and the audit name the file); the run card does not show it.
+            ActivityService::register($opId, 'admin', $parts['name'], ['actor' => 'script ' . (string)($record['script'] ?? ''), 'meta' => $meta]);
+            ActivityService::finish($opId, $line);
+            self::supersedeRunCards($runId, $opId);
         } catch (\Throwable $e) {
             // Best effort.
         }
@@ -2086,14 +2102,13 @@ final class AgentRunService
     {
         $actor = HumanIdentity::name() !== '' ? HumanIdentity::name() : 'A person';
         try {
-            $verb = $action === 'extend' ? 'Extend' : 'Close';
-            $opId = 'runlimit_action_' . $action . '_' . $runId . '_' . $period;
-            ActivityService::register($opId, 'admin', 'Run time limit: ' . $verb, [
-                'actor' => $actor,
-                'meta' => ['tool' => 'aicli_run', 'kind' => 'record', 'runId' => $runId, 'runPeriod' => $period,
-                    'runAction' => $action, 'workspaceId' => (string)($record['workspaceId'] ?? '')],
-            ]);
-            ActivityService::finish($opId, $verb . ' action for the script run time limit.');
+            // SCRIPTS_LIST_ROWS.md R4: no separate card for the choice. The run's own card says what the person chose;
+            // the event ledger below keeps the record of who did it.
+            $line = $action === 'extend' ? $actor . ' gave it more time.' : $actor . ' closed it at the time limit.';
+            ActivityService::update('runlimit_' . $runId . '_' . $period, ['step' => $line, 'meta' => [
+                'runStatus' => $action === 'extend' ? 'working' : (string)(ActivityService::get('runlimit_' . $runId . '_' . $period)['meta']['runStatus'] ?? 'time_limit'),
+                'runLine' => $line,
+            ]]);
         } catch (\Throwable $e) {
             // The run state is authoritative if the tray cannot be written.
         }
@@ -2104,6 +2119,25 @@ final class AgentRunService
     }
 
     /** Keep the drawer's run-state label aligned with the authoritative run record. */
+    /** Merge fields into spawn.run of the workspace of this run. Best effort. @param array<string,string> $fields */
+    private static function updateWorkspaceRunFields(string $runId, array $fields): void
+    {
+        try {
+            $workspaces = ConfigService::getWorkspaces();
+            $sessions = is_array($workspaces['sessions'] ?? null) ? $workspaces['sessions'] : [];
+            $changed = false;
+            foreach ($sessions as &$workspace) {
+                if (!is_array($workspace) || (string)($workspace['spawn']['run']['runId'] ?? '') !== $runId) continue;
+                $workspace['spawn']['run'] = array_merge((array)$workspace['spawn']['run'], $fields);
+                $changed = true;
+            }
+            unset($workspace);
+            if ($changed) ConfigService::saveWorkspaces(['sessions' => $sessions, 'activeId' => $workspaces['activeId'] ?? null]);
+        } catch (\Throwable $e) {
+            // The run record remains authoritative.
+        }
+    }
+
     private static function updateWorkspaceRunState(string $runId, string $state): void
     {
         try {
@@ -2299,13 +2333,16 @@ final class AgentRunService
         if ($runId === '' || $period < 1 || $workspaceId === '') return;
         try {
             $opId = 'runlimit_' . $runId . '_' . $period;
-            ActivityService::register($opId, 'admin', 'Script run reached its time limit', [
+            $minutes = max(1, (int)($record['timeLimitMinutes'] ?? 0));
+            $line = 'The time limit of ' . self::minutesInWords($minutes) . ' has passed.';
+            $parts = self::runNameParts($record);
+            ActivityService::register($opId, 'admin', $parts['name'], [
                 'actor' => 'script ' . (string)($record['script'] ?? ''),
-                'meta' => ['tool' => 'aicli_run', 'kind' => 'notice', 'workspaceId' => $workspaceId,
-                    'runId' => $runId, 'runAction' => 'time_limit', 'runPeriod' => $period, 'runWorkspaceExists' => true,
-                    'by' => ['agentName' => 'Script run', 'workspaceName' => '']],
+                'meta' => ['kind' => 'notice', 'runAction' => 'time_limit', 'runPeriod' => $period, 'runExtendWords' => self::minutesInWords($minutes)]
+                    + self::runCardMeta($record, 'time_limit', $line),
             ]);
-            ActivityService::finish($opId, 'The run reached its time limit. Open it, extend it for one more equal period, or close it.');
+            ActivityService::finish($opId, $line);
+            self::supersedeRunCards($runId, $opId);
         } catch (\Throwable $e) {
             // The run record stays authoritative if the tray cannot be written.
         }
@@ -2343,14 +2380,10 @@ final class AgentRunService
         self::emit('run.closed', 'script ' . (string)($record['script'] ?? ''), 'Run workspace closed',
             ['runId' => $runId, 'workspaceId' => $workspaceId, 'key' => (string)($record['key'] ?? ''),
                 'label' => (string)($record['label'] ?? ''), 'state' => (string)($record['state'] ?? '')], self::runActor($record));
-        try {
-            ActivityService::register('runclosed_' . $runId, 'admin', 'Script run closed', ['actor' => 'script ' . (string)($record['script'] ?? ''), 'meta' => [
-                'tool' => 'aicli_run', 'kind' => 'record', 'workspaceId' => $workspaceId,
-                'by' => ['agentName' => 'Script run', 'workspaceName' => ''],
-            ]]);
-            ActivityService::finish('runclosed_' . $runId, 'The run workspace closed. The Notebook card and result stay available.');
-        } catch (\Throwable $e) { /* best effort */ }
-        foreach (['run_' . $runId, 'runreport_' . $runId] as $opId) {
+        // SCRIPTS_LIST_ROWS.md R4: no separate "closed" card. The run's own card keeps its outcome and loses Open workspace.
+        $cardOps = ['run_' . $runId, 'runreport_' . $runId];
+        for ($p = 1; $p <= max(0, (int)($record['timeLimitPeriod'] ?? 0)); $p++) $cardOps[] = 'runlimit_' . $runId . '_' . $p;
+        foreach ($cardOps as $opId) {
             ActivityService::update($opId, ['meta' => ['runWorkspaceExists' => false]]);
         }
         $periods = max(0, (int)($record['timeLimitPeriod'] ?? 0));
@@ -2948,7 +2981,7 @@ final class AgentRunService
                 . ($req['description'] !== '' ? '. Its description: "' . (string)$req['description'] . '"' : '')
                 . '. New hash: ' . $sha . ($changed ? '. Old hash: ' . $entry['sha256'] : '') . '. Caller user id: ' . $who['uid'] . '. Process chain: ' . $params['chain']
                 . '. Accept stores the hash and ' . ($changed ? 'keeps the limits of the old entry (' . self::limitsText(['agents' => $entry['agents'], 'folders' => $entry['folders'], 'allowTemp' => $entry['allowTemp'], 'maxMode' => $entry['maxMode'], 'maxPerDay' => $entry['maxPerDay']]) . '; you can change them in Settings, Script runs)' : 'adds the script with these limits')
-                . '. Each later read-only call of this script then starts the agent at once, with no further approval, up to ' . ($changed ? (int)$entry['maxPerDay'] : (int)$req['maxPerDay']) . ' runs a day. Decline turns the request away.';
+                . '. Each later read-only call of this script then starts the agent at once, with no further approval, up to ' . ($changed ? (int)$entry['maxPerDay'] : (int)$req['maxPerDay']) . ' runs a day. Reject turns the request away.';
             $shareWarning = self::userShareWarning((array)$req['folders']);
             $statement .= $shareWarning;
             $shownMax = $changed ? (int)$entry['maxPerDay'] : (int)$req['maxPerDay'];
@@ -2969,13 +3002,14 @@ final class AgentRunService
                 'technical' => self::techRows($who, $changed ? (string)$entry['sha256'] : ''),
             ];
             if ((string)$req['description'] !== '') $card['quotes'] = [['label' => 'The script says (not checked)', 'text' => (string)$req['description']]];
+            // #1271 R7: a script that asks ahead of time has its own label, so it is not mistaken for a run call of an unknown script.
             $tray = ActivityService::propose($opId, 'aicli_run_authorise_script', $statement, $params, [], [
-                'label' => $changed ? 'A changed script asks to start agents' : 'A script asks to start agents', 'card' => $card,
+                'label' => $changed ? 'A changed script asks to be allowed to start agents' : 'A script asks to be allowed to start agents', 'card' => $card,
             ]);
             if ($tray !== null) {
                 ActivityService::update($opId, ['actor' => 'script ' . $path, 'meta' => ['count' => 1]]);
                 self::notifyOnce($path . '|' . $sha, 'access', 'AICliAgents: a script asks for access',
-                    "The script $path asks to be put on the Authorised scripts list. Accept or Decline in the Activity tray.", 'warning');
+                    "The script $path asks to be put on the Authorised scripts list. Approve or Reject it in the Activity tray.", 'warning');
             }
         }
         self::emit('run.access_requested', 'script ' . $path, 'Access requested: ' . self::limitsText($asked), ['opId' => $opId, 'label' => $label, 'sha256' => $sha, 'oldSha256' => $changed ? $entry['sha256'] : ''], $who);
@@ -3448,7 +3482,9 @@ final class AgentRunService
             'mcpConfig' => $mcpFile, 'state' => 'started', 'startedAt' => $startedAt, 'opId' => $existing['opId'] ?? '', 'workspaceId' => $wsId]);
         self::emit('run.started', 'script ' . $who['path'], "Run started: {$req['title']}", ['runId' => $runId, 'workspaceId' => $wsId, 'agent' => $req['agent'], 'mode' => $req['mode'], 'key' => $req['key'], 'label' => $entry['label'], 'sha256' => $who['sha256']], $who);
         // The title, the folder and the path can hold a secret (the title and the folder come from the caller): redact them.
-        self::trayRecord($runId, 'Script run started', 'Script ' . self::safeText((string)$entry['label'], 60) . ' started ' . $req['agent'] . ' in ' . self::safeText((string)$req['folder'], 300) . ' (' . $req['mode'] . ').', $wsId, self::safeText((string)$who['path'], 300));
+        // SCRIPTS_LIST_ROWS.md R5: the card names the run, not the path; title and label are redacted in runNameParts().
+        self::trayRecord(['runId' => $runId, 'workspaceId' => $wsId, 'label' => (string)$entry['label'], 'title' => (string)($existing['title'] ?? $req['title']), 'key' => $req['key'],
+            'script' => self::safeText((string)$who['path'], 300), 'mode' => (string)$req['mode']]);
         if (self::settings()['run_notify_routine'] === '1') {
             self::notifyOnce($req['key'] !== '' ? $req['key'] : $runId, 'start', 'AICliAgents: a run started', "The script '{$entry['label']}' started {$req['agent']} (" . $req['mode'] . '): ' . $req['title'], 'normal');
         }
@@ -3859,17 +3895,148 @@ final class AgentRunService
         return implode(' ', str_split($hash, 16));
     }
 
-    /** One finished tray record that names the script as the actor. Best effort. */
-    private static function trayRecord(string $runId, string $title, string $detail, string $workspaceId, string $scriptPath): void
+    /**
+     * SCRIPTS_LIST_ROWS.md R1: the script name of a run and its job (the title without "<script name>: ").
+     * @param array<string,mixed> $record
+     * @return array{label:string,job:string,name:string}
+     */
+    public static function runNameParts(array $record): array
     {
+        $label = trim(self::safeText((string)($record['label'] ?? ''), 60));
+        if ($label === '') $label = 'Script';
+        $title = trim(self::safeText((string)($record['title'] ?? ''), 160));
+        $job = $title;
+        if ($title !== '' && stripos($title, $label . ':') === 0) $job = trim(substr($title, strlen($label) + 1));
+        if (strcasecmp($job, $label) === 0) $job = '';
+        if ($job === '') $job = trim(self::safeText((string)($record['key'] ?? ''), 80));
+        return ['label' => $label, 'job' => $job, 'name' => $job === '' ? $label : $label . ': ' . $job];
+    }
+
+    /** The word a person reads for a run state. */
+    public static function runStatusWord(string $state): string
+    {
+        return ['done' => 'Done', 'failed' => 'Failed', 'blocked' => 'Blocked', 'timed_out' => 'Timed out', 'time_limit' => 'Time limit reached',
+            'working' => 'Working', 'started' => 'Working'][$state] ?? ucfirst(str_replace('_', ' ', $state));
+    }
+
+    /**
+     * SCRIPTS_LIST_ROWS.md R14/R15: the Notebook card of a run. The run name, its status and time, the report, then the
+     * earlier runs with the same key (newest first, up to 10), then the technical details in a closed block. The
+     * previous body gives the history: its hidden summary line becomes the first earlier run.
+     * @param array<string,mixed> $record
+     */
+    public static function notebookCardBody(array $record, string $title, string $state, string $report, string $where, string $previous): string
+    {
+        $parts = self::runNameParts($record + ['title' => $title]);
+        $at = (int)($record['reportedAt'] ?? self::now());
+        $when = date('j M H:i', $at);
+        $word = self::runStatusWord($state);
+        $history = [];
+        if (preg_match('/<!-- run-summary: (\{.*?\}) -->/', $previous, $m) === 1) {
+            $s = json_decode($m[1], true);
+            if (is_array($s)) {
+                $history[] = '- ' . date('j M H:i', (int)($s['at'] ?? 0)) . ' · ' . self::runStatusWord((string)($s['state'] ?? '')) . ' · ' . self::cut((string)($s['line'] ?? ''), 160);
+            }
+        }
+        if (preg_match('/^## Earlier runs\R((?:- .*\R?)+)/mu', $previous, $h) === 1) {
+            foreach (preg_split('/\R/u', trim($h[1])) ?: [] as $line) {
+                if (str_starts_with($line, '- ')) $history[] = $line;
+            }
+        }
+        $history = array_slice($history, 0, 10);
+        $summary = json_encode(['at' => $at, 'state' => $state, 'line' => self::reportFirstLine($report)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $key = self::safeText((string)($record['key'] ?? ''), 200);
+        $details = "Script: " . $parts['label']
+            . ($key !== '' ? "\n\nKey: " . $key : '')
+            . "\n\nRun ID: " . (string)($record['runId'] ?? '')
+            . ($where !== '' ? "\n\n" . trim($where) : '');
+        return "# " . $parts['name'] . "\n\n"
+            . "**" . $word . "** · " . $when . "\n\n"
+            . trim($report) . "\n\n"
+            . ($history !== [] ? "## Earlier runs\n" . implode("\n", $history) . "\n\n" : '')
+            . "<details><summary>Details</summary>\n\n" . $details . "\n\n</details>\n\n"
+            . "<!-- run-summary: " . $summary . " -->\n";
+    }
+
+    /** "45 minutes", "1 hour", "1 hour 30 minutes", "2 hours". */
+    public static function minutesInWords(int $minutes): string
+    {
+        $minutes = max(1, $minutes);
+        $h = intdiv($minutes, 60);
+        $m = $minutes % 60;
+        $hw = $h === 0 ? '' : $h . ' hour' . ($h === 1 ? '' : 's');
+        $mw = $m === 0 ? '' : $m . ' minute' . ($m === 1 ? '' : 's');
+        return trim($hw . ' ' . $mw);
+    }
+
+    /** SCRIPTS_LIST_ROWS.md: one plain line from a report: its first line, without a leading status word ("BLOCKED: …"). */
+    public static function reportFirstLine(string $summary, int $max = 160): string
+    {
+        foreach (preg_split('/\R/u', $summary) ?: [] as $line) {
+            $line = trim($line, " \t-*#>");
+            if ($line === '') continue;
+            $line = (string)preg_replace('/^(?:done|failed|blocked|timed[ _]out)\s*[:.\-]\s*/iu', '', $line);
+            if ($line === '') continue;
+            return self::cut(mb_strtoupper(mb_substr($line, 0, 1)) . mb_substr($line, 1), $max);
+        }
+        return '';
+    }
+
+    /**
+     * SCRIPTS_LIST_ROWS.md R4/R5: the tray card meta of a run, shared by every card of that run.
+     * @param array<string,mixed> $record
+     * @return array<string,mixed>
+     */
+    private static function runCardMeta(array $record, string $status, string $line): array
+    {
+        $parts = self::runNameParts($record);
+        $meta = [
+            'tool' => 'aicli_run', 'runId' => (string)($record['runId'] ?? ''), 'workspaceId' => (string)($record['workspaceId'] ?? ''),
+            'runWorkspaceExists' => true, 'runName' => $parts['name'], 'scriptLabel' => $parts['label'], 'job' => $parts['job'],
+            'runStatus' => $status, 'runLine' => $line,
+            'by' => ['agentName' => 'Script run', 'workspaceName' => ''],
+        ];
+        if (preg_match('/^artefact:(a_[0-9a-f]{12})$/D', (string)($record['notebookCard'] ?? ''), $m)) {
+            $meta['artefactId'] = $m[1];
+            $meta['noteNotebook'] = (string)($record['notebookScope'] ?? 'global') ?: 'global';
+        }
+        return $meta;
+    }
+
+    /**
+     * SCRIPTS_LIST_ROWS.md R4: one tray card per run. A new card of a run removes the older cards of the same run (the
+     * started card, an earlier time-limit card, an earlier report card), so the tray never holds two cards of one run.
+     */
+    private static function supersedeRunCards(string $runId, string $keepOpId): void
+    {
+        if (preg_match('/^[A-Za-z0-9]{6,32}$/D', $runId) !== 1) return;
+        try {
+            foreach (ActivityService::listAll() as $a) {
+                $op = (string)($a['opId'] ?? '');
+                if ($op === $keepOpId) continue;
+                if ($op === 'run_' . $runId || $op === 'runreport_' . $runId || preg_match('/^runlimit_' . $runId . '_[1-9][0-9]*$/D', $op) === 1) {
+                    ActivityService::dismiss($op);
+                }
+            }
+        } catch (\Throwable $e) {
+            // Best effort: an extra card is better than a lost one.
+        }
+    }
+
+    /** The tray card of a started run. Best effort. @param array<string,mixed> $record */
+    private static function trayRecord(array $record): void
+    {
+        $runId = (string)($record['runId'] ?? '');
         try {
             $opId = 'run_' . $runId;
-            ActivityService::register($opId, 'admin', $title, ['actor' => 'script ' . $scriptPath, 'meta' => [
-                'tool' => 'aicli_run', 'kind' => 'record', 'workspaceId' => $workspaceId,
-                'runId' => $runId, 'runAction' => 'started', 'runWorkspaceExists' => true,
-                'by' => ['agentName' => 'Script run', 'workspaceName' => ''],
-            ]]);
-            ActivityService::finish($opId, $detail);
+            $parts = self::runNameParts($record);
+            // The line says what the run may do: the person sees at once that a run may change files.
+            $line = 'Started ' . date('H:i', self::now()) . ' · ' . ((string)($record['mode'] ?? 'read-only') === 'may-change' ? 'may change files' : 'read-only');
+            ActivityService::register($opId, 'admin', $parts['name'], ['actor' => 'script ' . (string)($record['script'] ?? ''), 'meta' => [
+                'kind' => 'record', 'runAction' => 'started',
+            ] + self::runCardMeta($record, 'working', $line)]);
+            ActivityService::finish($opId, $line);
+            self::supersedeRunCards($runId, $opId);
         } catch (\Throwable $e) {
             // Best effort.
         }

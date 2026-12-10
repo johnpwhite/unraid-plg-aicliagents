@@ -1036,6 +1036,9 @@ class SpawnService
                     'runId' => (string)$run['runId'], 'mode' => (string)($run['mode'] ?? 'read-only'),
                     'script' => self::safeText((string)($run['script'] ?? ''), 300), 'key' => self::safeText((string)($run['key'] ?? ''), 200),
                 ];
+                // SCRIPTS_LIST_ROWS.md data contract: the drawer names a run by its script and its job.
+                $runParts = AgentRunService::runNameParts(['label' => (string)($run['label'] ?? ''), 'title' => (string)$title, 'key' => (string)($run['key'] ?? '')]);
+                $record['spawn']['run'] += ['label' => $runParts['label'], 'job' => $runParts['job']];
                 if ($runAs !== 'root') {
                     $record['spawn']['run'] += ['runAs' => $runAs, 'taskDir' => $taskDir, 'runUid' => (int)$run['runUid'], 'runGid' => (int)$run['runGid'],
                         'mountWritable' => !empty($run['mountWritable']), 'temp' => !empty($run['temp']),
@@ -1103,6 +1106,10 @@ class SpawnService
                     . (!empty($run['readOnly']) ? 'the report tool (mcp__aicli-run-report__report).' : 'aicli-run-report.'));
             if (is_array($run['runUserSignIn'] ?? null)) {
                 $firstLine = 'Your task is in ' . $taskDir . '/TASK.md. Read it, then wait for the person to sign in. Do not call a report tool.';
+            }
+            // SCRIPTS_LIST_ROWS.md R13: a person who opens a run's chat sees at once which run it is.
+            if ($isRun) {
+                $firstLine = "Script run '" . AgentRunService::runNameParts(['label' => (string)($run['label'] ?? ''), 'title' => (string)$title, 'key' => (string)($run['key'] ?? '')])['name'] . "'. " . $firstLine;
             }
             $filesNote = self::writeTaskFiles($folder, $task, $promptMode !== AgentLaunchProfile::PROMPT_NONE, $worktree, $agentId,
                 $taskDir, (int)($run['runUid'] ?? 0), (int)($run['runGid'] ?? 0), $firstLine);

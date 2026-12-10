@@ -15,7 +15,7 @@ $runDescriptions = \AICliAgents\Services\AgentRunService::describeList();
 $runsCount = count($runDescriptions);
 $runsAttention = count(array_filter($runDescriptions, static fn(array $entry): bool => (string)($entry['attention'] ?? '') !== ''));
 $stRuns = ($runsEnabled ? 'On' : 'Off') . ' · ' . $runsCount . ($runsCount === 1 ? ' script' : ' scripts')
-    . ($runsAttention > 0 ? ' · ' . $runsAttention . ' needs attention' : '');
+    . ($runsAttention > 0 ? ' · ' . $runsAttention . ($runsAttention === 1 ? ' needs attention' : ' need attention') : '');
 ?>
             <?=aicli_card_open('script-runs', 'fa-play-circle', 'Script runs', $stRuns, 'card-script-runs', '')?>
                     <dl>

@@ -54,7 +54,7 @@
         var count = state.scripts.length;
         var attention = state.scripts.filter(function (item) { return !!item.attention; }).length;
         var status = (state.enabled ? 'On' : 'Off') + ' · ' + count + (count === 1 ? ' script' : ' scripts');
-        if (attention) status += ' · ' + attention + ' needs attention';
+        if (attention) status += ' · ' + attention + (attention === 1 ? ' needs attention' : ' need attention');
         if (window.aicliCards && typeof window.aicliCards.setStatus === 'function') window.aicliCards.setStatus('script-runs', status);
         var off = document.getElementById('aicli-runs-off');
         if (off) off.hidden = state.enabled || count === 0;
@@ -135,6 +135,25 @@
         };
         return map[value] || null;
     }
+    // #1271 R17: "Last run: Blocked · 08:10 · 2 of 6 runs in 24 hours", or only the count when no run is known.
+    var RUN_WORDS = { done: 'Done', failed: 'Failed', blocked: 'Blocked', timed_out: 'Timed out', time_limit: 'Time limit reached', working: 'Working' };
+    function lastRunText(script, nowMs) {
+        var parts = [];
+        var lr = script && script.lastRun;
+        if (lr && lr.at) {
+            var d = new Date(lr.at * 1000);
+            var now = new Date(nowMs || Date.now());
+            var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+            var hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+            var when = d.toDateString() === now.toDateString() ? hm
+                : (now - d < 6 * 86400000 ? d.toLocaleDateString([], { weekday: 'short' }) + ' ' + hm : d.toLocaleDateString([], { day: 'numeric', month: 'short' }));
+            parts.push('Last run: ' + (RUN_WORDS[lr.status] || 'Working') + ' · ' + when);
+        }
+        if (script && typeof script.runsToday === 'number' && script.maxPerDay) {
+            parts.push(script.runsToday + ' of ' + script.maxPerDay + ' runs in 24 hours');
+        }
+        return parts.join(' · ');
+    }
     function makeRow(script) {
         var li = make('li', 'aicli-runs-item');
         var button = make('button', 'aicli-runs-row');
@@ -145,6 +164,13 @@
         var info = make('span', 'aicli-runs-info');
         info.appendChild(make('span', 'aicli-runs-name', displayName(script)));
         info.appendChild(make('span', 'aicli-runs-description', script.descriptionText || script.summary || ''));
+        // #1271 R17: how the last run went and how many of the day's runs are used.
+        var last = lastRunText(script);
+        if (last) {
+            var lastEl = make('span', 'aicli-runs-description aicli-runs-last', last);
+            lastEl.setAttribute('data-testid', 'runs-last');
+            info.appendChild(lastEl);
+        }
         var tag = statusTag(script);
         if (tag) {
             var status = make('span', 'aicli-runs-tag ' + tag[2]);
