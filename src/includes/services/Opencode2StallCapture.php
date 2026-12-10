@@ -30,6 +30,22 @@ final class Opencode2StallCapture
     /** @var ?callable test seam: fn(int $port, string $password, string $path): ?string */
     public static $httpGet = null;
 
+    /**
+     * #1270: does the OpenCode 2 server of this workspace run a turn now? true = a session is in /api/session/active,
+     * false = none is, null = no answer (no server, no port, a bad reply): the caller keeps its own verdict.
+     */
+    public static function serverBusy(string $sid): ?bool
+    {
+        $server = is_callable(self::$serverFinder) ? call_user_func(self::$serverFinder, $sid) : self::findServer($sid);
+        if (!is_array($server)) return null;
+        $body = is_callable(self::$httpGet)
+            ? call_user_func(self::$httpGet, (int)$server['port'], (string)$server['password'], '/api/session/active')
+            : self::httpGet((int)$server['port'], (string)$server['password'], '/api/session/active');
+        $json = is_string($body) ? json_decode($body, true) : null;
+        if (!is_array($json) || !array_key_exists('data', $json) || !is_array($json['data'])) return null;
+        return $json['data'] !== [];
+    }
+
     public static function dir(): string
     {
         return self::$dirForTests ?? (SecretPaths::stateRoot() . '/opencode2-stalls');
@@ -132,18 +148,16 @@ final class Opencode2StallCapture
             $bundle['active'] = $get('/api/session/active');
             $sessions = $get('/api/session');
             $bundle['inbox'] = [];
-            $ids = [];
-            foreach ((array)($bundle['active']['data'] ?? []) as $k => $v) {
-                $ids[] = is_array($v) ? (string)($v['id'] ?? $v['sessionID'] ?? $k) : (string)$k;
-            }
-            if ($ids === [] && is_array($sessions['data'] ?? null)) {
-                foreach (array_slice($sessions['data'], 0, 3) as $row) if (is_array($row) && isset($row['id'])) $ids[] = (string)$row['id'];
-            }
-            foreach (array_unique(array_filter($ids)) as $id) {
-                if (preg_match('/^[A-Za-z0-9_-]{1,80}$/D', $id) !== 1) continue;
+            $bundle['session'] = [];
+            // #1266: the session list is shared by every workspace (one OpenCode data store); pick this workspace's own.
+            foreach (self::pickSessionIds($bundle['active'], $sessions, self::workspacePath($sid)) as $id) {
+                $bundle['session'][$id] = $get('/api/session/' . $id);
                 $bundle['inbox'][$id] = $get('/api/session/' . $id . '/inbox');
             }
             $bundle['serverLogTail'] = self::tail((string)$server['logFile'], self::LOG_LINES);
+            // #1266 follow-up: every OpenCode 2 server writes the same log file (one data store), so the tail holds other
+            // workspaces' lines. These are the lines that name a session of this workspace, from a longer tail.
+            $bundle['sessionLogLines'] = self::linesNaming(self::tail((string)$server['logFile'], 5000), array_keys($bundle['session']), self::LOG_LINES);
         }
         $dir = self::dir();
         $file = $dir . '/' . preg_replace('/[^A-Za-z0-9_-]/', '', $sid) . '-' . gmdate('Ymd\THis\Z', $now) . '.json';
@@ -156,12 +170,71 @@ final class Opencode2StallCapture
         return $file;
     }
 
+    /**
+     * PURE (#1266). The sessions to look into: the active ones; else the sessions of the workspace folder (the list is
+     * newest first; up to 3); else the first 3 of the list. The list is shared by all workspaces, so the folder matters.
+     * @param mixed $active the redacted answer of /api/session/active
+     * @param mixed $sessions the redacted answer of /api/session
+     * @return list<string>
+     */
+    public static function pickSessionIds($active, $sessions, string $folder): array
+    {
+        $ids = [];
+        $activeData = is_array($active) && is_array($active['data'] ?? null) ? $active['data'] : [];
+        foreach ($activeData as $k => $v) {
+            $ids[] = is_array($v) ? (string)($v['id'] ?? $v['sessionID'] ?? $k) : (string)$k;
+        }
+        $rows = is_array($sessions) && is_array($sessions['data'] ?? null) ? array_values(array_filter($sessions['data'], 'is_array')) : [];
+        $folder = rtrim($folder, '/');
+        if ($ids === [] && $folder !== '') {
+            foreach ($rows as $row) {
+                $dir = rtrim((string)($row['location']['directory'] ?? $row['directory'] ?? ''), '/');
+                if ($dir === $folder && isset($row['id'])) $ids[] = (string)$row['id'];
+                if (count($ids) >= 3) break;
+            }
+        }
+        if ($ids === []) {
+            foreach (array_slice($rows, 0, 3) as $row) if (isset($row['id'])) $ids[] = (string)$row['id'];
+        }
+        $out = [];
+        foreach (array_unique(array_filter($ids)) as $id) {
+            if (preg_match('/^[A-Za-z0-9_-]{1,80}$/D', $id) === 1) $out[] = $id;
+        }
+        return $out;
+    }
+
+    /** The folder of a workspace, from the workspace list ('' when unknown). */
+    private static function workspacePath(string $sid): string
+    {
+        foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
+            if (is_array($w) && (string)($w['id'] ?? '') === $sid) return (string)($w['path'] ?? '');
+        }
+        return '';
+    }
+
     /** Keep the newest MAX_BUNDLES bundles. */
     private static function prune(string $dir): void
     {
         $files = glob($dir . '/*-*.json') ?: [];
         rsort($files);
         foreach (array_slice($files, self::MAX_BUNDLES) as $old) @unlink($old);
+    }
+
+    /**
+     * The last $max lines of $text that name one of the session ids, or a note when none does.
+     * @param list<int|string> $ids
+     */
+    public static function linesNaming(string $text, array $ids, int $max): string
+    {
+        $ids = array_values(array_filter(array_map('strval', $ids), static fn(string $id): bool => $id !== ''));
+        if ($ids === []) return '(no session of this workspace was picked)';
+        $hit = [];
+        foreach (explode("\n", $text) as $line) {
+            foreach ($ids as $id) {
+                if (strpos($line, $id) !== false) { $hit[] = $line; break; }
+            }
+        }
+        return $hit === [] ? '(no log line names a session of this workspace)' : implode("\n", array_slice($hit, -$max));
     }
 
     /** The last $n lines of a file, or a note. */

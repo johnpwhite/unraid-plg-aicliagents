@@ -2409,6 +2409,11 @@ class TmuxService {
             return ['ready'=>false, 'reason'=>'capture-failed'];
         }
         $state = self::paneStateFromCapture((string)($cap['out'] ?? ''), $agentId);
+        // #1270: the screen of OpenCode 2 can look idle between two steps of a turn (10 Dec 2026: a Relay notice typed at
+        // 11:40 went into its queue and never ran). Its own server knows: a session in /api/session/active is a running turn.
+        if ($agentId === 'opencode2' && ($state['ready'] ?? false) === true && Opencode2StallCapture::serverBusy($sessionId) === true) {
+            return ['ready'=>false, 'reason'=>'agent-busy'];
+        }
 
         // #178: 'idle-unprofiled' means block-list-only AND the structural box
         // detector found no box either — the exact fall-through that pasted a
