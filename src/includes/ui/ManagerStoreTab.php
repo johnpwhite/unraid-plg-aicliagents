@@ -604,7 +604,7 @@ function av2_secrets_schema(array $agent): array {
                         <p class="av2-help av2-stored-note" data-testid="stored-values-note" data-agent="<?=htmlspecialchars($id, ENT_QUOTES, 'UTF-8')?>" style="margin:6px 16px 0;">
                             <i class="fa fa-info-circle" aria-hidden="true"></i>
                             Not installed, but <?=$svN?> stored value<?=$svN === 1 ? ' is' : 's are'?> kept.
-                            <a href="#" role="button" style="margin-left:6px;text-decoration:underline;" onclick="av2ShowStored('<?=htmlspecialchars($id, ENT_QUOTES, 'UTF-8')?>'); return false;">Show</a>
+                            <a href="#" role="button" style="display:inline-block;min-width:44px;min-height:44px;line-height:20px;padding:12px 6px;margin:-12px 0 -12px 2px;box-sizing:border-box;text-align:center;text-decoration:underline;" onclick="av2ShowStored('<?=htmlspecialchars($id, ENT_QUOTES, 'UTF-8')?>'); return false;">Show</a>
                         </p>
                         <?php endif; ?>
 
