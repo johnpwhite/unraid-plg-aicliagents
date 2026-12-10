@@ -312,9 +312,9 @@ The plugin keeps the other agents and every layer of your homes. Your login, his
 
 ### Remove a stored value of an agent that is not installed
 
-The variables and secrets of an agent stay after an uninstall. When an agent that is not installed still keeps some, its card says "Not installed, but 1 stored value is kept." and its **Variables** button shows the count, for example **Variables (1 stored)**.
+The variables and secrets of an agent stay after an uninstall. When an agent that is not installed still keeps some, its card says "Not installed, but 1 stored value is kept." and its **Variables** button becomes **Stored (1)**.
 
-1. Press **Show** (or **Variables (1 stored)**). The list **Stored values** opens. Each row shows the name; a secret shows "Secret · value hidden".
+1. Press **Show** (or **Stored (1)**). The list **Stored values** opens. Each row shows the name; a secret shows "Secret · value hidden".
 2. Press **Remove** on the row.
 3. Read "Remove GEMINI_API_KEY? The secret is deleted from this server. It cannot be brought back." and press **Remove**.
 
