@@ -23,7 +23,7 @@ namespace AICliAgents\Services;
 final class Opencode2ModelState
 {
     /** provider/model, as OpenCode 2 writes it. The model part may hold more slashes (openrouter/openrouter/free). */
-    public const MODEL_RE = '#^[A-Za-z0-9._-]{1,40}/[A-Za-z0-9._:/-]{1,80}$#';
+    public const MODEL_RE = '#^[A-Za-z0-9._-]{1,40}/[A-Za-z0-9._:/-]{1,80}$#D';
     /** The reasoning variants OpenCode 2 shows with /variants. */
     public const VARIANTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 

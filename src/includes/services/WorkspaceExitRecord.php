@@ -89,7 +89,7 @@ final class WorkspaceExitRecord
         $rc = (int)($r['rc'] ?? 0);
         $term = (string)($r['termination'] ?? '');
         $ran = self::span((int)($r['duration'] ?? 0));
-        if (preg_match('/^signal \d+ \(([A-Z0-9]+)\)$/', $term, $m)) {
+        if (preg_match('/^signal \d+ \(([A-Z0-9]+)\)$/D', $term, $m)) {
             $how = "the system stopped it (signal {$m[1]})";
         } elseif ($rc === 0) {
             $how = 'it quit normally';

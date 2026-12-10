@@ -41,7 +41,7 @@ class EnvHandler {
         $agentId = ValidationService::validateId($_GET['agentId'] ?? '');
         $key = (string)($_POST['key'] ?? '');
         $kind = (string)($_POST['kind'] ?? '');
-        if (!$agentId || preg_match('/^[A-Z_][A-Z0-9_]{0,99}$/', $key) !== 1 || !in_array($kind, ['secret', 'variable'], true)) {
+        if (!$agentId || preg_match('/^[A-Z_][A-Z0-9_]{0,99}$/D', $key) !== 1 || !in_array($kind, ['secret', 'variable'], true)) {
             return ['status' => 'error', 'message' => 'The request does not name an agent, a value and its kind.'];
         }
         $agent = AgentRegistry::getRegistry()[$agentId] ?? null;

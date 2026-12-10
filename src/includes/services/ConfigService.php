@@ -682,7 +682,7 @@ class ConfigService {
     public static function moveKeysToVault(array $config): array {
         $move = [];
         foreach ($config as $k => $v) {
-            if (!is_string($k) || preg_match('/^[A-Z][A-Z0-9_]*_API_KEY$/', $k) !== 1) continue;
+            if (!is_string($k) || preg_match('/^[A-Z][A-Z0-9_]*_API_KEY$/D', $k) !== 1) continue;
             if (is_scalar($v) && trim((string)$v) !== '') $move[$k] = (string)$v;
             unset($config[$k]);
         }

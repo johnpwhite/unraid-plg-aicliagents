@@ -523,7 +523,7 @@ final class EventLedger {
                 return false;
             }
             $size = @filesize($path);
-            if (!is_int($size) || $size < 0) $size = 0;
+            if (!is_int($size)) $size = 0;
             if ($size > 0) {
                 // A torn final line has no newline. Remove it so the next append
                 // starts on a clean line boundary.
