@@ -1344,9 +1344,30 @@ class TmuxService {
      * (not queued) when the pane is mid-decision — this is an operator action; they
      * can see the pane and retry. The prompt contains no user/agent-supplied text.
      */
+    /** #1268: true when the workspace record says it is a sub-agent that reported done. A record that cannot be read gives false. */
+    public static function isFinishedSubAgent(string $sessionId, ?array $sessions = null): bool {
+        try {
+            $sessions ??= (ConfigService::getWorkspaces()['sessions'] ?? []);
+        } catch (\Throwable $e) {
+            return false;
+        }
+        foreach ((array)$sessions as $w) {
+            if (is_array($w) && (string)($w['id'] ?? '') === $sessionId) {
+                return (string)($w['spawn']['state'] ?? '') === 'reported_done';
+            }
+        }
+        return false;
+    }
+
     const CONTINUE_PROMPT = 'Please pick up the work in progress and continue from where you left off. If everything is already complete, briefly say so and stop.';
 
     public static function submitContinueNudge(string $agentId, string $sessionId): array {
+        // #1268: a sub-agent that reported its task as done has no work in progress. An automatic Continue (after a
+        // restart, a relaunch or a reboot) only made it say "complete" again, many times. A person's Continue still goes.
+        if (self::$injectionOrigin !== 'person' && self::isFinishedSubAgent($sessionId)) {
+            return ['status' => 'skipped', 'reason' => 'sub-agent-done',
+                'message' => 'This sub-agent has reported its task as done, so nothing was typed.'];
+        }
         $gate = self::paneAcceptsInput($agentId, $sessionId);
         // #320: our own earlier notice sitting unsent on the input line is the one
         // not-ready verdict let through — it is finished with Enter only, below.

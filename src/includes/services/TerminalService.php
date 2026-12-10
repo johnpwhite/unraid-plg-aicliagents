@@ -919,7 +919,11 @@ class TerminalService {
         // store record: see startTerminalLocked). This copy carries the id for every guard decision below.
         $guardRecord = array_merge((array)$workspaceRecord, ["id" => (string)$id]);
         // #1237: a finished read-only run gets its MCP file back (same read-only content) before its agent starts again.
-        if (is_array($workspaceRecord)) AgentRunService::ensureRunLaunchFiles($workspaceRecord);
+        if (is_array($workspaceRecord)) {
+            AgentRunService::ensureRunLaunchFiles($workspaceRecord);
+            // #1267: a live session that stopped on the missing file waits at "Press ENTER to retry"; it starts again now.
+            AgentRunService::retryPaneAfterRunFilesBack($workspaceRecord, (string)$agentId, (string)$id);
+        }
         $spawnMeta = $runUserContext['spawn'];
         $runMeta = $runUserContext['runMeta'];
         $isRunUserSignIn = $runUserContext['isRunUserSignIn'];

@@ -3594,6 +3594,36 @@ final class AgentRunService
     }
 
     /**
+     * #1267: a run workspace whose agent stopped on a missing MCP file waits at "Press ENTER to retry" in a live tmux
+     * session. ensureRunLaunchFiles() writes the file again, but a live session is only attached, so the old error stayed
+     * on screen. When the file exists now and the pane waits at that prompt for that exact file, press Enter once.
+     * Nothing else is typed, and a pane in any other state is left alone. Returns true when it pressed Enter.
+     *
+     * @param array<string,mixed> $workspace the workspace record
+     */
+    public static function retryPaneAfterRunFilesBack(array $workspace, string $agentId, string $sessionId): bool
+    {
+        $runId = (string)($workspace['spawn']['run']['runId'] ?? '');
+        if (preg_match('/^[A-Za-z0-9]{6,32}$/D', $runId) !== 1) return false;
+        $file = self::runsDir() . '/' . $runId . '.mcp.json';
+        if (!is_file($file)) return false;
+        $cap = TmuxService::captureHistory($agentId, $sessionId, 40);
+        if (($cap['status'] ?? '') !== 'ok' || !self::paneWaitsOnMissingMcp((string)($cap['text'] ?? ''), $file)) return false;
+        $sent = TmuxService::sendKey($agentId, $sessionId, 'Enter');
+        if (($sent['status'] ?? '') !== 'ok') return false;
+        LogService::log("Run $runId: its MCP file is back, so the stopped agent of $sessionId starts again (#1267).", LogService::LOG_INFO, 'AgentRunService');
+        return true;
+    }
+
+    /** #1267: true when the pane shows the "MCP config file not found" error for $file and its last line is the retry prompt. */
+    public static function paneWaitsOnMissingMcp(string $text, string $file): bool
+    {
+        $lines = explode("\n", rtrim($text));
+        $last = trim((string)end($lines));
+        return strpos($text, 'MCP config file not found: ' . $file) !== false && strpos($last, 'Press ENTER to retry') === 0;
+    }
+
+    /**
      * The run record as it is on disk now. Another process can change it between two calls (#786).
      * @phpstan-impure
      * @return array<string,mixed>|null
