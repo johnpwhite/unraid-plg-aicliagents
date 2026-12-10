@@ -110,6 +110,8 @@ class SpawnService
     public static $gitRunner = null;
     /** @var callable|null fn(string $id, string $path, string $agentId, string $chatId): array. Replaces TerminalService::startTerminal(). */
     public static $startRunner = null;
+    /** @var callable|null fn(string $id): string ('reuse'|'orphan'|'start'). Replaces TerminalService::liveBridgeState() (#1195). */
+    public static $bridgeStateProbe = null;
     /** @var callable|null fn(string $id, string $agentId, string $path): array. Replaces the graceful close. */
     public static $closeRunner = null;
     /** @var callable|null fn(string $id): void. #1185: replaces the stop of what still runs under a force-closed sub-agent (descendants, ttyd, tmux). */
@@ -1925,7 +1927,10 @@ class SpawnService
             $agentId = (string)($record['agentId'] ?? '');
             if ($path === '' || $agentId === '') return ['error' => "Workspace '$name' has no folder or agent on record, so it cannot start."];
             if (ConfigService::isWorkspaceRemoved($id)) return ['error' => "Workspace '$name' is being removed. It cannot start."];
-            if (ProcessManager::isRunning($id)) {
+            // #1195: "already running" only when the agent session AND its terminal bridge are both alive. A live agent
+            // without its bridge is attached again, and a bridge without its agent is ended and started (startTerminal).
+            if ((self::$bridgeStateProbe !== null ? (self::$bridgeStateProbe)($id) : TerminalService::liveBridgeState($id)) === 'reuse'
+                && ProcessManager::isRunning($id)) {
                 return ['workspaceId' => $id, 'name' => $name, 'started' => false, 'alreadyRunning' => true];
             }
             AutoLaunchSuppression::clear($id);

@@ -412,6 +412,7 @@ class AutoLaunchService
                     continue;
                 }
                 $startResult = null;
+                $attemptAt = time();
                 try {
                     // Check again under the lock: the holder before us may have finished.
                     if (self::isLaunched((string)$sid)) {
@@ -464,11 +465,16 @@ class AutoLaunchService
                     self::log("Auto-launch failed for $sid ($agentId): no live terminal after the start; stopped at: $step (trigger=$reason)", AICLI_LOG_ERROR);
                     // ACTIVITY_TRAY_PLAIN_NOTICES.md rows 4-5: title "<Agent name> did not start",
                     // one red sentence, the way out as the grey line, and the Retry button.
+                    // #1249: the start may have recorded the real cause on this row (for example the key-hiding
+                    // check refused it). Keep that sentence; the generic one is only for a start that said nothing.
+                    $cause = self::priorStartFailure("start_$sid", $attemptAt)
+                        ?? (($startRefused && trim((string)($startResult['message'] ?? '')) !== '') ? trim((string)$startResult['message']) : null)
+                        ?? 'The agent did not come up after the workspace started.';
                     TerminalService::recordStartFailure(
                         "start_$sid", UtilityService::trayAgentName((string)$agentId),
-                        'The agent did not come up after the workspace started.',
+                        $cause,
                         'retry',
-                        ['sessionId' => $sid, 'agentId' => $agentId, 'path' => $path, 'chatId' => $chatId],
+                        ['sessionId' => $sid, 'agentId' => $agentId, 'path' => $path, 'chatId' => $chatId, '_trigger' => $reason],
                         TerminalService::START_RETRY_HINT
                     );
                     continue;
@@ -485,7 +491,7 @@ class AutoLaunchService
                     "start_$sid", UtilityService::trayAgentName((string)$agentId),
                     'The start stopped with an error; details are in the Debug Console.',
                     'retry',
-                    ['sessionId' => $sid, 'agentId' => $agentId, 'path' => $path, 'chatId' => (isset($resumeId) && $resumeId !== null) ? 'auto' : ''],
+                    ['sessionId' => $sid, 'agentId' => $agentId, 'path' => $path, 'chatId' => (isset($resumeId) && $resumeId !== null) ? 'auto' : '', '_trigger' => $reason],
                     TerminalService::START_RETRY_HINT
                 );
             }
@@ -638,5 +644,22 @@ class AutoLaunchService
         if (function_exists('aicli_log')) {
             aicli_log($msg, $level, 'AutoLaunchService');
         }
+    }
+
+    /**
+     * #1249: the red sentence that the start itself wrote on this row during this attempt, or null. A start that a
+     * safety check refused records the real cause; the auto-launch must not replace it with a generic sentence.
+     */
+    private static function priorStartFailure(string $actId, int $attemptAt): ?string
+    {
+        try {
+            $row = ActivityService::get($actId);
+        } catch (\Throwable $e) {
+            return null;
+        }
+        if (!is_array($row) || ($row['status'] ?? '') !== 'failed') return null;
+        if ((int)($row['heartbeatAt'] ?? 0) < $attemptAt) return null;
+        $err = trim((string)($row['error'] ?? ''));
+        return $err !== '' ? $err : null;
     }
 }

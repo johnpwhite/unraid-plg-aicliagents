@@ -74,12 +74,22 @@ switch ($action) {
     case 'workspace_exited':
         $sessionId = $argv[2] ?? '';
         $exitCode = (int)($argv[3] ?? 0);
+        // #1191: an older run script sends only the code; the duration and the way it ended are then unknown.
+        $duration = (int)($argv[4] ?? 0);
+        $termination = substr((string)($argv[5] ?? 'exit'), 0, 40);
         if ($sessionId !== '' && class_exists('\\AICliAgents\\Services\\EventBus')) {
             \AICliAgents\Services\EventBus::publish('workspace', [], [
-                'event' => 'exited',
-                'id'    => $sessionId,
-                'code'  => $exitCode,
+                'event'       => 'exited',
+                'id'          => $sessionId,
+                'code'        => $exitCode,
+                'duration'    => $duration,
+                'termination' => $termination,
             ]);
+        }
+        if ($sessionId !== '' && class_exists('\\AICliAgents\\Services\\WorkspaceExitRecord')) {
+            try {
+                \AICliAgents\Services\WorkspaceExitRecord::recordExit($sessionId, $exitCode, $termination, $duration, time());
+            } catch (\Throwable $e) { /* best effort */ }
         }
         break;
 

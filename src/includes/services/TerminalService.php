@@ -556,8 +556,18 @@ class TerminalService {
                 if (!RunUserService::isMarkedRestricted($workspaceId)) RunUserService::clearSigninMarker($workspaceId);
             }
         }
+        // #1249: say which workspace, who or what started it, and how the agent ended last time.
+        $trigger = (string)($meta['_trigger'] ?? '');
+        unset($meta['_trigger']);
+        $wsName = $workspaceId !== '' ? ConfigService::workspaceName($workspaceId) : '';
+        $title = $wsName !== '' ? "$agentName did not start in $wsName" : "$agentName did not start";
+        if ($workspaceId !== '') {
+            $last = WorkspaceExitRecord::sentence($workspaceId, time());
+            if ($last !== '' && strpos($sentence, $last) === false) $sentence = rtrim($sentence) . ' ' . $last;
+        }
+        $step = self::startWhoText($trigger, $workspaceId !== '' ? self::helperParentName($workspaceId) : '', $step);
         $old = ActivityService::get($actId);
-        ActivityService::register($actId, 'start', "$agentName did not start", [
+        ActivityService::register($actId, 'start', $title, [
             'status'   => 'failed',
             'step'     => $step,
             'progress' => (int)($old['progress'] ?? 0),
@@ -565,6 +575,67 @@ class TerminalService {
             'recovery' => $recovery,
             'meta'     => $meta,
         ]);
+    }
+
+    /**
+     * #1195: what a start finds for this workspace's terminal bridge.
+     * - 'reuse': a terminal server (ttyd) is bound AND the agent session (tmux, or the process space of its hidden view)
+     *   is alive. The start has nothing to do.
+     * - 'orphan': a terminal server is bound but the agent session is gone. The bridge is empty; end it and start.
+     * - 'start': no terminal server. Start it; a live agent session is attached again, not started twice.
+     * A session lookup that misses is not trusted alone: a live process space of a hidden view also counts (#1202).
+     */
+    public static function bridgeDecision(bool $ttydBound, bool $tmuxFound, bool $spaceAlive): string
+    {
+        if (!$ttydBound) return 'start';
+        return ($tmuxFound || $spaceAlive) ? 'reuse' : 'orphan';
+    }
+
+    /** @phpstan-impure Live ttyd, tmux and process-space probes. */
+    public static function liveBridgeState(string $id): string
+    {
+        if (!ProcessManager::isTtydBound($id)) return 'start';
+        return self::bridgeDecision(true, ProcessManager::findTmuxSessionForId($id)[0] !== '', ShfsView::pidSpaceAlive($id));
+    }
+
+    /** #1249: why the plugin started a workspace by itself, in words. '' for a start a person or an agent asked for. */
+    public static function startTriggerWords(string $trigger): string
+    {
+        $words = [
+            'init_boot'                 => 'after the server started',
+            'array_started'             => 'after the array started',
+            'supervisor_crash_reconcile' => 'after the plugin background service restarted',
+            'boot_post_consolidate'     => 'after a storage tidy-up',
+            'agent_install'             => 'after the agent was installed or updated',
+            'storage_backend_migration' => 'after a storage change',
+            'storage_path_move_failed'  => 'after a storage move stopped',
+        ];
+        if ($trigger === '') return '';
+        return isset($words[$trigger]) ? 'Started automatically ' . $words[$trigger] . '.' : 'Started automatically.';
+    }
+
+    /** #1249: the grey line of a failed start: why it started, whose sub-agent it is, then the way out. */
+    public static function startWhoText(string $trigger, string $parentName, string $step): string
+    {
+        $parts = [];
+        $why = self::startTriggerWords($trigger);
+        if ($why !== '') $parts[] = $why;
+        if ($parentName !== '') $parts[] = "It is a sub-agent of $parentName.";
+        if (trim($step) !== '') $parts[] = trim($step);
+        return implode(' ', $parts);
+    }
+
+    /** The name of the workspace that started this sub-agent, or '' for a workspace a person made. */
+    private static function helperParentName(string $workspaceId): string
+    {
+        try {
+            foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
+                if ((string)($w['id'] ?? '') !== $workspaceId) continue;
+                $by = (string)($w['createdBy'] ?? '');
+                return ($by === '' || $by === 'human') ? '' : ConfigService::workspaceName($by);
+            }
+        } catch (\Throwable $e) { /* no name */ }
+        return '';
     }
 
     /** Extract the saved-flag refusal from the headless launcher log for the Activity tray. */
@@ -747,9 +818,17 @@ class TerminalService {
         // would leave the browser with no socket. When ttyd died but tmux survived
         // we must fall through and (re)launch ttyd; ensure-session is idempotent so
         // it attaches to the existing detached session rather than double-spawning.
-        if (ProcessManager::isTtydBound($id)) {
+        $bridge = self::liveBridgeState((string)$id);
+        if ($bridge === 'reuse') {
             LogService::log("Session $id (Agent: $agentId): reusing bound bridge.", LogService::LOG_INFO, "TerminalService", false);   // debug.log only: this line repeats at every page reload
             return ['ok' => true, 'reason' => 'already_running'];
+        }
+        if ($bridge === 'orphan') {
+            // #1195 (seen on prod01, 10 Dec 2026): the terminal server ran on, but the agent session behind it was gone.
+            // The start reused that empty bridge, so the workspace looked running and showed nothing. End it and start.
+            LogService::log("Session $id (Agent: $agentId): its terminal server runs, but its agent session is gone. The terminal server is stopped and the workspace starts again.", LogService::LOG_WARN, "TerminalService");
+            try { WorkspaceExitRecord::recordLost((string)$id, time()); } catch (\Throwable $e) { /* best effort */ }
+            ProcessManager::stopTerminal($id, true);
         }
 
         // Issue #56: every caller converges here, including boot auto-launch,

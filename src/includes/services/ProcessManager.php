@@ -2329,9 +2329,25 @@ class ProcessManager {
             } else { // no_children
                 $pid = $verdict['record']['ttyd_pid'] ?? '?';
                 LogService::log("Bug #1067: orphan ttyd (pid=$pid sid=$id) has no children AND no tmux session -- terminating", LogService::LOG_INFO, 'ProcessManager');
+                self::recordSessionLost($id, 'its terminal session is gone');
                 self::stopTerminal($id, true);
             }
         }
+    }
+
+    /**
+     * #1191: a session that disappeared while the plugin did not stop it. Log it at WARN (the default log level keeps
+     * it), keep it in the exit record and publish `workspace.session_lost` once, so a person and the event ledger can
+     * see when and how it ended. Best effort: the sweep must go on.
+     */
+    private static function recordSessionLost(string $id, string $what): void {
+        try {
+            if (!WorkspaceExitRecord::recordLost($id, time())) return;
+            $name = ConfigService::workspaceName($id);
+            $label = $name !== '' ? "$name ($id)" : $id;
+            LogService::log("Workspace $label lost its agent: $what, and the plugin did not stop it.", LogService::LOG_WARN, 'ProcessManager');
+            EventBus::publish('workspace', [], ['event' => 'session_lost', 'id' => $id, 'name' => $name]);
+        } catch (\Throwable $e) { /* best effort */ }
     }
 
     /**
