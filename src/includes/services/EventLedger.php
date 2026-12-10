@@ -15,11 +15,12 @@
  *     (the server clock, `nowMs()`). Agent-action records use append-only
  *     summary events after their fold window closes; ledger rows are immutable.</dependencies>
  *     <constraints>Never throws to its caller — a broken ledger must not break
- *     a publish. The seq counter takes a non-blocking flock with a short bounded
- *     retry (tmpfs, never FUSE); all event writes append with `LOCK_EX`. A
- *     line is capped at 4 KB: summary is trimmed to 512 chars first,
- *     then `data` is dropped to {"truncated":true} if the line still does not
- *     fit.</constraints>
+ *     a publish. The seq counter and the chunk append happen under one short
+ *     non-blocking flock with a bounded retry (tmpfs, never FUSE). The committed
+ *     head moves only after a full line is written. A reader stops at the
+ *     committed head, so it never moves past an event that is not written. A
+ *     line is capped at 4 KB: summary is trimmed to 512 chars first, then `data`
+ *     is dropped to {"truncated":true} if the line still does not fit.</constraints>
  * </module_context>
  */
 
@@ -62,6 +63,14 @@ final class EventLedger {
     /** Test seam: overrides bootId(). Null reads /proc. */
     public static ?string $bootId = null;
 
+    /**
+     * Test seam: called inside the write lock after the next seq is chosen and
+     * before the line is appended. Null in production. The hook receives
+     * ($dir, $seq, $line). It must not call EventLedger::append() in the same
+     * process, because this process already holds the ledger lock.
+     */
+    public static $betweenSeqAndAppend = null;
+
     /** Resolved ledger directory (DIR unless a test set $dir). */
     private static function dir(): string {
         return self::$dir ?? self::defaultDir();
@@ -76,12 +85,20 @@ final class EventLedger {
         return $raw !== false ? trim($raw) : '';
     }
 
-    /** The seq of the newest event ever written this boot. 0 when empty. */
-    public static function headSeq(): int {
+    /**
+     * The seq of the newest event that is fully written this boot. 0 when empty.
+     * This is the committed head: a reader must not move past it.
+     */
+    public static function committedHeadSeq(): int {
         $raw = @file_get_contents(self::dir() . '/.seq');
         if ($raw === false) return 0;
         $raw = trim($raw);
         return ($raw !== '' && ctype_digit($raw)) ? (int)$raw : 0;
+    }
+
+    /** The seq of the newest event ever written this boot. 0 when empty. */
+    public static function headSeq(): int {
+        return self::committedHeadSeq();
     }
 
     /** The seq of the oldest retained event. 0 when the ledger is empty. */
@@ -92,7 +109,7 @@ final class EventLedger {
 
     /**
      * Append one event. Returns the seq written, or null when nothing was
-     * written (redaction failure, or the seq counter could not be locked).
+     * written (redaction failure, lock timeout, or a failed write).
      * $actor null resolves to EventActor::current().
      */
     public static function append(string $kind, array $subject = [], string $summary = '', array $data = [], ?array $actor = null): ?int {
@@ -108,15 +125,8 @@ final class EventLedger {
         self::ensureDir($dir);
         self::ensureBoot($dir);
 
-        $seq = self::allocateSeq($dir);
-        if ($seq === null) {
-            return null;
-        }
-
         $resolvedActor = $actor ?? EventActor::current();
-        $line = self::buildLine($seq, NchanService::nowMs(), $kind, $resolvedActor, $subject, $safeSummary, $safeData);
-        self::writeLine($dir, $seq, $line);
-        return $seq;
+        return self::appendLocked($dir, $kind, $resolvedActor, $subject, $safeSummary, $safeData);
     }
 
     /**
@@ -124,13 +134,14 @@ final class EventLedger {
      * $filter(array $event): bool keeps an event when it returns true.
      * next_seq is the last scanned seq. A matching event beyond the limit is
      * left unread, while non-matching events do not cause repeat scans.
+     * The reader stops at the committed head and ignores any line beyond it.
      *
      * @return array{events:array,next_seq:int,truncated:bool,gap:bool,oldest_seq:int,head_seq:int,boot_id:string}
      */
     public static function read(int $sinceSeq, int $limit = 100, ?callable $filter = null): array {
         $limit = max(1, min(500, $limit));
         $dir = self::dir();
-        $head = self::headSeq();
+        $head = self::committedHeadSeq();
         $oldest = self::oldestSeq();
         $gap = ($head > 0) && (($sinceSeq + 1) < $oldest);
 
@@ -143,13 +154,19 @@ final class EventLedger {
             if ($chunkStart + self::CHUNK_SIZE - 1 <= $sinceSeq) {
                 continue;
             }
+            // Nothing past the committed head is readable.
+            if ($head > 0 && $chunkStart > $head) {
+                break;
+            }
             $lines = @file($dir . '/' . $chunkStart . '.jsonl', FILE_IGNORE_NEW_LINES) ?: [];
             foreach ($lines as $line) {
                 if ($line === '') continue;
                 $event = json_decode($line, true);
-                if (!is_array($event) || !isset($event['seq'])) continue; // malformed line — skipped
+                if (!is_array($event) || !isset($event['seq'])) continue; // malformed or torn line — skipped
                 $seq = (int)$event['seq'];
                 if ($seq <= $sinceSeq) continue;
+                // Never move past the committed head, even if an uncommitted line exists.
+                if ($head > 0 && $seq > $head) continue;
                 if ($filter !== null && !$filter($event)) {
                     $scannedSeq = $seq;
                     continue;
@@ -419,15 +436,18 @@ final class EventLedger {
         @file_put_contents($bootFile, $live);
     }
 
+
+
     /**
-     * Increment and persist the seq counter under a non-blocking flock, with
-     * a short bounded retry (tmpfs, never a blocking flock over FUSE).
-     * Returns null when the lock could not be acquired in time.
+     * Take the next sequence and append the line under one short exclusive lock.
+     * The lock covers the whole critical section so two writers cannot commit
+     * out of order and a reader cannot move past an event that is not written.
      */
-    private static function allocateSeq(string $dir): ?int {
-        $path = $dir . '/.seq';
-        $fh = @fopen($path, 'c+');
+    private static function appendLocked(string $dir, string $kind, array $actor, array $subject, string $summary, array $data): ?int {
+        $seqPath = $dir . '/.seq';
+        $fh = @fopen($seqPath, 'c+');
         if ($fh === false) {
+            self::warn('could not open the ledger seq file for writing');
             return null;
         }
         try {
@@ -435,22 +455,131 @@ final class EventLedger {
             while (!@flock($fh, LOCK_EX | LOCK_NB)) {
                 $tries++;
                 if ($tries >= self::SEQ_LOCK_RETRIES) {
+                    self::warn('could not lock the ledger seq file in time');
                     return null;
                 }
                 usleep(self::SEQ_LOCK_RETRY_DELAY_US);
             }
+
             $raw = trim((string)stream_get_contents($fh));
             $current = ($raw !== '' && ctype_digit($raw)) ? (int)$raw : 0;
             $next = $current + 1;
-            ftruncate($fh, 0);
-            rewind($fh);
-            fwrite($fh, (string)$next);
-            fflush($fh);
+
+            $line = self::buildLine($next, NchanService::nowMs(), $kind, $actor, $subject, $summary, $data);
+
+            if (self::$betweenSeqAndAppend !== null) {
+                $hook = self::$betweenSeqAndAppend;
+                $hook($dir, $next, $line);
+            }
+
+            if (!self::writeLineLocked($dir, $next, $line)) {
+                // The line was not fully written, so the committed head stays at $current.
+                flock($fh, LOCK_UN);
+                return null;
+            }
+
+            if (!self::writeCommittedHead($fh, $next)) {
+                // The line is on disk but the head could not move forward.
+                // Leave the lock held until after we report the failure so no
+                // other writer can advance past this uncommitted line.
+                flock($fh, LOCK_UN);
+                self::warn('could not update the ledger committed head after writing seq ' . $next);
+                return null;
+            }
+
             flock($fh, LOCK_UN);
             return $next;
         } finally {
             fclose($fh);
         }
+    }
+
+    private static function writeCommittedHead($fh, int $seq): bool {
+        if (@ftruncate($fh, 0) === false) return false;
+        if (@rewind($fh) === false) {
+            if (@fseek($fh, 0) !== 0) return false;
+        }
+        $text = (string)$seq;
+        $written = @fwrite($fh, $text);
+        if ($written !== strlen($text)) return false;
+        return @fflush($fh);
+    }
+
+    /**
+     * Append one line to the chunk file. Repairs a torn final line (no newline)
+     * before appending so a partial write does not block later appends.
+     */
+    private static function writeLineLocked(string $dir, int $seq, string $line): bool {
+        $path = self::chunkPathFor($dir, $seq);
+        $payload = $line . "\n";
+        $fh = @fopen($path, 'c+');
+        if ($fh === false) {
+            self::warn('could not open ledger chunk for writing: ' . $path);
+            return false;
+        }
+        try {
+            if (!@flock($fh, LOCK_EX)) {
+                self::warn('could not lock ledger chunk for writing: ' . $path);
+                return false;
+            }
+            $size = @filesize($path);
+            if (!is_int($size) || $size < 0) $size = 0;
+            if ($size > 0) {
+                // A torn final line has no newline. Remove it so the next append
+                // starts on a clean line boundary.
+                @fseek($fh, $size - 1);
+                $last = @fread($fh, 1);
+                if ($last !== "\n") {
+                    $cut = self::lastNewlineOffset($fh, $size);
+                    if (@ftruncate($fh, $cut) === false) {
+                        self::warn('could not repair a torn ledger line in: ' . $path);
+                        flock($fh, LOCK_UN);
+                        return false;
+                    }
+                }
+            }
+            if (@fseek($fh, 0, SEEK_END) !== 0) {
+                // fseek returns 0 on success; still try to write.
+            }
+            $written = @fwrite($fh, $payload);
+            if ($written !== strlen($payload)) {
+                self::warn('short write to ledger chunk (seq ' . $seq . '): wrote ' . ((int)$written) . ' of ' . strlen($payload) . ' bytes');
+                @fflush($fh);
+                flock($fh, LOCK_UN);
+                return false;
+            }
+            if (!@fflush($fh)) {
+                self::warn('could not flush ledger chunk after seq ' . $seq);
+                flock($fh, LOCK_UN);
+                return false;
+            }
+            flock($fh, LOCK_UN);
+            return true;
+        } finally {
+            fclose($fh);
+        }
+    }
+
+    /** Find the byte offset just after the last newline, or 0 when there is none. */
+    private static function lastNewlineOffset($fh, int $size): int {
+        $chunk = 4096;
+        $pos = $size;
+        while ($pos > 0) {
+            $read = min($chunk, $pos);
+            $pos -= $read;
+            if (@fseek($fh, $pos) !== 0) return 0;
+            $buf = @fread($fh, $read);
+            if ($buf === false || $buf === '') return 0;
+            $found = strrpos($buf, "\n");
+            if ($found !== false) {
+                return $pos + $found + 1;
+            }
+        }
+        return 0;
+    }
+
+    private static function warn(string $message): void {
+        @error_log('[EventLedger] WARN: ' . $message);
     }
 
     /**
@@ -530,11 +659,7 @@ final class EventLedger {
         return intdiv($seq - 1, self::CHUNK_SIZE) * self::CHUNK_SIZE + 1;
     }
 
-    /** Tolerates the chunk file vanishing underneath it (rotation raced by the sweep). */
-    private static function writeLine(string $dir, int $seq, string $line): void {
-        $path = self::chunkPathFor($dir, $seq);
-        @file_put_contents($path, $line . "\n", FILE_APPEND | LOCK_EX);
-    }
+
 
     /** Ascending list of chunk-start seqs (each chunk's filename, sorted numerically). */
     private static function chunkStarts(?string $dir = null): array {
