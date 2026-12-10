@@ -2843,6 +2843,15 @@ class TmuxService {
         foreach ($rawRows as $row) {
             if (preg_match('/\x1b\[38;2;72;72;72m(?:\x1b\[[0-9;]*m)*\x{2503}/u', (string)$row) === 1) return 'agent-queue';
         }
+        // #1273: an open dialog (model picker, "Pending steer" menu, command list) takes the keys, so typed text goes into
+        // its search box. OpenCode 2 draws the first row of every dialog with a muted grey "esc" (rgb 128,128,128) as a
+        // word of its own at the right. The interrupt hint "esc interrupt" in the footer is not a dialog.
+        foreach ($rawRows as $row) {
+            if (preg_match('/\x1b\[38;2;128;128;128mesc(?:\x1b\[[0-9;]*m)*(?:[ \t]{2,}|\x1b\[[0-9;]*m|[ \t]*$)/u', (string)$row) === 1
+                && preg_match('/\besc\s+(?:again\s+)?(?:to\s+)?(?:interrupt|stop|exit)\b/u', self::plainPaneText((string)$row)) !== 1) {
+                return 'agent-dialog';
+            }
+        }
         return null;
     }
 
@@ -4053,6 +4062,8 @@ class TmuxService {
             // #1259: OpenCode 2 is in a turn, or its own queue holds something. Nothing is typed until it is idle and empty.
             'agent-busy'         => 'the agent is working on a step',
             'agent-queue'        => 'the agent has messages or a compaction waiting in its own queue',
+            // #1273: a dialog in OpenCode 2 (model picker, a menu) is open; typed text would go into it.
+            'agent-dialog'       => 'a menu or picker is open in the workspace — the notice is sent when it closes',
             // 2026-10-02: our notice is in the input box and other text follows it. Enter is
             // never pressed on words a person typed, so a person decides.
             'own-notice-with-text' => 'the notice is in the input box with other text after it — press Enter in the workspace to send both, or clear the box',
