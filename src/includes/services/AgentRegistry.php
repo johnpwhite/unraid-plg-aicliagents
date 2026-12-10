@@ -778,7 +778,10 @@ class AgentRegistry {
                 // question. The model comes from the `model` key of $XDG_CONFIG_HOME/opencode/opencode.json, so
                 // the profile has no model flag; `model.note` tells a caller where to set it instead.
                 'launch_profile' => [
-                    'model'      => ['note' => 'OpenCode 2 takes its model from the "model" key in ~/.local/share/opencode2-xdg/config/opencode/opencode.json.'],
+                    // #1150: no model flag exists; the start puts the model (and the effort as its variant) first in
+                    // the shared state file, so the screen starts on it. Without a model the global config model is used for a helper.
+                    'model'      => ['via' => 'state', 'note' => 'OpenCode 2 takes its model as provider/model (for example opencode-go/deepseek-v4.1-flash). Without one, a sub-agent uses the "model" key in ~/.local/share/opencode2-xdg/config/opencode/opencode.json.'],
+                    'effort'     => ['via' => 'state'],
                     'unattended' => ['flags' => '--auto', 'needs_setting' => 'spawn_allow_unattended', 'capability' => 'launch.unattended'],
                     'prompt'     => ['mode' => 'flag:--prompt', 'capability' => 'launch.prompt'],
                 ],

@@ -291,6 +291,21 @@ class AgentLaunchProfile
         $profile = $profile ?? self::profileFor($agentId);
         $parts = [];
 
+        // #1150: an agent whose model is set through its state file (OpenCode 2) takes model and effort with no flag;
+        // the start writes them (Opencode2ModelState). Here they are only checked.
+        if ($model !== null && $model !== '' && ($profile['model']['via'] ?? '') === 'state') {
+            if (preg_match(Opencode2ModelState::MODEL_RE, $model) !== 1) {
+                return ['error' => "Give the OpenCode 2 model as provider/model, for example opencode-go/deepseek-v4.1-flash."];
+            }
+            $model = null;
+        }
+        if ($effort !== null && $effort !== '' && ($profile['effort']['via'] ?? '') === 'state') {
+            if (!in_array($effort, Opencode2ModelState::VARIANTS, true)) {
+                return ['error' => "The effort '$effort' is not one of: " . implode(', ', Opencode2ModelState::VARIANTS) . '.'];
+            }
+            $effort = null;
+        }
+
         if ($model !== null && $model !== '') {
             $rule = $profile['model']['flag'] ?? null;
             if (!is_string($rule) || strpos($rule, '{model}') === false) {

@@ -907,6 +907,13 @@ class TerminalService {
         // only its terminal connection (ttyd) is gone — the post-deploy click. Nothing is
         // starting, so this is a RECONNECT, and the tray keeps it out of sight.
         $reattach = ProcessManager::isRunning((string)$id);
+        // #1150: an OpenCode 2 screen starts on the model that any workspace used last (shared state). A new start of a
+        // workspace with a model of its own (spawn model, its folder's opencode.json, or the global model for a helper)
+        // puts that model first. A reattach keeps the running screen as it is; a restricted user has its own home.
+        if ($agentId === 'opencode2' && !$reattach && empty($runUserContext['runUserWorkspace'])) {
+            $ocUser = (string)(getAICliConfig()['user'] ?? 'root');
+            Opencode2ModelState::applyForStart((string)$id, (string)($path ?? ''), UtilityService::getWorkDir($ocUser !== '' ? $ocUser : 'root') . '/home');
+        }
         $wsName = ConfigService::workspaceName((string)$id);
         if ($wsName === '' && !empty($path)) $wsName = basename((string)$path);
         // ACTIVITY_TRAY_PLAIN_NOTICES.md R1/R2: the title says what happens, with the
