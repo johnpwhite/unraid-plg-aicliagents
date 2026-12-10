@@ -720,13 +720,39 @@ final class CodexRemoteRouter {
         return is_array($data) && ($data['ok'] ?? false) === true && ($data['socket'] ?? '') === $path ? $path : null;
     }
 
+    /**
+     * #1176: true when this router runs from an older plugin generation than the active one. A dev-set or promote flip
+     * changes the active generation but leaves a running daemon on its old code. $ownPath is a path of this code.
+     */
+    public static function runsOldGeneration(string $ownPath, string $activeGeneration): bool {
+        $own = ProcessManager::parseGenerationFromCommandLine($ownPath . '/');
+        return $own !== '' && $activeGeneration !== '' && $own !== $activeGeneration;
+    }
+
+    /** #1176: the router may end for a new generation only when no phone is connected or connecting. */
+    public static function idleForReplacement(array $listeners, array $peers, array $controlClients): bool {
+        return $listeners === [] && $peers === [] && $controlClients === [];
+    }
+
     /** @param resource $control */
     private static function eventLoop($control, string $user, string $dir): void {
         $listeners = [];
         $controlClients = [];
         $peers = [];
+        $nextGenerationCheck = microtime(true) + 10.0;
         // @phpstan-ignore-next-line The router is a daemon: the loop ends only when the process gets a stop signal.
         while (true) {
+            if (microtime(true) >= $nextGenerationCheck) {
+                $nextGenerationCheck = microtime(true) + 10.0;
+                // #1176: after a version switch, an idle router ends; the next phone connection starts the new code.
+                if (self::idleForReplacement($listeners, $peers, $controlClients)
+                    && self::runsOldGeneration(__DIR__, ProcessManager::activeGeneration())) {
+                    LogService::log('The phone router ends: a newer plugin version is active and no phone is connected. The next phone connection starts it again.', LogService::LOG_INFO, 'CodexRemoteRouter');
+                    @fclose($control);
+                    @unlink($dir . '/router-control.sock');
+                    exit(0);
+                }
+            }
             $meta = [];
             $read = [$control];
             $write = [];
