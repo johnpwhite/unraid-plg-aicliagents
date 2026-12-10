@@ -28,7 +28,37 @@ class EnvHandler {
             'get_workspace_secrets',
             'save_workspace_secrets',
             'get_effective_envs',
+            'remove_agent_stored_value',
         ];
+    }
+
+    /**
+     * #1230: remove ONE stored value of an agent: a secret field of that agent (from the vault) or one of its
+     * agent-level variables. It works also when the agent is not installed. Only a key that belongs to that agent can be
+     * removed. Removing a value never loosens a protection. The log names the key, never the value.
+     */
+    private static function removeAgentStoredValue(): array {
+        $agentId = ValidationService::validateId($_GET['agentId'] ?? '');
+        $key = (string)($_POST['key'] ?? '');
+        $kind = (string)($_POST['kind'] ?? '');
+        if (!$agentId || preg_match('/^[A-Z_][A-Z0-9_]{0,99}$/', $key) !== 1 || !in_array($kind, ['secret', 'variable'], true)) {
+            return ['status' => 'error', 'message' => 'The request does not name an agent, a value and its kind.'];
+        }
+        $agent = AgentRegistry::getRegistry()[$agentId] ?? null;
+        if (!is_array($agent)) return ['status' => 'error', 'message' => 'This agent is not known to the plugin.'];
+        $name = (string)($agent['name'] ?? $agentId);
+        if ($kind === 'secret') {
+            $mine = array_map(static fn($s) => (string)($s['env'] ?? ''), EnvService::agentSecretSchema($agent));
+            if (!in_array($key, $mine, true)) return ['status' => 'error', 'message' => "$key is not a secret of $name, so it was not removed."];
+            $ok = SecretService::updateAgentSecrets(static function (array $cur) use ($key): array { unset($cur[$key]); return $cur; });
+            $why = SecretService::lastUpdateMessage();
+        } else {
+            $ok = EnvService::updateAgentEnvs($agentId, static function (array $cur) use ($key): array { unset($cur[$key]); return $cur; });
+            $why = EnvService::lastUpdateMessage();
+        }
+        if (!$ok) return ['status' => 'error', 'message' => "$key was not removed: " . ($why ?? 'the store could not be written') . '. Try again.'];
+        \AICliAgents\Services\LogService::log("Stored $kind $key of $name removed by a person in the Agent Store.", \AICliAgents\Services\LogService::LOG_INFO, 'EnvHandler');
+        return ['status' => 'ok', 'removed' => $key, 'left' => count(EnvService::storedValues($agentId, $agent, SecretService::getAgentSecretsForUI()))];
     }
 
     public static function handle($action, $id): ?array {
@@ -42,6 +72,7 @@ class EnvHandler {
             case 'get_workspace_secrets':  return self::getWorkspaceSecrets();
             case 'save_workspace_secrets': return self::saveWorkspaceSecrets();
             case 'get_effective_envs':     return self::getEffectiveEnvs();
+            case 'remove_agent_stored_value': return self::removeAgentStoredValue();
             default:                       return null;
         }
     }

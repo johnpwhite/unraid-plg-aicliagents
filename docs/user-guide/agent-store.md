@@ -310,6 +310,16 @@ If a process still uses the agent, the plugin removes nothing and says "The <age
 
 The plugin keeps the other agents and every layer of your homes. Your login, history and memory live in the home, so they stay. You can install the agent again later.
 
+### Remove a stored value of an agent that is not installed
+
+The variables and secrets of an agent stay after an uninstall. When an agent that is not installed still keeps some, its card says "Not installed, but 1 stored value is kept." and its **Variables** button shows the count, for example **Variables (1 stored)**.
+
+1. Press **Show** (or **Variables (1 stored)**). The list **Stored values** opens. Each row shows the name; a secret shows "Secret · value hidden".
+2. Press **Remove** on the row.
+3. Read "Remove GEMINI_API_KEY? The secret is deleted from this server. It cannot be brought back." and press **Remove**.
+
+Expect: the row goes and "GEMINI_API_KEY removed." shows below the list. When none is left, the list says "No stored values remain." To change a value instead, install the agent again.
+
 ## Choices and settings
 
 ### The chips on a card
@@ -495,6 +505,7 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-10** — The card of an agent that is not installed lists the variables and secrets it still keeps, and **Remove** deletes one. Spec `docs/specs/ENV_AND_SECRETS_TIERS.md`, issue #1230.
 - **2026-11-30** — Ctrl-C then Enter in a Muse Code, Kimi Code or Grok Build pane resumes the same conversation, and **New workspace** lists their earlier conversations. Spec `docs/specs/RESUME_IDENTITY_PER_WORKSPACE.md`, issues #1127, #1134.
 - **2026-11-25** — New setting **Automatic updates for script-installed agents** (Settings, Protections), Off by default: the plugin does not reinstall a script-installed agent by itself. Press **Install** or **Upgrade** on the card. Spec `docs/specs/NON_NPM_INSTALLER.md`, issue #996.
 - **2026-11-25** — New agent **Muse Code**, the terminal agent from Meta. It installs from the install script of the maker and keeps its own data. Spec `docs/specs/MUSE_CODE_AGENT.md`.

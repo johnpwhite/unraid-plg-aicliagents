@@ -659,6 +659,7 @@ class ConfigService {
      */
     public static function writeConfigFile(array $config): bool {
         unset($config['csrf_token']);
+        $config = self::moveKeysToVault($config);
         $content = ValidationService::buildIni($config, $skipped);
         if ($content === false) {
             LogService::log("Refusing to write the plugin config: a value does not survive the INI round trip.", LogService::LOG_ERROR, "ConfigService");
@@ -668,6 +669,36 @@ class ConfigService {
             LogService::log("Plugin config: left out keys the INI reader cannot hold: " . implode(', ', $skipped), LogService::LOG_WARN, "ConfigService");
         }
         return AtomicWriteService::write(self::configPath(), $content);
+    }
+
+    /**
+     * #1230: the main settings file never keeps a secret. An old version wrote one `<AGENT>_API_KEY` line for each agent
+     * into it (mostly empty; on prod02 a Gemini key once sat there, where no page showed it). On every write, an empty
+     * key line is dropped, and a key with a value moves to the secret store (when the store has no value for that name
+     * yet; otherwise the store's value wins). The log names the key, never the value.
+     * @param array<string,mixed> $config
+     * @return array<string,mixed>
+     */
+    public static function moveKeysToVault(array $config): array {
+        $move = [];
+        foreach ($config as $k => $v) {
+            if (!is_string($k) || preg_match('/^[A-Z][A-Z0-9_]*_API_KEY$/', $k) !== 1) continue;
+            if (is_scalar($v) && trim((string)$v) !== '') $move[$k] = (string)$v;
+            unset($config[$k]);
+        }
+        if ($move !== []) {
+            $ok = SecretService::updateAgentSecrets(static function (array $cur) use ($move): array {
+                foreach ($move as $k => $v) if (!isset($cur[$k]) || (string)$cur[$k] === '') $cur[$k] = $v;
+                return $cur;
+            });
+            if (!$ok) {
+                // Keep them where they are rather than lose them; the next write tries again.
+                foreach ($move as $k => $v) $config[$k] = $v;
+            } else {
+                LogService::log('Moved ' . implode(', ', array_keys($move)) . ' from the main settings file to the secret store.', LogService::LOG_WARN, 'ConfigService');
+            }
+        }
+        return $config;
     }
 
     // Phase 5 consolidate-policy bounds (mirror bash common.sh constants).

@@ -128,6 +128,40 @@ class EnvService {
 
     // ---------- Agent-tier (general) ----------
 
+    /**
+     * The secret fields of an agent (its `default_secrets`, the older `secrets`, or one `<env_prefix>_API_KEY` field).
+     * The Agent Store card and the remove action use the same list (#1230).
+     * @param array<string,mixed> $agent
+     * @return list<array<string,mixed>>
+     */
+    public static function agentSecretSchema(array $agent): array {
+        if (!empty($agent['default_secrets']) && is_array($agent['default_secrets'])) return array_values($agent['default_secrets']);
+        if (!empty($agent['secrets']) && is_array($agent['secrets'])) return array_values($agent['secrets']);
+        $prefix = $agent['env_prefix'] ?? 'AGENT';
+        return [['env' => $prefix . '_API_KEY', 'label' => ($agent['name'] ?? 'Agent') . ' API Key', 'type' => 'password']];
+    }
+
+    /**
+     * #1230: the values an agent still keeps: its secret fields that hold a value in the vault (never the value), and its
+     * agent-level variables. An uninstalled agent shows them so a person can remove them.
+     * @param array<string,mixed> $agent
+     * @param array<string,mixed> $vault the vault map (only key presence is read)
+     * @return list<array{key:string,kind:string,label:string}>
+     */
+    public static function storedValues(string $agentId, array $agent, array $vault): array {
+        $out = [];
+        foreach (self::agentSecretSchema($agent) as $sec) {
+            $env = (string)($sec['env'] ?? '');
+            if ($env !== '' && strpos($env, '{') === false && (string)($vault[$env] ?? '') !== '') {
+                $out[] = ['key' => $env, 'kind' => 'secret', 'label' => (string)($sec['label'] ?? $env)];
+            }
+        }
+        foreach (array_keys(self::getAgentEnvs($agentId)) as $k) {
+            $out[] = ['key' => (string)$k, 'kind' => 'variable', 'label' => (string)$k];
+        }
+        return $out;
+    }
+
     public static function getAgentEnvs(string $agentId): array {
         return self::readJsonMap(self::getAgentEnvPath($agentId));
     }

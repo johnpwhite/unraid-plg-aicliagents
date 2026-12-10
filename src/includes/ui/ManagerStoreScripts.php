@@ -1828,6 +1828,66 @@ function av2ChipToggle(chip) {
      if (target === 'runtime' && !panel.dataset.storageLoaded) { av2LoadStoragePanel(panel, agentId); panel.dataset.storageLoaded = '1'; }
 }
 
+// #1230: open the "Stored values" panel of an uninstalled agent from the note on its card.
+function av2ShowStored(agentId) {
+    const card = document.querySelector('.av2-card[data-agent="' + CSS.escape(agentId) + '"]');
+    const chip = card && card.querySelector('.av2-chip[data-target="stored"]');
+    if (!chip) return;
+    if (chip.getAttribute('aria-expanded') !== 'true') av2ChipToggle(chip);
+    chip.focus();
+}
+
+// #1230: remove one stored value of an uninstalled agent, after a confirm. Errors stay next to the row.
+function av2RemoveStored(btn) {
+    const row = btn.closest('.av2-stored-row');
+    const list = btn.closest('.av2-stored-list');
+    if (!row || !list) return;
+    const key = row.getAttribute('data-key'), kind = row.getAttribute('data-kind'), agentId = list.getAttribute('data-agent');
+    const panel = btn.closest('.av2-panel');
+    const status = panel ? panel.querySelector('.av2-stored-status') : null;
+    const err = row.querySelector('.av2-stored-error');
+    const go = function () {
+        btn.disabled = true;
+        btn.textContent = 'Removing…';
+        if (err) err.textContent = '';
+        $.ajax({
+            url: '/plugins/unraid-aicliagents/AICliAjax.php?action=remove_agent_stored_value&agentId=' + encodeURIComponent(agentId),
+            headers: { 'X-CSRF-TOKEN': csrf },
+            method: 'POST',
+            data: { csrf_token: csrf, key: key, kind: kind },
+            dataType: 'json',
+            success: function (r) {
+                if (r && r.status === 'ok') {
+                    row.remove();
+                    if (status) status.textContent = key + ' removed.';
+                    if (!list.querySelector('.av2-stored-row')) {
+                        list.textContent = '';
+                        list.appendChild(av2mkel('div', {class: 'av2-help'}, ['No stored values remain.']));
+                        const note = document.querySelector('.av2-stored-note[data-agent="' + CSS.escape(agentId) + '"]');
+                        if (note) note.remove();
+                    }
+                } else {
+                    btn.disabled = false; btn.textContent = 'Remove';
+                    if (err) err.textContent = (r && r.message) || (key + ' was not removed. Try again.');
+                }
+            },
+            error: function (xhr) {
+                btn.disabled = false; btn.textContent = 'Remove';
+                if (err) err.textContent = key + ' was not removed: ' + (xhr.statusText || 'no answer from the server') + '. Try again.';
+            }
+        });
+    };
+    const text = kind === 'secret'
+        ? 'The secret is deleted from this server. It cannot be brought back.'
+        : 'The variable is deleted from this server. It cannot be brought back.';
+    if (typeof swal === 'function') {
+        swal({ title: 'Remove ' + key + '?', text: text, type: 'warning', showCancelButton: true, confirmButtonText: 'Remove', cancelButtonText: 'Cancel', closeOnConfirm: true },
+            function (ok) { if (ok) go(); });
+    } else if (window.confirm('Remove ' + key + '? ' + text)) {
+        go();
+    }
+}
+
 function av2DiffCheck(el) {
     const row = el.closest('.av2-row');
     if (!row) return;

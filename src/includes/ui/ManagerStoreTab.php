@@ -64,14 +64,8 @@ $av2_chip_icons = [
  * so existing npm agents keep their single-field UI without registry edits.
  */
 function av2_secrets_schema(array $agent): array {
-    if (!empty($agent['default_secrets']) && is_array($agent['default_secrets'])) return $agent['default_secrets'];
-    if (!empty($agent['secrets']) && is_array($agent['secrets'])) return $agent['secrets'];
-    $prefix = $agent['env_prefix'] ?? 'AGENT';
-    return [[
-        'env'   => $prefix . '_API_KEY',
-        'label' => $agent['name'] . ' API Key',
-        'type'  => 'password',
-    ]];
+    // #1230: one list for the card and for the remove action.
+    return \AICliAgents\Services\EnvService::agentSecretSchema($agent);
 }
 
 ?>
@@ -586,7 +580,18 @@ function av2_secrets_schema(array $agent): array {
                             <button type="button" class="av2-chip" data-target="channel" title="Version: pick a release, then install" onclick="av2ChipToggle(this)">
                                 <span class="av2-label">Version</span>
                             </button>
+                            <?php
+                            // #1230: an uninstalled agent may still keep stored values (a secret in the vault, its variables).
+                            // Then the Variables chip opens a list where a person can remove them; nothing can be added or changed.
+                            $storedVals = \AICliAgents\Services\EnvService::storedValues((string)$id, $agent, $vault);
+                            ?>
+                            <?php if (!empty($storedVals)): ?>
+                            <button type="button" class="av2-chip" data-target="stored" title="Values this agent still keeps: remove the ones you do not need" onclick="av2ChipToggle(this)">
+                                <span class="av2-label">Stored (<?=count($storedVals)?>)</span>
+                            </button>
+                            <?php else: ?>
                             <span class="av2-chip disabled" title="Variables become configurable after install" aria-disabled="true"><span class="av2-label">Variables</span></span>
+                            <?php endif; ?>
                             <span class="av2-chip disabled" title="Storage becomes visible after install" aria-disabled="true"><span class="av2-label">Storage</span></span>
                             <span class="av2-chip disabled" title="Terminal defaults become configurable after install" aria-disabled="true"><span class="av2-label">Terminal</span></span>
                             <span class="av2-chip disabled" title="Start options become configurable after install" aria-disabled="true"><span class="av2-label">Start options</span></span>
@@ -595,8 +600,33 @@ function av2_secrets_schema(array $agent): array {
                         <?=$av2ProgressHtml?>
                         </div>
                         <?=aicli_help_panel('store-chips-' . $id, aicli_help_texts()['store-chips'] ?? '')?>
+                        <?php if (!empty($storedVals)): $svN = count($storedVals); ?>
+                        <p class="av2-help av2-stored-note" data-testid="stored-values-note" data-agent="<?=htmlspecialchars($id, ENT_QUOTES, 'UTF-8')?>" style="margin:6px 16px 0;">
+                            <i class="fa fa-info-circle" aria-hidden="true"></i>
+                            Not installed, but <?=$svN?> stored value<?=$svN === 1 ? ' is' : 's are'?> kept.
+                            <a href="#" role="button" style="margin-left:6px;text-decoration:underline;" onclick="av2ShowStored('<?=htmlspecialchars($id, ENT_QUOTES, 'UTF-8')?>'); return false;">Show</a>
+                        </p>
+                        <?php endif; ?>
 
                         <div class="av2-panels<?=$isInstalling ? ' av2-locked' : ''?>" id="av2-panels-<?=htmlspecialchars($id, ENT_QUOTES, 'UTF-8')?>"<?=$isInstalling ? ' inert' : ''?>>
+                            <?php if (!empty($storedVals)): ?>
+                            <!-- #1230: the values an uninstalled agent still keeps. Remove only; to change one, install the agent. -->
+                            <div class="av2-panel" data-panel="stored">
+                                <h4>Stored values · <?=htmlspecialchars((string)$agent['name'], ENT_QUOTES, 'UTF-8')?> is not installed</h4>
+                                <p class="av2-help" style="margin:2px 0 8px;">These values stay on this server after an uninstall. Remove the ones you no longer need. To change a value, install the agent again.</p>
+                                <div class="av2-stored-list" data-agent="<?=htmlspecialchars($id, ENT_QUOTES, 'UTF-8')?>">
+                                    <?php foreach ($storedVals as $sv): ?>
+                                    <div class="av2-stored-row" data-key="<?=htmlspecialchars($sv['key'], ENT_QUOTES, 'UTF-8')?>" data-kind="<?=htmlspecialchars($sv['kind'], ENT_QUOTES, 'UTF-8')?>" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:6px 0;border-bottom:1px solid var(--border-color,rgba(128,128,128,.25));">
+                                        <code style="flex:1 1 180px;min-width:0;overflow-wrap:anywhere;"><?=htmlspecialchars($sv['key'], ENT_QUOTES, 'UTF-8')?></code>
+                                        <span style="flex:0 0 auto;opacity:.8;"><?=$sv['kind'] === 'secret' ? 'Secret · value hidden' : 'Variable'?></span>
+                                        <button type="button" class="av2-btn danger" style="flex:0 0 auto;margin-left:auto;" aria-label="Remove <?=htmlspecialchars($sv['key'], ENT_QUOTES, 'UTF-8')?>" onclick="av2RemoveStored(this)">Remove</button>
+                                        <div class="av2-stored-error" role="alert" style="flex-basis:100%;color:#dc6b44;font-size:12px;"></div>
+                                    </div>
+                                    <?php endforeach; ?>
+                                </div>
+                                <div class="av2-stored-status" role="status" aria-live="polite" style="font-size:12px;margin-top:6px;"></div>
+                            </div>
+                            <?php endif; ?>
                             <!-- Channel panel (pre-install): same stacked layout as the installed
                                  variant — label above control, no Source (shown in card foot). -->
                             <div class="av2-panel" data-panel="channel">
