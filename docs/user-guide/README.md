@@ -47,6 +47,8 @@ something looks wrong. You do not need to read code.
   for every agent that supports it, with history.
 - [Agent Relay](relay.md): the shared mailbox between workspaces, topics and direct messages,
   and connecting another machine.
+- [Connect Claude on another computer to the workspaces of two servers](relay-remote-claude-two-servers.md): the steps
+  to let Claude on a laptop or a Mac use the Relay with the workspaces of two Unraid servers.
 - [Plugin management tools for agents](agent-tools.md): what an agent may ask the plugin, what it
   may change, and what it may only propose for your approval.
 - [Background jobs](background-jobs.md): durable jobs, their Activity notices, logs and current limits.

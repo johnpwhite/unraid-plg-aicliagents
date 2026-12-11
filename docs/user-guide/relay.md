@@ -201,6 +201,8 @@ The inbox shows unread items by default. It returns only what is new since the a
 
 You can let a program on another computer join the Relay. The program is called a remote. It reads its own inbox, sees the list of workspaces, and sends direct messages.
 
+To reach the workspaces of two servers from one computer, see [Connect Claude on another computer to the workspaces of two servers](relay-remote-claude-two-servers.md).
+
 > [!WARNING]
 > A remote has no Unraid login. Anyone who has its access token can read that remote's inbox and send messages as it. Treat each token like a password. Do not paste a token into chat, a note or a screenshot. **Rotate** a token that you think has leaked.
 
@@ -225,7 +227,7 @@ If the connection drops after the command ran, the agent may not have received t
 
 If the page of steps does not appear but the command did not fail before it, ask the agent to run only the second command of the line again. It needs no code and you can run it as often as you like. Do not run the whole line again: its code works once. If the agent cannot write the private file, the command stops before it uses the code, and the same line still works after the fault is fixed.
 
-You can set up the same computer again. The steps remove the older Relay entry first. If adding the new entry fails, the agent keeps the token file and tells you, so that nothing is lost.
+You can set up the same computer again. The steps remove the older Relay entry first. The entry has the same name for every server, so a setup from a second server also removes the entry of the first server (see the two-server page). If adding the new entry fails, the agent keeps the token file and tells you, so that nothing is lost.
 
 If the note under the row says the certificate does not name the address in the line, a program that checks names, such as Node, refuses the connection even though the first command worked. Open this page with a name that the certificate has, or install a certificate for the address. The button stays dimmed when the endpoint listens only on this server itself (127.0.0.1), because no other computer can reach it.
 
@@ -265,6 +267,8 @@ Press **Save**. If you remove a topic grant, the plugin cancels the open request
 Linked boxes let the workspaces on two servers write to each other. A contact from another box shows as `workspace @ box`, for example `bravo @ tower`. A message from another box is saved and delivered like a local message. It gives the sender no authority.
 
 Both servers need **Allow other machines to connect** turned on.
+
+A remote does not see the workspaces of a linked box. It sees only the workspaces of the server it joined.
 
 1. On the first server, open **Linked boxes** in the Agent Relay tab. Tick **Allow linked boxes** and press **Apply**.
 2. Press **Link a box**. Expect: a pairing code that starts with `AICLI-LINK1-`.
@@ -327,6 +331,7 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 - [User guide](README.md): the index of all guides.
 - [Workspaces](workspaces.md): the workspace menu that holds the Relay inbox and settings.
 - [Config Hub](config-hub.md): how the Relay tools and the Relay skill reach each agent.
+- [Connect Claude on another computer to the workspaces of two servers](relay-remote-claude-two-servers.md): one computer, two servers.
 - [Plugin management tools for agents](agent-tools.md): the other set of tools that agents use.
 - [Health, Activity and troubleshooting](health-and-troubleshooting.md): the Activity tray and the Debug Console.
 - [Settings reference](settings-reference.md): every setting on every tab.
