@@ -227,7 +227,7 @@ If the connection drops after the command ran, the agent may not have received t
 
 If the page of steps does not appear but the command did not fail before it, ask the agent to run only the second command of the line again. It needs no code and you can run it as often as you like. Do not run the whole line again: its code works once. If the agent cannot write the private file, the command stops before it uses the code, and the same line still works after the fault is fixed.
 
-You can set up the same computer again. The steps remove the older Relay entry first. The entry has the same name for every server, so a setup from a second server also removes the entry of the first server (see the two-server page). If adding the new entry fails, the agent keeps the token file and tells you, so that nothing is lost.
+You can set up the same computer again. The steps remove the older Relay entry of this server first. Each server has its own entry, named after the server, so a setup from a second server keeps the entry of the first one (see the two-server page). A computer that you set up before this change has one plain entry named `aicli-relay`. The new steps remove that entry only when it points to this server. If adding the new entry fails, the agent keeps the token file and tells you, so that nothing is lost.
 
 If the note under the row says the certificate does not name the address in the line, a program that checks names, such as Node, refuses the connection even though the first command worked. Open this page with a name that the certificate has, or install a certificate for the address. The button stays dimmed when the endpoint listens only on this server itself (127.0.0.1), because no other computer can reach it.
 

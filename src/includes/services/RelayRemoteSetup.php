@@ -401,12 +401,24 @@ MD;
     }
 
     /**
+     * The name of the MCP entry for one server: `aicli-relay-<slug>`. The slug is the server name in lower case,
+     * with every run of other characters turned into one hyphen, at most 32 characters (#1289). Each server gets its
+     * own entry, so a computer that connects to two servers keeps both.
+     */
+    public static function entryName(string $serverName): string {
+        $slug = trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower($serverName)), '-');
+        $slug = trim(substr($slug, 0, 32), '-');
+        return 'aicli-relay-' . ($slug !== '' ? $slug : 'server');
+    }
+
+    /**
      * The steps page for an agent (spec R5). It holds no secret and no remote name: it is the same for every
      * remote. Each step reads the token from the file inside a command and prints nothing secret. Every step
      * says what to do when it fails, and no command deletes the token file before the client add worked.
      */
-    public static function stepsPage(string $endpoint): string {
+    public static function stepsPage(string $endpoint, ?string $serverName = null): string {
         $f = '~/.aicli-relay-token';
+        $name = self::entryName($serverName ?? RelayPeerService::selfName());
         $json = '{"type":"http","url":"' . $endpoint . '","headers":{"Authorization":"Bearer %s"}}';
         $skill = self::REMOTE_SKILL;
         return <<<MD
@@ -429,41 +441,45 @@ Follow these rules in every step:
 Run `chmod 600 $f && test -s $f && echo ok`. The answer must be `ok`.
 If it is not `ok`, run `rm -f $f`, tell the person that the setup did not finish, and ask them to press **Copy setup prompt** again. Stop.
 
-## 2. Add the MCP server `aicli-relay`
+## 2. Add the MCP server `$name`
 
-The endpoint is `$endpoint`. Do the step for the client that you are. This computer may already have an entry from an earlier setup, so each step removes the old entry first.
+The endpoint is `$endpoint`. Do the step for the client that you are. Each Unraid server has its own entry name, `$name`, so this computer can connect to more than one server. This computer may already have an entry of this name from an earlier setup, so each step removes that entry first. Never remove an entry that has another name: it belongs to another server.
+An older setup used the plain name `aicli-relay` for every server. Each step removes that older entry only when it points to the endpoint above. If you cannot read its URL, leave it and tell the person: it may belong to this server or to another one, and the person can remove it by hand.
 The last command of each step deletes the token file only when the add worked. If the add fails, the file stays, so that you can try again after the fix.
 
 ### Claude Code
 
 ```bash
-claude mcp remove aicli-relay --scope user
-claude mcp add-json --scope user aicli-relay "\$(printf '$json' "\$(cat $f)")" && rm -f $f && echo added
+claude mcp remove $name --scope user
+claude mcp get aicli-relay 2>/dev/null | grep -qF '$endpoint' && claude mcp remove aicli-relay --scope user
+claude mcp add-json --scope user $name "\$(printf '$json' "\$(cat $f)")" && rm -f $f && echo added
 ```
 
 The first command may say that there is no such server. That is normal. Go on.
-If the second command fails, do not delete the file. Show the person the error. The usual cause is an entry with the same name in the same scope that could not be removed.
+The second command removes an older entry named `aicli-relay` only when `claude mcp get` shows the endpoint of this server. It prints nothing. If there is no such entry, or its URL is another one, it does nothing. That is normal. If `claude mcp get` shows an entry named `aicli-relay` but no URL, leave the entry and tell the person.
+If the third command fails, do not delete the file. Show the person the error. The usual cause is an entry with the same name in the same scope that could not be removed.
 The `printf` of the shell is built in, so the token is not in the argument list of `printf`.
 The token is in the argument list of the `claude` command for a moment, so another user of this computer could see it during that moment.
 Claude Code keeps the entry in `~/.claude.json`. Run `chmod 600 ~/.claude.json`.
 
 ### Codex
 
-The Codex docs do not describe a command to remove a server, so these commands change the file `~/.codex/config.toml` directly. The first removes an older `[mcp_servers.aicli-relay]` table, if there is one. The second adds the new entry with the file mode 600 set before the token is written.
+The Codex docs do not describe a command to remove a server, so these commands change the file `~/.codex/config.toml` directly. The first removes an older `[mcp_servers.$name]` table, if there is one. The second removes an older `[mcp_servers.aicli-relay]` table (with its sub-tables) only when its `url` is the endpoint above. A table with another URL belongs to another server and stays. The third adds the new entry with the file mode 600 set before the token is written.
 If your shell start file has a line `export AICLI_RELAY_TOKEN=` from an older setup, tell the person. Do not print the line.
 
 ```bash
 mkdir -p ~/.codex && touch ~/.codex/config.toml && chmod 600 ~/.codex/config.toml
-(umask 077 && awk '/^\[/{skip = (\$0 ~ /^\[mcp_servers\.aicli-relay(\.|\])/)} !skip' ~/.codex/config.toml > ~/.codex/config.toml.new && mv -f ~/.codex/config.toml.new ~/.codex/config.toml)
-printf '\\n[mcp_servers.aicli-relay]\\nurl = "$endpoint"\\nhttp_headers = { Authorization = "Bearer %s" }\\n' "\$(cat $f)" >> ~/.codex/config.toml && rm -f $f && echo added
+(umask 077 && awk '/^\[/{skip = (\$0 ~ /^\[mcp_servers\.$name(\.|\])/)} !skip' ~/.codex/config.toml > ~/.codex/config.toml.new && mv -f ~/.codex/config.toml.new ~/.codex/config.toml)
+(umask 077 && awk -v want='url = "$endpoint"' 'function flush() { if (n > 0 && !hit) printf "%s", buf; buf = ""; n = 0; hit = 0 } /^\[/ { if (\$0 ~ /^\[mcp_servers\.aicli-relay\]/) { flush(); grp = 1 } else if (\$0 !~ /^\[mcp_servers\.aicli-relay\./) { flush(); grp = 0 } } grp { buf = buf \$0 ORS; n++; if (index(\$0, want) == 1) hit = 1; next } { print } END { flush() }' ~/.codex/config.toml > ~/.codex/config.toml.new && mv -f ~/.codex/config.toml.new ~/.codex/config.toml)
+printf '\\n[mcp_servers.$name]\\nurl = "$endpoint"\\nhttp_headers = { Authorization = "Bearer %s" }\\n' "\$(cat $f)" >> ~/.codex/config.toml && rm -f $f && echo added
 ```
 
-If the second command fails, delete `~/.codex/config.toml.new` and stop. If the third command fails, the file `~/.codex/config.toml` may now hold half an entry: tell the person.
+If the first or the second command fails, delete `~/.codex/config.toml.new` and stop. If the third command fails, the file `~/.codex/config.toml` may now hold half an entry: tell the person.
 
 ### Any other client
 
-Add an MCP server named `aicli-relay` of type `http` with the URL `$endpoint` and the header `Authorization: Bearer <token>`.
-Remove an older entry of the same name first. Build the file or the command with `printf` and `\$(cat $f)`, as above, and never show the result.
+Add an MCP server named `$name` of type `http` with the URL `$endpoint` and the header `Authorization: Bearer <token>`.
+Remove an older entry of the same name first. Remove an older entry named `aicli-relay` only when its URL is `$endpoint`. If you cannot read its URL, leave it and tell the person. Build the file or the command with `printf` and `\$(cat $f)`, as above, and never show the result.
 When the add worked, run `rm -f $f`. If it failed, keep the file and tell the person.
 
 ## 3. Check that the token file is gone
@@ -484,7 +500,7 @@ $skill
 
 ## 5. Test the connection
 
-Start the client again so that it loads the MCP server. Then call the tool `relay_list_contacts`.
+Start the client again so that it loads the MCP server. Then call the tool `relay_list_contacts` of the MCP server `$name`.
 A good answer lists the workspaces of the Unraid server by name.
 If the call fails, tell the person what error you got. If the error is about the certificate, do step 6.
 

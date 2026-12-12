@@ -25,8 +25,9 @@ You can run Claude Code on a laptop or a Mac and let it read its inbox and send 
 
 Linking the two servers is still useful for the workspaces on the servers. They can then write to each other. See [Agent Relay](relay.md), section "Link two Unraid servers".
 
-> [!WARNING]
-> Known fault, issue #1289: the setup of the second server removes the connection that the setup of the first server made, because both use the same name. Until the fix ships, do the rename step in the steps below after each server.
+Each server gets its own connection on the computer, named after the server. The setup of the second server does not remove the connection of the first one.
+
+If you set the computer up before this change, it has one connection named `aicli-relay`. Set it up again from each server: **Copy setup prompt**, then paste the line into Claude Code. The new setup removes the old connection only when it belongs to that server.
 
 ## Set up server 1
 
@@ -41,15 +42,13 @@ Linking the two servers is still useful for the workspaces on the servers. They 
 
 1. Open Claude Code on the remote computer.
 2. Paste the line that you copied. Press Enter. Expect: Claude runs the command, then follows the steps that it prints, and says that it added the connection and installed the Relay skill.
-3. Tell Claude to rename the new connection so that the second setup does not remove it. Paste this prompt and replace `SERVER1` with the name of server 1: "Rename the user-scope MCP server `aicli-relay` to `aicli-relay-SERVER1`. Keep its URL and its header. Make a copy of the settings file first. Do not print the token."
-4. Start Claude Code again. Ask it to call `relay_list_contacts`. Expect: the workspaces of server 1 by name.
+3. Start Claude Code again. Ask it to call `relay_list_contacts`. Expect: the workspaces of server 1 by name.
 
 ## Set up server 2 and connect the computer
 
 1. Do the six steps of "Set up server 1" on server 2. Use the same remote name or another one. The name only helps your workspaces to know who writes.
-2. Paste the new line into Claude Code on the same computer. Expect: Claude adds a connection named `aicli-relay`. The connection of server 1 now has its new name, so it stays.
-3. Paste this prompt and replace `SERVER2` with the name of server 2: "Rename the user-scope MCP server `aicli-relay` to `aicli-relay-SERVER2`. Keep its URL and its header. Make a copy of the settings file first. Do not print the token."
-4. Start Claude Code again.
+2. Paste the new line into Claude Code on the same computer. Expect: Claude adds a second connection, named after server 2. The connection of server 1 stays.
+3. Start Claude Code again.
 
 The Relay skill that the setup installs is the same text for both servers, so the second setup safely replaces the first.
 
@@ -85,7 +84,7 @@ On the Agent Relay tab of each server, a green dot on the row of your remote mea
 
 | What you see | What it means | What to do |
 | :-- | :-- | :-- |
-| Claude lists the workspaces of only one server. | The second setup replaced the first connection (issue #1289). | Rename the connection after each setup, as in the steps above. Or set up the first server again and rename it. |
+| Claude lists the workspaces of only one server. | The computer was set up before each server got its own connection, so the second setup replaced the first. | Set the computer up again from each server. |
 | **Copy setup prompt** is dimmed. | The listener is off or does not run. | Tick **Allow other machines to connect** and press **Apply**. |
 | The command says "This setup link was used or has expired". | The code works once and ends after 15 minutes. | Press **Copy setup prompt** again. |
 | Claude says it cannot trust the certificate. | The certificate does not name the address, or Node does not trust it. | Use a name that the certificate has. The steps tell Claude how to trust the one certificate. Do not turn off certificate checks for all hosts. |
@@ -103,6 +102,7 @@ On the Agent Relay tab of each server, a green dot on the row of your remote mea
 <details>
 <summary>Change history</summary>
 
+- **2026-12-11** — Each server now gets its own connection on the computer, named after the server, so the rename steps and the warning are gone (issue #1289). Spec `docs/specs/RELAY_REMOTE_SETUP_LINK.md`.
 - **2026-12-11** — New page, written at John's request: how to let Claude on another computer use the Relay with the workspaces of two servers. Issue #1289 records the fault that makes the rename step necessary. Specs `docs/specs/RELAY_REMOTE_CLIENTS.md` and `docs/specs/RELAY_REMOTE_SETUP_LINK.md`.
 
 </details>
