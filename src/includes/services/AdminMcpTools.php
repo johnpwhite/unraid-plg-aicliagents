@@ -525,11 +525,24 @@ class AdminMcpTools {
         }
         $reasonCode = self::auditReasonCode($name, $args, $outcome, $message);
         $audit = AgentActionAudit::record($surface, $name, $tier, $args, $outcome, $message, $result, '', $reasonCode);
-        if ($status === 'ok' && $tier === 'change' && empty($audit['folded'])
+        // #1313: a call that the burst fold keeps out of the action record still raises the count of its grouped tray row (one row, the true
+        // count), so the tray never shows "20 times" beside a separate roll-up row. A tool that cannot group is folded as before.
+        if ($status === 'ok' && $tier === 'change' && (empty($audit['folded']) || self::groupsRecords($name, $tier))
             && !in_array($name, ['aicli_start_background_job', 'aicli_stop_background_job'], true)) {
             self::recordChangeAudit($name, $result, $args);
         }
         return $result;
+    }
+
+    /**
+     * #1313: does the Activity tray count the records of this tool into one row? Only the change tier, only a tool that writes a record at
+     * all (not the background job tools), and never a protection, secret, credential or environment tool (TrayVisibility::mayGroup).
+     * AgentActionAudit uses it too: the burst roll-up row is not written for such a tool, because the grouped row already has the true count.
+     */
+    public static function groupsRecords(string $tool, string $tier): bool {
+        return $tier === 'change' && strpos($tool, '_artefact') === false
+            && !in_array($tool, ['aicli_start_background_job', 'aicli_stop_background_job'], true)
+            && TrayVisibility::mayGroup($tool);
     }
 
     /** Tools that stay open at the level "read only": a sub-agent must still report, and speaking changes nothing on the server. */
@@ -1324,6 +1337,22 @@ class AdminMcpTools {
         'share_artefact' => 'shared',
     ];
 
+    /** #1313: the plain words of one call when calls of one kind are counted ("Changed a setting 30 times"). Others: "Changed something in the plugin". */
+    private const AUDIT_GROUP_PHRASES = [
+        'speak' => 'Spoke', 'preview_voice' => 'Previewed a voice', 'send_input' => 'Typed into a workspace',
+        'create_workspace' => 'Created a workspace', 'create_and_start_workspace' => 'Created and started a workspace',
+        'update_workspace' => 'Changed a workspace', 'set_workspace_args' => 'Changed launch arguments',
+        'set_auto_launch' => 'Changed auto-launch', 'set_agent_channel' => 'Changed a release channel',
+        'set_agent_args' => 'Changed start options', 'check_updates' => 'Started a version check',
+        'set_setting' => 'Changed a setting', 'mark_voicemail_heard' => 'Marked voice mail heard',
+        'add_favourite' => 'Added a favourite', 'remove_favourite' => 'Removed a favourite', 'persist_home' => 'Asked to save a home',
+        'measure_boot_space' => 'Measured the boot disk', 'set_scheduled_continue' => 'Scheduled a continue',
+        'clear_scheduled_continue' => 'Cleared a scheduled continue', 'propose_autocontinue_pattern' => 'Proposed an auto-continue pattern',
+        'spawn_workspace' => 'Started a sub-agent workspace', 'start_workspace' => 'Started a workspace',
+        'stop_workspace' => 'Stopped a workspace', 'finish_task' => 'Reported a finished task',
+        'start_background_job' => 'Started a background job', 'stop_background_job' => 'Stopped a background job',
+    ];
+
     /** Plain names for the settings an agent may change. A key not listed here is shown as its own words. */
     private const AUDIT_SETTING_LABELS = [
         'theme' => 'Theme', 'font_size' => 'Font size',
@@ -1591,24 +1620,57 @@ class AdminMcpTools {
                 }
                 $wsKey = preg_replace('/[^a-z0-9]/', '', $caller['workspaceId'] !== '' ? $caller['workspaceId'] : 'none');
                 $opId = 'admin_artefacts_' . $wsKey . ($isGlobal ? '_global' : '') . '_' . intdiv(time(), 10);
-                $prior = ActivityService::get($opId);
-                $meta['count'] = 1 + (int)($prior['meta']['count'] ?? 0);
-                // NOTICE_TRAY_SETTINGS.md: the batch row keeps "needs you" from an earlier call of the window, and also counts the flag
-                // that the note itself carries (a later call may change a note that is already flagged).
-                $art = is_array($result['artefact'] ?? null) ? $result['artefact'] : [];
-                if (!empty($prior['meta']['needsYou']) || !empty($meta['needsYou']) || !empty($art['needsYou']) || !empty($art['meta']['needsYou'])) {
-                    $meta['needsYou'] = true;
-                }
-                // The pages changed in this window, newest first, each page once.
-                $pages = is_array($prior['meta']['pages'] ?? null) ? $prior['meta']['pages'] : [];
-                if ($artId !== '') {
-                    $pages = array_values(array_filter($pages, static fn($p) => (string)($p['id'] ?? '') !== $artId));
-                }
-                array_unshift($pages, ['id' => $artId, 'title' => (string)($info['title'] ?? ''), 'verb' => $key]);
-                $meta['pages'] = array_slice($pages, 0, 20);
-                $info['pages'] = $meta['pages'];
+                // #1313: the read of the batch row, the count and the write run under the same lock as the grouped rows, so two
+                // artefact calls at once lose no page, no count and no "needs you" flag.
+                TrayGrouping::within($opId, 10, static function (array $g) use ($opId, $meta, $info, $result, $tool, $key, $agentName, $where, $artId): void {
+                    $prior = ActivityService::get($opId);
+                    $meta['count'] = 1 + (int)($prior['meta']['count'] ?? 0);
+                    // NOTICE_TRAY_SETTINGS.md: the batch row keeps "needs you" from an earlier call of the window, and also counts the flag
+                    // that the note itself carries (a later call may change a note that is already flagged).
+                    $art = is_array($result['artefact'] ?? null) ? $result['artefact'] : [];
+                    if (!empty($prior['meta']['needsYou']) || !empty($meta['needsYou']) || !empty($art['needsYou']) || !empty($art['meta']['needsYou'])) {
+                        $meta['needsYou'] = true;
+                    }
+                    // The pages changed in this window, newest first, each page once.
+                    $pages = is_array($prior['meta']['pages'] ?? null) ? $prior['meta']['pages'] : [];
+                    if ($artId !== '') {
+                        $pages = array_values(array_filter($pages, static fn($p) => (string)($p['id'] ?? '') !== $artId));
+                    }
+                    array_unshift($pages, ['id' => $artId, 'title' => (string)($info['title'] ?? ''), 'verb' => $key]);
+                    $meta['pages'] = array_slice($pages, 0, 20);
+                    $info['pages'] = $meta['pages'];
+                    [$title, $detail] = self::auditLabel($tool, $agentName, $where, $info);
+                    ActivityService::register($opId, 'admin', $title, ['meta' => $meta]);
+                    ActivityService::finish($opId, $detail);
+                });
+                return;
             }
             [$title, $detail] = self::auditLabel($tool, $agentName, $where, $info);
+            // #1313 (review C4.1): calls of one kind from one workspace to one target share ONE row with a count. A protection or
+            // security tool never groups. The cross-workspace decision is part of the id, so an own-helper row never merges with another.
+            // The ledger still gets the event of every call (each register and finish publishes).
+            if (self::groupsRecords($tool, 'change')) {
+                $cross = !array_key_exists('crossWorkspace', $meta) ? 'n' : ($meta['crossWorkspace'] ? 'x' : 'o');
+                $opId = 'admin_' . preg_replace('/[^a-z0-9_]/', '_', $tool) . '_' . TrayGrouping::part($caller['workspaceId'])
+                    . '_' . $cross . '_' . substr(md5((string)($meta['targetWorkspaceId'] ?? '')), 0, 6);
+                // The count is read, raised and written under one lock, so parallel tool calls lose no count and no flag.
+                TrayGrouping::within($opId, TrayGrouping::WINDOW_SECONDS, static function (array $g) use ($opId, $meta, $title, $detail, $key): void {
+                    $prior = is_array($g['prior']['meta'] ?? null) ? $g['prior']['meta'] : [];
+                    if (!empty($prior['needsYou'])) $meta['needsYou'] = true;
+                    if (!empty($prior['problem'])) $meta['problem'] = true;
+                    // The ledger event of this call keeps the full title of this call, whatever the row shows.
+                    $meta['thisCall'] = ['title' => $title, 'detail' => $detail];
+                    $meta += TrayGrouping::stamp($g['count'], $g['now']);
+                    $label = $title;
+                    if ($g['count'] > 1) {
+                        $detail = $title !== '' ? $detail . ' · last: ' . self::auditClip($title, 60) : $detail;
+                        $label = (self::AUDIT_GROUP_PHRASES[$key] ?? 'Changed something in the plugin') . ' ' . TrayGrouping::times($g['count']);
+                    }
+                    ActivityService::register($opId, 'admin', $label, ['meta' => $meta]);
+                    ActivityService::finish($opId, $detail);
+                });
+                return;
+            }
             ActivityService::register($opId, 'admin', $title, ['meta' => $meta]);
             ActivityService::finish($opId, $detail);
         } catch (\Throwable $e) {

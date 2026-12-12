@@ -47,6 +47,12 @@ class ActivityService {
     const DONE_ACTION_TTL_SECONDS = 604800;
 
     /**
+     * #1312: a Notebook change row from an agent (id `admin_artefacts_*`, with an Open note button) leaves this many seconds
+     * after its last change, unless the agent marked it "needs you". The Notebook keeps the change itself.
+     */
+    const NOTEBOOK_ROW_TTL_SECONDS = 3600;
+
+    /**
      * #830 (John, 2026-10-28): a failed entry whose only button is Dismiss is for
      * information only. It leaves the tray this many seconds after its last change;
      * the event list keeps its record (activity.failed). An entry with an action
@@ -95,6 +101,9 @@ class ActivityService {
      * release AFTER that observation period.
      */
     const LIST_EVALUATES = true;
+
+    /** The folder of the stored rows (TrayGrouping keeps its lock files there). */
+    public static function storeDir(): string { return self::dir(); }
 
     private static function dir(): string {
         // Test hook: PHPUnit isolates writes away from the live tmpfs tree.
@@ -1015,6 +1024,15 @@ class ActivityService {
         return ($meta['kind'] ?? '') !== 'notice';
     }
 
+    /** #1312: true for the row of an agent's Notebook change that does not need the person. @param array<string,mixed> $entry */
+    public static function isAgentNotebookRow(array $entry): bool {
+        $meta = is_array($entry['meta'] ?? null) ? $entry['meta'] : [];
+        return strpos((string)($entry['opId'] ?? ''), 'admin_artefacts_') === 0
+            && !empty($meta['artefactId'])
+            && ($meta['kind'] ?? '') === 'record'
+            && empty($meta['needsYou']);
+    }
+
     private static function evaluate(array $entry): ?array {
         $now    = time();
         $status = $entry['status'] ?? 'running';
@@ -1023,6 +1041,10 @@ class ActivityService {
             // #917: a finished entry with an action for the person (Open note, Retry, or a notice) stays
             // until it is dismissed, like a failed one (#830). A safety limit removes it after 7 days.
             $ttl = self::isInformationOnly($entry) ? self::DONE_TTL_SECONDS : self::DONE_ACTION_TTL_SECONDS;
+            // #1313: a grouped record (TrayGrouping) stays for its window after the last call, so a later call still joins it.
+            $win = (int)($entry['meta']['groupWindow'] ?? 0);
+            if ($win > 0 && $ttl < $win) $ttl = min($win, 86400);
+            if (self::isAgentNotebookRow($entry)) $ttl = min($ttl, self::NOTEBOOK_ROW_TTL_SECONDS);
             if ($now - (int)($entry['heartbeatAt'] ?? $now) > $ttl) {
                 @unlink(self::pathFor((string)$entry['opId']));
                 return null;
@@ -1129,7 +1151,37 @@ class ActivityService {
         NchanService::ledgerOnly('activity', $data);
     }
 
+    /** @var list<array<string,mixed>>|null while deferPublishes() runs: the pushes that wait for the caller to flush them. */
+    private static ?array $publishQueue = null;
+
+    /**
+     * #1313: run $fn and hold back every publish it causes (each publish is a push over curl to the Nchan socket, which may take seconds).
+     * Returns [what $fn returned, the held pushes]. The caller sends them with flushPublishes() once it has released its lock.
+     * @template T
+     * @param callable():T $fn
+     * @return array{0:T,1:list<array<string,mixed>>}
+     */
+    public static function deferPublishes(callable $fn): array {
+        $outer = self::$publishQueue;
+        self::$publishQueue = [];
+        try {
+            $result = $fn();
+            $held = self::$publishQueue;
+        } finally {
+            self::$publishQueue = $outer;
+        }
+        return [$result, $held];
+    }
+
+    /** Send the pushes that deferPublishes() held back. @param list<array<string,mixed>> $held */
+    public static function flushPublishes(array $held): void {
+        foreach ($held as $data) {
+            try { self::publish($data); } catch (\Throwable $e) { /* best effort, as publish() always was */ }
+        }
+    }
+
     private static function publish(array $data): void {
+        if (self::$publishQueue !== null) { self::$publishQueue[] = $data; return; }
         // The test seam liveForTests = true skips both guards (a box with a tray socket and a live store).
         if (self::$liveForTests !== true) {
             // Skip when nginx's Nchan socket is absent (unit tests, CI containers) —

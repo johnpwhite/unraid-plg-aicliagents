@@ -65,6 +65,8 @@ The third part of the card, **What the Activity tray shows**, has one choice for
 - Some lines always show: approvals, every notice, protection changes, secrets given to a helper, a Relay message that waits behind an open menu, a Continue that you must send with Enter, and data-loss warnings. No choice hides them.
 - When an agent types into a workspace that is not its own helper, or stops one, the line follows the choice **Agent actions on other workspaces**. It shows by default, even when **Changes made by agents** hides lines. What an agent does to its own helpers follows **Changes made by agents**.
 - A line that you hide is also taken off a tray that is already open, and the event list still has it.
+- The tray joins lines that repeat. When an agent changes a setting 30 times in a few minutes, you see one line, "Changed a setting 30 times". Twelve helpers that close one after the other give "12 sub-agents closed". The event list still has every single event. A line about a protection, a secret or an approval is never joined with another.
+- A line about a Notebook change by an agent leaves the tray after one hour, unless the agent marked it as a question for you. The Notebook keeps the change.
 
 For eight kinds, one workspace can differ from the server. Open **Agent rights and limits…** in the "..." menu of the workspace. The section **Activity tray** has one row for each kind. Each row starts with **Use the server default**. A helper workspace follows the workspace that started it, unless you give the helper its own choice.
 
@@ -79,6 +81,8 @@ Only a person changes these choices. An agent cannot. Each change shows in the A
 
 <details>
 <summary>Change history</summary>
+
+- **2026-12-12** — Lines that repeat are joined into one line with a count, and a Notebook line from an agent leaves after one hour. Spec `docs/specs/ACTIVITY_TRAY.md`, issues #1312 and #1313.
 
 - **2026-12-12** — The Settings page has the card **Notices and Activity tray**: the level of Unraid notifications, the two approval limits and a choice for each kind of tray line, with a row for each workspace. Spec `docs/specs/NOTICE_TRAY_SETTINGS.md`, issue #1311.
 

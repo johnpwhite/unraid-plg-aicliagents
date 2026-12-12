@@ -151,7 +151,7 @@ final class WorkspaceReparentService
             self::note($id, $oldParentId, "A person made you a top-level workspace. '$oldParentName' is no longer your parent. You have no time limit or auto-close any more, and your report goes to no parent.$worktreeNote");
         }
         SpawnService::notify("Made top-level: $name", "A person made it a top-level workspace" . ($oldParentName !== '' ? " (it was a sub-agent of $oldParentName)" : '')
-            . ($flagsRemoved ? ' · the unattended flags are removed from its saved arguments' : '') . ($flagsState === 'failed' ? ' · the unattended flags could NOT be removed from its saved arguments: check Session settings' : '') . ($ended > 0 ? " · $ended command request(s) ended" : '') . ($wt !== null ? ' · the worktree is kept' : ''), $id);
+            . ($flagsRemoved ? ' · the unattended flags are removed from its saved arguments' : '') . ($flagsState === 'failed' ? ' · the unattended flags could NOT be removed from its saved arguments: check Session settings' : '') . ($ended > 0 ? " · $ended command request(s) ended" : '') . ($wt !== null ? ' · the worktree is kept' : ''), $id, '', SpawnService::NOTICE_MOVED, $name);
         return ['status' => 'ok', 'action' => 'promote', 'id' => $id, 'name' => $name, 'oldParentId' => $oldParentId, 'oldParentName' => $oldParentName,
             'endedRequests' => $ended, 'unattendedFlagsRemoved' => $flagsRemoved, 'unattendedFlagsState' => $flagsState, 'worktreeKept' => $wt !== null];
     }
@@ -198,7 +198,7 @@ final class WorkspaceReparentService
         self::event('move', $id, $name, '', $parentId, $before);
         self::note($parentId, $id, "A person moved '$name' under you. You are its parent now. You can send it text with the parent tag, send it commands (a person still allows each one), answer its permission prompts and close it without approval. It has no task title, no time limit and no auto-close.");
         self::note($id, $parentId, "A person moved you under '$parentName'. '$parentName' is your parent now. It can send you text with the parent tag. Your work and your session do not change.");
-        SpawnService::notify("Moved under $parentName: $name", 'A person moved it under a parent' . ($ended > 0 ? " · $ended command request(s) ended" : ''), $id);
+        SpawnService::notify("Moved under $parentName: $name", 'A person moved it under a parent' . ($ended > 0 ? " · $ended command request(s) ended" : ''), $id, $parentId, SpawnService::NOTICE_MOVED, $name);
         return ['status' => 'ok', 'action' => 'move', 'id' => $id, 'name' => $name, 'parentId' => $parentId, 'parentName' => $parentName, 'endedRequests' => $ended];
     }
 

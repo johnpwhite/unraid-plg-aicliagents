@@ -40,6 +40,16 @@ final class TrayVisibility
     private const NEVER_TOOLS = ['shfs_guard_protection', 'helper_secret_grant', 'workspace_override', 'aicli_set_workspace_credentials_protection'];
 
     /**
+     * May the records of this agent tool be counted into one row (TrayGrouping, #1313)? Never a protection, a secret, a credential or an
+     * environment tool, and never a tool that is on the never-hidden list: each of those calls keeps its own row, as the audit of who loosened what.
+     */
+    public static function mayGroup(string $tool): bool
+    {
+        if (in_array($tool, self::NEVER_TOOLS, true)) return false;
+        return preg_match('/protection|secret|credential|dm_mode|_env$|guard/', $tool) !== 1;
+    }
+
+    /**
      * The setting for agent actions on a workspace that is NOT the agent's own helper (typing into it or stopping it). A workspace that the agent created (`createdBy`) counts as its own, as in closeOwn.
      * `show` (default) shows such a row even when "Changes made by agents" hides it; `follow` uses the choice of "Changes made by agents".
      * An action on the agent's own helper (a child or a descendant) is an ordinary change and follows "Changes made by agents".
@@ -130,6 +140,8 @@ final class TrayVisibility
         if ($type === 'background_job' || $tool === 'background_job') return 'background_jobs';
         if ($type === 'start') return 'starts';
         if ($tool === 'codex_remote' || strpos($id, 'relay_setup_') === 0) return 'remote';
+        // #1314: an agent that arms or clears its scheduled continue (the hourly heartbeat) is a continue, not "a change by an agent".
+        if (in_array($tool, ['aicli_set_scheduled_continue', 'aicli_clear_scheduled_continue'], true) && strpos($id, 'admin_') === 0 && $kind === 'record') return 'continues';
         if (strpos($id, 'sched_cont_') === 0 || strpos($id, 'transient_') === 0 || $tool === 'transient_error') return 'continues';
         if (strpos($id, 'quota_hold_') === 0) return 'quota_holds';
         if (strpos($id, 'spawn_notice_') === 0) return 'helpers';

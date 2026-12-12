@@ -488,9 +488,15 @@ final class QuotaHoldService
     private static function droppedNotice(string $workspaceId, int $n, string $why): void
     {
         try {
-            $id = 'quota_hold_dropped_' . preg_replace('/[^A-Za-z0-9]/', '', $workspaceId) . '_' . bin2hex(random_bytes(2));
-            ActivityService::register($id, 'system', 'Held messages dropped', ['meta' => ['kind' => 'record', 'workspaceId' => $workspaceId, 'problem' => true]]);
-            ActivityService::finish($id, self::workspaceName($workspaceId) . ' · ' . $n . ' held ' . ($n === 1 ? 'message was' : 'messages were') . ' dropped (' . $why . ').');
+            // #1313: one row for each workspace, with the total of the messages dropped in the last 10 minutes.
+            $id = 'quota_hold_dropped_' . preg_replace('/[^A-Za-z0-9]/', '', $workspaceId);
+            TrayGrouping::within($id, 600, function (array $g) use ($id, $workspaceId, $n, $why): void {
+                $total = $n + (int)($g['prior']['meta']['dropped'] ?? 0);
+                // meta.dropped is the running total of the row; meta.thisCall is what this one call dropped (the ledger event keeps it).
+                ActivityService::register($id, 'system', 'Held messages dropped', ['meta' => ['kind' => 'record', 'workspaceId' => $workspaceId, 'problem' => true,
+                    'dropped' => $total, 'thisCall' => ['dropped' => $n, 'why' => $why]] + TrayGrouping::stamp($g['count'], $g['now'], 600)]);
+                ActivityService::finish($id, self::workspaceName($workspaceId) . ' · ' . $total . ' held ' . ($total === 1 ? 'message was' : 'messages were') . ' dropped (' . $why . ').');
+            });
         } catch (\Throwable $e) { /* best effort */ }
     }
 

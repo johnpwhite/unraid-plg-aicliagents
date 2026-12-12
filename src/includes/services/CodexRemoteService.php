@@ -400,7 +400,7 @@ final class CodexRemoteService {
             if (empty($side['workspace_upgrade_blocks'])) unset($side['workspace_upgrade_blocks']);
             self::writeSidecar($side);
             $unit = static fn(string $v): string => $v === 'default' ? 'the server value' : $v . ' seconds';
-            self::record('Upgrade block of a Codex workspace changed', 'Workspace ' . $id . ': ' . $unit($was) . ' is now ' . $unit($value) . '. The server value is ' . self::defaults()['upgrade_block_seconds'] . ' seconds.');
+            self::record('Upgrade block of a Codex workspace changed', 'Workspace ' . $id . ': ' . $unit($was) . ' is now ' . $unit($value) . '. The server value is ' . self::defaults()['upgrade_block_seconds'] . ' seconds.', '', $id);
             return true;
         });
         return $ok === true ? ['status' => 'ok'] : ['status' => 'error', 'message' => 'Could not save the choice. Try again.'];
@@ -435,7 +435,7 @@ final class CodexRemoteService {
             if ($value === 'default') unset($side['workspace_upgrade_stops'][$id]); else $side['workspace_upgrade_stops'][$id] = $value;
             if (empty($side['workspace_upgrade_stops'])) unset($side['workspace_upgrade_stops']);
             self::writeSidecar($side);
-            self::record('Upgrade stops Codex workspace server changed', 'Workspace ' . $id . ': ' . $was . ' is now ' . $value . '. The server default is ' . (self::defaults()['upgrade_stop'] ? 'On' : 'Off') . '.');
+            self::record('Upgrade stops Codex workspace server changed', 'Workspace ' . $id . ': ' . $was . ' is now ' . $value . '. The server default is ' . (self::defaults()['upgrade_stop'] ? 'On' : 'Off') . '.', '', $id);
             return true;
         });
         return $ok === true ? ['status' => 'ok'] : ['status' => 'error', 'message' => 'Could not save the choice. Try again.'];
@@ -651,7 +651,7 @@ final class CodexRemoteService {
         if ($count !== self::DEFERRAL_WARN_AT) return;
         $out['deferral_warned'][] = $id;
         LogService::log("Codex Remote could not start the app-server of workspace $id in $count passes in a row: each pass ran out of time before it. It starts first in the next pass.", LogService::LOG_WARN, 'CodexRemoteService');
-        try { self::record('Codex service start is late', 'Workspace ' . $id . ': the start was pushed to the next pass ' . $count . ' times. Check that the server is not overloaded.'); }
+        try { self::record('Codex service start is late', 'Workspace ' . $id . ': the start was pushed to the next pass ' . $count . ' times. Check that the server is not overloaded.', '', $id); }
         catch (\Throwable $e) { /* the log line above is the record */ }
     }
 
@@ -1460,14 +1460,30 @@ final class CodexRemoteService {
     }
 
     /** One tray record and one ledger event. Never a private key. */
-    private static function record(string $title, string $detail, string $who = ''): void {
+    /** Titles of the records that never group: they are the audit of who may reach the box or of what a workspace shares. */
+    private const UNGROUPED_RECORDS = ['Device key', 'Share Codex workspace changed', 'Show in ChatGPT Remote changed'];
+
+    private static function record(string $title, string $detail, string $who = '', string $workspaceId = ''): void {
         try {
             if (class_exists(EventLedger::class)) EventLedger::append('codex_remote.changed', [], $title, ['detail' => $detail]);
             if (class_exists(ActivityService::class)) {
-                $opId = 'codexremote_' . bin2hex(random_bytes(4));
                 $by = $who === 'system' ? ['agentName' => 'Plugin'] : ['agentName' => 'You'];
-                ActivityService::register($opId, 'admin', $title, ['meta' => ['tool' => 'codex_remote', 'kind' => 'record', 'by' => $by]]);
-                ActivityService::finish($opId, $detail);
+                // #1313: records of one kind for one workspace share ONE row with a count. The records of UNGROUPED_RECORDS never group.
+                $ungrouped = false;
+                foreach (self::UNGROUPED_RECORDS as $prefix) { if (strpos($title, $prefix) === 0) { $ungrouped = true; break; } }
+                if ($ungrouped) {
+                    $opId = 'codexremote_' . bin2hex(random_bytes(4));
+                    ActivityService::register($opId, 'admin', $title, ['meta' => ['tool' => 'codex_remote', 'kind' => 'record', 'by' => $by]]);
+                    ActivityService::finish($opId, $detail);
+                    return;
+                }
+                $opId = 'codexremote_' . substr(md5($title . "\0" . $workspaceId), 0, 12);
+                TrayGrouping::within($opId, TrayGrouping::WINDOW_SECONDS, static function (array $g) use ($opId, $title, $detail, $by): void {
+                    $meta = ['tool' => 'codex_remote', 'kind' => 'record', 'by' => $by, 'thisCall' => ['title' => $title, 'detail' => $detail]]
+                        + TrayGrouping::stamp($g['count'], $g['now']);
+                    ActivityService::register($opId, 'admin', $g['count'] > 1 ? $title . ' ' . TrayGrouping::times($g['count']) : $title, ['meta' => $meta]);
+                    ActivityService::finish($opId, $detail);
+                });
             }
         } catch (\Throwable $e) {
             // Best effort: a record never fails the change.

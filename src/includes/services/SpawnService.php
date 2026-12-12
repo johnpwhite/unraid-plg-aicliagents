@@ -451,23 +451,68 @@ class SpawnService
         }
     }
 
+    /** The kind of a helper notice (the tray groups by it). */
+    public const NOTICE_CLOSED = 'closed';
+    public const NOTICE_LIMIT = 'limit';
+    public const NOTICE_MOVED = 'moved';
+
     /**
      * One Activity tray record that names the parent (R15). Used by the paths that no tool call starts, for
      * example the supervisor sweep that closes a sub-agent. A tool call gets its tray record from
      * AdminMcpTools::recordChangeAudit(), so a tool path never calls this (one notice for each step).
+     *
+     * #1313: the caller names the kind ($kind, a NOTICE_ constant), never the title. Notices of the kinds closed and moved for one parent
+     * share ONE row with a count ("12 sub-agents closed") and the helper names. A notice of the kind limit is a problem and keeps its
+     * own row for each helper. A notice with no kind keeps its own row too.
      */
-    public static function notify(string $title, string $detail, string $workspaceId = '', string $parentWorkspaceId = ''): void
+    public static function notify(string $title, string $detail, string $workspaceId = '', string $parentWorkspaceId = '', string $kind = '', string $name = '', string $noun = 'sub-agent'): void
     {
+        $noun = $noun === 'workspace' ? 'workspace' : 'sub-agent';   // the two nouns never share a row
         try {
-            $opId = 'spawn_notice_' . bin2hex(random_bytes(4));
-            ActivityService::register($opId, 'admin', $title, ['meta' => [
+            $problem = $kind === self::NOTICE_LIMIT;   // NOTICE_TRAY_SETTINGS.md: "Only problems" keeps a helper that passed its limit.
+            $meta = [
                 'tool' => 'aicli_spawn_workspace', 'kind' => 'record', 'workspaceId' => $workspaceId,
                 // NOTICE_TRAY_SETTINGS.md: a closed helper has no record any more, so the row names its parent for the tray settings.
                 'parentWorkspaceId' => $parentWorkspaceId,
-                'problem' => stripos($title, 'time limit') !== false,   // NOTICE_TRAY_SETTINGS.md: "Only problems" keeps a helper that passed its limit.
+                'problem' => $problem,
                 'by' => ['agentName' => 'The plugin', 'workspaceName' => ''],
-            ]]);
-            ActivityService::finish($opId, $detail);
+                // The ledger event of this call keeps the whole title and detail, whatever the row shows.
+                'thisCall' => ['title' => $title, 'detail' => $detail],
+            ];
+            if (!in_array($kind, [self::NOTICE_CLOSED, self::NOTICE_MOVED], true)) {
+                $opId = 'spawn_notice_' . bin2hex(random_bytes(4));
+                ActivityService::register($opId, 'admin', $title, ['meta' => $meta]);
+                ActivityService::finish($opId, $detail);
+                return;
+            }
+            // A close is keyed by noun and parent. A move is keyed by the NEW parent; a promotion has no parent, so all promotions share one key.
+            $key = $kind === self::NOTICE_MOVED
+                ? ($parentWorkspaceId !== '' ? $parentWorkspaceId : 'person')
+                : ($parentWorkspaceId !== '' ? $parentWorkspaceId : $workspaceId);
+            $opId = 'spawn_notice_' . $kind . '_' . ($kind === self::NOTICE_CLOSED ? TrayGrouping::part($noun) . '_' : '') . TrayGrouping::part($key);
+            $helperName = $name !== '' ? $name : $title;
+            $kept = strpos($detail, 'worktree is kept') !== false;
+            TrayGrouping::within($opId, TrayGrouping::WINDOW_SECONDS, function (array $g) use ($opId, $kind, $noun, $title, $detail, $meta, $helperName, $kept): void {
+                $label = $title;
+                if ($g['count'] > 1) {
+                    // The helpers of the row, newest first, with the note that a worktree is kept (like the pages of a Notebook batch row).
+                    $list = is_array($g['prior']['meta']['helpers'] ?? null) ? $g['prior']['meta']['helpers'] : [];
+                    array_unshift($list, ['name' => $helperName, 'kept' => $kept]);
+                    $meta['helpers'] = array_slice($list, 0, 20);
+                    $label = $g['count'] . ' ' . ($kind === self::NOTICE_CLOSED ? $noun . 's closed' : 'workspaces changed place');
+                    $names = array_map(static fn($h) => (string)($h['name'] ?? ''), $meta['helpers']);
+                    $detail = implode(', ', array_slice($names, 0, 3));
+                    if ($g['count'] > 3) $detail .= ' and ' . ($g['count'] - 3) . ' more';
+                    $keptNames = array_values(array_filter(array_map(static fn($h) => !empty($h['kept']) ? (string)($h['name'] ?? '') : '', $meta['helpers'])));
+                    if ($keptNames !== []) {
+                        $detail .= ' · the worktree is kept for ' . implode(', ', array_slice($keptNames, 0, 3)) . (count($keptNames) > 3 ? ' and ' . (count($keptNames) - 3) . ' more' : '');
+                    }
+                } else {
+                    $meta['helpers'] = [['name' => $helperName, 'kept' => $kept]];
+                }
+                ActivityService::register($opId, 'admin', $label, ['meta' => $meta + TrayGrouping::stamp($g['count'], $g['now'])]);
+                ActivityService::finish($opId, $detail);
+            });
         } catch (\Throwable $e) {
             // Best effort.
         }
@@ -2403,7 +2448,7 @@ class SpawnService
         if ($runId === '') {
             self::emit('workspace.helper_closed', ['workspaceId' => $id, 'agentId' => $agentId],
                 "$noun '$name' closed", ['parent' => (string)($spawn['parent'] ?? ''), 'worktreeKept' => $worktree['kept'], 'branch' => $worktree['branch']]);
-            if ($notify) self::notify("$noun closed: " . $name, $detail, $id, (string)($spawn['parent'] ?? ''));
+            if ($notify) self::notify("$noun closed: " . $name, $detail, $id, (string)($spawn['parent'] ?? ''), self::NOTICE_CLOSED, $name, $noun === 'Workspace' ? 'workspace' : 'sub-agent');
             $parentId = (string)($spawn['parent'] ?? '');
             if ($parentId !== '') {   // #1279
                 $parentPath = (string)(self::findRecord($parentId)['path'] ?? '');
@@ -2539,7 +2584,7 @@ class SpawnService
         elseif (!empty($wt['removed'])) $outcome = 'the worktree was removed';
         else $outcome = 'no worktree';
         $title = "$callerName closed its $noun $name";
-        self::notify($title, $outcome, $id, $caller);
+        self::notify($title, $outcome, $id, $caller, self::NOTICE_CLOSED, $name, $noun);
         self::systemNotify('AICliAgents: ' . $title, $outcome);
         return $r + ['closedBy' => $callerName, 'approval' => 'not needed: you created this workspace'];
     }
@@ -2624,7 +2669,7 @@ class SpawnService
                 $detail = 'closed by a person' . ($parentName !== '' ? " · started by $parentName" : '');
                 if ($worktree['kept']) $detail .= ' · the worktree is kept: ' . $worktree['reason'];
                 elseif ($worktree['removed']) $detail .= ' · the worktree was removed';
-                self::notify('Sub-agent workspace closed: ' . $name, $detail, $id, (string)($spawn['parent'] ?? ''));
+                self::notify('Sub-agent workspace closed: ' . $name, $detail, $id, (string)($spawn['parent'] ?? ''), self::NOTICE_CLOSED, $name);
             }
             return ['helper' => true, 'workspaceId' => $id, 'worktree' => $worktree];
         } catch (\Throwable $e) {
@@ -2798,7 +2843,7 @@ class SpawnService
                         else AgentRelayService::directMessage($id, $parentId, $text);
                     } catch (\Throwable $e) { /* the event is the record */ }
                 }
-                self::notify('Sub-agent over its time limit: ' . $name, 'by ' . (string)($s['parent_name'] ?? '') . " · limit $max minutes", $id, $parentId);
+                self::notify('Sub-agent over its time limit: ' . $name, 'by ' . (string)($s['parent_name'] ?? '') . " · limit $max minutes", $id, $parentId, self::NOTICE_LIMIT, $name);
                 // SETTINGS_2026_11.md S3: the action that a person chose for the time limit. The default only notifies.
                 $action = self::timeoutAction();
                 if ($action !== 'notify' && empty($s['run']['runId'])) {

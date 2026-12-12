@@ -85,7 +85,7 @@ final class AgentActionAudit
                             ['code' => 'burst_folded', 'message' => 'These calls are included in the minute summary.']);
                         if (self::appendLine($summary)) {
                             $priorBurst['summaryWritten'] = true;
-                            $after[] = ['row' => $summary, 'kind' => 'rate_limited', 'count' => $count];
+                            $after[] = ['row' => $summary, 'kind' => 'rate_limited', 'count' => $count, 'failed' => (int)($priorBurst['failedFolded'] ?? 0)];
                         }
                     }
                     if ($now - (int)($priorBurst['lastAt'] ?? 0) > 120
@@ -135,6 +135,8 @@ final class AgentActionAudit
                         if ($burst['calls'] === self::FULL_CALLS_PER_MINUTE) $burst['template'] = $row;
                     } else {
                         $folded = true;
+                        // #1313: a folded call that FAILED is counted apart, so the tray still shows a failure when the successes fold into one row.
+                        if ($outcome !== 'ok') $burst['failedFolded'] = (int)($burst['failedFolded'] ?? 0) + 1;
                         if (!isset($burst['template']) || !is_array($burst['template'])) {
                             $burst['template'] = self::row(0, $now, $surface, $tool, $tier, $identity, $target,
                                 $recordedOutcome, $reasonData, $safeArgs, $resultId);
@@ -153,9 +155,16 @@ final class AgentActionAudit
             foreach ($after as $effect) {
                 $row = $effect['row'];
                 self::appendLedger($row, $effect['count']);
+                // #1313: a tool whose tray records are grouped has its true count on the grouped row, so it gets no second roll-up row.
+                // The action record and the ledger still have the roll-up. A folded call that failed is never hidden: the tray gets a
+                // row that counts the failed calls (a success folds into the grouped row, a failure keeps a row of its own).
                 if ($effect['kind'] === 'rate_limited') {
-                    self::recordTrayRollup((array)($row['actor'] ?? $identity), (string)($row['tool'] ?? $tool), $effect['count'], $now,
-                        'rate_limited');
+                    $rowTool = (string)($row['tool'] ?? $tool);
+                    if (!AdminMcpTools::groupsRecords($rowTool, (string)($row['tier'] ?? $tier))) {
+                        self::recordTrayRollup((array)($row['actor'] ?? $identity), $rowTool, $effect['count'], $now, 'rate_limited');
+                    } elseif ((int)($effect['failed'] ?? 0) > 0) {
+                        self::recordTrayRollup((array)($row['actor'] ?? $identity), $rowTool, (int)$effect['failed'], $now, 'failed');
+                    }
                 }
             }
             if ($outcome === 'refused' && $currentTrayCount > 0) {
@@ -399,13 +408,15 @@ final class AgentActionAudit
         $agentName = (string)($identity['agentName'] ?? '') ?: 'an agent';
         $window = $kind === 'refused' ? intdiv($now, 600) : intdiv($now, 60);
         $group = $kind === 'refused' ? $workspaceId : $workspaceId . "\0" . $tool;
-        $opId = 'agent_action_' . ($kind === 'refused' ? 'refused_' : 'burst_') . substr(hash('sha256', $group . "\0" . $window), 0, 32);
+        $opId = 'agent_action_' . ($kind === 'refused' ? 'refused_' : ($kind === 'failed' ? 'failed_' : 'burst_')) . substr(hash('sha256', $group . "\0" . $window), 0, 32);
         if ($kind === 'refused') {
             $sentence = self::refusalSentence((string)($identity['workspaceName'] ?? ''), $tool, $args, $reasonMessage);
             $label = $count === 1
                 ? $sentence
                 : (trim((string)($identity['workspaceName'] ?? '')) === '' ? 'A workspace' : 'Workspace "' . $workspaceName . '"')
                     . ": $count requests were refused. Last: " . $sentence;
+        } elseif ($kind === 'failed') {
+            $label = ($count === 1 ? '1 call' : "$count calls") . " by $agentName in $workspaceName failed";
         } else {
             $label = ($count === 1 ? '1 call' : "$count calls") . " by $agentName in $workspaceName "
                 . ($count === 1 ? 'was' : 'were') . ' grouped';
@@ -418,6 +429,7 @@ final class AgentActionAudit
             'agentActionRollup' => true,
         ];
         if ($kind !== 'refused') $meta['by'] = ['agentName' => $agentName, 'workspaceName' => $workspaceName];
+        if ($kind === 'failed') { $meta['problem'] = true; $detail = 'The full list is in the record of agent actions.'; }
         ActivityService::register($opId, 'admin', $label, ['meta' => $meta]);
         ActivityService::finish($opId, $detail);
     }

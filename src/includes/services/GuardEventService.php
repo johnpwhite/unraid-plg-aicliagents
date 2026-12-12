@@ -231,12 +231,16 @@ class GuardEventService
                 EventLedger::append('guard.credentials.masked', ['workspaceId' => $workspaceId], $summary, $data, ['type' => 'system', 'user' => 'credential-view']);
             }
             if (class_exists(ActivityService::class)) {
-                $opId = 'guard_credentials_masked_' . preg_replace('/[^A-Za-z0-9]/', '', $workspaceId) . '_' . bin2hex(random_bytes(3));
-                ActivityService::register($opId, 'admin', $title, ['meta' => [
-                    'tool' => 'credential_view', 'kind' => 'record', 'workspaceId' => $workspaceId,
-                    'by' => ['agentName' => 'Plugin', 'workspaceName' => $name],
-                ]]);
-                ActivityService::finish($opId, $paths === [] ? 'No listed credential paths existed to mask.' : 'Masked ' . count($paths) . ' credential path(s) in the workspace view.');
+                // #1313: one row for each workspace and day, with a count ("Credentials hidden in a workspace view 5 times").
+                $opId = 'guard_credentials_masked_' . preg_replace('/[^A-Za-z0-9]/', '', $workspaceId) . '_' . date('Ymd', TrayGrouping::now());
+                TrayGrouping::within($opId, 3600, static function (array $g) use ($opId, $title, $workspaceId, $name, $paths): void {
+                    ActivityService::register($opId, 'admin', $g['count'] > 1 ? $title . ' ' . TrayGrouping::times($g['count']) : $title, ['meta' => [
+                        'tool' => 'credential_view', 'kind' => 'record', 'workspaceId' => $workspaceId,
+                        'by' => ['agentName' => 'Plugin', 'workspaceName' => $name],
+                        'thisCall' => ['title' => $title, 'paths' => count($paths)],
+                    ] + TrayGrouping::stamp($g['count'], $g['now'], 3600)]);
+                    ActivityService::finish($opId, $paths === [] ? 'No listed credential paths existed to mask.' : 'Masked ' . count($paths) . ' credential path(s) in the workspace view.');
+                });
             }
         } catch (\Throwable $e) {
             LogService::log('credential view record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'GuardEventService');
