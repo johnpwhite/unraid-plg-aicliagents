@@ -328,6 +328,11 @@ class SpawnService
         $caller = self::callerId();
         if ($caller === '') return null;
         if ((string)($record['createdBy'] ?? '') === $caller) return null;
+        // #1291: a top-level workspace that an agent made (create-and-start, create) keeps `createdBy` human, because
+        // `createdBy` is the parent tie (drawer nesting, close powers, helper rules). `createdVia` is server-owned and
+        // names the maker. The maker may stop it. This grants no more than stop: delete, input, prompt answers and
+        // every setting still need a person or the parent tie.
+        if ((string)($record['createdVia'] ?? '') === $caller) return null;
         $name = (string)($record['name'] ?? $record['id'] ?? 'that workspace');
         return "Only the workspace that created '$name', or a person, may stop it.";
     }
