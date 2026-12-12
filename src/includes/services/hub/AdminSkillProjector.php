@@ -978,10 +978,28 @@ person's Notebook. The person reads it, ticks it, answers it and comments on it.
 
 ## Terminal or Notebook?
 
-- **Terminal:** a short answer, a status line, a question you need answered now.
+- **Terminal:** a short answer, a status line, and every question you need
+  answered before you can go on.
 - **Notebook:** anything a person must follow (a manual test script), keep (a
-  design, a how-to), compare (options in a table), decide (a form), or look up
-  later (the login and URLs of the app under test).
+  design, a how-to), compare (options in a table), or look up later (the login
+  and URLs of the app under test), and the record of a decision.
+
+## Questions: ask in the terminal first
+
+1. **Ask in the terminal by default.** When you need an answer to go on, ask
+   it in the terminal. Use your own question feature when your agent has one
+   (a multiple-choice or yes/no prompt); the person answers it there.
+2. **Use a Notebook form only when you do not want to stop.** Put a question
+   in a Notebook `form` with `needsYou: true` only when you can go on with
+   other work while it waits. Say in the terminal, in one line, that the
+   question is in the Notebook.
+3. **Bring it back when you are blocked.** When your work comes to a point
+   where it cannot go on without that answer, and the Notebook form is still
+   not answered, ask the same question in the terminal with your question
+   feature. Say that it is the open question from the Notebook.
+4. **Keep the two in step.** When the person answers in the terminal, write
+   the answer on the Notebook card and clear `needsYou`. Never ask the same
+   question in both places at the same time.
 
 When you make one, tell the person where it is. Say: "I put it in your
 Notebook: artefact:<id>". The terminal makes `artefact:<id>` a link.
