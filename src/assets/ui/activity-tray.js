@@ -717,8 +717,10 @@
         // #1294: ONE button row and ONE button size for every card (ACTIVITY_TRAY.md "Card buttons"): 8 px gaps, 32 px high
         // (44 px on a touch screen and on a phone), the same text size, a visible focus ring. The look has three variants:
         // plain, .deliver (the primary action) and .approve (the affirmative decision).
-        + '.btns { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }'
-        + '.btn { cursor: pointer; box-sizing: border-box; min-height: 32px; padding: 4px 14px; font-size: 12px; line-height: 1.2; border-radius: 4px; white-space: nowrap;'
+        // John, 12 Dec 2026: on a desktop the buttons keep the original small rounded look (3 px x 10 px, 11 px text).
+        // 24 px is the smallest target that WCAG 2.2 AA allows. A touch screen and a phone get 44 px (rules below).
+        + '.btns { margin-top: 7px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }'
+        + '.btn { cursor: pointer; box-sizing: border-box; min-height: 24px; padding: 3px 10px; font-size: 11px; line-height: 1.2; border-radius: 4px; white-space: nowrap;'
         + '  border: 1px solid var(--border-color, #555); background: transparent; color: inherit; }'
         + '.btn:hover { background: rgba(255,255,255,0.06); }'
         + '.btn:focus-visible { outline: 2px solid var(--orange, #e68a00); outline-offset: 1px; }'
