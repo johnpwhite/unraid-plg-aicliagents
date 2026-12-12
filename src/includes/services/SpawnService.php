@@ -455,6 +455,8 @@ class SpawnService
     public const NOTICE_CLOSED = 'closed';
     public const NOTICE_LIMIT = 'limit';
     public const NOTICE_MOVED = 'moved';
+    /** #1325: a notice that asks the person to act (for example a task that was not sent). Never hidden, never grouped. */
+    public const NOTICE_ACTION = 'action';
 
     /**
      * One Activity tray record that names the parent (R15). Used by the paths that no tool call starts, for
@@ -479,6 +481,12 @@ class SpawnService
                 // The ledger event of this call keeps the whole title and detail, whatever the row shows.
                 'thisCall' => ['title' => $title, 'detail' => $detail],
             ];
+            if ($kind === self::NOTICE_ACTION) {
+                // #1325: the person must act, so no tray setting hides it.
+                $meta['never'] = true;
+                $meta['needsYou'] = true;
+                $meta['problem'] = true;
+            }
             if (!in_array($kind, [self::NOTICE_CLOSED, self::NOTICE_MOVED], true)) {
                 $opId = 'spawn_notice_' . bin2hex(random_bytes(4));
                 ActivityService::register($opId, 'admin', $title, ['meta' => $meta]);
@@ -1378,7 +1386,7 @@ class SpawnService
                 $title = ($name !== '' ? $name : $id) . ': OpenCode 2 started on ' . self::$modelRefused . ', not ' . $wanted . '. The task was not sent.';
                 $deliveryNote = $title . ' Choose the model in the workspace, then send: ' . $firstLine;
                 LogService::log("OpenCode 2 helper $id shows '" . self::$modelRefused . "' and not '$wanted'; the task was not typed.", LogService::LOG_WARN, 'SpawnService');
-                self::notify($title, 'Choose the model in the workspace, then send: ' . $firstLine, $id);
+                self::notify($title, 'Choose the model in the workspace, then send: ' . $firstLine, $id, '', self::NOTICE_ACTION, $name);
             } elseif (!$typed) {
                 $delivery = 'pane_input_pending';
                 $deliveryNote = 'The pane was not ready in time, so the first line was not typed. Use aicli_send_input to send: ' . $firstLine;
