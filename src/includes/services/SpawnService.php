@@ -54,6 +54,14 @@ class SpawnService
     public const ANSWER_GAP_SECONDS = 2;
     /** The longest the spawn call waits for the pane of an agent without a prompt flag to be ready. */
     public const PANE_WAIT_SECONDS = 30;
+    /** #1288: the longest wait for the OpenCode 2 footer to show the chosen model before the task is typed. */
+    public const MODEL_WAIT_SECONDS = 30;
+    /** #1288: with no known display name, the footer must stay unchanged for this many seconds. */
+    public const MODEL_STABLE_SECONDS = 3;
+    /** @var string|null #1288: the footer text when the last typeFirstLine() refused to type because the model was wrong; null otherwise. */
+    public static ?string $modelRefused = null;
+    /** @var callable|null fn(string $id): ?array{model:string,names:list<string>}. Replaces the lookup of the model an OpenCode 2 helper should show. */
+    public static $opencode2Expect = null;
     /** A reported sub-agent or script run closes only after this many seconds, so its last reply can finish. */
     public const CLOSE_AFTER_REPORT_SECONDS = 5;
 
@@ -1306,8 +1314,19 @@ class SpawnService
         if ($started['ok'] && $promptMode === AgentLaunchProfile::PROMPT_NONE) {
             // #1226: an OpenCode 2 sub-agent closes its own "What's new" box before its task is typed; a person's workspace keeps it.
             $closeReleaseNotes = $agentId === 'opencode2' && $noun === 'sub-agent workspace';
-            $typed = self::typeFirstLine($agentId, $id, $firstLine, null, $closeReleaseNotes);
-            if (!$typed) {
+            // #1288: the OpenCode 2 screen shows a built-in default model for a few seconds, and a message sent then runs on it.
+            // The wait covers every OpenCode 2 start with a task: a helper, a script run and a top-level workspace that a tool made.
+            $expect = $agentId === 'opencode2' ? self::expectedOpencode2Model($id) : null;
+            $typed = self::typeFirstLine($agentId, $id, $firstLine, null, $closeReleaseNotes, $expect);
+            if (!$typed && self::$modelRefused !== null && $expect !== null) {
+                $delivery = 'pane_input_pending';
+                $wanted = $expect['names'] !== [] ? implode(' ', $expect['names']) : $expect['model'];
+                $name = ConfigService::workspaceName($id);
+                $title = ($name !== '' ? $name : $id) . ': OpenCode 2 started on ' . self::$modelRefused . ', not ' . $wanted . '. The task was not sent.';
+                $deliveryNote = $title . ' Choose the model in the workspace, then send: ' . $firstLine;
+                LogService::log("OpenCode 2 helper $id shows '" . self::$modelRefused . "' and not '$wanted'; the task was not typed.", LogService::LOG_WARN, 'SpawnService');
+                self::notify($title, 'Choose the model in the workspace, then send: ' . $firstLine, $id);
+            } elseif (!$typed) {
                 $delivery = 'pane_input_pending';
                 $deliveryNote = 'The pane was not ready in time, so the first line was not typed. Use aicli_send_input to send: ' . $firstLine;
             } else {
@@ -1440,6 +1459,40 @@ class SpawnService
         return $needle === '' ? null : strpos($norm($screen), $needle) !== false;
     }
 
+    /** #1288: the model text of the OpenCode 2 footer line now on the screen, or null. */
+    private static function footerModelText(string $agentId, string $id): ?string
+    {
+        try {
+            $screen = self::$paneCapture !== null
+                ? (string)(self::$paneCapture)($agentId, $id)
+                : TmuxService::plainPaneText(TmuxService::capturePaneRaw($agentId, $id));
+        } catch (\Throwable $e) {
+            return null;
+        }
+        return Opencode2ModelState::footerModel($screen);
+    }
+
+    /**
+     * #1288: the model an OpenCode 2 helper should show in its footer, or null when it has no model of its own.
+     * `names` are the display names from the models cache (model, then provider); empty when they are unknown.
+     *
+     * @return array{model:string,names:list<string>}|null
+     */
+    private static function expectedOpencode2Model(string $id): ?array
+    {
+        if (self::$opencode2Expect !== null) return (self::$opencode2Expect)($id);
+        try {
+            $record = self::findRecord($id);
+            $ocUser = (string)(getAICliConfig()['user'] ?? 'root');
+            $home = UtilityService::getWorkDir($ocUser !== '' ? $ocUser : 'root') . '/home';
+            $want = Opencode2ModelState::wanted($record, (string)($record['path'] ?? ''), $home);
+            if ($want === null) return null;
+            return ['model' => $want['model'], 'names' => Opencode2ModelState::displayNames($home, $want['model'])];
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
     private static function releaseNotesVisible(string $agentId, string $id): bool
     {
         try {
@@ -1459,12 +1512,18 @@ class SpawnService
      * is ready. The wait is bounded; the call does not block longer than PANE_WAIT_SECONDS (or $waitSeconds, 0 for
      * one check). CommandApprovalService types an approved command line through this method too.
      */
-    public static function typeFirstLine(string $agentId, string $id, string $firstLine = self::FIRST_LINE, ?int $waitSeconds = null, bool $closeReleaseNotes = false): bool
+    public static function typeFirstLine(string $agentId, string $id, string $firstLine = self::FIRST_LINE, ?int $waitSeconds = null, bool $closeReleaseNotes = false, ?array $expect = null): bool
     {
+        self::$modelRefused = null;
         $wait = $waitSeconds ?? self::$paneWaitSeconds ?? self::PANE_WAIT_SECONDS;
-        $deadline = self::now() + $wait;
+        $start = self::now();
+        // #1288: with an expected model, the pane may also wait for the footer to show it.
+        $deadline = $start + $wait + ($expect !== null ? self::MODEL_WAIT_SECONDS : 0);
+        $modelDeadline = $start + self::MODEL_WAIT_SECONDS;
         $sleep = self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); };
         $escapeSent = false;
+        $shown = null;
+        $shownSince = $start;
         do {
             if ($closeReleaseNotes && self::releaseNotesVisible($agentId, $id)) {
                 if (!$escapeSent) {
@@ -1474,6 +1533,30 @@ class SpawnService
                 }
                 $sleep(1000);
                 continue;
+            }
+            if ($expect !== null) {
+                $now = self::now();
+                $footer = self::footerModelText($agentId, $id);
+                if ($footer !== $shown) { $shown = $footer; $shownSince = $now; }
+                if ($footer !== null) {
+                    $names = array_values(array_filter((array)($expect['names'] ?? []), static fn($n): bool => is_string($n) && $n !== ''));
+                    if ($names !== []) {
+                        $lower = mb_strtolower($footer);
+                        $match = true;
+                        foreach ($names as $n) if (strpos($lower, mb_strtolower($n)) === false) { $match = false; break; }
+                    } else {
+                        $match = ($now - $shownSince) >= self::MODEL_STABLE_SECONDS;
+                    }
+                    if (!$match) {
+                        if ($now >= $modelDeadline) {
+                            self::$modelRefused = $footer;
+                            return false;
+                        }
+                        $sleep(1000);
+                        continue;
+                    }
+                }
+                // No footer on the screen at all: the layout is unknown, so the normal readiness check decides.
             }
             $gate = self::gate($agentId, $id);
             if ($gate['ready']) {

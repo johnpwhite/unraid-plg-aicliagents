@@ -802,7 +802,11 @@ class AgentRegistry {
                 'binary_fallback' => "$agentBase/opencode2/node_modules/.bin/opencode2",
                 'plugin_args' => '--standalone',
                 'resume_cmd' => "{binary} {plugin_args} {args} -s {chatId}",
-                'resume_latest' => "{binary} {plugin_args} {args} --continue",
+                // #1288: OpenCode 2 keeps sessions per git project, and every worktree of a repo shares one project.
+                // `--continue` then resumed an older session of that project, with its old model (Seaglass). A workspace
+                // with no saved chat id starts a new session instead, so the model the plugin put first applies.
+                // Resume only goes through `-s <chatId>` (resume_cmd). Same shape as Muse Code below.
+                'resume_latest' => "{binary} {plugin_args} {args}",
                 'env_prefix' => 'OPENCODE',
                 'changelog_url' => 'https://github.com/anomalyco/opencode/releases',
                 // Same variable as OpenCode 1. The string is in the 2.2.0 binary (grep, 27 Oct 2026); the effect is not run.
@@ -820,7 +824,11 @@ class AgentRegistry {
                     'model'      => ['via' => 'state', 'note' => 'OpenCode 2 takes its model as provider/model (for example opencode-go/deepseek-v4.1-flash). Without one, a sub-agent uses the "model" key in ~/.local/share/opencode2-xdg/config/opencode/opencode.json.'],
                     'effort'     => ['via' => 'state'],
                     'unattended' => ['flags' => '--auto', 'needs_setting' => 'spawn_allow_unattended', 'capability' => 'launch.unattended'],
-                    'prompt'     => ['mode' => 'flag:--prompt', 'capability' => 'launch.prompt'],
+                    // #1288 (recorded 11 Dec 2026, OpenCode 2 v2.5.0): with `--prompt` the binary ignores the `model` key
+                    // and the model state file, and runs the task on its built-in free default (OpenCode Zen). Without
+                    // `--prompt` the chosen model is used. So the task is not on the command line: the mode is 'none',
+                    // and the plugin types the fixed first line (a pointer to .aicli-task/TASK.md) into the ready pane.
+                    'prompt'     => ['mode' => 'none'],
                 ],
             ],
             'kilocode' => [

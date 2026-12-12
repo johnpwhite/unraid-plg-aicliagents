@@ -103,9 +103,50 @@ final class Opencode2ModelState
             }
         }
         $by = (string)($record['createdBy'] ?? '');
-        if ($record !== null && $by !== '' && $by !== 'human') {
+        // #1288: a top-level workspace that an agent made with a tool (`createdVia`) is not a person's workspace: it
+        // has `createdBy` human, but it gets the global model like a helper does.
+        $viaTool = $record !== null && (string)($record['createdVia'] ?? '') !== '';
+        if ($record !== null && (($by !== '' && $by !== 'human') || $viaTool)) {
             $gm = self::configModel(self::globalConfigFile($home));
             if ($gm !== '') return ['model' => $gm, 'variant' => '', 'source' => 'global'];
+        }
+        return null;
+    }
+
+    /**
+     * #1288: the display names that the footer of the OpenCode 2 screen shows for a model, read from its models cache
+     * (`<home>/.cache/opencode/models.json`: `.<provider>.models.<modelId>.name` and `.<provider>.name`).
+     * Returns the names that are known, in the order model, provider. An unknown name is left out.
+     *
+     * @return list<string>
+     */
+    public static function displayNames(string $home, string $model): array
+    {
+        if (preg_match(self::MODEL_RE, $model) !== 1) return [];
+        $raw = @file_get_contents(rtrim($home, '/') . '/.cache/opencode/models.json');
+        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        if (!is_array($data)) return [];
+        [$provider, $modelId] = explode('/', $model, 2);
+        $p = $data[$provider] ?? null;
+        if (!is_array($p)) return [];
+        $m = trim((string)($p['models'][$modelId]['name'] ?? ''));
+        $pn = trim((string)($p['name'] ?? ''));
+        if ($m === '') return [];
+        return $pn === '' ? [$m] : [$m, $pn];
+    }
+
+    /**
+     * #1288: the model text of the footer line of an OpenCode 2 screen ("Build auto · Iceman Contributor Free OpenCode Go"),
+     * read from the bottom rows. Null when no footer line shows. The screen starts on a built-in default and switches to
+     * the saved model a few seconds later, and a message sent before the switch runs on the default.
+     */
+    public static function footerModel(string $screen): ?string
+    {
+        $lines = preg_split('/\R/', rtrim($screen)) ?: [];
+        foreach (array_slice(array_reverse($lines), 0, 8) as $line) {
+            if (preg_match('/\bBuild(?: auto)?\s*·\s*(\S.*?)\s*$/u', $line, $m) === 1) {
+                return (string)preg_replace('/\s+/u', ' ', $m[1]);
+            }
         }
         return null;
     }
