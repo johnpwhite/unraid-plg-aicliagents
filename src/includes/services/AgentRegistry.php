@@ -683,6 +683,22 @@ class AgentRegistry {
                 // To block all update paths, including manual updates, set
                 // DISABLE_UPDATES instead." We use the stronger of the two on purpose.
                 'default_envs' => ['IS_SANDBOX' => '1', 'DISABLE_UPDATES' => '1'],
+                // CLOSE_CONFIRMATION_CHECK.md (#1286), texts recorded from Claude Code 2.1.340 on prod02:
+                // close_busy_patterns (PASSIVE, no key sent): while a background shell or task runs, the footer always shows
+                //   "  ⏵⏵ auto mode on · 1 shell · ↓ to manage" (default mode: "  ⏸ manual mode on · 1 shell · ↓ to manage").
+                //   The segment after a "·" is read in the rows below the prompt box. A narrow pane (30 columns) hides it,
+                //   so the close reads again after its own resize to 220 columns.
+                // close_confirm_patterns (ACTIVE): the SECOND Ctrl-C opens "The following will stop when you exit:" with the
+                //   items, "1. Exit and stop tasks / 2. Move to background and exit / 3. Stay" and "Enter to confirm · Esc to cancel".
+                //   Escape cancels it and Claude stays running.
+                // The first Ctrl-C only shows "ctrl+c again to exit" for under 1 s: it is not a signal.
+                'close_busy_patterns' => [
+                    '/(?:^|· )(\d+) (?:background )?(shells?|tasks?|agents?|monitors?)(?= ·|\s*$)/iuD',
+                ],
+                'close_confirm_patterns' => [
+                    '/The following will stop when you exit/iu',
+                    '/Esc to cancel/iu',
+                ],
                 // AGENT_SPAWN_WORKSPACE.md R4: how a helper workspace of this agent gets its model, its
                 // unattended flag and its first prompt. Flags checked against the Claude Code CLI reference
                 // (https://code.claude.com/docs/en/cli-reference): `--model`, `--dangerously-skip-permissions`

@@ -78,6 +78,8 @@ class PendingAgentUpgradeService
                 'version' => $version,
                 'backup_dest' => $backupDest,
                 'requested_at' => time(),
+                // #1286: why the upgrade waits ("<workspace>: has 1 background shell running"); every later status line keeps it.
+                'reason' => $reason,
             ];
             if (!AtomicWriteService::writeJson(self::requestPath($agentId), $request)) {
                 return ['status' => 'error', 'message' => 'Could not save queued upgrade', 'active_sessions' => $activeSessions];
@@ -211,7 +213,7 @@ class PendingAgentUpgradeService
                 ? (array)$seams['sessions']($agentId)
                 : TerminalService::listActiveSessionsForAgent($agentId);
             if ($sessions !== []) {
-                self::setQueuedStatus($agentId, count($sessions), $seams);
+                self::setQueuedStatus($agentId, count($sessions), $seams, (string)($request['reason'] ?? ''));
                 return 'waiting';
             }
 
@@ -231,7 +233,7 @@ class PendingAgentUpgradeService
                 ? (array)$seams['sessions']($agentId)
                 : TerminalService::listActiveSessionsForAgent($agentId);
             if ($sessions !== []) {
-                self::setQueuedStatus($agentId, count($sessions), $seams);
+                self::setQueuedStatus($agentId, count($sessions), $seams, (string)($request['reason'] ?? ''));
                 return 'waiting';
             }
 

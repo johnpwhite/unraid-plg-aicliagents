@@ -218,6 +218,8 @@ Use this when an agent does not react. Press Esc in the terminal first. If that 
 
 If the agent looks busy, you see **The agent looks busy. Restart it anyway?**. Press **Restart anyway** to go on. The plugin refuses the restart while an upgrade of the agent runs.
 
+If the agent has background work, for example a shell that still runs, you see **The agent has background work. Restart it anyway?**. The text gives the words of the agent, for example "Claude Code has 1 background shell running (sleep 900). Restarting now stops it." Nothing has closed. Press **Restart anyway** to stop that work and restart, or **Cancel** to let it finish. **Restart with a new conversation** and **Close** ask the same question, with the buttons **Restart anyway** and **Close anyway**. Today only Claude Code reports this. The other agents restart and close as before.
+
 #### How a conversation resumes
 
 When you close a workspace, the plugin reads from the exit screen or from the files of the agent which conversation the workspace was in. It saves that for the pair of agent and folder. **Resume** in the picker opens that conversation. The agents differ in how they name a conversation, and the plugin handles each one.
@@ -251,6 +253,8 @@ The row keeps its name, its place, its settings and its Relay address. The plugi
 
 1. Open the row menu and select **Close**.
 2. Expect: the row leaves the drawer at once. The plugin then stops the agent. It asks the agent to exit cleanly, reads the conversation identifier from the exit screen, and saves it. This can take several seconds.
+
+If Claude Code still has a background shell or task, the row comes back and you see **The agent has background work. Close anyway?** with the words of the agent. Press **Close anyway** to stop that work and close, or **Cancel**.
 
 If the agent is working, the page first asks **{name} is working. Close it anyway?**. It says that the conversation is saved and that you can resume it later. Press **Close workspace** to go on, or **Cancel**. An idle agent closes with no question. The setting **Ask before closing a busy workspace** (Settings, Protections) turns this question off.
 
@@ -392,6 +396,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-12-11** — **Restart and resume**, **Restart with a new conversation** and **Close** stop and ask when Claude Code still has a background shell or task. The question gives its words and the button **Restart anyway** or **Close anyway**. An upgrade of the agent waits until no workspace of it has background work. Spec `docs/specs/CLOSE_CONFIRMATION_CHECK.md`, issue #1286.
 - **2026-12-08** — A stopped helper terminal gives the Start action. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #1229.
 
 - **2026-12-05** — On a phone the drawer is wider, a name has one line and slides under your finger, and the voice mail count and the clock are marks. The row menu has **Play N unheard**. Spec `docs/specs/DRAWER_ROW_PHONE_DENSITY.md`.

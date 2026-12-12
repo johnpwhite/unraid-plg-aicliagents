@@ -1341,7 +1341,14 @@ class TerminalHandler {
                 // (opencode/agy/claude). Single source of truth so the two close paths
                 // can never drift on resume capture again (the upgrade path used to do
                 // disk-only, silently dropping resume for all scrape-only agents).
-                $capturedId = self::captureResumeForClose($sessName, $tmuxSock, $tmuxBin, $agentId, $path, $ctx);
+                // #1286: only a person's close checks (close_check=1); busy_ok=1 is "anyway".
+                $refusal = null;
+                $doCheck = self::$suppressOnClose && ($_GET['close_check'] ?? '0') === '1' && ($_GET['busy_ok'] ?? '0') !== '1';
+                $capturedId = self::captureResumeForClose($sessName, $tmuxSock, $tmuxBin, $agentId, $path, $ctx, $doCheck, $refusal);
+                if ($refusal !== null) {
+                    \AICliAgents\Services\ContinueHold::clearStoppedWhileIdle($safeId);
+                    return self::closeConfirmRefusal((string)$agentId, $refusal, (string)($_GET['action'] ?? '') === 'graceful_close' ? 'close' : 'restart');
+                }
 
                 // NOW set the sentinel and unblock the shell's "Press ENTER" read
                 // so the relaunch loop exits cleanly instead of timing out after
@@ -1630,15 +1637,21 @@ class TerminalHandler {
      *
      * @return string|null the captured resume id (also saved for (path,agent)), or null.
      */
-    public static function captureResumeForClose(string $sessName, string $tmuxSock, string $tmuxBin, string $agentId, string $path, string $ctx = ''): ?string {
+    public static function captureResumeForClose(string $sessName, string $tmuxSock, string $tmuxBin, string $agentId, string $path, string $ctx = '', bool $confirmCheck = false, ?array &$refusal = null): ?string {
         if ($sessName === '') return null;
+        $closingId = self::sessionIdFromSessionName($sessName, $agentId);
+        // #1286 (A): with $confirmCheck (a person's Close / Restart / Apply) read the screen BEFORE any mark, resize or key.
+        // Background work in the agent's footer refuses the close: no key is sent. $refusal carries the agent's own words.
+        $baseline = $confirmCheck ? (self::closeScreen($tmuxSock, $sessName) ?? '') : '';
+        $refusal = $confirmCheck ? self::closeFooterInfo($baseline, $agentId) : null;
+        if ($confirmCheck) self::closeCheckLog('footer, window as the person left it', $baseline, $agentId, $ctx);
+        if ($refusal !== null) { self::closeRefused($refusal, false, $sessName, $tmuxSock, $closingId, $agentId, $ctx); return null; }
         // Where the saved id came from decides how it may be saved: a screen-scraped id is
         // this workspace's own; a disk id is the folder's newest (RESUME_IDENTITY_PER_WORKSPACE.md V3).
         $fromDisk = false;
         // #814: tell the agent shell a close has started BEFORE any exit key. The close sentinel
         // is set only after the scrape below; without this mark a Ctrl-D that ends the shell's
         // "Press ENTER" read sends the loop round again and the agent starts a second time.
-        $closingId = self::sessionIdFromSessionName($sessName, $agentId);
         if ($closingId !== '') {
             @mkdir(dirname(self::closingFlagPath($closingId)), 0755, true);
             @touch(self::closingFlagPath($closingId));
@@ -1656,6 +1669,7 @@ class TerminalHandler {
         // lines in a way tmux's -J flag cannot always re-join cleanly.
         // Resizing here guarantees the full resume line fits on one row.
         \AICliAgents\Services\ProcessManager::runTmuxForSocket($tmuxSock, ['resize-window', '-t', $sessName, '-x', '220', '-y', '50'], 8);
+        if ($confirmCheck && self::closeWideLook($sessName, $tmuxSock, $closingId, $agentId, $ctx, $baseline, $refusal)) return null;
 
         // #837: an agent that documents its own exit command (registry `exit_command`, e.g.
         // Factory droid `/quit`) gets it typed first. The generic keys below stay as the fallback.
@@ -1674,6 +1688,9 @@ class TerminalHandler {
         \AICliAgents\Services\ProcessManager::runTmuxForSocket($tmuxSock, ['send-keys', '-t', $sessName, 'C-c'], 8);
         usleep(150000);
         \AICliAgents\Services\ProcessManager::runTmuxForSocket($tmuxSock, ['send-keys', '-t', $sessName, 'C-c'], 8);
+        // #1286 (B): the second Ctrl-C opens a menu in an agent that has background work. Poll for it before Ctrl-D.
+        $refusal = $confirmCheck ? self::closeMenuCheck($sessName, $tmuxSock, $tmuxBin, $agentId, $baseline, $closingId, $ctx) : null;
+        if ($refusal !== null) return null;
         // Bug #1071: Antigravity CLI ignores Ctrl-C and exits only on Ctrl-D.
         // Sending Ctrl-D x2 covers both the agy single-press (REPL line) and
         // double-press (exit confirmation) conventions. For agents that
@@ -1683,7 +1700,7 @@ class TerminalHandler {
         \AICliAgents\Services\ProcessManager::runTmuxForSocket($tmuxSock, ['send-keys', '-t', $sessName, 'C-d'], 8);
         usleep(150000);
         \AICliAgents\Services\ProcessManager::runTmuxForSocket($tmuxSock, ['send-keys', '-t', $sessName, 'C-d'], 8);
-        aicli_log("captureResumeForClose: sent Ctrl-C x2 + Ctrl-D x2 (Bug #1071) | $ctx", AICLI_LOG_DEBUG, "TerminalHandler");
+        aicli_log("captureResumeForClose: sent the exit keys (Ctrl-C, Ctrl-D; Bug #1071, #1286) | $ctx", AICLI_LOG_DEBUG, "TerminalHandler");
 
         // Capture with up to 3 retries - agents that stream their exit
         // screen character-by-character can be caught mid-render on the
@@ -1768,6 +1785,130 @@ class TerminalHandler {
         return $capturedId !== '' ? $capturedId : null;
     }
 
+    /** #1286: the screen text of a session now, or null when it cannot be read. */
+    private static function closeScreen(string $tmuxSock, string $sessName): ?string {
+        $out = \AICliAgents\Services\ProcessManager::runTmuxForSocket($tmuxSock,
+            ['capture-pane', '-p', '-J', '-S', '-200', '-t', $sessName], 8);
+        return $out === null ? null : (string)$out;
+    }
+
+    /**
+     * #1286 (A): the background work the footer of this screen shows, or null.
+     *
+     * @return array{what:string,items:list<string>,line:string}|null
+     */
+    private static function closeFooterInfo(string $screen, string $agentId): ?array {
+        $busy = \AICliAgents\Services\CloseConfirmCheck::busyFooter($screen, $agentId);
+        return $busy === null ? null : ['what' => $busy['what'], 'items' => $busy['items'], 'line' => $busy['what']];
+    }
+
+    /**
+     * #1286: does this session's agent show background work? Sends no key. Used by the upgrade, which looks at
+     * every workspace of an agent before it closes any of them.
+     *
+     * @return array{what:string,items:list<string>,line:string}|null
+     */
+    public static function closeBusyReason(string $sessName, string $tmuxSock, string $agentId): ?array {
+        $screen = self::closeScreen($tmuxSock, $sessName);
+        return $screen === null ? null : self::closeFooterInfo($screen, $agentId);
+    }
+
+    /**
+     * #1286 (B): after the second exit key, read the screen for up to 1.5 s. An exited agent ends the wait first.
+     * A NEW line of the agent's confirmation menu refuses the close: Escape cancels the menu and the agent stays.
+     *
+     * @return array{what:string,items:list<string>,line:string}|null
+     */
+    private static function closeMenuCheck(string $sessName, string $tmuxSock, string $tmuxBin, string $agentId, string $previous, string $closingId, string $ctx): ?array {
+        // R3: an agent with no confirmation patterns closes as today, with no extra wait.
+        if (\AICliAgents\Services\CloseConfirmCheck::patterns($agentId, 'close_confirm_patterns') === []) return null;
+        $safeId = self::sessionIdFromSessionName($sessName, $agentId);
+        $lastRow = '';
+        for ($i = 0; $i < 10; $i++) {
+            usleep(150000);
+            if (!\AICliAgents\Services\ProcessManager::paneHasLiveAgent($sessName, $tmuxBin, $safeId, $tmuxSock)) {
+                aicli_log("closeCheck (menu): the agent had exited after " . ($i + 1) . " look(s); no menu seen (#1286) | $ctx", AICLI_LOG_INFO, "TerminalHandler");
+                return null;
+            }
+            $now = self::closeScreen($tmuxSock, $sessName);
+            if ($now === null) {
+                aicli_log("closeCheck (menu): the screen could not be read; the close goes on (#1286) | $ctx", AICLI_LOG_WARN, "TerminalHandler");
+                return null;
+            }
+            $lastRow = $now;
+            $line = \AICliAgents\Services\CloseConfirmCheck::detect($previous, $now, $agentId);
+            if ($line !== null) {
+                $items = \AICliAgents\Services\CloseConfirmCheck::listedItems($now);
+                $info = ['what' => 'background work', 'items' => $items, 'line' => $line];
+                self::closeRefused($info, true, $sessName, $tmuxSock, $closingId, $agentId, $ctx);
+                return $info;
+            }
+            $previous = $now;
+        }
+        $rows = implode(' | ', \AICliAgents\Services\CloseConfirmCheck::footerLines($lastRow));
+        aicli_log("closeCheck (menu): no confirmation menu in 1.5 s; the rows below the prompt box were '" . mb_substr($rows, 0, \AICliAgents\Services\CloseConfirmCheck::LOG_LINE) . "' (#1286) | $ctx", AICLI_LOG_INFO, "TerminalHandler");
+        return null;
+    }
+
+    /**
+     * #1286 (A2): the second footer look, after the plugin's own resize to 220 columns and before any exit key.
+     * A narrow pane hides the footer: Claude Code 2.1.340 at 30 columns shows "⏵⏵ bypass permissions on ·" and drops
+     * "1 shell · ↓ to manage", so the first look (which must send nothing and resize nothing) can miss background
+     * work. At 220 columns the footer is whole again after about 0.1 s. Only an agent with footer patterns pays the
+     * 0.3 s (R3). On a refusal this restores the window and the closing mark and returns true ($refusal is set).
+     * $baseline becomes the wide screen.
+     */
+    private static function closeWideLook(string $sessName, string $tmuxSock, string $closingId, string $agentId, string $ctx, string &$baseline, ?array &$refusal): bool {
+        if (\AICliAgents\Services\CloseConfirmCheck::patterns($agentId, 'close_busy_patterns') === []) return false;
+        usleep(300000);
+        $wide = self::closeScreen($tmuxSock, $sessName) ?? '';
+        self::closeCheckLog('footer, window resized to 220 columns', $wide, $agentId, $ctx);
+        $refusal = self::closeFooterInfo($wide, $agentId);
+        if ($refusal !== null) { self::closeRefused($refusal, false, $sessName, $tmuxSock, $closingId, $agentId, $ctx); return true; }
+        if ($wide !== '') $baseline = $wide;
+        return false;
+    }
+
+    /**
+     * #1286: say in the log what a footer look saw (INFO): whether the footer matched, and the footer rows read.
+     * Nothing is logged for an agent with no patterns.
+     */
+    private static function closeCheckLog(string $when, string $screen, string $agentId, string $ctx): void {
+        $d = \AICliAgents\Services\CloseConfirmCheck::describe($screen, $agentId);
+        if ($d === null) return;
+        aicli_log("closeCheck ($when): footer matched " . ($d['matched'] ? 'yes' : 'no') . "; footer rows '" . $d['footer'] . "' (#1286) | $ctx", AICLI_LOG_INFO, "TerminalHandler");
+    }
+
+    /**
+     * #1286: a refused close. A key was sent only for the menu ($keySent): Escape cancels it. The window goes back to
+     * the size the shell set, the closing mark goes, and the Activity tray gets one finished entry.
+     */
+    private static function closeRefused(array $info, bool $keySent, string $sessName, string $tmuxSock, string $closingId, string $agentId, string $ctx): void {
+        if ($keySent) \AICliAgents\Services\ProcessManager::runTmuxForSocket($tmuxSock, ['send-keys', '-t', $sessName, 'Escape'], 8);
+        \AICliAgents\Services\ProcessManager::runTmuxForSocket($tmuxSock, ['set-option', '-w', '-t', $sessName, 'window-size', 'latest'], 8);
+        if ($closingId !== '') @unlink(self::closingFlagPath($closingId));
+        $line = (string)($info['line'] ?? '');
+        aicli_log("captureResumeForClose: the agent has background work ('$line'); nothing was closed (#1286) | $ctx", AICLI_LOG_WARN, "TerminalHandler");
+        try {
+            $verb = (string)($_GET['action'] ?? '') === 'graceful_close' ? 'Close' : 'Restart';
+            $name = $closingId !== '' ? \AICliAgents\Services\ConfigService::workspaceName($closingId) : '';
+            $opId = 'close_confirm_' . preg_replace('/[^a-z0-9_]/i', '_', $closingId) . '_' . bin2hex(random_bytes(4));
+            \AICliAgents\Services\ActivityService::register($opId, 'admin', $verb . ' stopped: ' . self::agentDisplayName($agentId) . ' has background work', ['meta' => ['tool' => 'close_confirm', 'kind' => 'record', 'workspaceId' => $closingId]]);
+            \AICliAgents\Services\ActivityService::finish($opId, ($name !== '' ? $name . ' · ' : '') . $line);
+        } catch (\Throwable $e) {
+            // A tray write must never change the refusal.
+        }
+    }
+
+    /**
+     * #1286: the answer the person sees, with the agent's own words. $action is 'close' or 'restart'.
+     *
+     * @param array{what:string,items:list<string>,line:string} $info
+     */
+    public static function closeConfirmRefusal(string $agentId, array $info, string $action = 'restart'): array {
+        return ['status' => 'busy', 'reason' => 'close_confirm', 'confirm_line' => (string)($info['line'] ?? ''), 'action' => $action,
+            'message' => \AICliAgents\Services\CloseConfirmCheck::message(self::agentDisplayName($agentId), (string)($info['what'] ?? 'background work'), (array)($info['items'] ?? []), $action)];
+    }
     /**
      * Agents whose conversation id is read from their own files on disk, never
      * from the exit screen (Forgejo #448). Codex prints no resume hint, so a
@@ -2018,7 +2159,8 @@ class TerminalHandler {
             // terminal, so agents whose id is not present in browser state still
             // resume precisely. `_fresh_` belongs exclusively to Start New Session
             // and is deliberately converted to auto-resume here.
-            self::gracefulClose($id);
+            $closed = self::gracefulClose($id);
+            if (($closed['reason'] ?? '') === 'close_confirm') return $closed;
             // gracefulClose persisted the authoritative pane/disk capture for this
             // workspace. Resolve it through ConfigService at launch rather than
             // trusting a browser-held id that may predate an in-TUI /resume switch.
@@ -2240,6 +2382,8 @@ class TerminalHandler {
             // of the first stamp); a failed restart leaves nothing to hold, so clear it.
             \AICliAgents\Services\ContinueHold::afterRestart($id, $result);
         }
+        // #1286: the agent asked to confirm the exit. Nothing was closed; the person may answer "Restart anyway".
+        if (($result['reason'] ?? '') === 'close_confirm') return $result;
 
         // 7. Nudge it back to work once it reaches idle. Mirrors DrawerPanel's
         // auto-continue retry ladder (CONTINUE_ON_RESTART.md): up to 8 attempts
@@ -2284,6 +2428,10 @@ class TerminalHandler {
         $results = [];
         foreach ($ids as $wid) {
             $_GET['continue'] = '0';
+            // #1286: moving a workspace stops its agent, so it gets the same background-work check as a person's restart.
+            // Never busy_ok here: a busy workspace is listed as "busy (skipped)" and keeps its old version.
+            $_GET['close_check'] = '1';
+            unset($_GET['busy_ok']);
             $results[$wid] = self::reloadOntoCurrent($wid);
         }
         return ['status' => 'ok', 'agentId' => $agentId] + self::classifySwitchResults($results, $names);
@@ -2409,7 +2557,8 @@ class TerminalHandler {
         $busy = self::takeLaunchLock((string)$id, 'restartFresh');
         if ($busy !== null) return $busy;
         try {
-            self::gracefulClose($id);
+            $closed = self::gracefulClose($id);
+            if (($closed['reason'] ?? '') === 'close_confirm') return $closed;
             $relay = [];
             if (class_exists('\AICliAgents\Services\AgentRelayService')) {
                 try { $relay = \AICliAgents\Services\AgentRelayService::markConversationRestart($safeId, $agentId, $path); }

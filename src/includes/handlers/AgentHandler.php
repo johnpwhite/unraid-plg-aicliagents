@@ -599,6 +599,15 @@ class AgentHandler {
         // agent BEFORE the binary is replaced. Preserves each session's
         // resume id and list them for the UI.
         $preClosed = $force ? self::_closeSessionsForUpgrade($agentId) : [];
+        if ($force && self::$keptRunning !== []) {
+            // #1286: a workspace of this agent shows background work, so NONE was closed and no closed-set record was written.
+            // The upgrade waits in the same queue as for a busy workspace (nothing is replaced under a running agent).
+            $reasons = [];
+            foreach (self::$keptRunning as $kid => $why) $reasons[] = \AICliAgents\Services\ConfigService::workspaceName((string)$kid) . ': ' . $why;
+            \AICliAgents\Services\UtilityService::clearInstallStatus($agentId);
+            $queued = \AICliAgents\Services\PendingAgentUpgradeService::queue($agentId, $version, $backupDest, count($sessions), [], implode('; ', $reasons));
+            return $queued + ['kept_running' => $reasons, 'pre_closed_sessions' => []];
+        }
 
         // Enqueue a home bake before the install so any dirty ZRAM is durable
         // before the binary replacement and potential remount. The supervisor
@@ -667,6 +676,38 @@ class AgentHandler {
     }
 
     /**
+     * #1286: workspaces whose agent shows background work. _closeSessionsForUpgrade() fills it and closes NONE of the
+     * workspaces of the agent then. Map of workspace id => "has 1 background shell running".
+     *
+     * @var array<string,string>
+     */
+    public static array $keptRunning = [];
+
+    /**
+     * #1286: look at EVERY workspace of the agent before the first one closes. Sends no key. A workspace whose agent
+     * shows background work (its footer, per agent in the registry) is listed. One listed workspace means the upgrade
+     * closes none of them: a part-closed set would leave the closed ones without a relaunch record.
+     *
+     * @param array<int,array<string,mixed>> $sessions
+     * @param (callable(string):array{0:string,1:string,2:string})|null $resolve fn(safeId): [sessName, tmuxSock, tmuxBin]
+     * @return array<string,string>
+     */
+    public static function busyBeforeUpgradeClose(array $sessions, string $agentId, ?callable $resolve = null): array
+    {
+        require_once __DIR__ . '/TerminalHandler.php';
+        $busy = [];
+        foreach ($sessions as $s) {
+            $safeId = (string)preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($s['id'] ?? ''));
+            if ($safeId === '') continue;
+            [$sessName, $tmuxSock] = $resolve !== null ? $resolve($safeId) : \AICliAgents\Services\ProcessManager::findTmuxSessionForId($safeId);
+            if ($sessName === '') continue;
+            $info = TerminalHandler::closeBusyReason($sessName, $tmuxSock, $agentId);
+            if ($info !== null) $busy[$safeId] = 'has ' . $info['what'] . ' running';
+        }
+        return $busy;
+    }
+
+    /**
      * Graceful-close every active session using $agentId before its binary
      * is replaced.
      *
@@ -691,8 +732,19 @@ class AgentHandler {
      */
     private static function _closeSessionsForUpgrade(string $agentId, bool $writeManifest = true): array
     {
+        self::$keptRunning = [];
         $sessions = \AICliAgents\Services\TerminalService::listActiveSessionsForAgent($agentId);
         if (empty($sessions)) return [];
+
+        // #1286: an upgrade (not a storage conversion) looks at every workspace first and closes none when one is busy.
+        if ($writeManifest) {
+            $busy = self::busyBeforeUpgradeClose($sessions, $agentId);
+            if ($busy !== []) {
+                self::$keptRunning = $busy;
+                aicli_log("Upgrade: " . count($busy) . " workspace(s) of $agentId have background work; none was closed", AICLI_LOG_INFO);
+                return [];
+            }
+        }
 
         aicli_log("Upgrade: graceful-closing " . count($sessions) . " session(s) for $agentId before install", AICLI_LOG_INFO);
 

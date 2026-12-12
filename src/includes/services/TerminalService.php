@@ -3086,7 +3086,7 @@ class TerminalService {
         if ($sessName !== '') {
             @mkdir(SecretPaths::stateRoot(), 0755, true);
             \AICliAgents\Handlers\TerminalHandler::captureResumeForClose(
-                $sessName, $tmuxSock, $tmuxBin, $agentId, $path, $ctx
+                $sessName, $tmuxSock, $tmuxBin, $agentId, $path, $ctx, false
             );
         }
 
