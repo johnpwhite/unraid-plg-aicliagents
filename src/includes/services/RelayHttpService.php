@@ -177,6 +177,11 @@ class RelayHttpService {
                 // A tool outside the external identity's scope is a JSON-RPC
                 // level error, not a transport failure: the caller is
                 // authenticated, it simply may not use that tool.
+                // #1283: an unknown or missing argument is refused in words; it is never dropped without a word.
+                $argRefusal = McpArgumentGuard::check(RelayMcpTools::definitions(), (string)($params['name'] ?? ''), is_array($args) ? $args : []);
+                if ($argRefusal !== null) {
+                    return self::rpc($id, ['content'=>[['type'=>'text','text'=>json_encode(['status'=>'error','message'=>$argRefusal], JSON_UNESCAPED_SLASHES)]],'isError'=>true]);
+                }
                 return self::rpc($id, RelayMcpTools::toolResult(
                     RelayMcpTools::call((string)($params['name'] ?? ''), $args, $session, $allowed, $principal)
                 ));

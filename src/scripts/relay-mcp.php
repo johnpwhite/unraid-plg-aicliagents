@@ -180,7 +180,12 @@ while (true) {
     }
     if ($method === 'tools/call') {
         try {
-            $result = RelayMcpTools::toolResult(RelayMcpTools::call((string)($params['name'] ?? ''),is_array($params['arguments'] ?? null)?$params['arguments']:[],$session));
+            $relayArgs = is_array($params['arguments'] ?? null) ? $params['arguments'] : [];
+            // #1283: an unknown or missing argument is refused in words; it is never dropped without a word.
+            $argRefusal = \AICliAgents\Services\McpArgumentGuard::check(RelayMcpTools::definitions(), (string)($params['name'] ?? ''), $relayArgs);
+            $result = $argRefusal !== null
+                ? ['content'=>[['type'=>'text','text'=>json_encode(['status'=>'error','message'=>$argRefusal], JSON_UNESCAPED_SLASHES)]],'isError'=>true]
+                : RelayMcpTools::toolResult(RelayMcpTools::call((string)($params['name'] ?? ''),$relayArgs,$session));
         } catch (\Throwable $e) {
             $result = ['content'=>[['type'=>'text','text'=>'Relay tool error: ' . $e->getMessage()]],'isError'=>true];
         }

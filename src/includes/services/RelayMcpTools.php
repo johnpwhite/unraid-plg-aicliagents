@@ -98,6 +98,15 @@ class RelayMcpTools {
             ['name'=>'relay_resolve_request','description'=>'Resolve a previously acknowledged direct request assigned to this workspace.','inputSchema'=>['type'=>'object','properties'=>['request_id'=>$str,'note'=>$str],'required'=>['request_id']]],
             ['name'=>'relay_fail_request','description'=>'Mark a direct request assigned to this workspace as failed.','inputSchema'=>['type'=>'object','properties'=>['request_id'=>$str,'note'=>$str],'required'=>['request_id']]],
         ];
+        // #1283: a small model read `summary` as a short title and put the text in an argument that does not exist.
+        // Every Relay tool says it takes no other argument, and every `summary` says it is the WHOLE text.
+        foreach ($tools as &$t) {
+            $t['inputSchema']['additionalProperties'] = false;
+            if (is_array($t['inputSchema']['properties'] ?? null) && isset($t['inputSchema']['properties']['summary'])) {
+                $t['inputSchema']['properties']['summary'] = ['type' => 'string', 'description' => 'The WHOLE text of the message, request or event, up to ' . AgentRelayService::MAX_SUMMARY . ' bytes. There is no separate body or message argument; anything not in summary is not sent.'];
+            }
+        }
+        unset($t);
         if ($only === null) return $tools;
         return array_values(array_filter($tools, fn(array $t): bool => in_array($t['name'], $only, true)));
     }

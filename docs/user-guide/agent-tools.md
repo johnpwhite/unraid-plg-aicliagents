@@ -145,6 +145,7 @@ See [Home backup and restore](backup-restore.md) and [Home and agent storage](st
 - It cannot send the traffic of a workspace to another server or load other code into it. A tool refuses to set a variable such as `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `LD_PRELOAD` or `GIT_SSH_COMMAND`. The agent can clear such a variable. Only you set it, in the workspace environment in the Manager.
 - It cannot act as another workspace. The plugin finds the workspace of the agent from the running processes, not from a value that the agent can change. A call that names another workspace is refused and written to the plugin log.
 - A direct message can request ordinary work when the inbox mode says **Act if it fits** and the request fits the agent's work and rules. **Information only** keeps a direct message as information. A direct message does not grant the human agreement or approval required for an administrative change.
+- It cannot lose part of a call in silence. A tool call with an argument that the tool does not have, or without an argument that the tool needs, is refused. Nothing runs. The agent gets one plain sentence that names the arguments the tool takes and a hint, for example "Put the whole text in 'summary'" or "Did you mean ...?". The agent then calls the tool again. This applies to the plugin tools and the Relay tools.
 - It cannot make unlimited Notebook changes. The Notebook tools accept at most 60 changes a minute.
 
 ## Two ways to call the same tools
@@ -233,6 +234,7 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 | `$AICLI_ADMIN_COMMAND` is empty. | The workspace started before the tools existed. | Restart the workspace, or run the script by its full path (see above). |
 | A proposal stays in the tray. | It waits for you. | Read it and press **Approve** or **Reject**. |
 | An approved upgrade shows "waiting". | A session still uses the old agent. | Close that session. The plugin finishes the upgrade at once after that. |
+| A tool answers "has no argument ..." or "needs the argument ...". | The agent sent a wrong or missing argument name. The plugin refused the call and did nothing. | No action from you. The agent reads the sentence and calls again. If it repeats the mistake, give it the exact argument names. |
 | A change tool refuses a workspace id. | The id does not exist. A change tool never guesses. | Ask the agent to list the workspaces first. |
 | An agent says voice is off. | The global switch is off, or you muted that workspace. | Turn on **Voice** or unmute the workspace from its **...** menu. |
 | A tool refuses a path. | The path must exist, be readable and be in an allowed place. | Make the folder first, then try again. |
@@ -251,6 +253,7 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 <summary>Change history</summary>
 
 - **2026-12-11** — A parent keeps a list of its sub-agents, and each sub-agent commits under its own git name. Spec `docs/specs/HELPER_LOG.md`, issue #1279.
+- **2026-12-11** — A tool call with an unknown or missing argument is refused in plain words, so an agent never sends half a message. Spec `docs/specs/MCP_ARGUMENT_GUARD.md`, issue #1283.
 - **2026-12-03** — A sub-agent that is still starting shows "Starting…" with its step and no **Start** button, and connects by itself. Spec `docs/specs/DRAWER_LOADING_STATE.md`, issue #1206.
 - **2026-11-27** — A sub-agent start reply may warn that its task names files the sub-agent cannot see. Read the warning and the visible paths. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #1100.
 - **2026-11-24** — A Relay direct message can request ordinary work when its inbox mode allows it. An agent can set its own or a sub-agent's mode to Information only; only a person can loosen the setting. A direct message does not provide the human agreement or approval needed for an administrative change. Spec `docs/specs/RELAY_NOTICE_WORDING.md`, issue #1082.

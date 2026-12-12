@@ -175,7 +175,11 @@ while (true) {
         // every other workspace sharing this generation's adapter.
         try {
             $args = is_array($params['arguments'] ?? null) ? $params['arguments'] : [];
-            $result = AdminMcpTools::toolResult(AdminMcpTools::call((string)($params['name'] ?? ''), $args, 'mcp'));
+            // #1283: an unknown or missing argument is refused in words; it is never dropped without a word.
+            $argRefusal = \AICliAgents\Services\McpArgumentGuard::check(AdminMcpTools::definitions(), (string)($params['name'] ?? ''), $args);
+            $result = $argRefusal !== null
+                ? ['content'=>[['type'=>'text','text'=>json_encode(['status'=>'error','message'=>$argRefusal], JSON_UNESCAPED_SLASHES)]],'isError'=>true]
+                : AdminMcpTools::toolResult(AdminMcpTools::call((string)($params['name'] ?? ''), $args, 'mcp'));
         } catch (\Throwable $e) {
             $result = ['content'=>[['type'=>'text','text'=>'Admin tool error: ' . $e->getMessage()]],'isError'=>true];
         }
