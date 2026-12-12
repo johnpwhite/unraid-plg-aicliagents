@@ -69,7 +69,7 @@
             (function next() {
                 if (i >= items.length) {
                     if (errors.length) fail(errors.join(' '));
-                    else swal({ title: 'Removed', text: 'Freed ' + human(freed) + '.', type: 'success', timer: 2500, showConfirmButton: false });
+                    else aicliSaid('Removed. Freed ' + human(freed) + '.');
                     if (typeof reg.refresh === 'function') reg.refresh();
                     return;
                 }

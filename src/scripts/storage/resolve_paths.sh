@@ -730,6 +730,36 @@ aicli_notice_tray() {
     return 0
 }
 
+# aicli_entity_label <entity> — a plain name for a notice text (#1315).
+# home/root -> "the home of root"; agent/claude-code -> "the agent claude-code". Other values stay as they are.
+aicli_entity_label() {
+    local e="${1:-}"
+    case "$e" in
+        '')       printf '%s\n' "a home or agent" ;;
+        home/*)   printf 'the home of %s\n' "${e#home/}" ;;
+        agent/*)  printf 'the agent %s\n' "${e#agent/}" ;;
+        *)        printf '%s\n' "$e" ;;
+    esac
+}
+
+# aicli_entity_label_cap <entity> — the same name with a capital first letter, for the start of a sentence (#1315).
+aicli_entity_label_cap() {
+    local l first rest
+    l="$(aicli_entity_label "${1:-}")"
+    first="${l:0:1}"; rest="${l:1}"
+    printf '%s%s\n' "$(printf '%s' "$first" | tr '[:lower:]' '[:upper:]')" "$rest"
+}
+
+# aicli_minutes_text <seconds> — "less than a minute", "1 minute", "5 minutes" (#1315).
+aicli_minutes_text() {
+    local s="${1:-0}" m
+    case "$s" in ''|*[!0-9]*) s=0 ;; esac
+    m=$(( s / 60 ))
+    if [ "$m" -lt 1 ]; then printf 'less than a minute\n'
+    elif [ "$m" -eq 1 ]; then printf '1 minute\n'
+    else printf '%s minutes\n' "$m"; fi
+}
+
 # aicli_notice_send <key> <severity> <subject> <description> [link] [identity]
 # Decide, push (if the level says so) and write the tray notice (unless the caller has its own row). Best effort.
 aicli_notice_send() {

@@ -712,8 +712,8 @@ class BootIntegrityService {
         }
 
         $severity = in_array($state, self::CRITICAL_STATES, true) ? 'critical' : 'warning';
-        $subject  = 'AICliAgents boot integrity: ' . $state . ' for ' . $entity;
-        $desc     = self::buildNotificationDescription($entity, $state, $evidence);
+        $subject  = self::noticeSubject($entity, $state);
+        $desc     = self::noticeText($entity, $state, $evidence);
 
         $strict = (string)(ConfigService::getConfig()['boot_integrity_strict'] ?? '1') === '1';
         self::fireNotification($subject, $desc, $severity, self::noticeKeyForState($state, $strict), $key);
@@ -726,36 +726,60 @@ class BootIntegrityService {
         @file_put_contents($notifiedFile, $key . "\n", FILE_APPEND | LOCK_EX);
     }
 
-    private static function buildNotificationDescription(string $entity, string $state, array $evidence): string {
+    /** #1315: a plain name for a notice text. home/root -> "the home of root"; agent/x -> "the agent x". */
+    public static function entityLabel(string $entity): string {
+        if ($entity === '') return 'a home or agent';
+        if (strpos($entity, 'home/') === 0) return 'the home of ' . substr($entity, 5);
+        if (strpos($entity, 'agent/') === 0) return 'the agent ' . substr($entity, 6);
+        return $entity;
+    }
+
+    /** #1315: the subject of a boot check notice. Plain words; no state code and no id. Pure. */
+    public static function noticeSubject(string $entity, string $state): string {
+        $who = self::entityLabel($entity);
+        switch ($state) {
+            case self::STATE_TOTAL_LOSS:       return "AICliAgents: the saved storage of $who is gone";
+            case self::STATE_PARTIAL_LOSS:     return "AICliAgents: some saved layers of $who are missing";
+            case self::STATE_PATH_DRIFT:       return "AICliAgents: the saved storage of $who is in a different place";
+            case self::STATE_LEGACY_UNMANAGED:
+            case self::STATE_UNTRACKED:        return "AICliAgents: found saved layers of $who that the plugin had not recorded";
+            case self::STATE_HOST_MISMATCH:    return "AICliAgents: the saved storage of $who came from another server";
+            case self::STATE_CORRUPT_LAYERS:   return "AICliAgents: the saved layers of $who are damaged";
+            default:                           return "AICliAgents: the start-up check found a problem with $who";
+        }
+    }
+
+    /** #1315: the text of a boot check notice: what happened, why it matters, the next step. No path, id or code. Pure. */
+    public static function noticeText(string $entity, string $state, array $evidence): string {
+        $who      = self::entityLabel($entity);
         $expected = (int)($evidence['expected_count'] ?? 0);
         $active   = (int)($evidence['active_count'] ?? 0);
         $siblings = (int)($evidence['siblings_count'] ?? 0);
-        $path     = $evidence['entity_persist_path'] ?? 'unknown';
-
         switch ($state) {
             case self::STATE_TOTAL_LOSS:
-                return "Manifest expects $expected layer(s) for $entity but none found at $path. "
-                     . ($siblings > 0 ? "$siblings layer(s) in sibling directories. Recovery required." : "No sibling copies found.");
+                return "The start-up check found none of the $expected saved layers of $who. Changes you saved earlier may be lost. "
+                     . ($siblings > 0 ? "$siblings copies were found in other folders. " : "No copies were found in other folders. ")
+                     . "Open the Storage tab to recover it from a copy or a backup. Do not start workspaces for it until you have checked.";
             case self::STATE_PARTIAL_LOSS:
                 $missing = (int)($evidence['missing_count'] ?? ($expected - $active));
-                return "Manifest expects $expected layer(s) for $entity but only $active found at $path. $missing missing.";
+                return "The plugin expected $expected saved layers for $who and found $active. $missing are missing, so some changes may be lost. "
+                     . "Open the Storage tab to see what is left and restore from a backup.";
             case self::STATE_PATH_DRIFT:
-                $mPath = $evidence['manifest_path'] ?? 'unknown';
-                return "Manifest recorded layers at '$mPath' but active path is '$path'. "
-                     . ($siblings > 0 ? "$siblings layer(s) in sibling directories." : "No layers found at either path.");
+                return "The saved layers of $who are not where the plugin settings point. "
+                     . ($siblings > 0 ? "$siblings copies were found in another folder. " : "No copies were found in either place. ")
+                     . "The plugin stopped saving it, so that it does not overwrite anything, until you decide. Open the Storage tab to move the storage back, or change the setting back.";
             case self::STATE_LEGACY_UNMANAGED:
-                $spaths = implode(', ', array_slice($evidence['siblings_paths'] ?? [], 0, 3));
-                return "No manifest entry for $entity but $siblings unmanaged layer(s) found: $spaths.";
             case self::STATE_UNTRACKED:
-                return "Layers found at $path for $entity but none recorded in manifest. Supervisor will attempt recovery.";
+                return "The plugin found saved layers of $who that it had not recorded. It will try to recover them by itself. "
+                     . "No action is needed. If this notice comes again, open the Storage tab.";
             case self::STATE_HOST_MISMATCH:
-                $mId = $evidence['manifest_host_id'] ?? 'unknown';
-                $cId = $evidence['current_host_id'] ?? 'unknown';
-                return "Manifest from host '$mId'; current host is '$cId'. USB may have moved between boxes.";
+                return "The saved layers of $who were made on a different server. The boot USB drive may have moved between servers. "
+                     . "Check that this is the right server. Open the Storage tab before you start workspaces.";
             case self::STATE_CORRUPT_LAYERS:
-                return "Layer integrity check failed for $entity at $path. Manual review required.";
+                return "The check of the saved layers of $who failed, so they may be damaged. "
+                     . "Open the Storage tab and restore it from a backup before you rely on it.";
             default:
-                return "Boot integrity state '$state' detected for $entity at $path.";
+                return "The start-up check found a problem with $who. Open the Storage tab to see the details.";
         }
     }
 

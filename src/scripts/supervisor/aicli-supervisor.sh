@@ -389,6 +389,19 @@ _halt_gate_blocks() {
 # ---------------------------------------------------------------------------
 _NOTIFIED_DIR="${SUPERVISOR_DIR}/.notified"
 
+# _op_plain_name <op> — the name of a storage job for a notice text (#1315). A code word never reaches a person.
+_op_plain_name() {
+    case "${1:-}" in
+        bake|persist)  printf 'save of changes' ;;
+        consolidate)   printf 'storage tidy-up' ;;
+        graduate)      printf 'move to plain folders' ;;
+        backup)        printf 'backup' ;;
+        restore)       printf 'restore' ;;
+        mount)         printf 'storage mount' ;;
+        *)             printf 'storage job' ;;
+    esac
+}
+
 _supervisor_notify() {
     local severity="${1:-warning}"  # warning or critical
     local subject="${2:-AICliAgents Supervisor}"
@@ -972,8 +985,12 @@ _watchdog_check_child() {
 
         _terminate_op_tree "$_CHILD_PID" "$(_op_term_grace)"
 
-        _supervisor_notify "warning" "AICliAgents: a storage job took too long" \
-            "A storage job (${_CHILD_OP}) for ${_CHILD_ENTITY} ran for ${elapsed} seconds. That is longer than its time limit, so the plugin stopped it. Check the Storage tab if this comes again." \
+        local _lbl _opw _mins
+        _lbl="$(aicli_entity_label "$_CHILD_ENTITY")"
+        _opw="$(_op_plain_name "$_CHILD_OP")"
+        _mins="$(aicli_minutes_text "$elapsed")"
+        _supervisor_notify "warning" "AICliAgents: the ${_opw} for ${_lbl} took too long" \
+            "The ${_opw} for ${_lbl} ran for ${_mins}. That is longer than its time limit, so the plugin stopped it before it finished. Try it again from the Storage tab. Check the debug log if this comes again." \
             "op_timeout_${_CHILD_ENTITY}_${_CHILD_OP}" 3600 "" "op_timeout"
 
         if [ "$_CHILD_OP" = "consolidate" ]; then
@@ -983,8 +1000,8 @@ _watchdog_check_child() {
                 "{\"entity\":\"$_CHILD_ENTITY\",\"fail_count\":$count}" 2>/dev/null || true
             if [ "$count" -ge 2 ]; then
                 _write_halt "$_CHILD_ENTITY" "consolidate-disabled" "Two consecutive consolidate kills"
-                _supervisor_notify "critical" "AICliAgents: Consolidation disabled" \
-                    "Consolidation for $_CHILD_ENTITY has failed twice. Auto-consolidation is paused. Use the Storage tab to resume manually." \
+                _supervisor_notify "critical" "AICliAgents: the automatic storage tidy-up for ${_lbl} is paused" \
+                    "The storage tidy-up for ${_lbl} failed twice, so the plugin paused it. Without tidy-ups the saved layers keep growing and use more of the boot disk. Open the Storage tab and run the tidy-up by hand to start it again." \
                     "consolidate_disabled_${_CHILD_ENTITY}" 86400 "" "consolidation_disabled"
                 lifecycle_log "critical" "supervisor" "consolidate_auto_disabled" \
                     "{\"entity\":\"$_CHILD_ENTITY\",\"fail_count\":$count}" 2>/dev/null || true
@@ -1409,8 +1426,10 @@ _op_reconcile() {
         if [ -n "$manifest_stored_path" ] && [ "$manifest_stored_path" != "$persist_path" ] \
            && [ "$_mig_fresh" = "0" ]; then
             _write_halt "$entity" "path_drift" "Manifest path $manifest_stored_path != current $persist_path"
-            _supervisor_notify "critical" "AICliAgents: Storage path drift detected" \
-                "Entity $entity: manifest records path '$manifest_stored_path' but current config resolves to '$persist_path'. Storage halted pending migration." \
+            local _lbl
+            _lbl="$(aicli_entity_label "$entity")"
+            _supervisor_notify "critical" "AICliAgents: the saved storage of ${_lbl} is in a different place than the settings say" \
+                "The saved layers of ${_lbl} are not where the plugin settings point. The plugin stopped saving it, so that it does not overwrite anything, until you decide. Open the Storage tab to see both places. Move the storage back, or change the setting back." \
                 "path_drift_${entity}" 3600 "" "storage_path_drift"
             lifecycle_log "critical" "supervisor" "reconcile_halted_entity" \
                 "{\"entity\":\"$entity\",\"reason\":\"path_drift\",\"manifest_path\":\"$manifest_stored_path\",\"current_path\":\"$persist_path\"}" 2>/dev/null || true
@@ -1616,8 +1635,10 @@ _op_reconcile() {
                 has_missing=1
                 log_error "Reconcile: missing layer $exp_file for entity $entity"
                 _write_halt "$entity" "corrupt_layers" "Expected layer $exp_file not found on disk"
-                _supervisor_notify "critical" "AICliAgents: Missing layer detected" \
-                    "Entity $entity is missing expected layer $exp_file. Storage halted." \
+                local _lbl
+                _lbl="$(aicli_entity_label "$entity")"
+                _supervisor_notify "critical" "AICliAgents: a saved layer of ${_lbl} is missing" \
+                    "A saved file of ${_lbl} is missing from the storage folder, so the changes saved in it may be lost. The plugin stopped saving it. Open the Storage tab to see what is left. Do not delete anything there until you have checked a backup." \
                     "missing_layer_${entity}_${exp_file}" 3600 "" "missing_layer"
                 lifecycle_log "critical" "supervisor" "reconcile_halted_entity" \
                     "{\"entity\":\"$entity\",\"reason\":\"missing_layer\",\"filename\":\"$exp_file\"}" 2>/dev/null || true
@@ -1666,8 +1687,10 @@ _op_reconcile() {
                     integrity_verdict=1
                     log_error "Reconcile: confirmed sha256 mismatch for $exp_file (expected $expected_sha256, got $_LAYER_VERIFY_ACTUAL, identity $_LAYER_VERIFY_IDENTITY)"
                     _write_halt "$entity" "corrupt_layers" "confirmed sha256 mismatch for $exp_file"
-                    _supervisor_notify "critical" "AICliAgents: Layer corruption detected" \
-                        "Entity $entity: layer $exp_file has a confirmed sha256 mismatch. Storage halted." \
+                    local _lbl
+                    _lbl="$(aicli_entity_label "$entity")"
+                    _supervisor_notify "critical" "AICliAgents: a saved layer of ${_lbl} is damaged" \
+                        "A saved file of ${_lbl} does not match its check and is damaged. The plugin stopped saving it so the damage does not spread. Open the Storage tab to restore it from a backup. Do not delete anything there until you have checked the backup." \
                         "sha256_mismatch_${entity}_${exp_file}" 3600 "" "layer_corruption"
                     lifecycle_log "critical" "supervisor" "reconcile_halted_entity" \
                         "{\"entity\":\"$entity\",\"reason\":\"sha256_mismatch\",\"filename\":\"$exp_file\",\"expected_sha256\":\"$expected_sha256\",\"actual_sha256\":\"$_LAYER_VERIFY_ACTUAL\",\"identity\":\"$_LAYER_VERIFY_IDENTITY\"}" 2>/dev/null || true
@@ -2273,8 +2296,10 @@ _op_consolidate() {
 
         if [ "$fail_count" -ge 2 ]; then
             _write_halt "$entity" "consolidate-disabled" "Two consecutive consolidate failures"
-            _supervisor_notify "critical" "AICliAgents: Consolidation disabled" \
-                "Consolidation for $entity has failed twice. Auto-consolidation is paused. Use the Storage tab to resume." \
+            local _lbl
+            _lbl="$(aicli_entity_label "$entity")"
+            _supervisor_notify "critical" "AICliAgents: the automatic storage tidy-up for ${_lbl} is paused" \
+                "The storage tidy-up for ${_lbl} failed twice, so the plugin paused it. Without tidy-ups the saved layers keep growing and use more of the boot disk. Open the Storage tab and run the tidy-up by hand to start it again." \
                 "consolidate_disabled_${entity}" 86400 "" "consolidation_disabled"
             lifecycle_log "critical" "supervisor" "consolidate_auto_disabled" \
                 "{\"entity\":\"$entity\",\"fail_count\":$fail_count}" 2>/dev/null || true
@@ -2738,8 +2763,10 @@ _op_graduate() {
                 "The agent $id is now plain folders. It starts faster and needs no merges. The old layers are kept for ${GRADUATED_RETENTION_DAYS} days; you can remove them sooner in Storage, Boot disk space." \
                 "graduate_ok_${entity}" 3600 "" "convert_done"
         else
+            local _lbl
+            _lbl="$(aicli_entity_label "$entity")"
             _supervisor_notify "normal" "AICliAgents: storage is now plain folders" \
-                "The storage of $entity now uses plain folders, not compressed layers. The old layers are kept for ${GRADUATED_RETENTION_DAYS} days." \
+                "The storage of ${_lbl} now uses plain folders, not compressed layers. The old layers are kept for ${GRADUATED_RETENTION_DAYS} days." \
                 "graduate_ok_${entity}" 3600 "" "convert_done"
         fi
         if [ "$closes_home" -eq 1 ]; then
@@ -2767,14 +2794,17 @@ _op_graduate() {
         log_warn "Graduate precondition failed: $entity (reason=${_OP_DEFER_REASON:-unknown})"
         lifecycle_log "warn" "supervisor" "graduate_precondition_failed" \
             "{\"entity\":\"$entity\",\"defer_reason\":\"${_OP_DEFER_REASON:-}\"}" 2>/dev/null || true
+        local _lbl _lblc
+        _lbl="$(aicli_entity_label "$entity")"
+        _lblc="$(aicli_entity_label_cap "$entity")"
         if [ "$closes_home" -eq 1 ]; then
-            _supervisor_notify "warning" "AICliAgents: Home not converted" \
-                "The home of $id was not converted to plain folders (${_OP_DEFER_REASON:-precondition}). Nothing was changed. The debug log has the details." \
+            _supervisor_notify "warning" "AICliAgents: ${_lbl} was not converted" \
+                "${_lblc} was not converted to plain folders. Nothing was changed. Try again from the Storage tab when no workspace uses it." \
                 "graduate_refused_${entity}" 3600 "" "convert_failed"
         fi
         if [ "$closes_agent" -eq 1 ]; then
-            _supervisor_notify "warning" "AICliAgents: Agent not converted" \
-                "The agent $id was not converted to plain folders (${_OP_DEFER_REASON:-precondition}). Nothing was changed. Its workspaces open again." \
+            _supervisor_notify "warning" "AICliAgents: ${_lbl} was not converted" \
+                "${_lblc} was not converted to plain folders. Nothing was changed. Its workspaces open again. Try again from the Storage tab later." \
                 "graduate_refused_${entity}" 3600 "" "convert_failed"
             _relaunch_agent_convert_set "$id"
         fi
@@ -2799,8 +2829,10 @@ _op_graduate() {
         # A failed agent conversion put the layers back or never touched them:
         # open its workspaces again.
         [ "$closes_agent" -eq 1 ] && _relaunch_agent_convert_set "$id"
-        _supervisor_notify "warning" "AICliAgents: the move to plain folders failed" \
-            "The move of $entity to plain folders failed. Nothing changed: your data stays in its layers. Try again from the Storage tab. The debug log has the details (exit code $exit_code)." \
+        local _lbl
+        _lbl="$(aicli_entity_label "$entity")"
+        _supervisor_notify "warning" "AICliAgents: the move of ${_lbl} to plain folders failed" \
+            "The move of ${_lbl} to plain folders failed. Nothing changed: your data stays where it was. Try again from the Storage tab. The debug log has the details." \
             "graduate_failed_${entity}" 3600 "" "convert_failed"
     fi
 }
@@ -3190,8 +3222,12 @@ _job_finalize() {
             if [ "$g_elapsed" -ge "$g_cap" ] && [ "$reason" = "user_convert" ]; then
                 state="failed"
                 log_warn "Convert job $job_id for $entity still deferred after ${g_elapsed}s (${defer}) — giving up, opening the workspaces again"
-                _supervisor_notify "warning" "AICliAgents: Home not converted" \
-                    "The home of $id could not be converted to plain folders: it stayed busy for $(( g_elapsed / 60 )) minutes (${defer}). Nothing was changed, and its workspaces open again. Try again later." \
+                local _lbl _lblc _mins
+                _lbl="$(aicli_entity_label "$entity")"
+                _lblc="$(aicli_entity_label_cap "$entity")"
+                _mins="$(aicli_minutes_text "$g_elapsed")"
+                _supervisor_notify "warning" "AICliAgents: ${_lbl} was not converted" \
+                    "${_lblc} could not be converted to plain folders: it stayed busy for ${_mins}. Nothing was changed, and its workspaces open again. Try again later from the Storage tab." \
                     "graduate_wait_timeout_${entity}" 3600 "" "convert_failed"
                 lifecycle_log "warn" "supervisor" "graduate_job_wait_exhausted" \
                     "{\"entity\":\"$entity\",\"job_id\":\"$job_id\",\"elapsed_s\":$g_elapsed,\"cap_s\":$g_cap,\"defer_reason\":\"$defer\"}" 2>/dev/null || true
@@ -3200,8 +3236,10 @@ _job_finalize() {
             elif [ "$g_elapsed" -ge "$g_cap" ]; then
                 state="failed"
                 log_warn "Graduate job $job_id for $entity exhausted its 24 h wait budget (${g_elapsed}s >= ${g_cap}s) — failing"
-                _supervisor_notify "warning" "AICliAgents: the move to plain folders timed out" \
-                    "The move of $entity to plain folders waited 24 hours and did not start, because the storage stayed busy (reason: ${defer}). Nothing changed. Try again from the Storage tab when no workspace uses it." \
+                local _lbl
+                _lbl="$(aicli_entity_label "$entity")"
+                _supervisor_notify "warning" "AICliAgents: the move of ${_lbl} to plain folders timed out" \
+                    "The move of ${_lbl} to plain folders waited 24 hours and did not start, because the storage stayed busy. Nothing changed. Try again from the Storage tab when no workspace uses it." \
                     "graduate_wait_timeout_${entity}" 3600 "" "convert_failed"
                 lifecycle_log "warn" "supervisor" "graduate_job_wait_exhausted" \
                     "{\"entity\":\"$entity\",\"job_id\":\"$job_id\",\"elapsed_s\":$g_elapsed,\"cap_s\":$g_cap,\"defer_reason\":\"$defer\"}" 2>/dev/null || true
@@ -3270,8 +3308,10 @@ _job_finalize() {
             elif [ "$uc_elapsed" -ge "$uc_cap" ]; then
                 state="failed"
                 log_warn "User $op job $job_id for $entity kept deferring ($defer) past its ${uc_cap}s wait budget (${uc_elapsed}s) — failing"
-                _supervisor_notify "warning" "AICliAgents: the storage tidy-up did not run" \
-                    "The tidy-up of $entity that you asked for did not run, because a workspace kept the storage busy (reason: ${defer}). Nothing changed. Close the workspace, then try again from the Storage tab." \
+                local _lbl
+                _lbl="$(aicli_entity_label "$entity")"
+                _supervisor_notify "warning" "AICliAgents: the storage tidy-up of ${_lbl} did not run" \
+                    "The tidy-up of ${_lbl} that you asked for did not run, because a workspace kept the storage busy. Nothing changed. Close the workspace, then try again from the Storage tab." \
                     "user_consolidate_wait_timeout_${entity}" 3600 "" "consolidate_incomplete"
                 lifecycle_log "warn" "supervisor" "user_consolidate_wait_exhausted" \
                     "{\"entity\":\"$entity\",\"job_id\":\"$job_id\",\"op\":\"$op\",\"elapsed_s\":$uc_elapsed,\"cap_s\":$uc_cap,\"defer_reason\":\"$defer\"}" 2>/dev/null || true
@@ -3310,8 +3350,11 @@ _job_finalize() {
             if [ "$elapsed" -ge "$wait_cap" ]; then
                 state="failed"
                 log_warn "Mount job $job_id for $entity exhausted storage_target_wait_s (${elapsed}s >= ${wait_cap}s) — failing"
-                _supervisor_notify "warning" "AICliAgents: Storage target wait timed out" \
-                    "The persistence target for $entity did not become available within ${wait_cap}s (last reason: ${defer}). Check that the device/pool is mounted, then reopen the workspace." \
+                local _lbl _mins
+                _lbl="$(aicli_entity_label "$entity")"
+                _mins="$(aicli_minutes_text "$wait_cap")"
+                _supervisor_notify "warning" "AICliAgents: the storage folder for ${_lbl} did not appear, so the workspace cannot open" \
+                    "The storage folder for ${_lbl} did not appear within ${_mins}, so its workspace cannot open. Check that the disk or pool is started, then open the workspace again." \
                     "mount_wait_timeout_${entity}" 3600 "" "storage_target_timeout"
                 lifecycle_log "warn" "supervisor" "mount_job_wait_exhausted" \
                     "{\"entity\":\"$entity\",\"job_id\":\"$job_id\",\"elapsed_s\":$elapsed,\"cap_s\":$wait_cap,\"defer_reason\":\"$defer\"}" 2>/dev/null || true
@@ -3853,8 +3896,8 @@ _check_dirty_pressure() {
         if [ $(( now - _LAST_CRITICAL_NOTIFY )) -ge 1800 ]; then
             _LAST_CRITICAL_NOTIFY=$now
             local total_mb=$(( total_bytes / 1024 / 1024 ))
-            _supervisor_notify "critical" "AICliAgents: Critical storage pressure" \
-                "Critical: ${total_mb}MB of unflushed changes in ZRAM. New sessions are suspended. Existing sessions continue but no new agent starts allowed." \
+            _supervisor_notify "critical" "AICliAgents: too many unsaved changes in memory" \
+                "${total_mb} MB of changes are in memory and not saved yet. If the server restarts now, they are lost. Open workspaces keep running, but new workspaces cannot start. Close workspaces you do not need and wait for the plugin to save. Check the Storage tab if this does not clear." \
                 "_global_critical_pressure" 1800 "" "storage_pressure_critical"
         fi
 

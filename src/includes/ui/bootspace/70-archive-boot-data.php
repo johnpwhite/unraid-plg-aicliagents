@@ -102,9 +102,7 @@
     }
 
     function started(mode) {
-        if (typeof window.swal === 'function') {
-            swal({ title: mode === 'archive' ? 'Archive started' : 'Remove started', text: 'Watch the activity tray for progress.', type: 'success', timer: 3000, showConfirmButton: false });
-        }
+        aicliSaid((mode === 'archive' ? 'The archive started.' : 'The removal started.') + ' Its progress shows in the Activity tray.');
         if (typeof reg.refresh === 'function') setTimeout(reg.refresh, 4000);
     }
 

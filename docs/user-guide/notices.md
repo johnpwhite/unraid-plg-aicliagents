@@ -27,6 +27,10 @@ News is everything else: a tidy-up started or finished, an agent update exists, 
 
 Open any page of the plugin and look at the Activity tray. A notice shows a plain name, what happened and what to do. Select **Dismiss** to remove it. A notice that you do not dismiss stays for seven days at most.
 
+A long list does not run on for ever. The open tray shows the newest 50 lines. The older lines fold into one button, for example **Show 12 older items**. Select it to see them, and select **Hide older items** to fold them again. A line that waits for you (an approval, a failed item, a notice) is never folded.
+
+When you start a job that runs in the background, the page answers with one short line next to the button, for example "Queued. Its progress shows in the Activity tray." It goes by itself after a few seconds. No dialog covers the page. A dialog still opens when something fails, and when the plugin asks you to confirm.
+
 The tray is on the plugin pages only. If you want a pop-up on every Unraid page for more notices, raise the level of Unraid notifications. See the Settings reference.
 
 ## The level of Unraid notifications
@@ -83,6 +87,7 @@ Only a person changes these choices. An agent cannot. Each change shows in the A
 <summary>Change history</summary>
 
 - **2026-12-12** — Lines that repeat are joined into one line with a count, and a Notebook line from an agent leaves after one hour. Spec `docs/specs/ACTIVITY_TRAY.md`, issues #1312 and #1313.
+- **2026-12-12** — The open tray folds the older lines into one button. A queued action and a small answer show a line in the page, not a dialog. The urgent storage, start-up check and health notices use plain words. Specs `docs/specs/ACTIVITY_TRAY.md` and `docs/specs/NOTICE_PLAIN_TEXT.md`, issues #1315, #1316, #1317.
 
 - **2026-12-12** — The Settings page has the card **Notices and Activity tray**: the level of Unraid notifications, the two approval limits and a choice for each kind of tray line, with a row for each workspace. Spec `docs/specs/NOTICE_TRAY_SETTINGS.md`, issue #1311.
 

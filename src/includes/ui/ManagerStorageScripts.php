@@ -321,8 +321,8 @@ function removeOldLayers(user) {
             data: { csrf_token: token, key: g.key }
         }).done(function (r) {
             if (r && r.status === 'ok') {
-                if (typeof window.swal === 'function') swal({ title: 'Removed', text: 'Freed ' + formatSize(Number(g.bytes) || 0) + '.', type: 'success', timer: 2500, showConfirmButton: false });
-            } else if (typeof window.swal === 'function') {
+                aicliSaid('Removed. Freed ' + formatSize(Number(g.bytes) || 0) + '.');
+            } else {
                 swal('Not removed', (r && r.message) || 'The old layers could not be removed.', 'error');
             }
             refreshStats();
@@ -553,9 +553,7 @@ function convertHomeStorage(id) {
     function run(done) {
         aicliAjax('convert_storage', { type: 'home', id: id }, function(r) {
             if (r && r.status === 'queued') {
-                if (typeof window.swal === 'function') {
-                    swal({ title: 'Conversion queued', text: r.message || 'Watch the activity tray for progress.', type: 'info', timer: 3000, showConfirmButton: false });
-                }
+                aicliSaidQueued(r.message);
                 clearChanged();
             } else if (typeof window.swal === 'function') {
                 swal('Not started', (r && r.message) || 'Unknown error. Check the Debug Console.', 'error');
@@ -677,18 +675,18 @@ function persistEntity(type, id) {
         req.done(function(r) {
             if (r && r.status === 'ok' && r.baking && r.job_id) {
                 // Queued path (home persist + agent persist): hand off to the activity tray.
-                swal({ title: "Queued", text: "Queued — watch the activity tray for progress.", type: "info", timer: 2500, showConfirmButton: false });
+                aicliSaidQueued();
                 clearChanged();
                 refreshStats();
             } else if (r && r.status === 'nothing_to_save') {
                 // #567: the save did nothing. Neutral, never the green "Persisted".
-                swal({ title: "Nothing to save", text: r.message || "There were no changes to write.", type: "info", timer: 2500, showConfirmButton: false });
+                aicliSaid(r.message || "Nothing to save. There were no changes to write.");
             } else if (r && r.status === 'emergency') {
                 // #567: the emergency session runs on a temporary home. Warn, do not call it saved.
                 swal({ title: "Not saved", text: r.message || "This session runs on the emergency temporary home. Its work is not kept.", type: "warning", showConfirmButton: true });
             } else if (r && r.status === 'ok') {
                 // Legacy synchronous path (no baking flag) — still used for edge cases.
-                swal({ title: "Persisted", text: "Data persisted.", type: "success", timer: 2000, showConfirmButton: false });
+                aicliSaid("Saved. Your changes are written to disk.");
                 clearChanged();
                 refreshStats();
             } else if (r && r.status === 'busy') {
@@ -709,7 +707,7 @@ function repairStorage(type, id) {
         if (!confirmed) return;
         const action = (type === 'agent') ? 'repair_agent_storage' : 'repair_home_storage';
         aicliAjax(action, (type === 'agent') ? { id: id } : { id: id, user: id }, function(r) {
-            if (r.status === 'ok') swal({ title: "Repaired", text: "Storage stack remounted.", type: "success", timer: 1500, showConfirmButton: false });
+            if (r.status === 'ok') aicliSaid("Repaired. The storage is mounted again.");
             else swal("Repair Failed", r.message, "error");
             refreshStats();
         }).fail(function(x, s, e) {
@@ -741,17 +739,11 @@ function consolidateStorage(type, id) {
         aicliAjax('consolidate_storage', args, function(r) {
             if (r && r.status === 'queued') {
                 // Hand off to the activity tray immediately — no long spin.
-                swal({
-                    title: 'Consolidating ' + id + '’s home',
-                    text: r.message || 'Queued — watch the activity tray for progress.',
-                    type: 'info',
-                    timer: 2500,
-                    showConfirmButton: false
-                });
+                aicliSaidQueued(r.message);
                 clearChanged();
             } else if (r && r.status === 'ok') {
                 // Non-home consolidate (agent) or legacy synchronous path — truthful.
-                swal({ title: "Queued", text: r.message || 'Consolidation queued.', type: 'info', timer: 4000, showConfirmButton: false });
+                aicliSaidQueued(r.message);
                 clearChanged();
             } else {
                 swal('Failed', (r && r.message) || 'Unknown error. Check debug.log.', 'error');
@@ -948,7 +940,7 @@ function graduateStorage(type, id, physicalMb) {
             aicli_log_to_server("User requested move-off-USB for " + type + "/" + id + " → " + chosen, 2);
             aicliAjax('graduate_storage', { type: type, target: chosen }, function(r) {
                 if (r && (r.status === 'ok' || r.status === 'queued')) {
-                    swal({ title: "Move started", text: "The data is being copied and verified, then the path is switched. This goes on if you close the page. Watch progress in the activity tray.", type: "success", timer: 4000, showConfirmButton: false });
+                    aicliSaid("The move started. The data is copied and checked, then the storage switches over. It goes on if you close the page. Its progress shows in the Activity tray.");
                 } else {
                     swal("Move failed", (r && r.message) || "Unknown error. Check debug.log.", "error");
                 }
@@ -965,7 +957,7 @@ function wipeStorage(type, id) {
         if (!confirmed) return;
         aicliAjax('wipe_storage', { type: type, id: id }, function(r) {
             if (r.status === 'ok') {
-                swal({ title: "Wiped", type: "success", timer: 1500 });
+                aicliSaid("Wiped.");
                 clearChanged();
             }
             else swal("Failed", r.message, "error");
@@ -1010,7 +1002,7 @@ function deleteHomeStorage(id) {
                 }
                 aicliAjax('delete_home_storage', { id: id, confirm_token: t.token }, function(r) {
                     if (r && r.status === 'ok') {
-                        swal({ title: 'Deleted', text: r.message || 'Home storage deleted.', type: 'success', timer: 2500, showConfirmButton: false });
+                        aicliSaid(r.message || 'Deleted. The home storage is removed.');
                         refreshStats();
                     } else {
                         swal('Delete Failed', (r && r.message) || 'Unknown error. Check debug.log.', 'error');
@@ -1037,7 +1029,7 @@ function deleteHomeStorage(id) {
             if (!confirmed) return;
             aicliAjax('delete_home_storage', { id: id }, function(r) {
                 if (r && r.status === 'ok') {
-                    swal({ title: 'Deleted', text: r.message || 'Home storage deleted.', type: 'success', timer: 2500, showConfirmButton: false });
+                    aicliSaid(r.message || 'Deleted. The home storage is removed.');
                     refreshStats();
                 } else {
                     swal('Delete Failed', (r && r.message) || 'Unknown error. Check debug.log.', 'error');
@@ -1267,13 +1259,7 @@ function deleteHomeStorage(id) {
                 dataType: 'json'
             }).done(function(r) {
                 if (r && r.status === 'ok') {
-                    swal({
-                        title: 'Restored',
-                        text: r.message || 'Layers restored successfully. Mount normally on next boot.',
-                        type: 'success',
-                        timer: 3000,
-                        showConfirmButton: false
-                    });
+                    aicliSaid(r.message || 'Restored. The home mounts normally after the next restart.');
                     // Broadcast so any other open tab can refresh
                     if (window.localStorage) {
                         localStorage.setItem('aicli_restore_complete', entity + ':' + Date.now());
@@ -1734,10 +1720,17 @@ function deleteHomeStorage(id) {
                 type: 'POST',
                 data: { action: 'clear_halt', type: type, id: id, reason: 'user_abandon_start_fresh', csrf_token: token },
                 dataType: 'json'
-            }).always(function() {
-                swal({ title: 'Cleared', text: 'The halt has been cleared. The plugin will mount a fresh empty stack on next boot.', type: 'success', timer: 3000, showConfirmButton: false });
-                $('#aicli-halt-cards > div[data-entity="' + type + '/' + id + '"]').remove();
-                dismissOverlayIfEmpty();
+            }).done(function(r) {
+                if (r && r.status === 'ok') {
+                    // The card goes first: the line then sits in the floating box, not in a removed card.
+                    $('#aicli-halt-cards > div[data-entity="' + type + '/' + id + '"]').remove();
+                    dismissOverlayIfEmpty();
+                    aicliSaid('Cleared. The plugin starts with empty storage after the next restart.', false);
+                } else {
+                    swal('Not cleared', (r && r.message) || 'The halt could not be cleared. Try again.', 'error');
+                }
+            }).fail(function() {
+                swal('Not cleared', 'The server did not answer. The halt is still there. Try again.', 'error');
             });
         });
     }
@@ -1759,7 +1752,7 @@ function deleteHomeStorage(id) {
         }).done(function(r) {
             if (r && r.status === 'ok') {
                 if (!quiet) {
-                    swal({ title: 'Agent restored', text: r.message || ('Reinstalled ' + id + '.'), type: 'success', timer: 3500, showConfirmButton: false });
+                    aicliSaid(r.message || 'The agent is installed again.');
                 }
                 // Remove the healing card if present
                 $('#aicli-halt-cards .aicli-halt-card[data-entity="' + type + '/' + id + '"]').remove();
@@ -1804,11 +1797,11 @@ function deleteHomeStorage(id) {
                 });
                 if (!stillHalted) {
                     $card.remove();
-                    swal({ title: 'Cleared', text: type + '/' + id + ' is no longer halted.', type: 'success', timer: 2500, showConfirmButton: false });
+                    aicliSaid('Cleared. Saving works again.');
                     dismissOverlayIfEmpty();
                 } else {
                     $card.css('opacity', '1');
-                    swal({ title: 'Still halted', text: 'The integrity check still flags ' + type + '/' + id + '.', type: 'info', timer: 3000, showConfirmButton: false });
+                    aicliSaid('Still stopped. The storage check still finds a problem here.');
                 }
             }).fail(function() {
                 $card.css('opacity', '1');
@@ -1833,6 +1826,8 @@ function deleteHomeStorage(id) {
             swal({ title: 'Storage halt remains', text: text || 'The plugin could not verify the saved layers. The halt remains.', type: 'info' });
         }
         function afterPass(message) {
+            // The check passed, whatever the follow-up list says. The line goes to the box: the card may be removed below.
+            aicliSaid(message || 'The storage check passed.', false);
             $.ajax({
                 url: AJAX_BASE,
                 type: 'GET',
@@ -1855,7 +1850,6 @@ function deleteHomeStorage(id) {
                 reopen();
             }).always(function() {
                 // Also when the follow-up list fails: the check passed, so no empty overlay may stay.
-                swal({ title: 'Storage check passed', text: message, type: 'success', timer: 3000, showConfirmButton: false });
                 dismissOverlayIfEmpty();
             });
         }
@@ -1917,7 +1911,7 @@ function deleteHomeStorage(id) {
         var entity = type + '/' + id;
         dismissFor(entity, DISMISS_HOURS);
         $('#aicli-halt-cards .aicli-halt-card[data-entity="' + entity + '"]').remove();
-        swal({ title: 'Dismissed', text: 'Hidden for ' + DISMISS_HOURS + 'h on this device. Reload the page after ' + DISMISS_HOURS + 'h or click Retry to re-check.', type: 'info', timer: 3500, showConfirmButton: false });
+        aicliSaid('Hidden for ' + DISMISS_HOURS + ' hours on this device. Press Retry to check again sooner.');
         dismissOverlayIfEmpty();
     }
 
@@ -1930,10 +1924,16 @@ function deleteHomeStorage(id) {
             type: 'POST',
             data: { action: 'clear_halt', type: type, id: id, reason: 'host_confirmed_by_user', csrf_token: token },
             dataType: 'json'
-        }).always(function() {
-            swal({ title: 'Confirmed', text: 'Host identity accepted. Mount will proceed normally.', type: 'success', timer: 2500, showConfirmButton: false });
-            $('#aicli-halt-cards > div[data-entity="' + type + '/' + id + '"]').remove();
-            dismissOverlayIfEmpty();
+        }).done(function(r) {
+            if (r && r.status === 'ok') {
+                $('#aicli-halt-cards > div[data-entity="' + type + '/' + id + '"]').remove();
+                dismissOverlayIfEmpty();
+                aicliSaid('Confirmed. The storage mounts normally now.', false);
+            } else {
+                swal('Not confirmed', (r && r.message) || 'The host could not be confirmed. Try again.', 'error');
+            }
+        }).fail(function() {
+            swal('Not confirmed', 'The server did not answer. Nothing changed. Try again.', 'error');
         });
     }
 
@@ -1954,10 +1954,16 @@ function deleteHomeStorage(id) {
                 type: 'POST',
                 data: { action: 'clear_halt', type: type, id: id, reason: 'user_manual_override', csrf_token: token },
                 dataType: 'json'
-            }).always(function() {
-                swal({ title: 'Override applied', text: 'Halt cleared.', type: 'info', timer: 2000, showConfirmButton: false });
-                $('#aicli-halt-cards > div[data-entity="' + type + '/' + id + '"]').remove();
-                dismissOverlayIfEmpty();
+            }).done(function(r) {
+                if (r && r.status === 'ok') {
+                    $('#aicli-halt-cards > div[data-entity="' + type + '/' + id + '"]').remove();
+                    dismissOverlayIfEmpty();
+                    aicliSaid('Override applied. Saving works again.', false);
+                } else {
+                    swal('Not overridden', (r && r.message) || 'The halt could not be overridden. Try again.', 'error');
+                }
+            }).fail(function() {
+                swal('Not overridden', 'The server did not answer. The halt is still there. Try again.', 'error');
             });
         });
     }
@@ -2102,7 +2108,7 @@ function purgeArtifacts() {
         if (!confirmed) return;
         aicliAjax('purge_artifacts', {}, function(r) {
             if (r.status === 'ok') {
-                swal({ title: "Purged", text: "All legacy migration artifacts have been removed.", type: "success", timer: 2000, showConfirmButton: false });
+                aicliSaid("Removed. The leftover files of the old storage format are gone.");
                 clearChanged();
             }
             else swal("Purge Failed", r.message, "error");
@@ -2343,7 +2349,7 @@ function aicliBackupNow(user) {
         if (!confirmed) return;
         aicliAjax('backup_home', { user: user }, function(r) {
             if (r && r.status === 'ok') {
-                swal({ title: 'Queued', text: 'Watch the activity tray for progress.', type: 'info', timer: 2500, showConfirmButton: false });
+                aicliSaidQueued();
                 _aicliBackupRunning[user] = 'queued';
                 aicliPaintBackupStrip(user);
                 aicliPollBackupStatus(user);
@@ -2760,7 +2766,8 @@ function aicliDeleteSnapshot(user, snap, opener) {
                 swal('Not deleted', (r && r.message) || 'Unknown error. Check debug.log.', 'error');
                 return;
             }
-            swal({ title: 'Snapshot deleted', text: r.warning || '', type: r.warning ? 'warning' : 'success', timer: r.warning ? null : 1500, showConfirmButton: !!r.warning });
+            if (r.warning) swal({ title: 'Snapshot deleted', text: r.warning, type: 'warning', showConfirmButton: true });
+            else aicliSaid('Snapshot deleted.');
             aicliRenderSnapshots(user, r.snapshots || []);
             var h = _aicliHomes[user] = _aicliHomes[user] || {};
             h.last_backup = r.last_backup || null;
@@ -2864,7 +2871,7 @@ function aicliRestoreHome(user, snap) {
         var safety = $('#aicli-restore-safety').is(':checked');
         aicliAjax('restore_home', { user: user, snapshot: snap.path, mode: mode, safety_snapshot: safety ? 1 : 0 }, function(r) {
             if (r && r.status === 'ok') {
-                swal({ title: 'Queued', text: 'Watch the activity tray for progress.', type: 'info', timer: 2500, showConfirmButton: false });
+                aicliSaidQueued();
                 clearChanged();
             } else {
                 swal('Could not start', (r && r.message) || 'Unknown error. Check debug.log.', 'error');

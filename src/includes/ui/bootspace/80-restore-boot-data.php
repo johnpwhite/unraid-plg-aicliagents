@@ -170,7 +170,7 @@
                     var policy = $('input[name="aicli-br-policy"]:checked').val() || 'skip';
                     reg.post('boot_restore_start', { manifest: manifest, policy: policy }, function (r) {
                         if (r && r.status === 'queued') {
-                            swal({ title: 'Restore started', text: 'Watch the activity tray for progress.', type: 'success', timer: 3000, showConfirmButton: false });
+                            aicliSaid('The restore started. Its progress shows in the Activity tray.');
                             if (typeof reg.refresh === 'function') setTimeout(reg.refresh, 4000);
                         } else { fail(r && r.message); }
                     }).fail(function () { fail(); });

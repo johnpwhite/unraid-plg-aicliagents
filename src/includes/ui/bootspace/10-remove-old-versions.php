@@ -97,7 +97,7 @@
                 // shows the steps and the result, and the job starts a fresh measurement when it ends.
                 aicliAjax('remove_old_versions', { agent: agent }, function (res) {
                     if (res && res.status === 'queued') {
-                        swal({ title: 'Removal queued', text: res.message || 'Watch the activity tray for progress.', type: 'info', timer: 3500, showConfirmButton: false });
+                        aicliSaidQueued(res.message);
                         // The Agent Store cards show what each action frees: ask again until the new measurement is in.
                         if (typeof window.av2WatchFootAfterRemoval === 'function') window.av2WatchFootAfterRemoval(agent);
                     } else {

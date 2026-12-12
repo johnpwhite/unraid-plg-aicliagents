@@ -45,9 +45,7 @@
     window.aicliHomeCacheDialogText = hcConfirmText;   // used by the tests and the card
 
     function hcDone(freed) {
-        if (typeof window.swal === 'function') {
-            swal({ title: 'Caches cleared', text: 'Freed ' + hcSize(freed) + '.', type: 'success', timer: 2500, showConfirmButton: false });
-        }
+        aicliSaid('Caches cleared. Freed ' + hcSize(freed) + '.');
         if (window.aicliBootSpace && typeof window.aicliBootSpace.refresh === 'function') window.aicliBootSpace.refresh();
         else if (typeof refreshStats === 'function') refreshStats();
     }

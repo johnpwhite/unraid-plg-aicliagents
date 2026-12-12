@@ -101,8 +101,7 @@
         aicliAjax('convert_agents', { agents: all ? 'all' : JSON.stringify(ids) }, function (r) {
             document.body.classList.remove('aicli-swal-above-tray');
             if (r && r.status === 'queued') {
-                swal({ title: 'Conversion queued', text: r.message || 'Watch the activity tray for progress.',
-                       type: 'info', timer: 3500, showConfirmButton: false });
+                aicliSaidQueued(r.message);
             } else {
                 swal('Not started', (r && r.message) || 'Unknown error. Check the Debug Console.', 'error');
             }

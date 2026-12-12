@@ -229,13 +229,8 @@ class HealthService {
         if ($existing === $fingerprint) {
             return false; // this exact degradation was already notified
         }
-        $bad = self::nonOkSummaries($result);
         $severity = ($overall === self::STATUS_FAIL) ? 'alert' : 'warning';
-        self::notify(
-            'AI CLI Agents plugin health: ' . strtoupper($overall),
-            ($bad === [] ? 'degraded' : implode('; ', $bad)) . ' — see the plugin Debug Console.',
-            $severity
-        );
+        self::notify(self::noticeSubject($overall), self::noticeText($result), $severity);
         AtomicWriteService::write($path, $fingerprint);
         return true;
     }
@@ -1127,9 +1122,27 @@ class HealthService {
         $out = [];
         foreach (($result['checks'] ?? []) as $name => $c) {
             if (!is_array($c) || ($c['status'] ?? '') === self::STATUS_OK) continue;
-            $out[] = $name . ': ' . ($c['status'] ?? '?') . ' (' . ($c['message'] ?? '') . ')';
+            $label = ucfirst(str_replace('_', ' ', (string)$name));
+            // The check name is a code word: make it words. The message is kept as it is: it may hold a path or an id.
+            $word = (($c['status'] ?? '') === self::STATUS_FAIL) ? 'failed' : 'needs a look';
+            $msg = trim((string)($c['message'] ?? ''));
+            $out[] = $label . ' ' . $word . ($msg !== '' ? ': ' . $msg : '');
         }
         return $out;
+    }
+
+    /** #1315: the subject of the health notice, in plain words. Pure. */
+    public static function noticeSubject(string $overall): string {
+        return $overall === self::STATUS_FAIL
+            ? 'AI CLI Agents: the plugin health check found a problem'
+            : 'AI CLI Agents: the plugin health check found something to look at';
+    }
+
+    /** #1315: the text of the health notice: each check in words, then the next step. Pure. */
+    public static function noticeText(array $result): string {
+        $bad = self::nonOkSummaries($result);
+        return ($bad === [] ? 'Something in the plugin is not working as it should' : implode('; ', $bad))
+            . '. Open the plugin Settings page and read the health report for details.';
     }
 
     /** #1310: the notice goes through the router. A failed check is urgent (health_fail); a warning is routine (health_warning). */

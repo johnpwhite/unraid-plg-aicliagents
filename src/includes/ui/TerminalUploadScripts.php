@@ -488,7 +488,7 @@
                     var msg = pathSent
                         ? (savedPaths.length + " file(s) saved — path sent to terminal.")
                         : (savedPaths.length + " file(s) saved to workspace.");
-                    swal({ title: "Uploaded!", text: msg, type: "success", timer: 2000, showConfirmButton: false });
+                    aicliSaid(msg, false);   // a paste or drop has no button: the box at the bottom left
                 }, 300);
             } else {
                 // DRAWER_UPLOAD_PATH_TO_CLIPBOARD: copies the saved path(s) to the
@@ -496,11 +496,12 @@
                 // showing the path if the clipboard is unavailable.
                 var copied = await aicliCopyTextToClipboard(savedPath);
                 setTimeout(function() {
-                    swal({
-                        title: copied ? "File path copied to clipboard" : "Uploaded",
+                    // #1316: a copied path needs no dialog. When the clipboard fails, the person needs to read the path: the dialog stays.
+                    if (copied) aicliSaid("File path copied to clipboard.", false);
+                    else swal({
+                        title: "Uploaded",
                         text: savedPath,
                         type: "success",
-                        timer: 3000,
                         showConfirmButton: true,
                         confirmButtonText: "OK"
                     });
@@ -555,7 +556,7 @@
                 ? window.aicli_paste_saved_path(savedPath) === true
                 : false;
             if (!sent) {
-                swal({ title: "Image saved", text: savedName + " saved to workspace.", type: "success", timer: 2000, showConfirmButton: false });
+                aicliSaid("Image saved to the workspace.", false);
             }
             return sent;
         } catch (err) {

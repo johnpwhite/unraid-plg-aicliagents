@@ -726,6 +726,14 @@
         // R8: the earlier rows, the link to the full log, and the text for a screen reader only.
         + '.earlier-head { padding: 8px 12px 4px; font-size: 11px; font-weight: 600; opacity: 0.8; border-top: 1px solid var(--border-color, #444); }'
         + '.row.hist .label { opacity: 0.85; }'
+        // #1317: the fold button. A real button, full width, a visible focus ring; 44 px high on touch and on a narrow window.
+        + '.fold { padding: 6px 12px; }'
+        + '.fold-btn { display: block; width: 100%; box-sizing: border-box; min-height: 32px; padding: 4px 10px; font: inherit; font-size: 12px; text-align: center; cursor: pointer;'
+        + '  border: 1px solid var(--border-color, #555); border-radius: 4px; background: transparent; color: inherit; }'
+        + '.fold-btn:hover { background: rgba(255,255,255,0.06); }'
+        + '.fold-btn:focus-visible { outline: 2px solid var(--orange, #e68a00); outline-offset: 2px; }'
+        + '@media (pointer: coarse) { .fold-btn { min-height: 44px; } }'
+        + '@media (max-width: 768px) { .fold-btn { min-height: 44px; } }'
         + '.earlier-foot { padding: 6px 12px 10px; font-size: 11px; }'
         + '.earlier-foot a { color: inherit; text-decoration: underline; }'
         + '.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }'
@@ -786,6 +794,39 @@
             return x.i - y.i;
         });
         return tagged.map(function (t) { return t.a; });
+    }
+
+    // #1317 (review C4 rule 5): the open panel draws at most FOLD_CAP rows above the fold. The rest folds into one button
+    // "Show N older items". A row that needs the person is never folded: an approval, a Relay message, a failed, stalled or
+    // waiting row, and a notice. Of the other rows, the newest stay. The order of the rows does not change.
+    var FOLD_CAP = 50;
+    // An approval and a Relay message (waitsForPerson), a failed, stalled or waiting row, a notice, and a new Notebook note
+    // that the pill counts (a done row with an Open note button).
+    function neverFolded(a) {
+        if (!a) return false;
+        if (waitsForPerson(a) || a.status === 'failed' || a.status === 'stalled' || a.status === 'waiting') return true;
+        if (a.status === 'done' && a.meta && a.meta.artefactId && a.meta.workspaceId) return true;
+        return !!(a.meta && (a.meta.kind === 'notice' || a.meta.needsYou));
+    }
+    // `pinned` is the set of opIds that were above the fold when the panel was last drawn open. While the panel is open
+    // a row that was visible stays visible (#1200: rows keep their place); only a row that is new can be folded.
+    function capRows(rows, cap, pinned) {
+        var list = rows || [];
+        var limit = typeof cap === 'number' ? cap : FOLD_CAP;
+        if (list.length <= limit) return { shown: list, folded: [] };
+        var keepCount = list.filter(neverFolded).length;
+        var room = Math.max(0, limit - keepCount);
+        var rest = [];
+        list.forEach(function (a, i) { if (!neverFolded(a)) rest.push({ a: a, i: i, t: a.heartbeatAt || a.updatedAt || a.startedAt || 0 }); });
+        rest.sort(function (x, y) { return (y.t - x.t) || (x.i - y.i); });
+        var keep = {};
+        rest.slice(0, room).forEach(function (r) { keep[r.i] = 1; });
+        var shown = [], folded = [];
+        list.forEach(function (a, i) {
+            // A pinned row stays above the fold, so a live update never pushes a visible row away; a new row can still join.
+            if (neverFolded(a) || keep[i] || (pinned && pinned[a.opId])) shown.push(a); else folded.push(a);
+        });
+        return { shown: shown, folded: folded };
     }
 
     // #1200 (John, 2026-12-03): while the panel is open, the rows keep the order they had when it opened. `frozen` is the list of
@@ -1558,7 +1599,7 @@
             // Invisible when idle: transient `done` entries (every successful
             // session start produces one for up to 60 s) must not summon the pill.
             // With finished rows in the history, a quiet "Activity" pill stays so the person can look back.
-            if (!this._open) this._orderIds = null;   // #1200: the next open sorts again (also when the tray draws nothing)
+            if (!this._open) { this._orderIds = null; this._shownIds = null; this._olderOpen = false; }   // #1200 and #1317: the next open sorts and folds again (also when the tray draws nothing)
             var quiet = all.length === 0 || (!this._open && needsPerson === 0);
             if (quiet && earlier.length === 0) {
                 this._root.innerHTML = '';
@@ -1592,7 +1633,23 @@
                 } else {
                     var ordered = orderWhileOpen(this._orderIds, all);
                     this._orderIds = ordered.ids;
-                    html += ordered.rows.map(this._row, this).join('');
+                    // #1317: draw the newest rows; fold the older ones into one button. The count is worked out on each draw.
+                    var capped = capRows(ordered.rows, FOLD_CAP, this._shownIds);
+                    // The rows above the fold stay above it until the panel closes.
+                    if (capped.folded.length === 0) { this._shownIds = null; this._olderOpen = false; }   // no fold: nothing to keep in place
+                    else {
+                        if (!this._shownIds) this._shownIds = {};
+                        capped.shown.forEach(function (a) { self._shownIds[a.opId] = 1; });
+                    }
+                    html += capped.shown.map(this._row, this).join('');
+                    if (capped.folded.length > 0) {
+                        var olderOpen = !!this._olderOpen;
+                        var olderN = capped.folded.length;
+                        html += '<div class="fold"><button type="button" class="fold-btn" data-act="toggle_older" aria-expanded="' + (olderOpen ? 'true' : 'false') + '"'
+                            + (olderOpen ? ' aria-controls="aicli-older-items"' : '') + '>'
+                            + (olderOpen ? 'Hide older items' : 'Show ' + olderN + ' older item' + (olderN > 1 ? 's' : '')) + '</button></div>';
+                        if (olderOpen) html += '<div id="aicli-older-items" class="older-items">' + capped.folded.map(this._row, this).join('') + '</div>';
+                    }
                 }
                 // R8: the rows that finished in this page session and left the tray.
                 if (earlier.length > 0) {
@@ -1661,6 +1718,8 @@
                     var opId = el.getAttribute('data-opid') || '';
                     var isLocal = el.getAttribute('data-local') === '1';
                     if (act === 'toggle') { self._open = !self._open; self._render(); return; }
+                    // #1317: open or close the fold of older rows. The button keeps focus (the focus key finds it again).
+                    if (act === 'toggle_older') { self._olderOpen = !self._olderOpen; self._render(); return; }
                     // #1184: Show more / Show less of a cut text.
                     if (act === 'toggle_text') {
                         var tk = opId + '|' + (el.getAttribute('data-key') || '');
@@ -2085,7 +2144,8 @@
         isRecord: isRecord, showsCancel: showsCancel, statementText: statementText, cardOf: cardOf, threeWay: threeWay,
         focusKeyOf: focusKeyOf, focusSelectorOf: focusSelectorOf, historyRemember: historyRemember, historyEarlier: historyEarlier, announcementFor: announcementFor,
         linkifyHtml: linkifyHtml, secretPillText: secretPillText, secretHeadline: secretHeadline,
-        waitsForPerson: waitsForPerson, orderForTray: orderForTray, orderWhileOpen: orderWhileOpen
+        waitsForPerson: waitsForPerson, orderForTray: orderForTray, orderWhileOpen: orderWhileOpen,
+        capRows: capRows, FOLD_CAP: FOLD_CAP
     };
 
     if (!customElements.get('aicli-activity-tray')) {

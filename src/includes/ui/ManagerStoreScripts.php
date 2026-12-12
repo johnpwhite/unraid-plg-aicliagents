@@ -1503,8 +1503,7 @@ function restoreAgentBackup(id, backupDir, version, select) {
             dataType: 'json'
         }).done(function(r) {
             if (r && r.status === 'ok') {
-                swal({ title: 'Restored', text: id + ' is now on v' + version + '.', type: 'success', timer: 1800, showConfirmButton: false });
-                setTimeout(function() { safeReload(); }, 1200);
+                aicliSaidThenReload('Restored. The agent is now on version ' + version + '.', 400, safeReload);   // the page reloads: the next page shows the line
             } else {
                 swal('Restore failed', (r && r.message) ? r.message : 'Check the lifecycle log.', 'error');
             }
@@ -1577,8 +1576,7 @@ function uninstallAgent(id, btn) {
         if (!confirmed) return;
         aicliAjax('uninstall_agent', { agentId: id }, function(r) {
             if (r && r.status === 'ok') {
-                swal({ title: "Uninstalled", text: name + " has been removed.", type: "success", timer: 1500, showConfirmButton: false });
-                setTimeout(function() { safeReload(); }, 1600);
+                aicliSaidThenReload(name + " has been removed.", 400, safeReload);
             } else {
                 swal("Uninstall Failed", (r && r.message) || "Unknown error. Check debug.log", "error");
             }
@@ -1957,7 +1955,8 @@ function av2SaveSecrets(form, event) {
         method: 'POST', data: payload, dataType: 'json',
         success: function(r) {
             if (r && r.status === 'ok') {
-                if (typeof swal === 'function') swal(r.notice ? {title: 'Saved, with a note', text: r.notice, type: 'warning'} : {title: 'Saved', text: 'Secrets updated for ' + agentId, type: 'success', timer: 1300, showConfirmButton: false});
+                if (r.notice) { if (typeof swal === 'function') swal({title: 'Saved, with a note', text: r.notice, type: 'warning'}); }
+                else aicliSaid('Saved. The secrets are updated.');
                 // #463: a save that changed nothing needs no restart notice.
                 if (r.changed !== false && typeof av2OfferRestart === 'function') av2OfferRestart(agentId);
             } else {
@@ -2163,7 +2162,8 @@ function av2FfSave(form, event, action, agentId, label) {
         dataType: 'json',
         success: function(r) {
             if (r && r.status === 'ok') {
-                if (typeof swal === 'function') swal(r.notice ? { title: 'Saved, with a note', text: r.notice, type: 'warning' } : { title: 'Saved', text: label + ' updated for ' + agentId, type: 'success', timer: 1300, showConfirmButton: false });
+                if (r.notice) { if (typeof swal === 'function') swal({ title: 'Saved, with a note', text: r.notice, type: 'warning' }); }
+                else aicliSaid('Saved. ' + label + ' updated.');
                 // #463: a save that changed nothing needs no restart notice.
                 if (r.changed !== false) av2OfferRestart(agentId);
             } else {
@@ -2384,7 +2384,7 @@ function av2SaveAgentTmux(btn, agentId) {
         data: { agentId: agentId, settings: JSON.stringify(settings), csrf_token: csrf },
         success: function(r) {
             if (r && r.status === 'ok') {
-                swal({title: 'Saved', text: 'Terminal defaults for ' + agentId, type: 'success', timer: 1500, showConfirmButton: false});
+                aicliSaid('Saved. The terminal defaults are updated.');
                 const card = btn.closest('.av2-card');
                 const chip = card && card.querySelector('.av2-chip[data-target="terminal"] .av2-v');
                 if (chip) {
@@ -2633,8 +2633,7 @@ function av2RepairAgent(id, mode, btn) {
                     // Restore succeeded — also clear any halt so the agent
                     // mounts normally on next boot without a second click.
                     _av2ClearHaltIdempotent(id, 'restore_from_sibling_storecard').always(function() {
-                        swal({ title: 'Restored', text: r.message || 'Sibling layer(s) restored.', type: 'success', timer: 1800, showConfirmButton: false });
-                        setTimeout(function() { safeReload(); }, 1200);
+                        aicliSaidThenReload(r.message || 'Restored.', 400, safeReload);
                     });
                 } else {
                     swal('Restore failed', (r && r.message) ? r.message : 'Check lifecycle log.', 'error');
@@ -2688,8 +2687,7 @@ function av2ClearAgentHalt(id, btn) {
             dataType: 'json'
         }).done(function(r) {
             if (r && r.status === 'ok') {
-                swal({ title: 'Halt cleared', text: 'The agent will mount normally on next boot.', type: 'success', timer: 1800, showConfirmButton: false });
-                setTimeout(function() { safeReload(); }, 1200);
+                aicliSaidThenReload('Cleared. The agent starts normally after the next restart.', 400, safeReload);
             } else {
                 swal('Failed', (r && r.message) ? r.message : 'Check lifecycle log.', 'error');
             }
@@ -2714,7 +2712,7 @@ function av2SaveArgs(form, event) {
                 if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
                 const chip = document.querySelector('.av2-card[data-agent="' + agentId + '"] .av2-chip[data-target="args"]');
                 if (chip) chip.classList.toggle('has-custom', args !== '');
-                swal({title: 'Saved', text: 'CLI args updated for ' + agentId, type: 'success', timer: 1400, showConfirmButton: false});
+                aicliSaid('Saved. The command-line options are updated.');
             } else {
                 const msg = (r && r.message) ? r.message : 'Save failed';
                 if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; }

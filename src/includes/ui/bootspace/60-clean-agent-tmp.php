@@ -76,7 +76,7 @@
         function run() {
             reg.post('clean_agent_tmp', {}, function (r) {
                 if (r && (r.status === 'queued' || r.status === 'ok')) {
-                    swal({ title: 'Clean-up queued', text: 'Watch the Activity tray for progress.', type: 'success', timer: 2500, showConfirmButton: false });
+                    aicliSaidQueued();
                 } else {
                     tmpFail(r && r.message);
                 }

@@ -146,7 +146,7 @@
                 }, function (r) {
                     unlift();
                     if (r && r.status === 'queued') {
-                        swal({ title: 'Move queued', text: r.message || 'Watch the activity tray for progress.', type: 'info', timer: 3000, showConfirmButton: false });
+                        aicliSaidQueued(r.message);
                         if (typeof window.refreshStats === 'function') window.refreshStats();   // the job starts a fresh measurement when it ends (#552)
                     } else {
                         fail(r && r.message);
@@ -210,7 +210,7 @@
                 aicliAjax('history_bring_back', { user: user, agent: $('#aicli-hist-back-agent').val() || 'all' }, function (r) {
                     unlift();
                     if (r && r.status === 'queued') {
-                        swal({ title: 'Queued', text: r.message || 'Watch the activity tray for progress.', type: 'info', timer: 3000, showConfirmButton: false });
+                        aicliSaidQueued(r.message);
                         if (typeof window.refreshStats === 'function') window.refreshStats();   // the job starts a fresh measurement when it ends (#552)
                     } else {
                         fail(r && r.message);

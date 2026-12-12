@@ -71,7 +71,7 @@ function copyLogToClipboard() {
     const text = $('#log-content').text();
     if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(function() {
-            swal({ title: "Copied!", text: "Log content copied to clipboard.", type: "success", timer: 1500, showConfirmButton: false });
+            aicliSaid("Log copied to the clipboard.");
         }).catch(function(err) {
             swal("Failed to copy", err.message, "error");
         });
@@ -81,7 +81,7 @@ function copyLogToClipboard() {
         textarea.value = text;
         document.body.appendChild(textarea);
         textarea.select();
-        try { document.execCommand('copy'); swal({ title: "Copied!", type: "success", timer: 1500, showConfirmButton: false }); }
+        try { document.execCommand('copy'); aicliSaid("Log copied to the clipboard."); }
         catch (err) { swal("Failed to copy", err.message, "error"); }
         document.body.removeChild(textarea);
     }
@@ -92,7 +92,7 @@ function clearSelectedLog() {
         if (!confirmed) return;
         aicliAjax('clear_log', { type: currentLog }, function(r) {
             if (r.status === 'ok') {
-                swal({ title: "Cleared", text: r.message, type: "success", timer: 1500, showConfirmButton: false });
+                aicliSaid(r.message || "Cleared.");
                 refreshLog();
             } else {
                 swal("Failed", r.message, "error");
@@ -189,7 +189,7 @@ function diagDownloadBundle() {
     var anon = $('#diag-anon').is(':checked') ? 1 : 0;
     aicliAjax('diag_bundle_create', { anonymize: anon }, function(r) {
         if (r.status !== 'ok') { swal("Bundle failed", r.message, "error"); return; }
-        swal({ title: "Bundle ready", text: r.file + " (" + Math.round(r.size / 1024) + " KB) — downloading…", type: "success", timer: 2500, showConfirmButton: false });
+        aicliSaid("The log bundle is ready (" + Math.round(r.size / 1024) + " KB). It is downloading now.");
         var token = typeof csrf !== 'undefined' ? csrf : (window.csrf_token || '');
         window.location.href = '/plugins/unraid-aicliagents/AICliAjax.php?action=diag_bundle_download&file='
             + encodeURIComponent(r.file) + '&csrf_token=' + encodeURIComponent(token);

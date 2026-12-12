@@ -254,7 +254,8 @@ function saveAICliAgentsManager(form, silent = false) {
                         var rest = aicliFormFields(form).filter(function (f) { return f.name !== 'agent_storage_path' && f.name !== 'home_storage_path'; });
                         aicliAjaxPost('save', $.param(rest));
                         hideMigrateOverlay();
-                        swal({ title: "Storage move started", text: r.message || "The files are copied in the background. Watch the activity tray.", type: "info", confirmButtonText: "OK" }, function() { safeReload(); });
+                        // #1316: no modal. The page reloads and the next page shows the server's message; the tray shows the move.
+                        aicliSaidThenReload(r.message || "The storage move started. The files are copied in the background. Its progress shows in the Activity tray.", 400, safeReload);
                         return;
                     }
                     if (r.status === 'ok') {

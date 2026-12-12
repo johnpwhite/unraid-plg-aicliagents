@@ -269,3 +269,111 @@ window.onerror = function(msg, url, lineNo, columnNo, error) {
 // Log high-impact user actions
 console.log("[AICliAgents] Client-side logging initialized.");
 </script>
+<?php /* #1316: the in-page confirmation line. A short answer to a click, in place of a modal that covers the page.
+   Spec: docs/specs/ACTIVITY_TRAY.md ("In-page confirmations"). */ ?>
+<style>
+    /* Inline: no growth in a flex row, a width limit, so a toolbar does not stretch. */
+    .aicli-said { display: inline-block; flex: 0 1 auto; max-width: 32ch; margin-left: .6em; vertical-align: middle; white-space: normal; font-size: .9em; line-height: 1.4; color: var(--aicli-text, var(--text-color, inherit)); }
+    .aicli-said-floating { position: fixed; left: 16px; bottom: 16px; z-index: 10001; max-width: min(48ch, calc(100vw - 32px)); margin: 0; padding: 8px 12px;
+        border: 1px solid var(--border-color, currentColor); border-radius: 4px; background: var(--background-color, Canvas); color: var(--text-color, CanvasText); }
+</style>
+<script>
+(function () {
+    var ANCHOR_MAX_AGE_MS = 30000, KEPT_MAX_AGE_MS = 15000, KEY = 'aicli_said_after_reload';
+    var lastControl = null, lastClickAt = 0, timer = null, checks = [], line = null;
+    function clearSaid() {
+        if (timer) { clearTimeout(timer); timer = null; }
+        checks.forEach(clearTimeout); checks = [];
+        if (line && line.parentNode) line.parentNode.removeChild(line);
+        line = null;
+    }
+    // The next action removes the old line. Remember the control that started it, to put the line next to it.
+    document.addEventListener('click', function (e) {
+        var t = e.target && e.target.closest ? e.target.closest('button, a, input[type=button], input[type=submit], [role=button]') : null;
+        // A button inside a dialog (SweetAlert 1: .sweet-alert and .sweet-overlay) is not the control that started the action.
+        if (t && !(t.closest && t.closest('.sweet-alert, .sweet-overlay'))) { lastControl = t; lastClickAt = Date.now(); clearSaid(); }
+    }, true);
+    // An anchor is good while it is in the page, shown, and was clicked a short time ago (or the caller named it).
+    function usable(a, explicit) {
+        if (!a || !a.isConnected || !a.parentNode) return false;
+        if (!(a.getClientRects && a.getClientRects().length)) return false;   // hidden, or in a closed menu
+        return explicit || (Date.now() - lastClickAt) <= ANCHOR_MAX_AGE_MS;
+    }
+    // The dialog that waits for the answer of the action that was just done: a loader dialog (the confirm button is
+    // disabled or shows the loader) or a dialog with no button at all ("Building bundle..."). Any other dialog is not
+    // ours: a "Type WIPE" input, an error, an "Uploaded" path with an OK button. It stays open.
+    // SweetAlert 1 adds "visible" 500 ms after it opens, so a fast answer would miss it: look for showSweetAlert, not hideSweetAlert.
+    function hiddenButton(b) {
+        if (!b) return true;
+        try { return b.style.display === 'none' || window.getComputedStyle(b).display === 'none'; } catch (e) { return false; }
+    }
+    function waitingDialog() {
+        var d = document.querySelector('.sweet-alert.showSweetAlert:not(.hideSweetAlert)');
+        if (!d) return null;
+        var confirm = d.querySelector('button.confirm'), cancel = d.querySelector('button.cancel');
+        var loading = !!(confirm && (confirm.disabled || confirm.classList.contains('loading')));
+        var noButtons = hiddenButton(confirm) && hiddenButton(cancel);
+        return (loading || noButtons) ? d : null;
+    }
+    // One live region per line. A line that moves gets a new region: a region that is moved is not announced again.
+    function build(text, a) {
+        var el = document.createElement('span');
+        el.className = 'aicli-said' + (a ? '' : ' aicli-said-floating');
+        el.setAttribute('role', 'status');
+        el.setAttribute('aria-live', 'polite');
+        if (a) a.insertAdjacentElement('afterend', el); else document.body.appendChild(el);
+        // The text goes in after the region is in the page: a live region reads a change, not its first paint.
+        setTimeout(function () { if (el.parentNode) el.textContent = String(text == null ? '' : text); }, 30);
+        return el;
+    }
+    // aicliSaid(text, anchor?): show a short plain confirmation next to the control that started the action.
+    // The dialog of the action itself, when it still waits (see waitingDialog), is closed first.
+    // It never takes focus. A screen reader reads it once (role status, aria-live polite). It goes after about 8 seconds.
+    // When the control leaves the page or is hidden (a card that is removed or redrawn), the line moves to a box at the bottom left.
+    window.aicliSaid = function (text, anchor) {
+        clearSaid();
+        try {
+            if (window.swal && typeof window.swal.close === 'function' && waitingDialog()) window.swal.close();
+        } catch (e) { /* the line still shows */ }
+        // anchor: an element (next to it), false (the box at the bottom left), or nothing (the control that was clicked last).
+        var explicit = !!anchor;
+        var a = anchor === false ? null : (anchor || lastControl);
+        var near = usable(a, explicit) ? a : null;
+        line = build(text, near);
+        // The caller may remove or redraw the control just after this call: check again, and move the line if so.
+        [60, 500, 1500].forEach(function (ms) {
+            checks.push(setTimeout(function () {
+                if (!near || !line || line.classList.contains('aicli-said-floating')) return;
+                if (!usable(near, true)) {
+                    if (line.parentNode) line.parentNode.removeChild(line);
+                    near = null;
+                    line = build(text, null);
+                }
+            }, ms));
+        });
+        timer = setTimeout(clearSaid, 8000);
+    };
+    // aicliSaidQueued(serverMessage?): the answer to an action that runs in the background.
+    window.aicliSaidQueued = function (msg, anchor) {
+        window.aicliSaid(msg ? String(msg) : 'Queued. Its progress shows in the Activity tray.', anchor);
+    };
+    // aicliSaidAfterReload(text): a page that reloads keeps the answer. The next page shows it in the box at the bottom left.
+    window.aicliSaidAfterReload = function (text) {
+        // The answer carries the time and the page: a later visit or another page never shows it.
+        try { sessionStorage.setItem(KEY, JSON.stringify({ text: String(text == null ? '' : text), at: Date.now(), path: location.pathname })); } catch (e) { /* no storage: the answer is lost, the page still reloads */ }
+    };
+    // aicliSaidThenReload(text, delayMs, reload): keep the answer, then reload. delayMs is 0 or more.
+    window.aicliSaidThenReload = function (text, delayMs, reload) {
+        window.aicliSaidAfterReload(text);
+        setTimeout(function () { if (typeof reload === 'function') reload(); else location.reload(); }, Math.max(0, delayMs || 0));
+    };
+    function showKept() {
+        var raw = '', kept = null;
+        try { raw = sessionStorage.getItem(KEY) || ''; sessionStorage.removeItem(KEY); } catch (e) { raw = ''; }
+        try { kept = raw ? JSON.parse(raw) : null; } catch (e) { kept = null; }
+        // Show it only when it is fresh (about 15 seconds) and this is the page that stored it.
+        if (kept && typeof kept.text === 'string' && kept.text && (Date.now() - Number(kept.at)) <= KEPT_MAX_AGE_MS && kept.path === location.pathname) window.aicliSaid(kept.text, false);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showKept); else setTimeout(showKept, 0);
+})();
+</script>

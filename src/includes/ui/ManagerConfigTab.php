@@ -1708,7 +1708,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                         if (!confirmed) return;
                         aicliVoicePost('save_voice_settings', { tts_api_key: '__clear__' }).then(function (r) {
                             applySettings(r);
-                            if (r && r.status === 'ok') swal({ title: 'Cleared', type: 'success', timer: 1200, showConfirmButton: false });
+                            if (r && r.status === 'ok') aicliSaid('Cleared.');
                             else swal('Error', (r && r.message) || 'Failed to clear the key.', 'error');
                         }).catch(function () { swal('Error', 'Network error — could not clear the key.', 'error'); });
                     });
@@ -1719,7 +1719,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                         if (!confirmed) return;
                         aicliVoicePost('save_voice_settings', { stt_api_key: '__clear__' }).then(function (r) {
                             applySettings(r);
-                            if (r && r.status === 'ok') swal({ title: 'Cleared', type: 'success', timer: 1200, showConfirmButton: false });
+                            if (r && r.status === 'ok') aicliSaid('Cleared.');
                             else swal('Error', (r && r.message) || 'Failed to clear the key.', 'error');
                         }).catch(function () { swal('Error', 'Network error — could not clear the key.', 'error'); });
                     });
