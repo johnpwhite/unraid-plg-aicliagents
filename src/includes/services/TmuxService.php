@@ -4078,6 +4078,7 @@ class TmuxService {
             'proceed'            => 'it was asking you to confirm something',
             'pager'              => 'it was showing a full screen of text',
             'modal-overlay'      => 'a settings screen was open',
+            'opencode-question'  => 'it was asking a question and waits for the answer',
             'unknown-idle-shape' => "this agent's idle screen is not recognised yet",
             'box-typing'         => 'it looked like something was being typed',
             // #320: our own earlier notice sits on the input line, unsent. Before this it

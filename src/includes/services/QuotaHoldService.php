@@ -177,7 +177,7 @@ final class QuotaHoldService
     /** Do two workspaces share one limit? Same agent is given. An OpenCode style agent has one quota for each provider. */
     private static function sameProvider(string $agentId, string $workspaceA, string $workspaceB): bool
     {
-        if (!in_array($agentId, QuotaDetectionService::OPENCODE_AGENTS, true)) return true;
+        if (!in_array($agentId, array_merge(QuotaDetectionService::OPENCODE_AGENTS, QuotaDetectionService::OPENCODE_GO_AGENTS), true)) return true;
         $a = QuotaDetectionService::providerOfModel(self::modelOf($workspaceA));
         $b = QuotaDetectionService::providerOfModel(self::modelOf($workspaceB));
         return $a === '' || $b === '' || $a === $b;

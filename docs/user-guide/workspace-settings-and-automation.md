@@ -321,6 +321,7 @@ Many agents stop at a usage limit. The plugin reads the message on the screen of
 | Codex CLI | It reads the "try again at" time. Without a time, it uses 5 hours from now. It plans one continue for every running Codex workspace and shows the clock tag. When no workspace shows the limit message, it removes these schedules. |
 | Claude Code | Two cases. When Claude says it **will continue automatically**, Claude waits and continues by itself: the row shows a **native** tag, the plugin makes no schedule and types nothing, and a schedule in that state is refused (cancel the wait in Claude first). When Claude shows **"You've hit your weekly limit · resets …"** (or your limit), Claude stops until someone types: the plugin plans one continue for the reset time, only for that workspace, and shows the clock tag. |
 | OpenCode and Kilo Code | It reads "Free usage exceeded … [retry in 1h 21m …]". It plans one continue for that workspace, 2 minutes after the retry time. It types nothing while the countdown shows. |
+| OpenCode 2 and OpenCode on the OpenCode Go plan | When the **weekly limit** of OpenCode Go is reached, OpenCode stops the message and puts it back in the input box. The plugin shows a notice in the Activity pop-up: "<workspace>: OpenCode Go weekly limit reached. Its last message did not run. Switch to another model in the workspace, then send the message in the input box again." It plans no continue, because a continue cannot help. For one hour it types no automatic message into that workspace. |
 | Other agents | The plugin does not read a limit. You can set a schedule by hand. |
 
 #### Continue after a temporary model error
@@ -447,6 +448,7 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
+- **2026-12-11** — A workspace that reaches the OpenCode Go weekly limit now shows a notice and holds automatic messages; a question that OpenCode 2 asks is never answered by a plugin notice. Spec `docs/specs/QUOTA_INJECTION_HOLD.md`, issue #1290.
 - **2026-12-08** — A Claude Code workspace that shows its limit message ("resets 5am") now gets a continue at the reset time; only Claude's own automatic wait still gets none. Spec `docs/specs/SCHEDULED_CONTINUE.md`, issue #1241.
 - **2026-12-01** — New row **Time zone for agents** in the card **General**: every agent and every command of an agent gets the time zone of Unraid or the zone you choose. A `TZ` variable of a workspace wins. Spec `docs/specs/AGENT_TIMEZONE.md`.
 - **2026-11-16** — A schedule from an agent shows "set by an agent", is allowed only for its own workspace and its sub-agents, and types a tag that names the agent. Spec `docs/specs/AGENT_CHANGE_SCOPE.md`, issue #992.

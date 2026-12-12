@@ -56,6 +56,110 @@ final class QuotaDetectionService
     private const OPENCODE_RETRY = '~^[^\[]{0,200}?\[\s*retry(?:ing)?\s+in\s+((?:\d{1,4}\s*[dhms]\s*){1,4})(?:attempt\s+\#\s*\d+\s*)?\]~iu';
 
     /**
+     * #1290: the OpenCode Go plan has a weekly usage limit. OpenCode (error type `provider.go-limit`) fails the turn with
+     * "OpenCode Go weekly usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode
+     * Console to keep going." and puts the failed message back into its input box. No reset time is shown, and a Continue
+     * would not help (the person must switch the model), so the detection plans no Continue. It holds automatic input for
+     * GO_LIMIT_HOLD_SECONDS and writes one plain Activity notice (goLimitNotice). OpenCode 2 is not in OPENCODE_AGENTS: its
+     * "[retry in ...]" countdown is not verified, so only this one limit applies to it.
+     * Fixture: tests/fixtures/quota/opencode2-go-weekly-limit.txt.
+     */
+    public const OPENCODE_GO_AGENTS = ['opencode', 'opencode2'];
+    public const GO_LIMIT_HOLD_SECONDS = 3600;
+    private const OPENCODE_GO_LIMIT = '~\bOpenCode[\s-]+Go\b.{0,40}?\busage\s+limit\s+reached\b|\bprovider\.go-limit\b~iu';
+    /** Rows under the message that are screen chrome and not new work: the status line under the input box. */
+    private const OPENCODE_GO_CHROME = '~\bctrl\+p\s+commands\b~iu';
+
+    /** The plain Activity notice for a Go limit. Pure. */
+    public static function goLimitNotice(string $workspaceName): string
+    {
+        return $workspaceName . ': OpenCode Go weekly limit reached. Its last message did not run. '
+            . 'Switch to another model in the workspace, then send the message in the input box again.';
+    }
+
+    /**
+     * The newest Go limit row in the pane, or null. 'newer' is true when work followed it (so the limit is over). The input box
+     * (its "┃" rows, up to the footer row "Build auto · Model Provider") and the status line are not work: after a failed turn
+     * OpenCode shows the failed message there.
+     *
+     * @return array{line:string,newer:bool}|null
+     */
+    private static function opencodeGoLimit(string $raw): ?array
+    {
+        if (trim($raw) === '') return null;
+        $plain = TmuxService::plainPaneText(rtrim($raw, "\r\n"));
+        $lines = array_slice(preg_split('/\R/u', $plain) ?: [], -TransientErrorService::TAIL_LINES);
+        $hit = -1;
+        foreach ($lines as $i => $line) {
+            if (PaneInputRules::safeMatch(self::OPENCODE_GO_LIMIT, (string)$line)) $hit = $i;
+        }
+        if ($hit < 0) return null;
+        $strip = static fn(string $row): string => trim(preg_replace('/^[\s\x{2500}-\x{259F}\x{2B1D}■▣●•·]+/u', '', $row) ?? '');
+        // The message may wrap onto the next rows, up to a blank row.
+        $used = 1;
+        while ($used < 4 && isset($lines[$hit + $used]) && $strip((string)$lines[$hit + $used]) !== '') $used++;
+        $p = TransientErrorService::patterns();
+        $chrome = array_merge($p['chrome'], (array)($p['agents']['opencode']['chrome'] ?? []));
+        // The input box: from the footer row up over the rows that start with the bar.
+        $footer = -1;
+        foreach ($lines as $i => $row) {
+            if ($i <= $hit) continue;
+            if (PaneInputRules::safeMatch($chrome['opencode-input-status'] ?? '/^$^/', $strip((string)$row))) $footer = $i;
+        }
+        $boxFrom = $footer;
+        while ($boxFrom - 1 > $hit && preg_match('/^\s*\x{2503}|^\s*$/uD', (string)$lines[$boxFrom - 1])) $boxFrom--;
+        $newer = false;
+        foreach ($lines as $i => $row) {
+            if ($i < $hit + $used) continue;
+            if ($footer >= 0 && $i >= $boxFrom && $i <= $footer) continue;
+            $text = $strip((string)$row);
+            if (!preg_match('/[\p{L}\p{N}]/u', $text)) continue;
+            if (PaneInputRules::safeMatch(self::OPENCODE_GO_CHROME, $text)) continue;
+            $isChrome = false;
+            foreach ($chrome as $re) {
+                if (PaneInputRules::safeMatch($re, $text)) { $isChrome = true; break; }
+            }
+            if (!$isChrome) { $newer = true; break; }
+        }
+        return ['line' => trim(preg_replace('/\s+/u', ' ', $strip((string)$lines[$hit])) ?? ''), 'newer' => $newer];
+    }
+
+    private static function detectOpencodeGoLimit(string $text, int $now): ?array
+    {
+        $g = self::opencodeGoLimit($text);
+        if ($g === null || $g['newer']) return null;
+        return [
+            'source' => 'quota-detect',
+            'scope' => 'session',
+            'at' => $now + self::GO_LIMIT_HOLD_SECONDS,
+            'reset_at' => $now + self::GO_LIMIT_HOLD_SECONDS,
+            'reason' => 'OpenCode reported that the OpenCode Go weekly limit is reached. The person must switch the model; no Continue is planned.',
+            'fingerprint' => self::fingerprint($g['line'], 'opencode-go-limit'),
+            'noContinue' => true,
+            'notice' => 'go-limit',
+        ];
+    }
+
+    /**
+     * The workspaces whose detection is new (no stored row with the same message) and asks for a notice. Pure.
+     *
+     * @param array<string,array<string,mixed>> $detections workspace id => detection
+     * @param array<string,array<string,mixed>> $previousRows the stored rows before this poll
+     * @return list<string> workspace ids
+     */
+    public static function newNoticeSessions(array $detections, array $previousRows): array
+    {
+        $out = [];
+        foreach ($detections as $sid => $d) {
+            if (empty($d['notice'])) continue;
+            $row = $previousRows[$sid] ?? null;
+            if (is_array($row) && (string)($row['fingerprint'] ?? '') === (string)($d['fingerprint'] ?? '')) continue;
+            $out[] = (string)$sid;
+        }
+        return $out;
+    }
+
+    /**
      * Parse only provider output that has been verified in fixtures. Other
      * agents deliberately return null rather than guessing from generic rate
      * limit wording.
@@ -105,6 +209,10 @@ final class QuotaDetectionService
     private static function detectBuiltin(string $agentId, string $text, int $now): ?array
     {
         if ($agentId === 'claude-code') return self::detectClaude($text, $now);
+        if (in_array($agentId, self::OPENCODE_GO_AGENTS, true)) {
+            $go = self::detectOpencodeGoLimit($text, $now);
+            if ($go !== null) return $go;
+        }
         if (in_array($agentId, self::OPENCODE_AGENTS, true)) return self::detectOpencode($text, $now);
         if ($agentId === 'muse-code') return self::detectMuse($text, $now);
         if ($agentId !== 'codex-cli') return null;
@@ -282,6 +390,8 @@ final class QuotaDetectionService
             // An OpenCode quota belongs to the selected provider and model, not
             // to the agent: schedule only the session that shows it.
             if (($detected['scope'] ?? '') === 'session') {
+                // #1290: the Go weekly limit has no reset time and a Continue cannot help: hold and tell, schedule nothing.
+                if (!empty($detected['noContinue'])) continue;
                 $sessionOnly[$sid] = $detected;
                 continue;
             }
@@ -390,6 +500,10 @@ final class QuotaDetectionService
         }
         if ($agentId === 'codex-cli') return self::codexLastLimitRow(self::codexTail($raw)) >= 0 && self::codexResumedAfterLimit($raw);
         if ($agentId === 'muse-code') return self::museLastStopRow(self::codexTail($raw)) >= 0 && self::museResumedAfterLimit($raw);
+        if (in_array($agentId, self::OPENCODE_GO_AGENTS, true)) {
+            $g = self::opencodeGoLimit($raw);
+            if ($g !== null) return !empty($g['newer']);
+        }
         if (in_array($agentId, self::OPENCODE_AGENTS, true)) {
             $q = self::opencodeQuota($raw);
             return $q !== null && !empty($q['newer']);
@@ -566,6 +680,16 @@ final class QuotaDetectionService
 
         $state = self::stateAfterPoll(self::readState(), $result, $captures, $now);
         self::writeState($state);
+        // #1290: one plain notice for each new limit that no Continue can clear (the OpenCode Go weekly limit).
+        try {
+            foreach (self::newNoticeSessions((array)($result['detections'] ?? []), $previousRows) as $sid) {
+                $id = 'quota_go_' . preg_replace('/[^A-Za-z0-9]/', '', $sid);
+                ActivityService::register($id, 'system', 'OpenCode Go limit reached', ['meta' => ['kind' => 'record', 'workspaceId' => $sid]]);
+                ActivityService::finish($id, self::goLimitNotice(ConfigService::workspaceName($sid) ?: $sid));
+            }
+        } catch (\Throwable $e) {
+            // The notice is advisory.
+        }
 
         // TRANSIENT_ERROR_AUTO_CONTINUE.md (#312): the second detection kind. It
         // runs AFTER the quota pass, so a quota schedule written above is seen as
@@ -615,7 +739,7 @@ final class QuotaDetectionService
         // #908: only an OpenCode-style agent has a quota per provider and model. Its limit is skipped when the
         // new workspace names a provider and the limited workspace names a different one. Claude and Codex have
         // one account quota, so a different model never bypasses their limit.
-        $newProvider = in_array($agentId, self::OPENCODE_AGENTS, true) ? self::providerOfModel((string)$newModel) : '';
+        $newProvider = in_array($agentId, array_merge(self::OPENCODE_AGENTS, self::OPENCODE_GO_AGENTS), true) ? self::providerOfModel((string)$newModel) : '';
         if ($newProvider !== '') $providerBySession ??= self::spawnProviders();
         $providerBySession ??= [];
         $differs = static function (string $sid) use ($newProvider, $providerBySession, $stateSessions): bool {

@@ -2611,7 +2611,7 @@ class AgentRelayService {
     /** #1111: one plain phrase for a wait reason. No rule ids reach the sender. */
     public static function waitReasonText(string $reason): string {
         switch ($reason) {
-            case 'do-you-want': case 'yes-no': case 'proceed': case 'opencode-permission':
+            case 'do-you-want': case 'yes-no': case 'proceed': case 'opencode-permission': case 'opencode-question':
                 return 'the recipient has a question open on its screen (for example a permission prompt)';
             case 'option-selector': case 'selector-cursor': case 'menu-nav-hint': case 'modal-overlay': case 'pager':
                 return "a menu or a dialog is open on the recipient's screen";
