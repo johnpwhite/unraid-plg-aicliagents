@@ -4384,6 +4384,11 @@ class AdminService {
         $peek = ActivityService::get($opId);
         if ($peek !== null && (string)($peek['status'] ?? '') === ActivityService::STATUS_PENDING_APPROVAL) {
             $peekTool = (string)($peek['meta']['tool'] ?? '');
+            if ($peekTool === SecretRequestService::TOOL) {
+                // #1336: a tray page from before the secret request feature shows this card as a plain approval. Approve
+                // does nothing here: only "Fill in…" saves a value. The request stays open for the person.
+                return ['error' => 'This is a secret request. Reload the page, then use Fill in… on its card to enter the value. Nothing was changed.'];
+            }
             if ($peekTool !== CommandApprovalService::TOOL && $mode !== '') {
                 return ['error' => 'A mode applies only to a command request.'];
             }
@@ -4454,6 +4459,13 @@ class AdminService {
             return ['error' => 'A mode applies only to a command request, and the only mode of a reject is block.'];
         }
         if ($isCommand && $reason === '') $reason = 'Blocked';
+        // #1336: Reject on a secret request (an old tray page) is a Decline, so the request closes and the agent hears it.
+        if ($peek !== null && (string)($peek['status'] ?? '') === ActivityService::STATUS_PENDING_APPROVAL
+            && (string)($peek['meta']['tool'] ?? '') === SecretRequestService::TOOL) {
+            $declined = SecretRequestService::decline((string)($peek['meta']['requestId'] ?? ''));
+            if (($declined['status'] ?? '') !== 'ok') return ['error' => (string)($declined['message'] ?? 'The request could not be declined.')];
+            return ['opId' => $opId, 'rejected' => true];
+        }
         $ok = ActivityService::reject($opId, $reason !== '' ? $reason : 'Rejected');
         if (!$ok) {
             return ['error' => "No pending approval item with id '$opId' was found (it may already have been approved, rejected, or dismissed)."];
