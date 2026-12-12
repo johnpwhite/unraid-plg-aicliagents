@@ -11,6 +11,9 @@ info:
     The Config Hub project action sends no Unraid pop-up when an instruction
     file changes. It writes one sticky notice in the Activity tray and posts
     it to the Relay topic if one is set (#1310).
+    The Activity action list_activities leaves out the rows that a person hid in
+    the Settings card "Notices and Activity tray" (#1311). The rows stay in the
+    store. Approvals and notices are never left out.
 servers:
   - url: /
 paths:

@@ -31,7 +31,7 @@ The tray is on the plugin pages only. If you want a pop-up on every Unraid page 
 
 ## The level of Unraid notifications
 
-The server keeps one setting, **Unraid notifications from this plugin**. It has four values:
+You find the settings in the card **Notices and Activity tray** on the Settings page (Configuration tab, after **General**). The first part of the card is **When to send an Unraid notification**. It has the setting **Unraid notifications from this plugin**, with four values:
 
 | Value | What goes to Unraid |
 | --- | --- |
@@ -46,14 +46,41 @@ Unraid's own **Notifications** settings still decide how a notice reaches you: p
 
 Only a person changes these settings. An agent cannot. Each change shows in the Activity tray with the old value, the new value and who made it.
 
+## How many approval requests an agent may leave open
+
+An agent that asks for a destructive action leaves a request in the Activity tray. You answer it with **Approve** or **Reject**. The second part of the card, **Approval requests from agents**, limits these requests.
+
+- **Most open requests per workspace** (default 5). When a workspace has that many open requests, the next one is refused and the agent is told why. 0 means no limit.
+- **Days before an unanswered request expires** (default 7). A request that nobody answers ends as Expired, and nothing is done. 0 means it never expires.
+
+One workspace can have its own numbers. Open the "..." menu of the workspace and choose **Agent rights and limits…**.
+
+## Choose what the Activity tray shows
+
+The third part of the card, **What the Activity tray shows**, has one choice for each kind of line: **Changes made by agents**, **Notebook updates by agents**, **Background jobs**, **Continues and schedules**, **Usage-limit holds**, **Relay messages waiting**, **Helper workspaces**, **Routine protection records**, **Workspace starts**, **Storage and maintenance** and **Phone and linked boxes**. Most kinds offer **Show**, **Only problems** and **Hide**. Some kinds offer other words, for example **Daily summary** (one line a day with the count).
+
+- **Only problems** keeps a line that failed, stopped or was dropped, and hides the rest.
+- **Hide** removes the line from the tray. The plugin still records it in the event list, so nothing is lost. A Relay message that you hide is still delivered.
+- **Continues and schedules** starts as **Only problems**, so the hourly Continue lines do not fill the tray. Choose **Show** to see them.
+- Some lines always show: approvals, every notice, protection changes, secrets given to a helper, a Relay message that waits behind an open menu, a Continue that you must send with Enter, and data-loss warnings. No choice hides them.
+- When an agent types into a workspace that is not its own helper, or stops one, the line follows the choice **Agent actions on other workspaces**. It shows by default, even when **Changes made by agents** hides lines. What an agent does to its own helpers follows **Changes made by agents**.
+- A line that you hide is also taken off a tray that is already open, and the event list still has it.
+
+For eight kinds, one workspace can differ from the server. Open **Agent rights and limits…** in the "..." menu of the workspace. The section **Activity tray** has one row for each kind. Each row starts with **Use the server default**. A helper workspace follows the workspace that started it, unless you give the helper its own choice.
+
+Only a person changes these choices. An agent cannot. Each change shows in the Activity tray with the old value, the new value and who made it.
+
 ## If something looks wrong
 
 - You see no pop-up for a notice that you expected: look in the Activity tray. At the default level only urgent notices, failed runs and approvals send a pop-up.
 - You see too many pop-ups: choose **Urgent only**.
+- A line is missing from the Activity tray: check the card **Notices and Activity tray**, and the section **Activity tray** in **Agent rights and limits…** for that workspace. The line may be set to **Only problems** or **Hide**. The event list still has it.
 - You see a notice twice: the Unraid pop-up and the tray row tell the same story. Dismiss the tray row when you have read it.
 
 <details>
 <summary>Change history</summary>
+
+- **2026-12-12** — The Settings page has the card **Notices and Activity tray**: the level of Unraid notifications, the two approval limits and a choice for each kind of tray line, with a row for each workspace. Spec `docs/specs/NOTICE_TRAY_SETTINGS.md`, issue #1311.
 
 - **2026-12-12** — New page. Routine notices moved from Unraid pop-ups to the Activity tray. Two server settings choose what goes to Unraid. Spec `docs/specs/NOTICE_ROUTING.md`, issue #1310.
 

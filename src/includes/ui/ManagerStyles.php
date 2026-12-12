@@ -2510,6 +2510,19 @@
     #aicli-help-health-chip ul { margin: 0 0 6px; padding-left: 18px; }
     /* A short format hint that stays visible next to a control. */
     .aicli-hint { width: 100%; margin-top: 3px; font-size: 12px; color: var(--aicli-text, var(--text-color, #1c1b1b)); }
+    /* NOTICE_TRAY_SETTINGS.md (#1311): the card "Notices and Activity tray". Three parts, each with a heading and a one-sentence intro.
+       Theme variables only. A touch screen and a phone get 44 px controls, the label above the control, and a visible focus ring. */
+    [data-aicli-card="notices"] .aicli-notices-head { margin: 16px 0 2px; font-size: 13px; font-weight: 700; color: var(--text-color); }
+    [data-aicli-card="notices"] .aicli-notices-head:first-child { margin-top: 0; }
+    [data-aicli-card="notices"] .aicli-notices-intro { margin: 0 0 6px; font-size: 12px; opacity: 0.85; color: var(--text-color); }
+    [data-aicli-card="notices"] .aicli-hint { overflow-wrap: anywhere; opacity: 0.85; }
+    [data-aicli-card="notices"] :is(select, input):focus-visible { outline: 2px solid var(--orange, #ff8c00); outline-offset: 2px; }
+    [data-aicli-card="notices"] .aicli-card-body :is(select, input[type="number"]) { max-width: 100%; box-sizing: border-box; }
+    @media (pointer: coarse), (max-width: 768px) {
+        [data-aicli-card="notices"] .aicli-card-body :is(select, input[type="number"]) { min-height: 44px; }
+        [data-aicli-card="notices"] .aicli-card-body dl { grid-template-columns: minmax(0, 1fr) !important; gap: 4px !important; }
+        [data-aicli-card="notices"] .aicli-card-body dl dt { text-align: left !important; padding: 10px 0 0 !important; }
+    }
     @keyframes aicli-help-in { from { opacity: 0; } to { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) {
         .aicli-help-panel { animation: none; }

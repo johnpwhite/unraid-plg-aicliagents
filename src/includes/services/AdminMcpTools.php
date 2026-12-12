@@ -1563,6 +1563,8 @@ class AdminMcpTools {
             $info = self::auditInfo($key, $result, $args);
             $meta = ['tool' => $tool, 'agentId' => $caller['agentId'], 'workspaceId' => $caller['workspaceId'],
                      'kind' => 'record', 'by' => ['agentName' => $agentName, 'workspaceName' => $where]];
+            // NOTICE_TRAY_SETTINGS.md (#1311): a note that the agent marks "needs you" is shown even in the mode "Only items that need me".
+            if (!empty($args['needsYou']) && filter_var($args['needsYou'], FILTER_VALIDATE_BOOLEAN)) $meta['needsYou'] = true;
             // WORKSPACE_SEND_INPUT.md R5: this tool acts on a DIFFERENT workspace
             // than the caller's own — the Activity entry must name which one was
             // typed into, not just who asked. Generic on purpose: any future tool
@@ -1570,6 +1572,9 @@ class AdminMcpTools {
             $target = (string)($result['workspaceId'] ?? '');
             if ($target !== '' && $target !== $caller['workspaceId']) {
                 $meta['targetWorkspaceId'] = $target;
+                // NOTICE_TRAY_SETTINGS.md (#1311): decide now whether the target is the caller's own helper (a child or a descendant,
+                // or a workspace that the caller created). The decision is stored, so a helper that closes later does not change the row.
+                $meta['crossWorkspace'] = !TrayVisibility::isOwnHelper($caller['workspaceId'], $target);
             }
             $opId = 'admin_' . preg_replace('/[^a-z0-9_]/', '_', $tool) . '_' . bin2hex(random_bytes(4));
             // ARTEFACTS.md "Events and audit": a burst of artefact changes from one
@@ -1588,6 +1593,12 @@ class AdminMcpTools {
                 $opId = 'admin_artefacts_' . $wsKey . ($isGlobal ? '_global' : '') . '_' . intdiv(time(), 10);
                 $prior = ActivityService::get($opId);
                 $meta['count'] = 1 + (int)($prior['meta']['count'] ?? 0);
+                // NOTICE_TRAY_SETTINGS.md: the batch row keeps "needs you" from an earlier call of the window, and also counts the flag
+                // that the note itself carries (a later call may change a note that is already flagged).
+                $art = is_array($result['artefact'] ?? null) ? $result['artefact'] : [];
+                if (!empty($prior['meta']['needsYou']) || !empty($meta['needsYou']) || !empty($art['needsYou']) || !empty($art['meta']['needsYou'])) {
+                    $meta['needsYou'] = true;
+                }
                 // The pages changed in this window, newest first, each page once.
                 $pages = is_array($prior['meta']['pages'] ?? null) ? $prior['meta']['pages'] : [];
                 if ($artId !== '') {

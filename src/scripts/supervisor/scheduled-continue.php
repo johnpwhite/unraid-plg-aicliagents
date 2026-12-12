@@ -101,7 +101,7 @@ try {
                 // grey line names the workspace (by name, never the id when a name exists)
                 // and why. A finished record, not a job.
                 $staleName = trim((string)($byId[$sid]['name'] ?? '')) !== '' ? (string)$byId[$sid]['name'] : $sid;
-                @ActivityService::register("sched_cont_stale_$sid", 'system', 'Scheduled continue skipped', ['meta' => ['kind' => 'record', 'workspaceId' => $sid]]);
+                @ActivityService::register("sched_cont_stale_$sid", 'system', 'Scheduled continue skipped', ['meta' => ['kind' => 'record', 'workspaceId' => $sid, 'problem' => true]]);
                 @ActivityService::finish("sched_cont_stale_$sid", "$staleName · missed by more than 6 hours while the plugin was off");
                 continue;
             }
@@ -165,7 +165,7 @@ try {
                     : 'clear';
                 if ($decision === 'clear') {
                     ConfigService::clearScheduledContinue($sid, $entryId);
-                    @ActivityService::register("sched_cont_quota_$sid", 'system', 'Scheduled continue dropped', ['meta' => ['kind' => 'record', 'workspaceId' => $sid]]);
+                    @ActivityService::register("sched_cont_quota_$sid", 'system', 'Scheduled continue dropped', ['meta' => ['kind' => 'record', 'workspaceId' => $sid, 'problem' => true]]);
                     @ActivityService::finish("sched_cont_quota_$sid", "$name · the agent resumed by itself");
                     continue;
                 }
@@ -176,7 +176,7 @@ try {
                 // #907: a limit-reset entry must never start a workspace that was closed on purpose (the close mark).
                 // A workspace that stopped by accident or by a restart keeps its earlier behaviour.
                 ConfigService::clearScheduledContinue($sid, $entryId);
-                @ActivityService::register("sched_cont_quota_$sid", 'system', 'Scheduled continue dropped', ['meta' => ['kind' => 'record', 'workspaceId' => $sid]]);
+                @ActivityService::register("sched_cont_quota_$sid", 'system', 'Scheduled continue dropped', ['meta' => ['kind' => 'record', 'workspaceId' => $sid, 'problem' => true]]);
                 @ActivityService::finish("sched_cont_quota_$sid", "$name · the workspace was closed on purpose");
                 continue;
             }

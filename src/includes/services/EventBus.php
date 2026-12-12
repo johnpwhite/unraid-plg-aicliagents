@@ -149,6 +149,16 @@ class EventBus {
                 return;
             }
             $entry = self::REGISTRY[$kind];
+            // NOTICE_TRAY_SETTINGS.md (#1311): a row that the person chose to hide is not drawn in the tray. It stays in the
+            // Activity store, and the ledger still gets its event, so agents that subscribe to events still hear about it. A
+            // remove push (no ledger event) drops a row that an open tray drew before the row became hidden.
+            if ($kind === 'activity' && class_exists(TrayVisibility::class) && !TrayVisibility::isVisible($data)) {
+                NchanService::ledgerOnly((string) $entry['channel'], $data);
+                if ((string) ($data['opId'] ?? '') !== '') {
+                    NchanService::publish((string) $entry['channel'], ['opId' => (string) $data['opId'], 'dismissed' => true], null, false);
+                }
+                return;
+            }
             $channelTemplate = (string) $entry['channel'];
             if (substr($channelTemplate, -1) === '_') {
                 $agentId = (string) ($subject['agentId'] ?? '');

@@ -223,7 +223,7 @@ final class QuotaHoldService
             if (is_file($mark) && self::now() - (int)@filemtime($mark) < 3600) return;      // one notice for each hour
             @mkdir(self::dir(), 0755, true);
             @touch($mark, self::now());
-            ActivityService::register($id, 'system', 'Usage limit hold is off for now', ['meta' => ['kind' => 'record']]);
+            ActivityService::register($id, 'system', 'Usage limit hold is off for now', ['meta' => ['kind' => 'record', 'problem' => true]]);
             ActivityService::finish($id, 'The usage limit state could not be read, so no input is held until it can be read.');
         } catch (\Throwable $e) { /* best effort */ }
     }
@@ -340,7 +340,7 @@ final class QuotaHoldService
     {
         try {
             $id = 'quota_hold_verdict_' . preg_replace('/[^A-Za-z0-9]/', '', $workspaceId);
-            ActivityService::register($id, 'system', 'Usage limit check did not finish', ['meta' => ['kind' => 'record', 'workspaceId' => $workspaceId]]);
+            ActivityService::register($id, 'system', 'Usage limit check did not finish', ['meta' => ['kind' => 'record', 'workspaceId' => $workspaceId, 'problem' => true]]);
             ActivityService::finish($id, self::workspaceName($workspaceId) . ' · the check did not finish; held messages are delivered now.');
         } catch (\Throwable $e) { /* best effort */ }
     }
@@ -489,7 +489,7 @@ final class QuotaHoldService
     {
         try {
             $id = 'quota_hold_dropped_' . preg_replace('/[^A-Za-z0-9]/', '', $workspaceId) . '_' . bin2hex(random_bytes(2));
-            ActivityService::register($id, 'system', 'Held messages dropped', ['meta' => ['kind' => 'record', 'workspaceId' => $workspaceId]]);
+            ActivityService::register($id, 'system', 'Held messages dropped', ['meta' => ['kind' => 'record', 'workspaceId' => $workspaceId, 'problem' => true]]);
             ActivityService::finish($id, self::workspaceName($workspaceId) . ' · ' . $n . ' held ' . ($n === 1 ? 'message was' : 'messages were') . ' dropped (' . $why . ').');
         } catch (\Throwable $e) { /* best effort */ }
     }

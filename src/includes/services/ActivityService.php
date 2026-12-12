@@ -135,6 +135,35 @@ class ActivityService {
         if (isset($entry['meta']) && is_array($entry['meta'])) {
             $entry['meta'] = self::cleanMeta($entry['meta']);
         }
+        // NOTICE_TRAY_SETTINGS.md (#1311): in the mode "Daily summary" a routine guard record is not a row of its own. One
+        // summary notice for the day takes its place and counts it. The caller's later finish() finds no row and does nothing.
+        if (TrayVisibility::isDailyFold($entry)) {
+            // The count is read, raised and written under one lock, so parallel writers lose no count. The push waits until the lock is free.
+            $summary = TrayVisibility::withDailyLock(self::dir(), function () use ($entry, $now): ?array {
+                $fold = TrayVisibility::dailySummaryFor($entry);
+                if ($fold === null) return null;
+                $summary = [
+                    'opId' => $fold['opId'], 'type' => 'admin', 'label' => $fold['label'], 'step' => '', 'progress' => 100,
+                    'status' => 'done', 'startedAt' => $now, 'heartbeatAt' => $now, 'error' => null, 'recovery' => null,
+                    'meta' => ['kind' => 'notice', 'group' => 'guard_routine', 'daily' => true, 'count' => $fold['count'], 'cancel' => 'none',
+                        'by' => ['agentName' => 'Plugin']],
+                ];
+                self::stampActor($summary);
+                self::save($summary, false);
+                return $summary;
+            });
+            if ($summary !== null) {
+                self::publish($summary);
+                // The folded row is not stored, but the ledger keeps its event, so an agent that subscribes still hears about it.
+                // The copy is a finished record (no finish() follows a folded row) and carries the actor, like a stored row.
+                $copy = $entry;
+                $copy['status'] = 'done';
+                $copy['progress'] = 100;
+                self::stampActor($copy);
+                self::publishLedgerOnly($copy);
+                return $summary;
+            }
+        }
         self::stampActor($entry);
         self::stampDebugConsole($entry);
         self::save($entry);
@@ -1077,19 +1106,45 @@ class ActivityService {
         return $v;
     }
 
-    private static function publish(array $data): void {
+    /** Test seam: true makes the live guards of publish() pass (a box with a tray socket and a live store); null keeps the real guards. */
+    public static ?bool $liveForTests = null;
+
+    /** Does this process publish to the live tray? The one place of the two guards below. */
+    private static function live(): bool {
+        if (self::$liveForTests !== null) return self::$liveForTests;
         // Skip when nginx's Nchan socket is absent (unit tests, CI containers) —
         // saves the 1-2s curl connect timeout per state change.
-        if (!file_exists('/var/run/nginx.socket')) return;
-        // A REDIRECTED store (AICLI_ACTIVITY_DIR — the test hook; nothing shipped sets it)
-        // is not the live tray's data. Broadcasting it put phantom rows in every operator's
-        // open tray: smoke isolates its store this way, yet its "Smoke install — FAILED —
-        // timeout: exceeded 1200s hard cap" (A166, a forced timeout) and "Smoke job" (A174)
-        // appeared as a red "1 failed" until the tray's next poll — far longer in a
-        // background tab — for entries the server's own list_activities never returns.
-        // docs/specs/ACTIVITY_TRAY.md
+        if (!file_exists('/var/run/nginx.socket')) return false;
         $redirected = getenv('AICLI_ACTIVITY_DIR');
-        if ($redirected !== false && $redirected !== '') return;
+        return $redirected === false || $redirected === '';
+    }
+
+    /**
+     * The ledger event of a row that is not stored and not pushed (the copy of a row that folded into the daily summary).
+     * It has the same guards as publish(): a redirected store or a box without a tray socket writes no event.
+     * @param array<string,mixed> $data
+     */
+    private static function publishLedgerOnly(array $data): void {
+        if (!self::live()) return;
+        NchanService::ledgerOnly('activity', $data);
+    }
+
+    private static function publish(array $data): void {
+        // The test seam liveForTests = true skips both guards (a box with a tray socket and a live store).
+        if (self::$liveForTests !== true) {
+            // Skip when nginx's Nchan socket is absent (unit tests, CI containers) —
+            // saves the 1-2s curl connect timeout per state change.
+            if (!file_exists('/var/run/nginx.socket')) return;
+            // A REDIRECTED store (AICLI_ACTIVITY_DIR — the test hook; nothing shipped sets it)
+            // is not the live tray's data. Broadcasting it put phantom rows in every operator's
+            // open tray: smoke isolates its store this way, yet its "Smoke install — FAILED —
+            // timeout: exceeded 1200s hard cap" (A166, a forced timeout) and "Smoke job" (A174)
+            // appeared as a red "1 failed" until the tray's next poll — far longer in a
+            // background tab — for entries the server's own list_activities never returns.
+            // docs/specs/ACTIVITY_TRAY.md
+            $redirected = getenv('AICLI_ACTIVITY_DIR');
+            if ($redirected !== false && $redirected !== '') return;
+        }
         EventBus::publish('activity', [], $data);
     }
 }

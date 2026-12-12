@@ -83,7 +83,7 @@ class NchanService {
      *     must not rely on its own `ts` value surviving.
      * @param int|null $buffer Buffer depth override. Null looks up CHANNELS.
      */
-    public static function publish(string $channel, array $data, ?int $buffer = null): void {
+    public static function publish(string $channel, array $data, ?int $buffer = null, bool $ledger = true): void {
         try {
             $depth = $buffer ?? self::bufferDepth($channel);
             $data['ts'] = self::nowMs();
@@ -95,7 +95,7 @@ class NchanService {
 
             if (!file_exists(self::socketPath())) {
                 self::recordFailure($channel, 'socket_absent');
-                self::tee($channel, $data);
+                if ($ledger) self::tee($channel, $data);
                 return;
             }
 
@@ -120,12 +120,21 @@ class NchanService {
             // PLUGIN_EVENT_LEDGER_AND_SUBSCRIPTIONS.md R1: every publish also
             // appends one ledger event, whether or not the push itself
             // succeeded — the ledger is the record, the push is best effort.
-            self::tee($channel, $data);
+            if ($ledger) self::tee($channel, $data);
         } catch (\Throwable $e) {
             // Fire and forget — never let Nchan failures break the caller.
             try { self::recordFailure($channel, 'exception'); } catch (\Throwable $ignored) { /* swallow */ }
-            try { self::tee($channel, $data); } catch (\Throwable $ignored) { /* swallow */ }
+            try { if ($ledger) self::tee($channel, $data); } catch (\Throwable $ignored) { /* swallow */ }
         }
+    }
+
+    /**
+     * Write the ledger event of a publish and push nothing. NOTICE_TRAY_SETTINGS.md (#1311): a row that a person hid
+     * is not drawn in the tray, but agents that subscribe to events still hear about it. Never throws.
+     */
+    public static function ledgerOnly(string $channel, array $data): void {
+        $data['ts'] = self::nowMs();
+        self::tee($channel, $data);
     }
 
     /**

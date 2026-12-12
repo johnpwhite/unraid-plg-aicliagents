@@ -89,7 +89,9 @@ class ActivityHandler
         } catch (\Throwable $e) {
             // The tray must list even when the linked-box state cannot be read.
         }
-        return ['status' => 'ok', 'activities' => $activities];
+        // NOTICE_TRAY_SETTINGS.md (#1311): leave out the rows that the person chose to hide. Approvals and notices always stay.
+        // The hidden rows stay in the Activity store and the event ledger.
+        return ['status' => 'ok', 'activities' => \AICliAgents\Services\TrayVisibility::filter($activities)];
     }
 
     /**

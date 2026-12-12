@@ -456,12 +456,15 @@ class SpawnService
      * example the supervisor sweep that closes a sub-agent. A tool call gets its tray record from
      * AdminMcpTools::recordChangeAudit(), so a tool path never calls this (one notice for each step).
      */
-    public static function notify(string $title, string $detail, string $workspaceId = ''): void
+    public static function notify(string $title, string $detail, string $workspaceId = '', string $parentWorkspaceId = ''): void
     {
         try {
             $opId = 'spawn_notice_' . bin2hex(random_bytes(4));
             ActivityService::register($opId, 'admin', $title, ['meta' => [
                 'tool' => 'aicli_spawn_workspace', 'kind' => 'record', 'workspaceId' => $workspaceId,
+                // NOTICE_TRAY_SETTINGS.md: a closed helper has no record any more, so the row names its parent for the tray settings.
+                'parentWorkspaceId' => $parentWorkspaceId,
+                'problem' => stripos($title, 'time limit') !== false,   // NOTICE_TRAY_SETTINGS.md: "Only problems" keeps a helper that passed its limit.
                 'by' => ['agentName' => 'The plugin', 'workspaceName' => ''],
             ]]);
             ActivityService::finish($opId, $detail);
@@ -2400,7 +2403,7 @@ class SpawnService
         if ($runId === '') {
             self::emit('workspace.helper_closed', ['workspaceId' => $id, 'agentId' => $agentId],
                 "$noun '$name' closed", ['parent' => (string)($spawn['parent'] ?? ''), 'worktreeKept' => $worktree['kept'], 'branch' => $worktree['branch']]);
-            if ($notify) self::notify("$noun closed: " . $name, $detail, $id);
+            if ($notify) self::notify("$noun closed: " . $name, $detail, $id, (string)($spawn['parent'] ?? ''));
             $parentId = (string)($spawn['parent'] ?? '');
             if ($parentId !== '') {   // #1279
                 $parentPath = (string)(self::findRecord($parentId)['path'] ?? '');
@@ -2536,7 +2539,7 @@ class SpawnService
         elseif (!empty($wt['removed'])) $outcome = 'the worktree was removed';
         else $outcome = 'no worktree';
         $title = "$callerName closed its $noun $name";
-        self::notify($title, $outcome, $id);
+        self::notify($title, $outcome, $id, $caller);
         self::systemNotify('AICliAgents: ' . $title, $outcome);
         return $r + ['closedBy' => $callerName, 'approval' => 'not needed: you created this workspace'];
     }
@@ -2621,7 +2624,7 @@ class SpawnService
                 $detail = 'closed by a person' . ($parentName !== '' ? " · started by $parentName" : '');
                 if ($worktree['kept']) $detail .= ' · the worktree is kept: ' . $worktree['reason'];
                 elseif ($worktree['removed']) $detail .= ' · the worktree was removed';
-                self::notify('Sub-agent workspace closed: ' . $name, $detail, $id);
+                self::notify('Sub-agent workspace closed: ' . $name, $detail, $id, (string)($spawn['parent'] ?? ''));
             }
             return ['helper' => true, 'workspaceId' => $id, 'worktree' => $worktree];
         } catch (\Throwable $e) {
@@ -2795,7 +2798,7 @@ class SpawnService
                         else AgentRelayService::directMessage($id, $parentId, $text);
                     } catch (\Throwable $e) { /* the event is the record */ }
                 }
-                self::notify('Sub-agent over its time limit: ' . $name, 'by ' . (string)($s['parent_name'] ?? '') . " · limit $max minutes", $id);
+                self::notify('Sub-agent over its time limit: ' . $name, 'by ' . (string)($s['parent_name'] ?? '') . " · limit $max minutes", $id, $parentId);
                 // SETTINGS_2026_11.md S3: the action that a person chose for the time limit. The default only notifies.
                 $action = self::timeoutAction();
                 if ($action !== 'notify' && empty($s['run']['runId'])) {

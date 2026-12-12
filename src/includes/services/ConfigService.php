@@ -369,6 +369,20 @@ class ConfigService {
             // notice when an approval waits, 0 does not. Every notice is in the Activity tray whatever these say. Only a person changes them.
             'notice_push_level'                     => 'urgent_and_needs_me',
             'notice_push_approvals'                 => '1',
+            // NOTICE_TRAY_SETTINGS.md (#1311): what the Activity tray shows. Each key is a server default; eight of them have a
+            // per-workspace override (WorkspaceOverrides, "Activity tray"). A hidden row is still stored and in the event ledger. Only a person changes them.
+            'tray_agent_changes'                    => 'show',       // show | settings | hide
+            'tray_agent_cross_workspace'            => 'show',       // show | follow ("Changes made by agents"); actions on a workspace that is not the agent's own helper
+            'tray_notebook_updates'                 => 'follow',    // follow (notebook_change_notices) | all | needs_you | none
+            'tray_background_jobs'                  => 'show',       // show | problems | hide
+            'tray_continues'                        => 'problems',   // show | problems | hide (John, 12 Dec 2026: only problems)
+            'tray_quota_holds'                      => 'show',       // show | problems | hide
+            'tray_relay_waiting'                    => 'show',       // show | hide
+            'tray_helpers'                          => 'show',       // show | problems | hide
+            'tray_guard_routine'                    => 'show',       // show | daily | hide
+            'tray_starts'                           => 'slow',       // slow | failures
+            'tray_maintenance'                      => 'show',       // show | problems
+            'tray_remote'                           => 'show',       // show | problems | hide
             // NOTEBOOK_CHANGE_NOTICES.md: which Notebook changes tell the person (all | needs_you | none).
             'notebook_change_notices'               => 'all',
             'notebook_quiet_hours'                 => '',
@@ -928,6 +942,10 @@ class ConfigService {
         }
         if (array_key_exists('notice_push_approvals', $newConfig)) {
             $newConfig['notice_push_approvals'] = ((string)$newConfig['notice_push_approvals'] === '1') ? '1' : '0';
+        }
+        // NOTICE_TRAY_SETTINGS.md (#1311): each tray key is one of its allowed words; a bad value becomes the default.
+        foreach (TrayVisibility::keys() as $trayKey) {
+            if (array_key_exists($trayKey, $newConfig)) $newConfig[$trayKey] = TrayVisibility::cleanValue($trayKey, $newConfig[$trayKey]);
         }
 
         // AGENT_RUN_ENTRY_POINT.md: the script-run settings. The two switches are 0 or 1. Each number is inside its

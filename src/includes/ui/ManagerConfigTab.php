@@ -305,6 +305,8 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
             <?=aicli_adv_close()?>
             <?=aicli_card_close()?>
 
+            <?php /* NOTICE_TRAY_SETTINGS.md (#1311): the card "Notices and Activity tray". Its own file, between General and Background jobs. */ require __DIR__ . '/ManagerNoticesCard.php'; ?>
+
             <?=aicli_card_open('background-jobs', 'fa-clipboard', 'Background jobs', $stBackgroundJobs, 'card-background-jobs', '',
                 ['format' => 'Background jobs: {background_jobs_enabled} · total {background_jobs_max_total} · per workspace {background_jobs_max_per_workspace}'])?>
                     <dl>

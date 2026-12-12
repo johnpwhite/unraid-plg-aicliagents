@@ -95,7 +95,30 @@ final class WorkspaceOverrides {
             'text' => 'The most requests that an agent in this workspace may leave waiting for your answer. The next one is refused. No limit turns the rule off for this workspace.'],
         'approvalExpiry'  => ['label' => 'Days before a request expires', 'values' => ['int:0-365'], 'server' => 'approval_expiry_days',
             'text' => 'A request that nobody answers for this many days ends as Expired and nothing is done. Zero means it never expires.'],
+        // NOTICE_TRAY_SETTINGS.md (#1311): what the Activity tray shows for this workspace. Person-only. They form the section "Activity tray" of the dialog.
+        // A hidden row is still stored and in the event ledger. A helper follows the workspace that started it unless it has its own value.
+        'trayAgentChanges' => ['label' => 'Changes made by agents', 'values' => ['show', 'settings', 'hide'], 'server' => 'tray_agent_changes',
+            'text' => 'A line each time an agent in this workspace changes something through the plugin tools. The full list is always in the record of agent actions. What an agent does to a workspace that is not its own helper has its own choice.'],
+        'trayCross'       => ['label' => 'Agent actions on other workspaces', 'values' => ['show', 'follow'], 'server' => 'tray_agent_cross_workspace',
+            'text' => 'An agent in this workspace typed into or stopped a workspace that is not its own helper. These stay in the event history in every case. Show always draws the line. Same as Changes made by agents uses that choice.'],
+        'trayNotebook'    => ['label' => 'Notebook updates by agents', 'values' => ['all', 'needs_you', 'none'], 'server' => 'tray_notebook_updates',
+            'text' => 'A line with an Open note button when an agent in this workspace creates or changes a note. Only items that need me shows questions and requests addressed to you.'],
+        'trayJobs'        => ['label' => 'Background jobs', 'values' => ['show', 'problems', 'hide'], 'server' => 'tray_background_jobs',
+            'text' => 'One line for each background job of this workspace. Only problems shows a job that failed, timed out or was interrupted.'],
+        'trayContinues'   => ['label' => 'Continues and schedules', 'values' => ['show', 'problems', 'hide'], 'server' => 'tray_continues',
+            'text' => 'A line when the plugin types Continue into this workspace. Only problems shows a missed or dropped schedule and a workspace that stopped again.'],
+        'trayQuota'       => ['label' => 'Usage-limit holds', 'values' => ['show', 'problems', 'hide'], 'server' => 'tray_quota_holds',
+            'text' => 'A line when messages for this workspace wait because the agent reached its usage limit, and when they are delivered or dropped.'],
+        'trayRelay'       => ['label' => 'Relay messages waiting', 'values' => ['show', 'hide'], 'server' => 'tray_relay_waiting',
+            'text' => 'A line when a Relay message waits for this busy workspace. Hide keeps the message in the queue; it is delivered as before. A message that waits behind an open menu, and a Continue that you must send with Enter, always show.'],
+        'trayHelpers'     => ['label' => 'Helper workspaces', 'values' => ['show', 'problems', 'hide'], 'server' => 'tray_helpers',
+            'text' => 'A line when a sub-agent that this workspace started is closed or passes its time limit.'],
+        'trayGuard'       => ['label' => 'Routine protection records', 'values' => ['show', 'daily', 'hide'], 'server' => 'tray_guard_routine',
+            'text' => 'A line when a protection did its job in this workspace. Daily summary shows one line a day with the count.'],
     ];
+
+    /** The names of the rows of the dialog section "Activity tray". */
+    public const TRAY_NAMES = ['trayAgentChanges', 'trayCross', 'trayNotebook', 'trayJobs', 'trayContinues', 'trayQuota', 'trayRelay', 'trayHelpers', 'trayGuard'];
 
     /** @return list<string> */
     public static function names(): array { return array_keys(self::SPEC); }
@@ -317,6 +340,15 @@ final class WorkspaceOverrides {
         'quotaHold'       => ['on' => 'On', 'off' => 'Off'],
         'approvalMax'     => ['0' => 'No limit'],
         'approvalExpiry'  => ['0' => 'Never expires'],
+        'trayAgentChanges' => ['show' => 'Show', 'settings' => 'Only settings and protections', 'hide' => 'Hide'],
+        'trayCross'       => ['show' => 'Show', 'follow' => 'Same as Changes made by agents'],
+        'trayNotebook'    => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
+        'trayJobs'        => ['show' => 'Show', 'problems' => 'Only problems', 'hide' => 'Hide'],
+        'trayContinues'   => ['show' => 'Show', 'problems' => 'Only problems', 'hide' => 'Hide'],
+        'trayQuota'       => ['show' => 'Show', 'problems' => 'Only problems', 'hide' => 'Hide'],
+        'trayRelay'       => ['show' => 'Show', 'hide' => 'Hide'],
+        'trayHelpers'     => ['show' => 'Show', 'problems' => 'Only problems', 'hide' => 'Hide'],
+        'trayGuard'       => ['show' => 'Show', 'daily' => 'Daily summary', 'hide' => 'Hide'],
     ];
 
     /**
@@ -363,6 +395,15 @@ final class WorkspaceOverrides {
             'approvalMax' => $cfgNum('approval_max_open_per_workspace', '5') === '0' ? 'No limit' : $cfgNum('approval_max_open_per_workspace', '5'),
             'approvalExpiry' => $cfgNum('approval_expiry_days', '7') === '0' ? 'Never expires' : $cfgNum('approval_expiry_days', '7') . ' days',
         ];
+        // NOTICE_TRAY_SETTINGS.md (#1311): the words of the server default of each Activity tray row, and, for a helper, of the value
+        // that it takes from the workspace that started it.
+        $groupOf = [];
+        foreach (TrayVisibility::GROUPS as $g => $def) { if ($def['override'] !== null) $groupOf[$def['override']] = $g; }
+        $groupOf[TrayVisibility::CROSS['override']] = 'agent_cross';
+        foreach ($groupOf as $name => $g) {
+            $words = static fn(string $v): string => self::VALUE_WORDS[$name][$v] ?? $v;
+            $server[$name] = $words(TrayVisibility::serverMode($g, $config));
+        }
         $rows = [];
         foreach (self::SPEC as $name => $spec) {
             if ($name === 'opencode2SessionTabs' && (string)($record['agentId'] ?? '') !== 'opencode2') continue;
@@ -380,6 +421,16 @@ final class WorkspaceOverrides {
             $row = ['name' => $name, 'label' => $spec['label'], 'text' => $spec['text'], 'current' => $stored[$name] ?? 'default',
                 'defaultLabel' => 'Use the server default (' . $server[$name] . ')', 'options' => $options];
             if ($range !== null) $row += $range;
+            if (in_array($name, self::TRAY_NAMES, true)) {
+                $row['section'] = 'Activity tray';
+                $id = (string)($record['id'] ?? '');
+                if (!isset($stored[$name]) && $id !== '' && isset($groupOf[$name])) {
+                    $eff = TrayVisibility::modeFor($groupOf[$name], $id, $config);
+                    if ($eff !== TrayVisibility::serverMode($groupOf[$name], $config)) {
+                        $row['defaultLabel'] = 'Use the setting of the workspace that started it (' . (self::VALUE_WORDS[$name][$eff] ?? $eff) . ')';
+                    }
+                }
+            }
             $rows[] = $row;
         }
         return $rows;

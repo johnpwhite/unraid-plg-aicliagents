@@ -1423,7 +1423,7 @@ final class CodexRemoteService {
             if ($now - $last >= 60 && class_exists(ActivityService::class)) {
                 @touch($marker, $now);
                 $opId = 'codexremote_refused_' . bin2hex(random_bytes(3));
-                ActivityService::register($opId, 'admin', 'Codex Remote command refused', ['meta' => ['tool' => 'codex_remote', 'kind' => 'record', 'by' => ['agentName' => 'Plugin']]]);
+                ActivityService::register($opId, 'admin', 'Codex Remote command refused', ['meta' => ['tool' => 'codex_remote', 'kind' => 'record', 'problem' => true, 'by' => ['agentName' => 'Plugin']]]);
                 ActivityService::finish($opId, 'A device key sent a command that the plugin does not allow. The plugin did not run it. (' . $summary . ')');
             }
         } catch (\Throwable $e) {
