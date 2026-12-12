@@ -11,7 +11,7 @@ You can let a script start an agent while you choose what it can do; the plugin 
 ## Where to find it
 
 - **Settings, Configuration** tab, card **Script runs**: the switch, the **Restricted run user** part, the list of Authorised scripts and, in the part **Advanced**, the limits.
-- **Activity tray**: shows each run, each refused script, each result and each run that waits for your approval. A run notice has **Open workspace** while its workspace exists. A time-limit notice also has **Extend** and **Close**. A report notice has **Close** and **Always close for this script**.
+- **Activity tray**: shows each run, each refused script, each result and each run that waits for your approval. A run notice has **Open workspace** while its workspace exists. A time-limit notice has **Give more time** and **Close**. A finished notice has a visible **Dismiss** button. The **⋯** menu has **Open report**, **Close the run** and **Always close runs of this script…**.
 - **Script-initiated sessions**: the drawer lists each run workspace with its title, script name and state.
 - Unraid's own notices: a notice appears when a run starts and when it reports, unless you turn off routine notices. Warnings always appear.
 
@@ -236,6 +236,7 @@ A run as `aicli-run` cannot write outside its disk view, but the user is still a
 <details>
 <summary>Change history</summary>
 
+- **2026-12-11** — **Dismiss** on the card of a script run is a visible button next to **Open workspace**. It is no longer in the **⋯** menu. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1294.
 - **2026-12-03** — A run at its time limit shows that state in the drawer. Extend safely tells the agent to continue, and deferred messages retry without answering permission prompts. Script-run rows keep nested helpers and hide move actions. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #1182.
 - **2026-12-03** — A report that arrives after the time limit is saved. **Restart** and **Restart fresh** stay refused after a report, and each change to **Time limit in minutes** appears in the Activity tray. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #1182.
 - **2026-12-02** — An unreported run asks its agent to stop at the time limit, and the Activity tray lets a person extend it once per period or close it; the Settings page also shows the entry time limit and retention label. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #1182.

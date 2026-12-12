@@ -88,7 +88,7 @@ If the agent is busy, the plugin does not type into its terminal. It holds the n
 
 The pill has two buttons.
 
-1. Press **Go to** the workspace. Expect: the workspace opens. Nothing is sent.
+1. Press **Open workspace**. Expect: the workspace opens. Nothing is sent.
 2. Look at the terminal. If it is safe to type, press **Force inject**. Expect: the notice is typed into the terminal and the pill disappears.
 
 The pill shows **Press Enter** in place of **Force inject** when the notice is already typed in the input box but not sent. The button then presses Enter and types nothing. **Dismiss** hides the pill on all your devices until a new message arrives. It does not delete the message. A pill also clears by itself when the notice is delivered.
@@ -315,7 +315,7 @@ Messages are kept as small files on the server in the home of the plugin user. E
 
 | What you see | What it means | What to do |
 | :-- | :-- | :-- |
-| An agent did not react to a message. | The message is in its inbox. The notice may be held because the agent is busy. | Look for the pill in the Activity tray. Press **Go to**, then **Force inject** if it is safe. |
+| An agent did not react to a message. | The message is in its inbox. The notice may be held because the agent is busy. | Look for the pill in the Activity tray. Press **Open workspace**, then **Force inject** if it is safe. |
 | A notice is typed in the input box but never sent. | The agent did not take Enter. The plugin tries Enter a few times and then stops. | Open the workspace and press Enter yourself, or use **Press Enter** on the pill. |
 | An owner row says "not in drawer". | The plugin has no saved details for that workspace. | Choose another owner. |
 | **Start now** says "Selected workspace no longer exists". | Same as above. | Choose another owner. |
@@ -339,6 +339,7 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
+- **2026-12-11** — The button that opens the workspace on a waiting Relay notice says **Open workspace**, not **Go to <workspace>**, and looks like the same button on the card of a script run. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1294.
 - **2026-11-24** — Direct messages use **Act if it fits** by default, with an **Information only** mode for the server or one workspace. The inbox rules and agent guidance follow the receiving workspace's mode. Spec `docs/specs/RELAY_NOTICE_WORDING.md`, issue #1082.
 - **2026-11-18** — Direct messages now return `queued` after the message and delivery queue are saved. A background worker delivers local notices and linked-box messages. The sender reads the result in the message status or inbox update. Spec `docs/specs/RELAY_LINKED_BOXES.md`, issue #1020.
 

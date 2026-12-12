@@ -96,7 +96,7 @@ The list keeps its order while the panel is open. A row stays where it is and sh
 
 The panel closes with Escape when the focus is in it, and the focus goes back to the pill. A redraw keeps the focus on the button that you used. A screen reader hears a sentence when a row fails, needs approval or has a message that waits. When rows have finished, a grey pill **Activity** stays in the corner for this page session. Its panel shows a part **Earlier in this page session** with the last 20 finished rows and a link **Open the full log**. A page reload clears the list.
 
-A Relay notice that waits shows as "Message waiting for <workspace>", with "from <sender> · held because …" under it, and the buttons **Go to**, **Force inject** (or **Press Enter**) and **Dismiss**. See [Agent Relay](relay.md). A page that an agent changed in your Notebook shows with an **Open note** button; several changes within ten seconds fold into one row, "2 Notebook pages updated", that lists the page titles.
+A Relay notice that waits shows as "Message waiting for <workspace>", with "from <sender> · held because …" under it, and the buttons **Open workspace**, **Force inject** (or **Press Enter**) and **Dismiss**. See [Agent Relay](relay.md). A page that an agent changed in your Notebook shows with an **Open note** button; several changes within ten seconds fold into one row, "2 Notebook pages updated", that lists the page titles.
 
 ### What appears in the tray
 
@@ -117,7 +117,7 @@ The plugin watches each running job. A job that sends no sign of life for 2 minu
 
 ### Cancel and Dismiss
 
-**Cancel** stops a running install and its helper programs; it appears only where it can stop something, so a storage job or a version check has no Cancel. A cancelled row shows "Cancelled" in grey. **Dismiss** removes a row for a job that ended. You cannot dismiss a running job, so you cannot lose track of live work. You cannot dismiss a proposal. You decide it with **Approve** or **Reject**. You also cannot dismiss an approved action until it has finished, so the record of what you approved stays. If you try, the row tells you why. The tray lives in the server's RAM and starts empty after a reboot.
+**Cancel** stops a running install and its helper programs; it appears only where it can stop something, so a storage job or a version check has no Cancel. A cancelled row shows "Cancelled" in grey. **Dismiss** removes a row for a job that ended. Every card that you can dismiss has a **Dismiss** button that you can see, never only in the **⋯** menu. All card buttons have the same size and look; the main action is the teal one, and the less common actions are in the **⋯** menu. Every button that opens a workspace says **Open workspace**. You cannot dismiss a running job, so you cannot lose track of live work. You cannot dismiss a proposal. You decide it with **Approve** or **Reject**. You also cannot dismiss an approved action until it has finished, so the record of what you approved stays. If you try, the row tells you why. The tray lives in the server's RAM and starts empty after a reboot.
 
 ### The storage tidy-up
 
@@ -276,6 +276,7 @@ If the problem is not here, build a support bundle and ask on the forum thread f
 <details>
 <summary>Change history</summary>
 
+- **2026-12-11** — All Activity cards use one button style and one button size. **Dismiss** is a visible button on every card that you can dismiss, also on the card of a script run. Every button that opens a workspace says **Open workspace** (the old **Go to <workspace>** is gone). Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1294.
 - **2026-12-03** — A long text in an Activity card is cut after a few lines, with a button **Show more**. A card about files has a closed list **Show files**, grouped by agent and folder. The secret check no longer fills the tray with file names: a check that finds nothing shows nothing, and a check that removed a secret shows one short sentence. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1184.
 - **2026-12-03** — A failed card in the Activity tray that points to the Debug Console has a button **Open Debug Console**. It opens the Debug Console in a new tab. The open Activity list also keeps its order: a row stays where it is while you read it, a new row goes to the top, and the list sorts again the next time you open it. Spec `docs/specs/ACTIVITY_TRAY.md`, issues #1199 and #1200.
 - **2026-11-29** — The Activity tray lines up the chips of the earlier rows in one column on the right.

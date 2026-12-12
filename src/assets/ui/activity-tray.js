@@ -373,6 +373,36 @@
         });
     }
 
+    // #1294 (ACTIVITY_TRAY.md "Card buttons"): ONE button row for every card kind. A card shows its primary action or
+    // its decision buttons first, then a visible Dismiss when the card may be dismissed, then one "⋯" menu with every
+    // other action. A descriptor is {act, label, title, mod, opId, data}: `label` is trusted markup (a literal of this
+    // file), `mod` is 'deliver' (the primary look), 'approve' (the affirmative decision look) or '' (plain).
+    function btnHtml(d, inMenu) {
+        var attrs = ' data-act="' + esc(d.act) + '"';
+        var data = d.data || {};
+        Object.keys(data).forEach(function (k) { attrs += ' data-' + k + '="' + esc(data[k]) + '"'; });
+        if (d.opId !== undefined) attrs += ' data-opid="' + esc(d.opId) + '"';
+        if (d.title) attrs += ' title="' + esc(d.title) + '"';
+        var cls = inMenu ? 'mi' : 'btn' + (d.mod ? ' ' + d.mod : '');
+        return '<button class="' + cls + '"' + attrs + '>' + d.label + '</button>';
+    }
+    // o: {primary: [descriptor], dismiss: descriptor|null, menu: [descriptor], name: card name for the menu label}
+    function buttonRow(o) {
+        var h = '';
+        (o.primary || []).forEach(function (d) { h += btnHtml(d, false); });
+        if (o.dismiss) h += btnHtml(o.dismiss, false);
+        var menu = (o.menu || []).map(function (d) { return btnHtml(d, true); }).join('');
+        if (menu) {
+            h += '<details class="run-more"><summary aria-label="More actions for ' + esc(o.name || 'this notice') + '" title="More actions">&#8943;</summary>'
+                + '<div class="run-menu" role="menu">' + menu + '</div></details>';
+        }
+        return h ? '<div class="btns">' + h + '</div>' : '';
+    }
+    // The one Dismiss button; `label` and `title` change only for a card that says "Later".
+    function dismissBtn(opId, isLocal, label, title) {
+        return { act: 'dismiss_activity', label: label || 'Dismiss', title: title || 'Hides this notice.', opId: opId, data: isLocal ? { local: '1' } : {} };
+    }
+
     // #1184: the body text of a card is cut. A text of more than CLAMP_CHARS characters or CLAMP_LINES lines shows its
     // start and a "Show more" button; the button shows all of it. A list of files never goes into this text: it sits in
     // the closed "Show files" list (filesHtml).
@@ -519,7 +549,6 @@
         // Force inject types into a pane the plugin still judges busy. It is the
         // operator overruling a safety check, so it is amber, not the calm teal of
         // the "go and look" step that precedes it.
-        + '.btn.force { border-color: #e68a00; color: color-mix(in srgb, #e68a00 50%, var(--text-color, #e0e0e0)); font-weight: 700; }'
         + '.row .step { margin-top: 4px; font-size: 11px; opacity: 0.65; word-break: break-word; }'
         // One toggle look for Show more, Show less and Show files: a chevron, a label, a pointer, the same hover as Technical details.
         + '.row .more, .row details.files summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; gap: 6px; font: inherit; font-size: 11px; color: inherit; opacity: 0.85; background: none; border: 0; padding: 0; list-style: none; }'
@@ -577,8 +606,6 @@
         + '@keyframes aicli-run-spin { to { transform: rotate(360deg); } }'
         + '@media (prefers-reduced-motion: reduce) { .run-status.run-working svg { animation: none; } }'
         + '.run-row .run-age { opacity: 0.7; }'
-        + '.run-btns { align-items: center; }'
-        + '.run-btns .btn { min-height: 32px; white-space: nowrap; }'
         + '.run-more { margin-left: auto; position: relative; }'
         + '.run-more > summary { list-style: none; cursor: pointer; min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; font-size: 16px; }'
         + '.run-more > summary::-webkit-details-marker { display: none; }'
@@ -588,17 +615,20 @@
         + '  background: var(--background-color, #262626); border: 1px solid var(--border-color, #555); box-shadow: 0 6px 20px rgba(0,0,0,0.35); }'
         + '.run-menu .mi { text-align: left; min-height: 32px; padding: 6px 10px; font-size: 12px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; white-space: nowrap; }'
         + '.run-menu .mi:hover { background: rgba(255,255,255,0.08); }'
-        + '@media (pointer: coarse) { .run-btns .btn, .run-more > summary, .run-menu .mi { min-height: 44px; } .run-more > summary { min-width: 44px; } }'
+        + '@media (pointer: coarse) { .btn, .run-more > summary, .run-menu .mi { min-height: 44px; } .run-more > summary { min-width: 44px; } }'
         + '.btn.approve { border-color: #9b59b6; color: color-mix(in srgb, #9b59b6 50%, var(--text-color, #e0e0e0)); font-weight: 700; }'
         + '.bar { margin-top: 6px; height: 4px; border-radius: 2px; overflow: hidden;'
         + '  background: rgba(255,255,255,0.08); }'
         + '.bar > div { height: 100%; background: var(--orange, #e68a00); transition: width 0.3s ease-out; }'
         + '.bar.stalled > div { background: #eab308; }'
-        + '.btns { margin-top: 7px; display: flex; gap: 6px; }'
-        + '.btn { cursor: pointer; padding: 3px 10px; font-size: 11px; border-radius: 4px;'
+        // #1294: ONE button row and ONE button size for every card (ACTIVITY_TRAY.md "Card buttons"): 8 px gaps, 32 px high
+        // (44 px on a touch screen and on a phone), the same text size, a visible focus ring. The look has three variants:
+        // plain, .deliver (the primary action) and .approve (the affirmative decision).
+        + '.btns { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }'
+        + '.btn { cursor: pointer; box-sizing: border-box; min-height: 32px; padding: 4px 14px; font-size: 12px; line-height: 1.2; border-radius: 4px; white-space: nowrap;'
         + '  border: 1px solid var(--border-color, #555); background: transparent; color: inherit; }'
         + '.btn:hover { background: rgba(255,255,255,0.06); }'
-        + '.btn.retry { border-color: var(--orange, #e68a00); color: var(--orange, #e68a00); font-weight: 700; }'
+        + '.btn:focus-visible { outline: 2px solid var(--orange, #e68a00); outline-offset: 1px; }'
         + '.empty { padding: 16px 12px; text-align: center; opacity: 0.7; }'
         // R8: the earlier rows, the link to the full log, and the text for a screen reader only.
         + '.earlier-head { padding: 8px 12px 4px; font-size: 11px; font-weight: 600; opacity: 0.8; border-top: 1px solid var(--border-color, #444); }'
@@ -622,8 +652,9 @@
         + '  .panel-head { padding: 0 0 0 12px; }'
         + '  .panel-head .close { min-width: 44px; min-height: 44px; padding: 0; opacity: 0.8;'
         + '    display: inline-flex; align-items: center; justify-content: center; }'
-        + '  .btns { flex-wrap: wrap; }'
-        + '  .btn { min-height: 44px; min-width: 44px; padding: 0 14px; font-size: 13px; }'
+        + '  .btn { min-height: 44px; min-width: 44px; font-size: 13px; }'
+        + '  .run-more > summary { min-width: 44px; min-height: 44px; }'
+        + '  .run-menu .mi { min-height: 44px; }'
         + '}';
 
     // ACTIVITY_TRAY.md "When a start row appears" (2026-09-11): a start row appears only if
@@ -1635,32 +1666,32 @@
             var timeLimit = m.runAction === 'time_limit' && m.runStatus === 'time_limit' && wsOk;
             var noteId = String(m.artefactId || '');
             var hasNote = /^[A-Za-z0-9_-]{1,128}$/.test(noteId) && (m.noteNotebook === 'global' || wsOk);
-            var noteBtn = function (cls, label) {
-                return m.noteNotebook === 'global'
-                    ? '<button class="' + cls + '" data-act="open_global_note" data-opid="' + esc(a.opId) + '" data-note="' + esc(noteId) + '" title="Opens the report of this run in the Notebook.">' + label + '</button>'
-                    : '<button class="' + cls + '" data-act="goto_note" data-opid="' + esc(a.opId) + '" data-session="' + esc(wsId) + '" data-note="' + esc(noteId) + '" title="Opens the report of this run in the Notebook.">' + label + '</button>';
+            var noteBtn = function (mod) {
+                var d = { act: m.noteNotebook === 'global' ? 'open_global_note' : 'goto_note', label: 'Open report', title: 'Opens the report of this run in the Notebook.', mod: mod, opId: a.opId, data: { note: noteId } };
+                if (m.noteNotebook !== 'global') d.data = { session: wsId, note: noteId };
+                return d;
             };
-            var btns = '';
-            var more = '';
+            var openWs = function (mod, title) {
+                return { act: 'goto_run_workspace', label: 'Open workspace', title: title, mod: mod, opId: a.opId, data: { session: wsId } };
+            };
+            var primary = [];
+            var more = [];
             if (timeLimit) {
                 var words = m.runExtendWords ? String(m.runExtendWords) : 'one more period';
-                btns += '<button class="btn approve" data-act="run_extend_time_limit" data-opid="' + esc(a.opId) + '" title="Gives the run ' + esc(words) + ' more.">Give more time</button>';
-                btns += '<button class="btn" data-act="run_close_time_limit" data-opid="' + esc(a.opId) + '" data-name="' + esc(name) + '" title="Closes the workspace of this run.">Close</button>';
-                more += '<button class="mi" data-act="goto_run_workspace" data-opid="' + esc(a.opId) + '" data-session="' + esc(wsId) + '">Open workspace</button>';
+                primary.push({ act: 'run_extend_time_limit', label: 'Give more time', title: 'Gives the run ' + words + ' more.', mod: 'approve', opId: a.opId });
+                primary.push({ act: 'run_close_time_limit', label: 'Close', title: 'Closes the workspace of this run.', opId: a.opId, data: { name: name } });
+                more.push(openWs('', 'Opens the workspace of this run. Its details are there.'));
             } else if (wsOk) {
-                btns += '<button class="btn deliver" data-act="goto_run_workspace" data-opid="' + esc(a.opId) + '" data-session="' + esc(wsId) + '" title="Opens the workspace of this run. Its details are there.">Open workspace</button>';
+                primary.push(openWs('deliver', 'Opens the workspace of this run. Its details are there.'));
             } else if (hasNote) {
-                btns += noteBtn('btn deliver', 'Open report');
+                primary.push(noteBtn('deliver'));
             }
-            if (hasNote && (wsOk || timeLimit)) more += noteBtn('mi', 'Open report');
+            if (hasNote && (wsOk || timeLimit)) more.push(noteBtn(''));
             if (wsOk && !timeLimit && m.runAction === 'done') {
-                more += '<button class="mi" data-act="run_close_workspace" data-opid="' + esc(a.opId) + '" data-name="' + esc(name) + '">Close the run</button>';
-                more += '<button class="mi" data-act="run_always_close" data-opid="' + esc(a.opId) + '" data-name="' + esc(m.scriptLabel || 'this script') + '">Always close runs of this script&hellip;</button>';
+                more.push({ act: 'run_close_workspace', label: 'Close the run', title: 'Closes the workspace of this run.', opId: a.opId, data: { name: name } });
+                more.push({ act: 'run_always_close', label: 'Always close runs of this script&hellip;', title: 'Closes this workspace, and closes later runs of this script after they report. It asks first.', opId: a.opId, data: { name: m.scriptLabel || 'this script' } });
             }
-            if (!ACTIVE[a.status]) {
-                more += '<button class="mi" data-act="dismiss_activity" data-opid="' + esc(a.opId) + '"' + (isLocal ? ' data-local="1"' : '') + '>Dismiss</button>';
-            }
-            var menu = more ? '<details class="run-more"><summary aria-label="More actions for ' + esc(name) + '" title="More actions">&#8943;</summary><div class="run-menu" role="menu">' + more + '</div></details>' : '';
+            var btns = buttonRow({ primary: primary, dismiss: ACTIVE[a.status] ? null : dismissBtn(a.opId, isLocal), menu: more, name: name });
             var tOpen = !!(this._textOpen && this._textOpen[a.opId + '|step']);
             return '<div class="row run-row" data-testid="run-card" data-run-status="' + esc(st.key) + '">'
                 + '<div class="top"><span class="label" title="' + esc(name) + '">' + esc(name) + '</span>'
@@ -1668,7 +1699,7 @@
                 + (line ? clampedHtml('step', line, a.opId, 'step', tOpen) : '')
                 + '<div class="step run-age">' + esc(ageText(a, Math.floor(Date.now() / 1000))) + '</div>'
                 + (this._relayNote[a.opId] ? '<div class="consequence">' + esc(this._relayNote[a.opId]) + '</div>' : '')
-                + ((btns || menu) ? '<div class="btns run-btns">' + btns + menu + '</div>' : '')
+                + btns
                 + '</div>';
         }
 
@@ -1692,28 +1723,31 @@
             // Cancel until it ends: a Dismiss now would drop the outcome of the action.
             var approved = a.status === 'approved';
             var bootFillEntry = !!(a.meta && (a.meta.bootFillRate || a.meta.bootFillActions));
-            var btns = '';
+            // #1294: every kind of card fills the same three slots of buttonRow(): primary (the main action or the decision
+            // buttons), dismiss (a visible Dismiss when the card may go) and menu (every other action).
+            var primary = [];
+            var menu = [];
+            var dismiss = null;
+            var D = function (act, label, title, mod, data) { return { act: act, label: label, title: title, mod: mod, opId: a.opId, data: data }; };
             if (bootFillEntry) {
-                btns += '<button class="btn force" data-act="boot_fill_archive" data-opid="' + esc(a.opId) + '" title="Opens the Archive dialog. Nothing moves until you confirm there.">Archive&hellip;</button>';
-                btns += '<button class="btn" data-act="boot_fill_move" data-opid="' + esc(a.opId) + '" title="Opens the Move old sessions dialog. Nothing moves until you confirm there.">Move old sessions&hellip;</button>';
+                // Two answers to one question: both stay visible, like the buttons of a decision card.
+                primary.push(D('boot_fill_archive', 'Archive&hellip;', 'Opens the Archive dialog. Nothing moves until you confirm there.', 'deliver'));
+                primary.push(D('boot_fill_move', 'Move old sessions&hellip;', 'Opens the Move old sessions dialog. Nothing moves until you confirm there.', ''));
             }
             if (pending && threeWay(a)) {
                 // AGENT_COMMAND_INJECTION.md R5: a command request has three answers. Block is a reject with mode=block.
-                btns += '<button class="btn approve" data-act="approve_activity" data-mode="once" data-opid="' + esc(a.opId) + '"'
-                    + ' title="Types the line now. Nothing is saved.">Allow once</button>';
-                btns += '<button class="btn approve" data-act="approve_activity" data-mode="always" data-opid="' + esc(a.opId) + '"'
-                    + ' title="Types the line now. From now on this command, with any words after it, is typed without asking again for these two workspaces. You can remove the rule in the workspace menu.">Always allow</button>';
-                btns += '<button class="btn" data-act="reject_activity" data-mode="block" data-opid="' + esc(a.opId) + '"'
-                    + ' title="Types nothing.">Block</button>';
+                primary.push(D('approve_activity', 'Allow once', 'Types the line now. Nothing is saved.', 'approve', { mode: 'once' }));
+                primary.push(D('approve_activity', 'Always allow', 'Types the line now. From now on this command, with any words after it, is typed without asking again for these two workspaces. You can remove the rule in the workspace menu.', 'approve', { mode: 'always' }));
+                primary.push(D('reject_activity', 'Block', 'Types nothing.', '', { mode: 'block' }));
             } else if (pending && a.meta && a.meta.tool === 'aicli_propose_workspace_move' && a.meta.params) {
                 // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5: an agent only proposed. The button opens the move dialog with
                 // the workspace and the server filled in. It starts no move: the Move button inside the dialog does.
-                btns += '<button class="btn approve" data-act="open_move_dialog" data-opid="' + esc(a.opId) + '" data-session="' + esc(a.meta.params.workspaceId || '') + '" data-target="' + esc(a.meta.params.targetBox || '')
-                    + '" title="Opens the move dialog. Nothing moves until you press Move there.">Open the move dialog</button>';
-                btns += '<button class="btn" data-act="reject_activity" data-opid="' + esc(a.opId) + '">Reject</button>';
+                primary.push(D('open_move_dialog', 'Open the move dialog', 'Opens the move dialog. Nothing moves until you press Move there.', 'approve',
+                    { session: a.meta.params.workspaceId || '', target: a.meta.params.targetBox || '' }));
+                primary.push(D('reject_activity', 'Reject', 'Says no. Nothing is changed.', ''));
             } else if (pending) {
-                btns += '<button class="btn approve" data-act="approve_activity" data-opid="' + esc(a.opId) + '">Approve</button>';
-                btns += '<button class="btn" data-act="reject_activity" data-opid="' + esc(a.opId) + '">Reject</button>';
+                primary.push(D('approve_activity', 'Approve', 'Carries out the change that this card describes.', 'approve'));
+                primary.push(D('reject_activity', 'Reject', 'Says no. Nothing is changed.', ''));
             }
             if (relayWaiting) {
                 var session = (a.meta && a.meta.sessionId) || '';
@@ -1721,21 +1755,16 @@
                 if (this._relayArmed[a.opId] && (a.reasonCode === 'own-notice-unsent' || a.reasonCode === 'own-notice-stuck')) {
                     // #320: the notice is already typed in the agent's input box. The
                     // server presses Enter only for this case, so say exactly that.
-                    btns += '<button class="btn force" data-act="deliver_relay_waiting" data-opid="' + esc(a.opId) + '"'
-                        + ' title="The notice is already typed in the agent\'s input box. This presses Enter only. Nothing is typed again.">Press Enter</button>';
+                    primary.push(D('deliver_relay_waiting', 'Press Enter', 'The notice is already typed in the agent\'s input box. This presses Enter only. Nothing is typed again.', 'deliver'));
                 } else if (this._relayArmed[a.opId]) {
-                    btns += '<button class="btn force" data-act="deliver_relay_waiting" data-opid="' + esc(a.opId) + '"'
-                        + ' title="Types the message into the agent now and presses Enter, without waiting for the plugin to judge the screen idle.'
+                    primary.push(D('deliver_relay_waiting', 'Force inject', 'Types the message into the agent now and presses Enter, without waiting for the plugin to judge the screen idle.'
                         + ' Use this when you can see the agent is idle but the plugin cannot tell — an agent that changed its interface can hold a message for ever.'
-                        + ' Anything half-typed in that box goes with it.">Force inject</button>';
+                        + ' Anything half-typed in that box goes with it.', 'deliver'));
                 } else {
-                    btns += '<button class="btn deliver" data-act="goto_relay_workspace" data-opid="' + esc(a.opId) + '"'
-                        + ' data-session="' + esc(session) + '"'
-                        + ' title="Opens this workspace so you can see what the agent is doing. Nothing is sent yet.">'
-                        + esc(ws ? 'Go to ' + ws : 'Go to workspace') + '</button>';
+                    // One label for every button that opens a workspace. The name of the workspace is in the card text and the tooltip.
+                    primary.push(D('goto_relay_workspace', 'Open workspace', 'Opens ' + (ws ? 'the workspace "' + ws + '"' : 'this workspace') + ' so you can see what the agent is doing. Nothing is sent yet.', 'deliver', { session: session }));
                 }
-                btns += '<button class="btn" data-act="dismiss_relay_waiting" data-opid="' + esc(a.opId) + '" data-count="' + esc(a.count) + '"'
-                    + ' title="Hides this until a new message arrives. Nothing is discarded — it stays in the inbox.">Dismiss</button>';
+                dismiss = D('dismiss_relay_waiting', 'Dismiss', 'Hides this until a new message arrives. Nothing is discarded — it stays in the inbox.', '', { count: a.count });
             }
             // STORAGE_RECLAIM_NOTICE.md: the storage tidy-up that waits on open workspaces.
             // "ask" phase: one button does the whole job; "Later" hides it for this wait.
@@ -1745,74 +1774,69 @@
             var reclaimTidy = a.status === 'waiting' && a.meta && a.meta.phase === 'tidying';
             if (convertAsk) {
                 // #496: the home can become plain folders, so the one button converts it.
-                btns += '<button class="btn force" data-act="convert_home" data-opid="' + esc(a.opId) + '"'
-                    + ' data-user="' + esc(a.meta.user || 'root') + '"'
-                    + ' title="Closes every workspace of this home, changes the home to plain folders, then opens them again. It needs no more tidy-ups.">Convert to plain folders</button>';
-                btns += '<button class="btn" data-act="dismiss_activity" data-opid="' + esc(a.opId) + '"'
-                    + ' title="Hides this notice. You can convert the home later on the Storage tab.">Later</button>';
+                primary.push(D('convert_home', 'Convert to plain folders', 'Closes every workspace of this home, changes the home to plain folders, then opens them again. It needs no more tidy-ups.', 'deliver', { user: a.meta.user || 'root' }));
+                dismiss = D('dismiss_activity', 'Later', 'Hides this notice. You can convert the home later on the Storage tab.', '');
             } else if (reclaimAsk) {
-                btns += '<button class="btn force" data-act="consolidate_home" data-opid="' + esc(a.opId) + '"'
-                    + ' data-user="' + esc(a.meta.user || 'root') + '" data-count="' + esc(a.meta.count || 0) + '"'
-                    + ' title="Closes every open workspace, tidies the storage, then starts them again. Conversations are saved first.">Close all and tidy up</button>';
-                btns += '<button class="btn" data-act="dismiss_activity" data-opid="' + esc(a.opId) + '"'
-                    + ' title="Hides this notice. The banner on the terminal page stays until the tidy-up is done.">Later</button>';
+                primary.push(D('consolidate_home', 'Close all and tidy up', 'Closes every open workspace, tidies the storage, then starts them again. Conversations are saved first.', 'deliver',
+                    { user: a.meta.user || 'root', count: a.meta.count || 0 }));
+                dismiss = D('dismiss_activity', 'Later', 'Hides this notice. The banner on the terminal page stays until the tidy-up is done.', '');
             }
             // Open note: the workspace that owns the note, and the note id, are in the entry meta.
             var noteWs = a.meta && a.meta.workspaceId, noteId = a.meta && a.meta.artefactId;
             var runWs = a.meta && a.meta.workspaceId;
             var runAction = a.meta && a.meta.tool === 'aicli_run' && a.meta.runWorkspaceExists && a.meta.runAction;
             if (!active && !pending && runAction && runWs && /^[A-Za-z0-9_-]{1,128}$/.test(runWs)) {
-                btns += '<button class="btn deliver" data-act="goto_run_workspace" data-opid="' + esc(a.opId) + '" data-session="' + esc(runWs) + '" title="Opens this script run workspace.">Open workspace</button>';
-                if (runAction === 'done') {
-                    btns += '<button class="btn" data-act="run_close_workspace" data-opid="' + esc(a.opId) + '" title="Closes this script run workspace.">Close</button>';
-                    btns += '<button class="btn" data-act="run_always_close" data-opid="' + esc(a.opId) + '" title="Closes this workspace and closes later runs of this script after they report.">Always close for this script</button>';
-                } else if (runAction === 'time_limit') {
-                    btns += '<button class="btn approve" data-act="run_extend_time_limit" data-opid="' + esc(a.opId) + '" title="Gives this run one more period equal to its original time limit.">Extend</button>';
-                    btns += '<button class="btn" data-act="run_close_time_limit" data-opid="' + esc(a.opId) + '" title="Closes this script run workspace.">Close</button>';
+                var runOpen = D('goto_run_workspace', 'Open workspace', 'Opens the workspace of this script run.', 'deliver', { session: runWs });
+                if (runAction === 'time_limit') {
+                    // A decision card: its two decisions are the visible buttons; Open workspace moves into the menu.
+                    primary.push(D('run_extend_time_limit', 'Give more time', 'Gives this run one more period equal to its original time limit.', 'approve'));
+                    primary.push(D('run_close_time_limit', 'Close', 'Closes the workspace of this script run.', ''));
+                    runOpen.mod = '';
+                    menu.push(runOpen);
+                } else {
+                    primary.push(runOpen);
+                    if (runAction === 'done') {
+                        menu.push(D('run_close_workspace', 'Close the run', 'Closes the workspace of this script run.', ''));
+                        menu.push(D('run_always_close', 'Always close runs of this script&hellip;', 'Closes this workspace, and closes later runs of this script after they report.', ''));
+                    }
                 }
             }
             // #915: a note in the Global Notebook (the card of a script run) opens on its own page. It needs no
             // workspace, so it opens when the workspace of the run is gone.
             if (!active && !pending && noteId && a.meta && a.meta.noteNotebook === 'global' && /^[A-Za-z0-9_-]{1,128}$/.test(noteId)) {
-                btns += '<button class="btn deliver" data-act="open_global_note" data-opid="' + esc(a.opId) + '"'
-                    + ' data-note="' + esc(noteId) + '"'
-                    + ' title="Opens this note from the Global Notebook in a new tab.">Open note</button>';
+                primary.push(D('open_global_note', 'Open note', 'Opens this note from the Global Notebook in a new tab.', 'deliver', { note: noteId }));
             } else if (!active && !pending && noteWs && noteId && /^[A-Za-z0-9_-]{1,128}$/.test(noteWs) && /^[A-Za-z0-9_-]{1,128}$/.test(noteId)) {
-                btns += '<button class="btn deliver" data-act="goto_note" data-opid="' + esc(a.opId) + '"'
-                    + ' data-session="' + esc(noteWs) + '" data-note="' + esc(noteId) + '"'
-                    + ' title="Opens this workspace and shows the note in its Notebook.">Open note</button>';
+                primary.push(D('goto_note', 'Open note', 'Opens this workspace and shows the note in its Notebook.', 'deliver', { session: noteWs, note: noteId }));
             }
             if (!bootFillEntry) {
                 var isBgJob = !!(a.meta && a.meta.tool === 'background_job');
                 var bgActive = isBgJob && !!(a.meta && BG_JOB_ACTIVE[String(a.step || a.status || '').toLowerCase()]);
                 if (isBgJob && bgActive) {
                     // Background job active state: show Stop instead of Cancel.
-                    btns += '<button class="btn" data-act="stop_background_job" data-opid="' + esc(a.opId) + '"'
-                        + ' data-jobid="' + esc(String(a.meta && a.meta.jobId || '')) + '"'
-                        + ' title="Stops this background job.">Stop</button>';
+                    primary.push(D('stop_background_job', 'Stop', 'Stops this background job.', '', { jobid: String(a.meta && a.meta.jobId || '') }));
                 } else if (showsCancel(a)) {
-                    btns += '<button class="btn" data-act="cancel_activity" data-opid="' + esc(a.opId) + '">Cancel</button>';
+                    primary.push(D('cancel_activity', 'Cancel', 'Stops this task.', ''));
                 }
             }
             if (!bootFillEntry && !pending && !approved && !relayWaiting && !reclaimAsk && !reclaimTidy && (!active || a.status === 'stalled')) {
-                btns += '<button class="btn" data-act="dismiss_activity" data-opid="' + esc(a.opId) + '"'
-                    + (isLocal ? ' data-local="1"' : '') + '>Dismiss</button>';
+                dismiss = dismissBtn(a.opId, isLocal);
             }
             // #1203: the person-only clean-up that a boot disk space refusal offers.
             if (a.status === 'failed' && failedActionOf(a) === 'remove_old_versions' && !isLocal) {
-                btns += '<button class="btn force" data-act="remove_old_versions" data-opid="' + esc(a.opId) + '"'
-                    + ' data-agent="all"' // the space is short on the whole boot disk, so every agent is cleaned
-                    + ''
-                    + ' title="Removes the old versions of agents that no open workspace uses. Versions in use stay.">Remove old versions</button>';
+                // The space is short on the whole boot disk, so every agent is cleaned.
+                primary.push(D('remove_old_versions', 'Remove old versions', 'Removes the old versions of agents that no open workspace uses. Versions in use stay.', 'deliver', { agent: 'all' }));
             }
-            // #1199: a card that points to the Debug Console (server flag meta.debugConsole) opens it in a new tab.
+            // #1199: a card that points to the Debug Console (server flag meta.debugConsole) opens it in a new tab. It is the
+            // one button of a card that has no other action; beside another action it moves into the menu.
             if (a.status === 'failed' && a.meta && a.meta.debugConsole === true) {
-                btns += '<button class="btn" data-act="open_debug_console" title="Opens the Debug Console in a new tab.">Open Debug Console</button>';
+                var dbg = D('open_debug_console', 'Open Debug Console', 'Opens the Debug Console in a new tab.', 'deliver');
+                if (primary.length) { dbg.mod = ''; menu.push(dbg); } else primary.push(dbg);
             }
             // Recovery hook — currently `retry` (auto-launch re-run, T-10).
             if (a.status === 'failed' && a.recovery === 'retry' && !isLocal) {
-                btns += '<button class="btn retry" data-act="retry_auto_launch" data-opid="' + esc(a.opId) + '">Retry</button>';
+                primary.push(D('retry_auto_launch', 'Retry', 'Runs the failed start again.', 'deliver'));
             }
+            var btns = buttonRow({ primary: primary, dismiss: dismiss, menu: menu, name: a.label || a.opId });
             var pct = Math.max(0, Math.min(100, parseInt(a.progress, 10) || 0));
             // R3: a finished record shows its age where the pill would be.
             var record = isRecord(a) && a.status === 'done';
@@ -1843,7 +1867,7 @@
                 + (a.error && a.status === 'failed' ? clampedHtml('err', a.error, a.opId, 'error', tOpen('error')) : '')
                 + (pending ? '' : filesHtml(a, !!this._filesOpen[a.opId]))
                 + (active ? '<div class="bar' + (a.status === 'stalled' ? ' stalled' : '') + '"><div style="width:' + pct + '%"></div></div>' : '')
-                + (btns ? '<div class="btns">' + btns + '</div>' : '')
+                + btns
                 + '</div>';
         }
     }
