@@ -7,6 +7,19 @@
  *     <constraints>Under 100 lines. Shared middleware only: CSRF, error handling, time limits.</constraints>
  * </module_context>
  */
+// #1337: Unraid runs the COPY of this file at the plugin root. An update switches the `src` link and refreshes
+// the root copy in two steps, so for a moment the root copy and the code set can be different versions (a new
+// dispatcher that names a handler the old code set does not have fails every request). Pin the code set, then
+// hand the request to that code set's own copy of this file, so the dispatcher and the handlers are always
+// one version. The copy inside the code set sees itself as the pinned file and runs the request.
+if (!defined('AICLI_GEN_SRC')) {
+    clearstatcache(true, '/usr/local/emhttp/plugins/unraid-aicliagents/src');
+    define('AICLI_GEN_SRC', realpath('/usr/local/emhttp/plugins/unraid-aicliagents/src') ?: '/usr/local/emhttp/plugins/unraid-aicliagents/src');
+}
+if (is_file(AICLI_GEN_SRC . '/AICliAjax.php') && realpath(__FILE__) !== realpath(AICLI_GEN_SRC . '/AICliAjax.php')) {
+    require AICLI_GEN_SRC . '/AICliAjax.php';
+    return;
+}
 ob_start(); // Absorb any stray output from included files before JSON is emitted
 error_reporting(E_ALL);
 ini_set('display_errors', '0');
