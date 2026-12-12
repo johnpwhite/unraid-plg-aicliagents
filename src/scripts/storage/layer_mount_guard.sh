@@ -72,7 +72,7 @@ _layer_quarantine() {
     lifecycle_log "critical" "mount_stack" "home_layer_quarantined" \
         "{\"type\":\"$type\",\"id\":\"$id\",\"layer\":\"$name\",\"reason\":\"$reason\",\"moved_to\":\"$(_lmg_json_str "$dest")\"}" 2>/dev/null || true
     if [ -x "${AICLI_NOTIFY_BIN:-/usr/local/emhttp/plugins/dynamix/scripts/notify}" ]; then
-        "${AICLI_NOTIFY_BIN:-/usr/local/emhttp/plugins/dynamix/scripts/notify}" -i warning \
+        "${AICLI_NOTIFY_BIN:-/usr/local/emhttp/plugins/dynamix/scripts/notify}" -e "AICliAgents" -i warning \
             -s "AICliAgents: a saved layer of your home was damaged" \
             -d "The newest saved layer of home $id ($name) is damaged ($reason). It was moved to $bad and your home started without it. Changes saved only in that layer are not in the home now." \
             2>/dev/null || true

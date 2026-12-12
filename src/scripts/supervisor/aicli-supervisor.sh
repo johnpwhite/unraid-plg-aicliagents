@@ -114,7 +114,7 @@ USER_CONSOLIDATE_WAIT_CAP_S="${user_consolidate_wait_cap_s:-180}"
 # (layers >= consolidate_max_layers-2, or space pressure). See _check_consolidate_policy.
 
 # Notify script path
-NOTIFY_SCRIPT="/usr/local/emhttp/plugins/dynamix/scripts/notify"
+NOTIFY_SCRIPT="${AICLI_NOTIFY_BIN:-/usr/local/emhttp/plugins/dynamix/scripts/notify}"
 
 # Notify rate-limit state (in-memory per boot)
 _LAST_HARD_NOTIFY=0
@@ -421,10 +421,15 @@ _supervisor_notify() {
     fi
 
     if [ -x "$NOTIFY_SCRIPT" ]; then
+        # #1319: Unraid accepts only normal|warning|alert for -i; "critical" would be archived
+        # with no pop-up. One shared map (resolve_paths.sh). The text goes in -d, never empty.
+        local importance
+        importance="$(aicli_notify_importance "$severity")"
+        [ -n "$message" ] || message="$subject"
         if [ -n "$link" ]; then
-            "$NOTIFY_SCRIPT" -e "AICliAgents" -s "$subject" -d "$message" -i "$severity" -l "$link" 2>/dev/null || true
+            "$NOTIFY_SCRIPT" -e "AICliAgents" -s "$subject" -d "$message" -i "$importance" -l "$link" 2>/dev/null || true
         else
-            "$NOTIFY_SCRIPT" -e "AICliAgents" -s "$subject" -d "$message" -i "$severity" 2>/dev/null || true
+            "$NOTIFY_SCRIPT" -e "AICliAgents" -s "$subject" -d "$message" -i "$importance" 2>/dev/null || true
         fi
     fi
 

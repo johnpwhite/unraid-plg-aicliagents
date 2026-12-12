@@ -215,12 +215,22 @@ _fat32_cap_refuse() {
     write_defer_reason "$_type" "$_id" "fat32_size_cap"
     lifecycle_log "error" "$_component" "fat32_size_cap" \
         "{\"type\":\"$_type\",\"id\":\"$_id\",\"projected_bytes\":${_FAT32_PROJECTED_BYTES:-0},\"cap_bytes\":$FAT32_MAX_FILE_BYTES}" 2>/dev/null || true
-    if [ -x /usr/local/emhttp/plugins/dynamix/scripts/notify ]; then
-        /usr/local/emhttp/plugins/dynamix/scripts/notify -i warning \
-            -s "AICliAgents: FAT32 file size limit" \
-            -d "Home directory approaching FAT32 file size limit — recommend graduating to a POSIX pool (see Storage tab)." \
-            2>/dev/null || true
+    # #1320: the supervisor retries a refused save often, so send the notice at most once
+    # per 6 hours per home. Same stamp pattern as the supervisor (_supervisor_notify).
+    local _dir="${AICLI_NOTIFIED_DIR:-${MOUNT_ROOT}/supervisor/.notified}"
+    local _key="${_dir}/fat32_cap_${_type}_${_id//\//_}" _now _last=0
+    _now=$(date +%s)
+    [ -f "$_key" ] && read -r _last < "$_key" 2>/dev/null
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    if [ $(( _now - _last )) -lt 21600 ]; then
+        return 0
     fi
+    mkdir -p "$_dir" 2>/dev/null || true
+    echo "$_now" > "$_key" 2>/dev/null || true
+    # #1319: -e names the plugin; -d holds the text; the importance is one Unraid accepts.
+    aicli_notify_send warning "AICliAgents: your home is too big to save here" \
+        "The home \"${_id}\" has a file that would pass the 4 GB file limit of the boot disk (FAT32). Your changes were not saved. Move this home to a disk pool in the Storage tab, or make the large file smaller. This notice comes at most once every 6 hours." \
+        "/AICliAgentsManager"
     return 0
 }
 

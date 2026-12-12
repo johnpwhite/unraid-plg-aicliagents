@@ -609,6 +609,40 @@ agent_staging_entity_key() {
     printf '%s@staging\n' "${1:-}"
 }
 
+# aicli_notify_importance <severity> -> normal | warning | alert (#1319)
+# Unraid's notify script accepts only these three for -i. Any other word finds no
+# setting there, so the notice goes to the archive only (no pop-up, bell or e-mail).
+# One rule for every script. The PHP twin is NotifyImportance::map().
+aicli_notify_importance() {
+    case "${1:-}" in
+        alert|critical|error|fatal|urgent) echo alert ;;
+        warning|warn)                      echo warning ;;
+        *)                                 echo normal ;;
+    esac
+}
+
+# aicli_notify_bin -> the notify program. AICLI_NOTIFY_BIN replaces it in tests.
+aicli_notify_bin() {
+    echo "${AICLI_NOTIFY_BIN:-/usr/local/emhttp/plugins/dynamix/scripts/notify}"
+}
+
+# aicli_notify_send <severity> <subject> <description> [link]
+# Send one Unraid notice: event AICliAgents, subject -s, text in -d (a non-empty
+# description; -m would show "No description"), importance mapped. Best effort.
+aicli_notify_send() {
+    local sev subj desc link bin
+    sev="$(aicli_notify_importance "${1:-}")"; subj="${2:-AICliAgents}"
+    desc="${3:-}"; link="${4:-}"; bin="$(aicli_notify_bin)"
+    [ -n "$desc" ] || desc="$subj"
+    [ -x "$bin" ] || return 0
+    if [ -n "$link" ]; then
+        "$bin" -e "AICliAgents" -s "$subj" -d "$desc" -i "$sev" -l "$link" 2>/dev/null || true
+    else
+        "$bin" -e "AICliAgents" -s "$subj" -d "$desc" -i "$sev" 2>/dev/null || true
+    fi
+    return 0
+}
+
 # zram_upper <type> <id>
 # type: home or agent
 zram_upper() {

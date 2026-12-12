@@ -216,10 +216,29 @@ class UtilityService {
     /**
      * Sends a GUI notification to the Unraid dashboard.
      */
-    public static function notify($message, $subject = "AICliAgents") {
-        $msg = escapeshellarg($message);
-        $sub = escapeshellarg($subject);
-        exec("/usr/local/emhttp/plugins/dynamix/scripts/notify -e \"AICliAgents\" -s $sub -m $msg -i \"tasks\"");
+    public const NOTIFY_SCRIPT = '/usr/local/emhttp/plugins/dynamix/scripts/notify';
+
+    /**
+     * #1319: the notify command line. The text goes in -d (-m shows "No description" in the
+     * toast). -i must be normal, warning or alert: any other word is archived with no pop-up.
+     * Pure.
+     */
+    public static function notifyCommand($message, $subject = "AICliAgents", $severity = 'normal', ?string $script = null): string {
+        $text = (string)$message !== '' ? (string)$message : (string)$subject;
+        return ($script ?? self::NOTIFY_SCRIPT)
+            . ' -e ' . escapeshellarg('AICliAgents')
+            . ' -s ' . escapeshellarg((string)$subject)
+            . ' -d ' . escapeshellarg($text)
+            . ' -i ' . escapeshellarg(NotifyImportance::map((string)$severity));
+    }
+
+    /**
+     * $exec is a test seam: when given it gets the command line, and nothing else happens
+     * (no Relay publish).
+     */
+    public static function notify($message, $subject = "AICliAgents", ?callable $exec = null) {
+        if ($exec !== null) { $exec(self::notifyCommand($message, $subject)); return; }
+        exec(self::notifyCommand($message, $subject));
         try { AgentRelayService::publishUnraidNotification((string)$message, (string)$subject); } catch (\Throwable $e) { /* Relay must never block a UI notification. */ }
     }
 

@@ -770,7 +770,7 @@ class BootIntegrityService {
             return;
         }
         // Unraid notify takes -i normal|warning|alert; -l is the link. 'critical' maps to alert.
-        $lvl = escapeshellarg($severity === 'critical' ? 'alert' : $severity);
+        $lvl = escapeshellarg(NotifyImportance::map($severity));
         $sub = escapeshellarg($subject);
         $dsc = escapeshellarg($description);
         $cmd = self::NOTIFY_SCRIPT . " -e 'AICliAgents' -s $sub -d $dsc -i $lvl";

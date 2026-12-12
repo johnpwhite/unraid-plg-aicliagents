@@ -4070,7 +4070,7 @@ final class AgentRunService
         // The path is fixed. No environment variable can point it at another program (finding 7).
         $script = self::NOTIFY_SCRIPT;
         if (!file_exists($script)) return;
-        $lvl = in_array($level, ['normal', 'warning', 'alert'], true) ? $level : 'normal';
+        $lvl = NotifyImportance::map($level);
         exec(escapeshellcmd($script) . " -e 'AICliAgents' -s " . escapeshellarg($subject) . ' -d ' . escapeshellarg($description) . ' -i ' . escapeshellarg($lvl) . ' 2>/dev/null');
     }
 }

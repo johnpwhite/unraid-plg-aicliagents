@@ -29,6 +29,7 @@ use AICliAgents\Services\ConsolidateState;
 use AICliAgents\Services\LogService;
 
 require_once dirname(__DIR__) . '/includes/services/ConsolidateState.php';
+require_once dirname(__DIR__) . '/includes/services/NotifyImportance.php';
 
 /**
  * #131: raise an Unraid notification (dynamix) so the user is told a large
@@ -36,13 +37,18 @@ require_once dirname(__DIR__) . '/includes/services/ConsolidateState.php';
  * persists in the notification centre and is therefore visible on next login.
  * One at start, one at finish; never per-tick.
  */
-function bcr_notify(string $subject, string $message, string $icon = 'normal'): void {
-    $notify = '/usr/local/emhttp/plugins/dynamix/scripts/notify';
-    if (!is_executable($notify)) return;
-    @exec($notify . ' -e ' . escapeshellarg('AI CLI Agents')
+function bcr_notify_command(string $notify, string $subject, string $message, string $icon = 'normal'): string {
+    // #1319: the text goes in -d (-m shows "No description"); -i is normal|warning|alert.
+    return escapeshellcmd($notify) . ' -e ' . escapeshellarg('AICliAgents')
         . ' -s ' . escapeshellarg($subject)
-        . ' -m ' . escapeshellarg($message)
-        . ' -i ' . escapeshellarg($icon));
+        . ' -d ' . escapeshellarg($message !== '' ? $message : $subject)
+        . ' -i ' . escapeshellarg(\AICliAgents\Services\NotifyImportance::map($icon));
+}
+
+function bcr_notify(string $subject, string $message, string $icon = 'normal'): void {
+    $notify = getenv('AICLI_NOTIFY_BIN') ?: '/usr/local/emhttp/plugins/dynamix/scripts/notify';
+    if (!is_executable($notify)) return;
+    @exec(bcr_notify_command($notify, $subject, $message, $icon));
 }
 
 /**
