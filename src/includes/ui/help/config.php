@@ -515,6 +515,10 @@ HTML,
     'codex-remote-device-address' => <<<'HTML'
 <p>Address, for this device key only. Use server default follows the server setting "Restrict Remote keys to an IP address". On lets the key work only from the address or range in the box next to it (for example 192.168.1.0/24); Off allows any address.</p>
 HTML,
+    'secret-request-enabled' => <<<'HTML'
+<p>Lets an agent ask you for a token or password. You see the request in the Activity tray and in the Notebook of that workspace, and you decide. The agent never gets a value that you do not save. On by default.</p>
+<p>When it is off, the agent gets the answer "This workspace may not ask for secrets." A request that is open now stays open. You can change this for one workspace in its menu, under "Agent rights and limits". An agent cannot change this setting.</p>
+HTML,
     'secret-mcp-only' => <<<'HTML'
 <p>For agents with a supported MCP environment, vault values go only to the selected server. Other agents keep the old shell access and show a warning. Turn this off only when you accept that agent shells can receive vault values.</p>
 HTML,

@@ -616,6 +616,17 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('secret-mcp-only')?>
                         </dd>
 
+                        <?php /* SECRET_REQUEST.md (#1284): the server default of Agents may ask for secrets. A workspace has its own value in Agent rights and limits. Only a person changes it; an agent tool cannot. */ ?>
+                        <dt>Agents may ask for secrets <?=aicli_help_btn('secret-request-enabled', 'Agents may ask for secrets')?></dt>
+                        <dd>
+                            <select name="secret_request_enabled" data-aicli-weaker="1" data-aicli-protection="Agents may ask for secrets" data-aicli-confirm-title="Let agents ask for secrets?" data-aicli-confirm-text="An agent can then ask you for a token or password. You see each request in the Activity tray and decide." data-aicli-confirm-button="Turn on" aria-label="Agents may ask for secrets" data-testid="secret-request-enabled" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['secret_request_enabled'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['secret_request_enabled'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <div class="aicli-settings-help">An agent can ask you for a token or password. You see the request in the Activity tray and decide. The agent never gets a value that you do not save. Off: the agent gets the answer "This workspace may not ask for secrets."</div>
+                            <?=aicli_help_panel('secret-request-enabled')?>
+                        </dd>
+
                         <dt>Remove secrets from saved agent files <?=aicli_help_btn('secret-snapshot-redaction', 'Remove secrets from saved agent files')?></dt>
                         <dd>
                             <select name="secret_snapshot_redaction" data-aicli-weaker="0" data-aicli-protection="Remove secrets from saved agent files" data-aicli-confirm-text="Turning this Off means a home save or backup can keep token values and exact vault values in saved agent files on the USB drive or in a home backup." aria-label="Remove secrets from saved agent files" data-testid="secret-snapshot-redaction" style="width: 100%;" onchange="aicliProtectionChanged(this)">

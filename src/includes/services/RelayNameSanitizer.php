@@ -29,6 +29,8 @@ final class RelayNameSanitizer
         // Runs of three or more of one symbol (for example "-----" or "...") become one.
         $name = (string)preg_replace('/([.\-_@()])\1{2,}/', '$1', $name);
         $name = trim((string)preg_replace('/ {2,}/', ' ', $name));
+        // The name aicli-plugin is the sender of the plugin's own notices (#1284): no workspace may show it.
+        $name = (string)str_ireplace('aicli-plugin', 'aicli plugin', $name);
         if (strlen($name) > $max) {
             $name = rtrim(substr($name, 0, max(1, $max - 3))) . '...';
         }

@@ -174,6 +174,28 @@ final class SecretGuardService
      * host (`_guardSecretAllow`), never from the workspace store.
      * @return list<string>|null
      */
+    /**
+     * #1284: the names of the workspace's OWN secrets that a person let the agent use (a request fill, or the switch "Agent may use
+     * this now"). It is a separate list from the shared-store list (helperSecretFilter): a name here passes the filter of the
+     * workspace's own secret file and never opens the shared vault or a general variable.
+     * @return list<string>
+     */
+    public static function helperOwnSecretAllow(?string $path, string $agentId, ?string $workspaceId = null): array
+    {
+        $out = null;
+        foreach ((array)(ConfigService::getWorkspaces()['sessions'] ?? []) as $workspace) {
+            if (!is_array($workspace)) continue;
+            $match = ($workspaceId !== null && $workspaceId !== '')
+                ? (string)($workspace['id'] ?? '') === $workspaceId
+                : ((string)($workspace['agentId'] ?? '') === $agentId && self::normalPath((string)($workspace['path'] ?? '')) === self::normalPath((string)$path));
+            if (!$match) continue;
+            $trusted = GuardRecordStore::trustedRecord($workspace);
+            $list = array_values(array_filter((array)($trusted['_guardSecretOwnAllow'] ?? []), 'is_string'));
+            $out = $out === null ? $list : array_values(array_intersect($out, $list));
+        }
+        return $out ?? [];
+    }
+
     public static function helperSecretFilter(?string $path, string $agentId, ?string $workspaceId = null): ?array
     {
         $config = ConfigService::getConfig();

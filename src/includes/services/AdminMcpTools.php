@@ -237,6 +237,8 @@ class AdminMcpTools {
         'aicli_purge_artefact'          => 'destructive',
         // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5: an agent can only PROPOSE a move. A pending tray item opens the move dialog; no tool starts, approves or rolls back a move.
         'aicli_propose_workspace_move'  => 'destructive',
+        // SECRET_REQUEST.md (#1284): the agent only ASKS. A person answers in the Activity tray or the Notebook; the tool takes no value and saves nothing.
+        'aicli_request_secret'       => 'destructive',
     ];
 
     /** Hard upper bound for the `limit` argument of `aicli_list_activities`. */
@@ -291,6 +293,13 @@ class AdminMcpTools {
         'aicli_share_artefact', 'aicli_wiki_index', 'aicli_journal_artefact', 'aicli_purge_artefact',
     ];
 
+    /**
+     * SECRET_REQUEST.md (#1284): the tool that asks the person for a secret. It changes nothing by itself, so it does not need
+     * the plugin management switch or a level of the workspace. Its own gate is the setting "Agents may ask for secrets"
+     * (server default and override of the workspace), checked in SecretRequestService::request().
+     */
+    const SECRET_TOOLS = ['aicli_request_secret'];
+
     /** Is this one of the Notebook tools? */
     public static function isNotebookTool(string $name): bool {
         return \in_array($name, self::NOTEBOOK_TOOLS, true);
@@ -304,6 +313,7 @@ class AdminMcpTools {
 
     /** Is this tool allowed by the switch that governs it? */
     public static function enabledFor(string $name): bool {
+        if (\in_array($name, self::SECRET_TOOLS, true)) return true;
         return self::isNotebookTool($name) ? self::notebookEnabled() : self::enabled();
     }
 
@@ -428,6 +438,7 @@ class AdminMcpTools {
             ['name'=>'aicli_propose_storage_conversion','description'=>'Tier 3 (destructive proposal — starts no conversion itself). Run the storage conversion preflight for `homes` or `agents` to `layering` or `passthrough`. Its refusal is returned unchanged. On approval, the person also accepts any removable-drive wear warning.','inputSchema'=>['type'=>'object','properties'=>['kind'=>['type'=>'string','enum'=>['homes','agents']],'target'=>['type'=>'string','enum'=>['layering','passthrough']]],'required'=>['kind','target']]] + self::readOnly(false),
             ['name'=>'aicli_propose_storage_setting','description'=>'Tier 3 (destructive proposal). Propose changing `home_cache_location` or `agent_tmp_location`. New sessions use the selected place. Only a person can approve.','inputSchema'=>['type'=>'object','properties'=>['key'=>['type'=>'string','enum'=>['home_cache_location','agent_tmp_location']],'value'=>$str],'required'=>['key','value']]] + self::readOnly(false),
             ['name'=>'aicli_propose_workspace_move','description'=>'Tier 3 (destructive proposal, does NOT move anything itself). WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982). Proposes moving a top-level workspace, with its sub-agents, to another Unraid server that is linked to this one. It checks that workspaceId is a workspace that may move (not a sub-agent; moving is on for the server and for the workspace) and that targetBox is a linked box (its id, its box id or its name). Then it writes a pending item in the Manager UI Activity tray. When a person opens that item, the move dialog opens with the workspace and the server filled in. The person checks the chat history lines, sets the folder and presses Move. You cannot start a move, approve it or roll it back, and no tool or CLI verb does. Refused when moving workspaces is turned off in Settings (Move workspaces). Returns an opId; never poll for the outcome.','inputSchema'=>['type'=>'object','properties'=>['workspaceId'=>$str,'targetBox'=>$str],'required'=>['workspaceId','targetBox']]] + self::readOnly(false),
+            ['name'=>'aicli_request_secret','description'=>'Tier 3 (a request, does NOT save anything). SECRET_REQUEST.md (#1284). Ask the person for a token or password. Never ask for it in chat and never make a placeholder file. Give `name` (an environment variable name such as HA_READONLY_TOKEN), `reason` (one sentence: why you need it) and `how_to` (up to 1000 characters: the steps to create it at the provider, with the page and the exact labels to click). Set `read_only` true when a read-only token is enough. `purpose` is create (default), refresh (the token ended or was rotated) or remove (you no longer need it; the person confirms). `how_to_refresh` and `how_to_remove` keep the steps for those cases beside the secret. The tool never takes a value. The person sees the request in the Activity tray and the Notebook, and saves the value there. You get a Relay notice when they answer. After a save, use the value at once WITHOUT a restart: run `$AICLI_ADMIN_COMMAND secret-env self -- <your command>`. It starts that one command with the usable secrets in its environment (only the names the person filled for a request, or switched on with "Agent may use this now"). You can read these values: never print or store them. `cancel` takes the id of your own open request and cancels it (no other field is needed). The same name again returns the open request. Refused when a person turned off Agents may ask for secrets for this workspace.','inputSchema'=>['type'=>'object','properties'=>['name'=>['type'=>'string','pattern'=>'^[A-Z][A-Z0-9_]{1,63}$'],'reason'=>['type'=>'string','maxLength'=>300],'how_to'=>['type'=>'string','maxLength'=>1000],'how_to_refresh'=>['type'=>'string','maxLength'=>1000],'how_to_remove'=>['type'=>'string','maxLength'=>1000],'read_only'=>['type'=>'boolean'],'purpose'=>['type'=>'string','enum'=>['create','refresh','remove']],'workspace'=>$str,'cancel'=>$str],'additionalProperties'=>false]] + self::readOnly(false),
         ];
         $tools = array_merge($tools, self::artefactDefinitions());
         if ($only === null) return $tools;
@@ -572,6 +583,8 @@ class AdminMcpTools {
         // AdminService::notebookGate()); every other tool by the Plugin management switch.
         if (self::isNotebookTool($name)) {
             if (!self::notebookEnabled()) return ['status'=>'error','message'=>'The Notebook is turned off. A person turns it on in Settings > Notebook.'];
+        } elseif (\in_array($name, self::SECRET_TOOLS, true)) {
+            // Its own gate is checked in SecretRequestService::request().
         } elseif (!self::enabled()) {
             return ['status'=>'error','message'=>self::disabledMessage()];
         } else {
@@ -1050,6 +1063,12 @@ class AdminMcpTools {
                     $result = self::wrapChange(AdminService::proposeWorkspaceMove(
                         (string)($args['workspaceId'] ?? ''), (string)($args['targetBox'] ?? '')
                     ), 'proposal');
+                    break;
+                case 'aicli_request_secret':
+                    $asked = AdminService::requestSecret($args);
+                    $result = array_key_exists('error', $asked)
+                        ? ['status' => 'error', 'message' => (string)$asked['error']]
+                        : ['status' => 'ok'] + $asked;
                     break;
                 case 'aicli_move_sessions':
                     $result = self::wrapChange(AdminService::proposeMoveSessions(

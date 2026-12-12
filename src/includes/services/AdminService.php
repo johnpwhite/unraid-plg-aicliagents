@@ -569,7 +569,7 @@ class AdminService {
      */
     private const SECRET_NAMED_SWITCHES = [
         'guard_helper_secrets', 'guard_hide_credentials_helpers', 'hub_secret_launcher',
-        'notebook_allow_prod_secrets', 'secret_live_sweep', 'secret_mcp_only',
+        'notebook_allow_prod_secrets', 'secret_live_sweep', 'secret_mcp_only', 'secret_request_enabled',
         'secret_snapshot_limit_seconds', 'secret_snapshot_redaction',
         'secret_sweep_interval_minutes', 'secret_sweep_limit_seconds',
         'secret_sweep_speed', 'secret_sweep_file_budget', 'secret_sweep_offpeak_start', 'secret_sweep_offpeak_end',
@@ -1817,6 +1817,8 @@ class AdminService {
             if (!$ok) return ['error' => EnvService::lastUpdateMessage() ?? 'Write failed.'];
         }
 
+        // #1284: a secret that is cleared leaves the usable list and the own allow list at once.
+        if ($secret && $value === '') SecretRequestService::dropName($id, $key);
         // Key NAME and a changed flag only — never the value, secret or not.
         self::emitEvent('agent.env', ['workspaceId' => $id, 'agentId' => $agentId], "Environment variable '$key' changed for workspace '$id'", ['key' => $key, 'changed' => true]);
         return ['id' => $id, 'key' => $key, 'secret' => $secret, 'action' => $value === '' ? 'cleared' : 'set'];
@@ -4219,6 +4221,24 @@ class AdminService {
         $first = (string)preg_split('/(?<=[.?!])\s/', trim($description), 2)[0];
         return mb_strlen($first) > 80 ? mb_substr($first, 0, 79) . '…' : $first;
     }
+    /**
+     * SECRET_REQUEST.md (#1284), Tier 3. An agent asks the person for a secret. The call takes no value: it writes a request
+     * and a tray entry, and only a person answers. `cancel` (an id) cancels the caller's own open request.
+     *
+     * @param array<string,mixed> $args
+     * @return array<string,mixed> the answer, or ['error' => sentence]
+     */
+    public static function requestSecret(array $args): array {
+        try {
+            $callerId = CallerIdentity::sessionId();
+            $cancel = trim((string)($args['cancel'] ?? ''));
+            if ($cancel !== '') return SecretRequestService::cancel($cancel, $callerId);
+            return SecretRequestService::request($args, $callerId);
+        } catch (\Throwable $e) {
+            return self::failure('requestSecret', $e);
+        }
+    }
+
     /**
      * WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5, Tier 3. Validate a move proposal and write the pending tray item.
      * It never starts a move. A person opens the item, the move dialog opens with the workspace and the server filled in,

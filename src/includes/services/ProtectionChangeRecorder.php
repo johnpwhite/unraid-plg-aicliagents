@@ -193,6 +193,8 @@ final class ProtectionChangeRecorder {
         'health_checks_enabled'         => 'Health checks',
         'version_checks_enabled'        => 'Agent version checks',
         'welcome_guide_enabled'         => 'Welcome guide',
+        // SECRET_REQUEST.md (#1284).
+        'secret_request_enabled'         => 'Agents asking for secrets',
     ];
 
     /**
@@ -302,7 +304,7 @@ final class ProtectionChangeRecorder {
         // A 0/1 switch ABOUT secrets (notebook_allow_prod_secrets) holds no secret: show On or Off.
         $secretGuardSetting = in_array($key, [
             'secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'secret_sweep_interval_minutes',
-            'secret_sweep_limit_seconds', 'secret_snapshot_limit_seconds',
+            'secret_request_enabled', 'secret_sweep_limit_seconds', 'secret_snapshot_limit_seconds',
             'secret_sweep_speed', 'secret_sweep_file_budget', 'secret_sweep_offpeak_start', 'secret_sweep_offpeak_end',
             // #1032: a switch about credentials, not a credential. It showed "(hidden)" in the Activity tray.
             'guard_hide_credentials_helpers', 'guard_helper_secrets', 'hub_secret_launcher',

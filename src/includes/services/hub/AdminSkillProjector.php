@@ -457,6 +457,31 @@ workspace and the server filled in, and only the Move button there starts the mo
 approve or roll back a move. A sub-agent cannot be proposed alone: propose its parent. The tool is
 refused when moving is turned off in Settings (Move workspaces) or for that workspace.
 
+## Secrets: ask the person, then use the value at once
+
+When you need a token or password that only the person can make, call `aicli_request_secret`
+(CLI: `request-secret --name=<NAME> --reason=<text> [--how-to=<steps>] [--read-only]`). Never ask for
+the value in chat, and never make a placeholder file for the person to fill. The tool takes no value:
+it shows the request in the Activity tray and in the Notebook, and the person saves the value there.
+Give a `reason` in one sentence, and `how_to` with the steps to create the token at the provider (the
+page and the exact labels to click). Add `how_to_refresh` and `how_to_remove` when you know them: the
+person can open the steps again later. Use `purpose: refresh` when the token ended or was rotated, and
+`purpose: remove` when you no longer need it (the person confirms). `cancel` takes the id of your own
+open request. You get a Relay notice when the person answers. It never holds the value.
+
+After a save, use the secret at once, with no restart:
+`$AICLI_ADMIN_COMMAND secret-env self -- <your command>`. It starts that one command with the usable
+secrets of your workspace in its environment, and the exit code is the exit code of your command. Only
+these names are usable: the ones the person filled for your request, and the ones the person switched on
+with "Agent may use this now". You can read these values: your command can print them. The verb itself
+prints no value, and it replaces a value that your command prints with [secret], but that is a safety
+net, not a promise that you cannot read the value. Treat the value as a secret: never print it, write it
+to a file or send it to a model on purpose. A name that is not usable, or has no value in your view, is an
+error that names it. In a protected workspace (a helper on another provider) the view holds a copy of the
+secrets that is made at start, so a new secret is usable after the next start. Check a new secret with
+one read-only call. The tool is refused when a person turned off Agents may ask for secrets (Settings,
+Protections) for the server or for your workspace.
+
 ## Events: what happened since you last asked
 
 Every change this plugin makes — by you, by another agent, or by a person in

@@ -526,7 +526,8 @@ class ShfsView
         $plan['shareView'] = $shareView;
         if (!empty($protections['helperSecrets'])) {
             $plan = self::addSecretBinds($plan, (string)($record['id'] ?? ''), $folder, (string)($record['agentId'] ?? ''),
-                array_values(array_filter((array)($trusted['_guardSecretAllow'] ?? []), 'is_string')));
+                array_values(array_filter((array)($trusted['_guardSecretAllow'] ?? []), 'is_string')),
+                array_values(array_filter((array)($trusted['_guardSecretOwnAllow'] ?? []), 'is_string')));
         }
         return $plan;
     }
@@ -566,7 +567,7 @@ class ShfsView
      * @param list<string> $allow
      * @return array<string,mixed>
      */
-    public static function addSecretBinds(array $plan, string $id, string $folder, string $agentId, array $allow): array
+    public static function addSecretBinds(array $plan, string $id, string $folder, string $agentId, array $allow, array $ownAllow = []): array
     {
         $dir = self::secretCopyDir($id);
         if ($dir === '' || self::badChars($dir)) {
@@ -580,7 +581,7 @@ class ShfsView
             if (self::badChars($target)) { $plan['errors'][] = 'a secret path is not safe to bind: ' . $target; return $plan; }
         }
         $plan['secretCopies'] = [
-            'id' => $id, 'dir' => $dir, 'allow' => $allow, 'vault' => $vault, 'folder' => $folder, 'agentId' => $agentId,
+            'id' => $id, 'dir' => $dir, 'allow' => $allow, 'ownAllow' => $ownAllow, 'vault' => $vault, 'folder' => $folder, 'agentId' => $agentId,
             'wsFile' => SecretService::getWorkspaceSecretsPath($folder, $agentId), 'wsDir' => $wsDir, 'envsDir' => $envsDir,
             'agentEnv' => EnvService::getAgentEnvPath($agentId), 'wsEnv' => EnvService::getWorkspaceEnvPath($folder, $agentId),
             'agentSeed' => EnvService::getSeededSidecarPath($agentId),
@@ -708,6 +709,7 @@ class ShfsView
             return $fail('secret_copy_dir');
         }
         $allow = array_values(array_filter((array)($copies['allow'] ?? []), 'is_string'));
+        $ownAllow = array_values(array_filter((array)($copies['ownAllow'] ?? []), 'is_string'));
         $write = static function (string $file, string $body): bool {
             $old = umask(0077);
             try { $h = @fopen($file, 'xb'); } finally { umask($old); }
@@ -746,7 +748,7 @@ class ShfsView
             $wsCopy = [];
             foreach (SecretService::getWorkspaceSecrets($folder, $agent) as $k => $v) {
                 $k = (string)$k;
-                if (!SecretService::isInternalKey($k) && in_array($k, $allow, true)) $wsCopy[$k] = (string)$v;
+                if (!SecretService::isInternalKey($k) && (in_array($k, $allow, true) || in_array($k, $ownAllow, true))) $wsCopy[$k] = (string)$v;
             }
             $text = $ini($wsCopy);
             if ($text === null || !$write($dir . '/secrets/' . basename((string)($copies['wsFile'] ?? 'ws.cfg')), $text)) {

@@ -63,6 +63,13 @@ final class FeatureSwitches {
             'card' => 'protections', 'cardTitle' => 'Protections', 'help' => 'admin-tools',
             'file' => 'includes/ui/ManagerConfigTab.php', 'row' => 'name="admin_tools_enabled"',
             'actions' => [], 'tools' => [], 'desc' => ''],
+        // docs/specs/SECRET_REQUEST.md (#1284). The server default of the secret request. The tool refuses with its own sentence (SecretRequestService::refusalText), so the tool is not listed here; a workspace has its own override (secretRequest).
+        'secret_request' => ['key' => 'secret_request_enabled', 'default' => '1', 'new' => true,
+            'label' => 'Agents asking for secrets', 'title' => 'Agents may ask for secrets',
+            'card' => 'protections', 'cardTitle' => 'Protections', 'help' => 'secret-request-enabled',
+            'file' => 'includes/ui/ManagerConfigTab.php', 'row' => 'name="secret_request_enabled"',
+            'actions' => [], 'tools' => [],
+            'desc' => 'Whether an agent may ask the person for a token or password with aicli_request_secret. 1 is on (default), 0 is off. Off: the agent gets the answer "This workspace may not ask for secrets." A workspace can have its own value. Changes only on the Settings page, Protections — an agent cannot change it.'],
         'spawn' => ['key' => 'spawn_enabled', 'default' => '0', 'new' => false,
             'label' => 'Sub-agent workspaces', 'title' => 'Let agents start sub-agent workspaces',
             'card' => 'subagents', 'cardTitle' => 'Sub-agent workspaces', 'help' => 'spawn-enabled',

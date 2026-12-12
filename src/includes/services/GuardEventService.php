@@ -158,6 +158,35 @@ class GuardEventService
     }
 
     /**
+     * #1284: a person (or the plugin, for a person's answer) lets the agent of a protected workspace use one of its OWN secrets, or
+     * takes that away. One ledger event and one Activity entry; the NAME only, never a value. Best effort.
+     */
+    public static function recordOwnSecretChange(string $workspaceId, string $secretName, bool $granted): void
+    {
+        try {
+            $name = self::workspaceName($workspaceId);
+            $title = 'A secret the agent may use changed for a workspace';
+            $detail = $granted
+                ? $secretName . ': the agent of this workspace may use it (after the next start).'
+                : SecretRequestService::revokedText($secretName, $name);
+            if (class_exists(EventLedger::class)) {
+                EventLedger::append('guard.protection.changed', ['workspaceId' => $workspaceId], "$title: $name",
+                    ['workspaceId' => $workspaceId, 'protection' => 'secretOwn', 'secret' => $secretName, 'to' => $granted ? 'on' : 'off', 'by' => 'person']);
+            }
+            if (class_exists(ActivityService::class)) {
+                $opId = 'guard_own_' . preg_replace('/[^A-Za-z0-9]/', '', $workspaceId) . '_' . bin2hex(random_bytes(3));
+                ActivityService::register($opId, 'admin', $title, ['meta' => [
+                    'tool' => 'shfs_guard_protection', 'kind' => 'record', 'workspaceId' => $workspaceId,
+                    'by' => ['agentName' => 'You', 'workspaceName' => $name],
+                ]]);
+                ActivityService::finish($opId, $detail);
+            }
+        } catch (\Throwable $e) {
+            LogService::log('own secret record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'GuardEventService');
+        }
+    }
+
+    /**
      * HELPER_SECRET_GUARD.md R5: one Activity entry (and one ledger event) for the vault names that an agent gave to the helper
      * that it started. The names only, never a value. Best effort.
      * @param list<string> $names

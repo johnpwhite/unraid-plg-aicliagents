@@ -295,6 +295,13 @@ class EnvHandler {
             return $clean;
         });
         if ($result !== null) return $result;
+        // SECRET_REQUEST.md (#1284): a value that a person saves here answers an open request of that name, and a name
+        // that is gone leaves the list of usable names. The call takes names only, never a value.
+        if ($ok) {
+            $changedNames = [];
+            foreach ($clean as $k => $v) if (!array_key_exists($k, $current) || (string)$current[$k] !== (string)$v) $changedNames[] = (string)$k;
+            \AICliAgents\Services\SecretRequestService::afterManualSave($path, $agentId, $changedNames, array_map('strval', array_keys($clean)), (string)($_POST['workspace_id'] ?? $_GET['workspace_id'] ?? ''));
+        }
         // #463: `changed` lets the page skip the "restart to use the new values" notice
         // when the save left every value as it was.
         return $ok

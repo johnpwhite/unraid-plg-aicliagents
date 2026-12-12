@@ -64,6 +64,16 @@ git repo, commit them with your other work and push them the same way. Check the
 for secrets first. Ask the person before you push them to a public remote.
 MD;
 
+    // SECRET_REQUEST.md (#1284). Shown while the server default of Agents may ask for secrets is on.
+    const SECRET_BODY = <<<'MD'
+**Secrets**
+When you need a token or password from the person, call `aicli_request_secret`.
+Never ask for it in chat and never make a placeholder file. When the person saves
+it, use it at once with `$AICLI_ADMIN_COMMAND secret-env self -- <your command>`.
+No restart is needed. Only the names that the person filled for you, or marked
+"Agent may use this now", are usable. You can read them: never print or store them.
+MD;
+
     /**
      * The guidance text for the current settings. Relay always; Voice only while plugin management
      * is on AND the voice switch is on (it needs aicli_update_workspace, a plugin management tool);
@@ -83,6 +93,7 @@ MD;
         $parts = [rtrim(self::BODY, "\n")];
         if ($admin && (string)($cfg['voice_enabled'] ?? '0') === '1') $parts[] = self::VOICE_BODY;
         if ((string)($cfg['notebook_enabled'] ?? '1') === '1') $parts[] = self::NOTEBOOK_BODY;
+        if ((string)($cfg['secret_request_enabled'] ?? '1') !== '0') $parts[] = self::SECRET_BODY;
         return implode("\n\n", $parts);
     }
 

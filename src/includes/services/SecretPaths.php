@@ -32,11 +32,77 @@ class SecretPaths {
      */
     public static function flashRoot(): string {
         // #1009: the env redirect is honoured in test mode only. A process of a helper must never move the flash root.
+        // #1295: the folder is compared by its REAL path: a dot path, a double slash or a link to the live folder is the live folder.
         if (self::testMode()) {
             $e = getenv('AICLI_FLASH_ROOT');
-            if ($e !== false && $e !== '') return rtrim($e, '/');
+            if ($e !== false && self::redirectUsable($e, self::liveFlashRoot())) return rtrim($e, '/');
         }
-        return self::LIVE_FLASH_ROOT;
+        return self::liveFlashRoot();
+    }
+
+    /** @var array{flash?:string,state?:string}|null test seam: other live roots (honoured under PHPUnit only) */
+    public static ?array $liveRootsForTests = null;
+    /** @var bool|null test seam for liveHost() (honoured under PHPUnit only) */
+    public static ?bool $liveHostForTests = null;
+    /** @var bool|null the verdict of the environment test mode for this process */
+    private static ?bool $envModeVerdict = null;
+
+    public static function liveFlashRoot(): string {
+        return (defined('AICLI_TEST_TMP') && isset(self::$liveRootsForTests['flash'])) ? self::$liveRootsForTests['flash'] : self::LIVE_FLASH_ROOT;
+    }
+
+    public static function liveStateRoot(): string {
+        return (defined('AICLI_TEST_TMP') && isset(self::$liveRootsForTests['state'])) ? self::$liveRootsForTests['state'] : self::LIVE_STATE_ROOT;
+    }
+
+    /**
+     * #1295: is this a real Unraid host with the plugin installed? The live plugin folders exist there and are not made by an
+     * agent's environment variables. The CI test container has neither.
+     */
+    public static function liveHost(): bool {
+        if (defined('AICLI_TEST_TMP') && self::$liveHostForTests !== null) return self::$liveHostForTests;
+        return is_dir(self::liveFlashRoot()) || is_dir('/usr/local/emhttp/plugins/unraid-aicliagents');
+    }
+
+    /** True when $path, really resolved (dot path, double slash, link), is the live root or inside it. */
+    public static function pathIsLive(string $path, string $live): bool {
+        $real = self::resolveReal($path);
+        $liveReal = self::resolveReal($live);
+        foreach ([$live, $liveReal] as $root) {
+            $root = rtrim($root, '/');
+            if ($root !== '' && ($real === $root || strpos($real, $root . '/') === 0)) return true;
+        }
+        return false;
+    }
+
+    /** The environment names a folder that is NOT the live one (compared by real path). */
+    public static function stateRedirected(): bool {
+        $e = getenv('AICLI_STATE_ROOT');
+        return $e !== false && self::redirectUsable($e, self::liveStateRoot());
+    }
+
+    public static function flashRedirected(): bool {
+        $e = getenv('AICLI_FLASH_ROOT');
+        return $e !== false && self::redirectUsable($e, self::liveFlashRoot());
+    }
+
+    /**
+     * #1295: may an environment variable move a root to $path? It must be set, hold no `..` step, and not be the live folder (by real
+     * path). A `..` step is refused outright: folding it as text before the links are followed would hide a live folder
+     * (`/x/link/..` with link pointing into the live folder looks like `/x`).
+     */
+    public static function redirectUsable(string $path, string $live): bool {
+        if ($path === '' || preg_match('#(^|/)\.\.(/|$)#', $path) === 1) return false;
+        return !self::pathIsLive($path, $live);
+    }
+
+    /**
+     * Pure. May the environment variable AICLI_TEST_MODE turn on test mode in this process? Never on a real host, unless the
+     * process tree finds no workspace above the process (the smoke tests of the gate run on the host from a shell). An agent
+     * that sets the variable inside its own workspace is refused.
+     */
+    public static function envTestModeAllowed(bool $liveHost, string $derivedWorkspace): bool {
+        return !$liveHost || $derivedWorkspace === '';
     }
 
     /** @var bool|null test seam for testMode() */
@@ -49,7 +115,16 @@ class SecretPaths {
      */
     public static function testMode(): bool {
         if (self::$testModeForTests !== null) return self::$testModeForTests;
-        return defined('AICLI_TEST_TMP') || getenv('AICLI_TEST_MODE') === '1';
+        if (defined('AICLI_TEST_TMP')) return true;
+        if (getenv('AICLI_TEST_MODE') !== '1') return false;
+        // #1295: the variable is the agent's to set. On a real host it counts only for a process with no workspace above it.
+        if (self::$envModeVerdict === null) {
+            $derived = '';
+            self::$envModeVerdict = false;   // while the walk runs, a nested question gets the strict answer
+            try { $derived = CallerIdentity::derivedId(); } catch (\Throwable $e) { $derived = 'unknown'; }
+            self::$envModeVerdict = self::envTestModeAllowed(self::liveHost(), $derived);
+        }
+        return self::$envModeVerdict;
     }
 
     /** @var bool|null test seam for flashTopWritable() */
@@ -87,7 +162,7 @@ class SecretPaths {
      * `lifecycle.log.1` moves with its name; a writer's temporary file does not.
      */
     public const DATA_NAMES = ['voicemail.json', 'favourites.json', 'relay-peers.json', 'notebook', 'notebook-state',
-        'background-jobs', 'auto-continue-rules.json', 'versions.json', 'lifecycle.log'];
+        'background-jobs', 'auto-continue-rules.json', 'versions.json', 'lifecycle.log', 'secret-requests'];
 
     /**
      * #1009: folders at the top of the flash folder that the tools in a view write at their old paths: the captive agent
@@ -213,7 +288,8 @@ class SecretPaths {
     /** The RAM state root (the work folders of the session users). The env AICLI_STATE_ROOT redirects it (#646). */
     public static function stateRoot(): string {
         $e = getenv('AICLI_STATE_ROOT');
-        return ($e !== false && $e !== '') ? rtrim($e, '/') : self::LIVE_STATE_ROOT;
+        // #1295: a dot path, a double slash or a link to the live folder is the live folder.
+        return ($e !== false && self::redirectUsable($e, self::liveStateRoot())) ? rtrim($e, '/') : self::liveStateRoot();
     }
 
     /** The lock shared by home persistence and Config Hub git saves. */

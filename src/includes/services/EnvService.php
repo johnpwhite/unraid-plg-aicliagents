@@ -15,7 +15,7 @@ require_once __DIR__ . '/FileLock.php';
 class EnvService {
 
     private const KEY_REGEX  = '/^[A-Za-z_][A-Za-z0-9_]{0,127}$/D';
-    private const VALUE_MAX  = 4096; // bytes
+    public const VALUE_MAX  = 4096; // bytes
     private const SIDECAR_KEYS_LIST = '__seeded_keys';
     /** Vault keys with this prefix are Relay credentials and never enter an agent's environment. */
     public const RELAY_SECRET_PREFIX = 'AICLI_RELAY_';
@@ -348,6 +348,8 @@ class EnvService {
         // The vault values of both vault tiers, to find a general variable that holds a vault value (R4). Values shorter than six
         // characters are not compared.
         $secretKnown = $secretAllow !== null ? SecretGuardService::vaultValueSet($path, $agentId) : [];
+        // #1284: the workspace's OWN secrets that a person let the agent use. They pass the filter of the workspace tier only.
+        $secretOwn = $secretAllow !== null ? SecretGuardService::helperOwnSecretAllow($path, $agentId, $workspaceId) : [];
 
         // Tier 2: agent secrets vault (global flat secrets.cfg). Preserve the
         // allow-list for restricted runs and fallback agents.
@@ -363,7 +365,7 @@ class EnvService {
             if ($shellVaultAllowed) {
                 foreach (SecretService::getWorkspaceSecrets($path, $agentId) as $k => $v) {
                     if ($vaultAllow !== null && !in_array((string)$k, $vaultAllow, true)) continue;
-                    if ($secretAllow !== null && (SecretService::isInternalKey((string)$k) || !in_array((string)$k, $secretAllow, true))) continue;
+                    if ($secretAllow !== null && (SecretService::isInternalKey((string)$k) || !(in_array((string)$k, $secretAllow, true) || in_array((string)$k, $secretOwn, true)))) continue;
                     $env[$k] = $v;
                 }
             }

@@ -573,6 +573,8 @@ class NotebookService {
             $type = (string)($p['type'] ?? ($tpl['type'] ?? ($source ? 'checklist' : 'markdown')));
             if ($tpl !== null) $type = $tpl['type'];
             if (!NotebookFormat::isType($type)) return ['error' => "Unknown artefact type '$type'."];
+            // SECRET_REQUEST.md (#1284): only the plugin writes a secret request card. An agent asks with aicli_request_secret.
+            if ($type === 'secret-request' && ($author['kind'] ?? '') === 'agent') return ['error' => 'A secret request card is made by the plugin. Ask for a secret with aicli_request_secret.'];
             $ext = NotebookFormat::extFor($type);
             $area = (string)($p['area'] ?? 'inbox');
             if (!in_array($area, ['inbox', 'working', 'notes'], true)) return ['error' => 'A new artefact goes in inbox, working or notes.'];
@@ -2633,6 +2635,7 @@ class NotebookService {
                 $rec = self::findRecord($ctx, $id);
                 if ($rec === null) return ['error' => "There is no artefact with id '$id' in this notebook."];
                 if ($rec['area'] === 'archive') return ['error' => 'This artefact is archived and read-only. Restore it first.'];
+                if (($rec['type'] ?? '') === 'secret-request' && ($author['kind'] ?? '') === 'agent') return ['error' => 'Only the plugin changes a secret request card.'];
                 if (self::lockedAgainst($rec, $author)) return self::lockedRefusal();
                 if ($expected !== null && $expected !== '' && $expected !== $rec['version']) return self::stale($rec['version']);
                 $r = $fn($rec);

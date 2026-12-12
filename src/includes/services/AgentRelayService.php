@@ -2326,7 +2326,12 @@ class AgentRelayService {
         return $swept;
     }
 
+    /** SECRET_REQUEST.md (#1284): the sender name of the plugin's own notices. Only SecretRequestService sets this flag, around its own send. */
+    public const PLUGIN_SENDER = 'aicli-plugin';
+    public static bool $pluginSend = false;
+
     public static function directMessage(string $sender, string $recipient, string $summary, string $threadId = '', string $clientKey = ''): array {
+        if ($sender === self::PLUGIN_SENDER && !self::$pluginSend) return ['status'=>'error','message'=>'The sender name aicli-plugin belongs to the plugin.'];
         // FEATURE_SWITCHES.md (#1010): with the Relay switch off nothing new is sent.
         if (!FeatureSwitches::enabled('relay')) return ['status' => 'error', 'message' => FeatureSwitches::refusal('relay')];
         $sender=self::cleanId($sender); $recipient=self::cleanId($recipient); $summary=trim($summary);

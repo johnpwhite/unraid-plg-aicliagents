@@ -94,15 +94,31 @@ final class CallerIdentity
     }
 
     /**
-     * True when the variable is trusted as it is. Under PHPUnit unless a test asks for the real check. Outside
-     * PHPUnit only when the process does not use the live state store (AICLI_STATE_ROOT points somewhere else, as
-     * in a CI sandbox): such a process reads and writes a different store, so the identity of a live workspace means
-     * nothing to it.
+     * True when the variable is trusted as it is. Under PHPUnit unless a test asks for the real check. Outside PHPUnit
+     * only for a process of the test harness that works wholly in a sandbox: test mode (AICLI_TEST_MODE=1) AND a state
+     * folder that is not the live one AND a flash folder that is not the live one. Before #1284 a redirected state folder
+     * alone was enough, but the caller sets that variable itself: an agent could redirect the state root, keep the live
+     * flash folder (the secrets), and claim the id of another workspace. A process with a live flash folder is never
+     * trusted: the process tree decides (resolve()).
      */
     private static function trusted(): bool
     {
         if (self::testing()) return self::$trustEnvironment ?? true;
-        return SecretPaths::stateRoot() !== SecretPaths::LIVE_STATE_ROOT;
+        return self::sandboxTrust();
+    }
+
+    /**
+     * #1295: the trust of a process outside PHPUnit. Only inside the CI test container (no live plugin folder on the machine,
+     * which an environment variable cannot create), in test mode, with BOTH the state and the flash folder really somewhere else
+     * (compared by real path: a dot path, a double slash or a link to the live folder is the live folder), and with no workspace
+     * above the process in the process tree. Everything else is decided by the process tree (resolve()).
+     */
+    public static function sandboxTrust(): bool
+    {
+        if (SecretPaths::liveHost()) return false;
+        if (!SecretPaths::testMode()) return false;
+        if (!SecretPaths::stateRedirected() || !SecretPaths::flashRedirected()) return false;
+        return self::derivedId() === '';
     }
 
     /** The id that the process says it has: the variable AICLI_SESSION_ID, trimmed. '' when it is not set. */
@@ -147,44 +163,123 @@ final class CallerIdentity
         return '';
     }
 
+    /** The plugin's own install folder: the only place where the Codex binary of the shared server may live (#1322). */
+    public const PLUGIN_ROOT = '/usr/local/emhttp/plugins/unraid-aicliagents';
+    /** @var string|null test seam: another plugin folder (honoured under PHPUnit only) */
+    public static ?string $codexPluginRootForTests = null;
+
     /**
-     * The workspace of a shared Codex app-server, or '' (#1103). In a workspace that shares the Codex server, the
-     * agent's shell commands and MCP servers run under that workspace's own app-server, which the plugin starts
-     * outside tmux. The plugin's process records in the control folder name the candidate workspaces; the kernel
-     * fact is the listening socket: the process must listen on the fixed socket of that workspace (or the
-     * /tmp/codex-daemon-<uid>/<sha256> path that the socket links to). Only one process can listen on a path.
+     * #1322: the control folder of the shared Codex server, built from the LIVE state root and never from AICLI_STATE_ROOT,
+     * which the caller sets. (Under PHPUnit the test seam of CodexRemoteProcess names it.)
+     */
+    public static function codexControlDir(): string
+    {
+        if (self::testing() && CodexRemoteProcess::$controlDirForTests !== null) return rtrim(CodexRemoteProcess::$controlDirForTests, '/');
+        $user = 'root';
+        try {
+            $u = (string)(ConfigService::getConfig()['user'] ?? 'root');
+            if (preg_match('/^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/D', $u) === 1) $user = $u;
+        } catch (\Throwable $e) { /* root */ }
+        return rtrim(SecretPaths::liveStateRoot(), '/') . '/work/' . $user . '/home/.codex/app-server-control';
+    }
+
+    /** @var int|null test seam: the trusted owner (honoured under PHPUnit only; the default there is the uid of the test) */
+    public static ?int $trustedUidForTests = null;
+
+    /**
+     * #1322: the uid that owns the plugin's own folders: the owner of the LIVE state root (root on a normal install). It is never
+     * the uid of the caller: a plugin user that is not root also runs the agents, so the caller could build every folder itself.
+     * -1 when the live root cannot be read (nothing is trusted then).
+     */
+    public static function trustedUid(): int
+    {
+        if (self::testing()) return self::$trustedUidForTests ?? (function_exists('posix_geteuid') ? (int)posix_geteuid() : 0);
+        $st = @lstat(SecretPaths::LIVE_STATE_ROOT);
+        return ($st !== false && ($st['mode'] & 0170000) === 0040000) ? (int)$st['uid'] : -1;
+    }
+
+    /** The folder where Codex puts the real socket of a workspace server: /tmp/codex-daemon-<trusted uid>. */
+    private static function codexDaemonDir(): string
+    {
+        if (self::testing() && CodexRemoteProcess::$codexDaemonDirForTests !== null) return rtrim(CodexRemoteProcess::$codexDaemonDirForTests, '/');
+        return '/tmp/codex-daemon-' . self::trustedUid();
+    }
+
+    /** #1322: a real folder (no link), owned by the trusted uid, no access for group or others. */
+    public static function daemonDirTrusted(string $dir): bool
+    {
+        $st = @lstat($dir);
+        if ($st === false || ($st['mode'] & 0170000) !== 0040000) return false;
+        return (int)$st['uid'] === self::trustedUid() && ($st['mode'] & 0077) === 0;
+    }
+
+    /** #1322: a real file (no link), owned by the trusted uid, that group and others cannot write. */
+    public static function recordFileTrusted(string $file): bool
+    {
+        $st = @lstat($file);
+        if ($st === false || ($st['mode'] & 0170000) !== 0100000) return false;
+        return (int)$st['uid'] === self::trustedUid() && ($st['mode'] & 0022) === 0;
+    }
+
+    /** #1322: the program of the process is the plugin's own installed Codex (the real path of its exe), never a copy that an agent made. */
+    public static function exeIsPluginCodex(int $pid): bool
+    {
+        $target = @readlink(self::proc() . "/$pid/exe");
+        if (!is_string($target) || $target === '' || str_ends_with($target, ' (deleted)') || preg_match('#(^|/)\.\.(/|$)#', $target) === 1) return false;
+        $root = rtrim((self::testing() && self::$codexPluginRootForTests !== null) ? self::$codexPluginRootForTests : self::PLUGIN_ROOT, '/');
+        if (basename($target) !== 'codex') return false;
+        return str_starts_with($target, $root . '/bin/') || str_starts_with($target, $root . '/agents/.versions/');
+    }
+
+    /**
+     * The workspace of a shared Codex app-server, or '' (#1103, hardened in #1322). In a workspace that shares the Codex server,
+     * the agent's shell commands and MCP servers run under that workspace's own app-server, which the plugin starts outside
+     * tmux. The plugin's process records in the LIVE control folder name the candidate workspaces. Kernel facts decide: the
+     * process runs the plugin's own installed Codex (real path of its exe), the record names exactly this process id, and the
+     * process listens on the fixed socket of that workspace (or on the path in the plugin's own, root-only
+     * /tmp/codex-daemon-<uid> folder that the socket links to). Only one process can listen on a path.
      */
     private static function codexWorkspaceOfServer(int $pid): string
     {
         $comm = @file_get_contents(self::proc() . "/$pid/comm");
         if (!is_string($comm) || trim($comm) !== 'codex') return '';
+        if (!self::exeIsPluginCodex($pid)) return '';
         $paths = self::listeningPaths($pid);
         if ($paths === []) return '';
         try {
             if (!class_exists(CodexRemoteProcess::class)) return '';
-            $files = glob(CodexRemoteProcess::controlDir() . '/workspace-*.pid') ?: [];
+            $dir = self::codexControlDir();
+            // The control folder is the plugin's own: a real folder of the trusted owner that group and others cannot enter.
+            if (!self::daemonDirTrusted($dir)) return '';
+            $files = glob($dir . '/workspace-*.pid') ?: [];
         } catch (\Throwable $e) {
             return '';
         }
+        $daemon = self::codexDaemonDir();
+        $daemonOk = self::daemonDirTrusted($daemon);
         $found = [];
         foreach ($files as $file) {
-            if (is_link($file)) continue;
+            if (!self::recordFileTrusted($file)) continue;
             $raw = @file_get_contents($file);
             $record = is_string($raw) ? json_decode($raw, true) : null;
             $id = is_array($record) ? (string)($record['workspace_id'] ?? '') : '';
             if (!preg_match('/^' . self::ID_RE . '$/D', $id)) continue;
+            // The record names exactly this process.
+            if ((int)($record['pid'] ?? 0) !== $pid) continue;
             try {
-                if (CodexRemoteProcess::workspacePidfile($id) !== $file) continue;
+                if ($dir . '/workspace-' . CodexRemoteProcess::workspaceHash($id) . '.pid' !== $file) continue;
                 $socket = CodexRemoteProcess::workspaceSocket($id);
             } catch (\Throwable $e) {
                 continue;
             }
+            // The server listens on the fixed socket itself, or (as Codex does, #1197) on the path that the fixed socket links to
+            // in the plugin's own socket folder. A link target is not trusted by itself: only the exact path in a trusted folder.
             $aliases = [$socket];
+            $expected = $daemon . '/' . hash('sha256', $socket);
             $target = @readlink($socket);
-            if (is_string($target) && $target !== '') $aliases[] = str_starts_with($target, '/') ? $target : dirname($socket) . '/' . $target;
-            $daemon = '#^/tmp/codex-daemon-\d+/' . hash('sha256', $socket) . '$#D';
+            if ($daemonOk && (!is_string($target) || $target === '' || $target === $expected)) $aliases[] = $expected;
             foreach ($paths as $path) {
-                if (in_array($path, $aliases, true) || preg_match($daemon, $path)) { $found[$id] = true; break; }
+                if (in_array($path, $aliases, true)) { $found[$id] = true; break; }
             }
         }
         return count($found) === 1 ? (string)array_key_first($found) : '';

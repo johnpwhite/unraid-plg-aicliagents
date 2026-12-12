@@ -307,6 +307,7 @@ if (isset($_GET['action'])) {
                    ?? \AICliAgents\Handlers\SshHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\CodexRemoteHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\MoveHandler::handle($action, $id)
+                   ?? \AICliAgents\Handlers\SecretRequestHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\RunScriptsHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\ActivityHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\BackgroundJobsHandler::handle($action, $id)

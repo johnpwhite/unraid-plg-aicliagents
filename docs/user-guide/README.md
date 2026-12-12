@@ -52,6 +52,8 @@ something looks wrong. You do not need to read code.
 - [Plugin management tools for agents](agent-tools.md): what an agent may ask the plugin, what it
   may change, and what it may only propose for your approval.
 - [Background jobs](background-jobs.md): durable jobs, their Activity notices, logs and current limits.
+- [Secret requests](secret-requests.md): an agent asks you for a token or password, you save or decline it in a dialog,
+  and the agent uses it at once with no restart.
 
 ## When something looks wrong
 
@@ -67,6 +69,7 @@ something looks wrong. You do not need to read code.
 <details>
 <summary>Change history</summary>
 
+- **2026-12-11** — Added the guide for the secret request. Spec `docs/specs/SECRET_REQUEST.md`, issue #1284.
 - **2026-11-22** — Added the guide for durable background jobs and their current backend-only controls. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1076.
 
 </details>

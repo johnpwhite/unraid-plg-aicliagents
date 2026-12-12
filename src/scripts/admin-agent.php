@@ -296,6 +296,25 @@
  *                                sub-agents) to a linked box. A person opens the
  *                                move dialog from the Activity tray. Nothing moves
  *                                until they press Move.
+ *   request-secret --name=<NAME> --reason=<text> [--how-to=<steps>] [--how-to-refresh=<steps>]
+ *                 [--how-to-remove=<steps>] [--read-only] [--purpose=create|refresh|remove]
+ *                 [--workspace=<id>] | --cancel=<requestId>
+ *                                (SECRET_REQUEST.md, #1284) ASKS the person for a token
+ *                                or password. It takes no value. The person saves the
+ *                                value in the Activity tray or the Notebook; you get a
+ *                                Relay notice. Never ask for a secret in chat.
+ *   secret-env <workspace|self> [--name=NAME ...] -- <command> [args...]
+ *                                (SECRET_REQUEST.md R10) runs ONE command with the
+ *                                usable secrets of the workspace in its environment:
+ *                                the names that a person filled for a request, and the
+ *                                names that a person switched on with "Agent may use
+ *                                this now". You can read these values: the command can
+ *                                print them. Use it at once after a save, with no
+ *                                restart. The verb prints no value itself (a value in
+ *                                the output becomes [secret]) and returns the exit code
+ *                                of the command. A name that is not usable, or has no
+ *                                value, is an error that names it. An agent can use
+ *                                its own workspace only.
  *   consolidate-home <user>     (HOME_PERSIST_CONSOLIDATE_TOOLS.md, 2026-09-17)
  *                                PROPOSES merging every saved layer of
  *                                `user`'s home into one — validates and asks
@@ -514,6 +533,8 @@ const ADMIN_AGENT_USAGE = [
     'propose-storage-setting' => 'propose-storage-setting <home_cache_location|agent_tmp_location> <value> -- PROPOSES ONLY; a person must approve it',
     'archive-boot-data' => 'archive-boot-data <quarantine|opencode_orphans|codex_sessions|agent_sessions|superseded_layers> <user> --folder=<existing folder inside a pool> -- PROPOSES ONLY; a human must approve in the Manager UI',
     'remove-boot-data' => 'remove-boot-data <quarantine|opencode_orphans|codex_sessions|agent_sessions|superseded_layers> <user> -- PROPOSES ONLY; removes for good once a human approves in the Manager UI',
+    'request-secret' => 'request-secret --name=<NAME> --reason=<text> [--how-to=<steps>] [--how-to-refresh=<steps>] [--how-to-remove=<steps>] [--read-only] [--purpose=create|refresh|remove] [--workspace=<id>] | --cancel=<requestId> -- ASKS the person for a secret; takes no value; never ask for it in chat',
+    'secret-env' => 'secret-env <workspace|self> [--name=NAME ...] -- <command> [args...] -- runs one command with the usable secrets of the workspace (the ones a person filled for a request or switched on) in its environment, with no restart; you can read these values; an agent can use its own workspace only',
     'propose-move' => 'propose-move <workspaceId> <targetBox> -- PROPOSES ONLY; a person opens the move dialog from the Activity tray and presses Move. Nothing moves until then',
     'backup-home' => 'backup-home <user> [--quiesce=cold|warm] [--target=<path>] [--scheduled] -- PROPOSES ONLY unless --scheduled (the operator\'s own cron; do not pass it yourself; it waits for the backup to end and exits with its result); --scheduled refuses from inside an agent workspace',
     'list-backups' => 'list-backups <user>',
@@ -1202,6 +1223,31 @@ try {
             $result = AdminMcpTools::call('aicli_archive_boot_data', [
                 'kind' => (string)($argv[2] ?? ''), 'user' => (string)($argv[3] ?? ''), 'folder' => $abFolder]);
             break;
+        case 'request-secret':
+            // SECRET_REQUEST.md (#1284). Asks only; the verb takes no value.
+            $rsArgs = [];
+            $rsMap = ['name' => 'name', 'reason' => 'reason', 'how-to' => 'how_to', 'how-to-refresh' => 'how_to_refresh', 'how-to-remove' => 'how_to_remove', 'purpose' => 'purpose', 'workspace' => 'workspace', 'cancel' => 'cancel'];
+            foreach (array_slice($argv, 2) as $a) {
+                if ((string)$a === '--read-only') { $rsArgs['read_only'] = true; continue; }
+                if (preg_match('/^--([a-z-]+)=(.*)$/Ds', (string)$a, $m) === 1 && isset($rsMap[$m[1]])) $rsArgs[$rsMap[$m[1]]] = $m[2];
+            }
+            $result = AdminMcpTools::call('aicli_request_secret', $rsArgs);
+            break;
+        case 'secret-env':
+            // SECRET_REQUEST.md R10 (#1284). Prints no JSON and returns the exit code of the command.
+            $seArgs = array_slice($argv, 2);
+            $seTarget = (string)($seArgs[0] ?? '');
+            $seDash = array_search('--', $seArgs, true);
+            $seCommand = $seDash === false ? [] : array_values(array_slice($seArgs, $seDash + 1));
+            $seOnly = [];
+            foreach (array_slice($seArgs, 1, $seDash === false ? null : max(0, $seDash - 1)) as $a) {
+                if (preg_match('/^--name=([A-Z][A-Z0-9_]{1,127})$/D', (string)$a, $m) === 1) $seOnly[] = $m[1];
+            }
+            $seCaller = \AICliAgents\Services\CallerIdentity::sessionId();
+            $seMessage = '';
+            $seCode = \AICliAgents\Services\SecretEnvCommand::run($seTarget, $seCommand, $seCaller, $seMessage, null, null, null, $seOnly);
+            if ($seMessage !== '') fwrite(STDERR, $seMessage . PHP_EOL);
+            exit($seCode);
         case 'propose-move':
             // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5. Tier 3: proposes only. No verb starts, approves or rolls back a move.
             $result = AdminMcpTools::call('aicli_propose_workspace_move', ['workspaceId' => (string)($argv[2] ?? ''), 'targetBox' => (string)($argv[3] ?? '')]);

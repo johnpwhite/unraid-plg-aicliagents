@@ -193,6 +193,8 @@
     /** The sentence that the live region says when a row needs a person, or '' for a row that needs no announcement. */
     function announcementFor(a) {
         var label = String(a.label || 'An activity');
+        // #1284: a secret request has its own sentence, with the workspace and the secret name.
+        if (a.status === 'pending_approval' && isSecretRequest(a)) return secretAnnouncement(a);
         if (a.status === 'failed') return 'Failed: ' + label + '.';
         if (a.status === 'pending_approval') return 'Needs approval: ' + label + '.';
         if (a.status === 'relay_waiting') return 'A message is waiting: ' + label + '.';
@@ -271,6 +273,89 @@
             h += '<details class="c-tech" data-card-opid="' + esc(opId) + '"' + (open ? ' open' : '') + '>'
                 + '<summary>Technical details</summary><dl class="c-techlist">' + c.technical.map(cardTechHtml).join('') + '</dl></details>';
         }
+        return h + '</div>';
+    }
+
+    // ---- #1284 secret request (docs/specs/SECRET_REQUEST.md, D1, D2, D5) -------------------------------------------------
+    // The activity never holds a value. Every agent-written text (reason, steps) is inserted as text: esc() for the
+    // card, and only a full https:// address becomes a link.
+    var SECRET_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+    function isSecretRequest(a) { return !!(a && a.meta && a.meta.tool === 'aicli_request_secret'); }
+    function secretWs(a) { var w = a && a.meta ? String(a.meta.workspaceName || '') : ''; return w !== '' ? w : 'A workspace'; }
+    function secretName(a) { return a && a.meta ? String(a.meta.secretName || '') : ''; }
+    function secretPurpose(a) { var p = a && a.meta ? a.meta.purpose : ''; return p === 'refresh' || p === 'remove' ? p : 'create'; }
+    function secretHeadline(a) {
+        var l = String(a.label || '').trim();
+        if (l !== '') return l;
+        var p = secretPurpose(a);
+        if (p === 'refresh') return secretWs(a) + ' asks for a new value: ' + secretName(a);
+        if (p === 'remove') return secretWs(a) + ' no longer needs ' + secretName(a);
+        return secretWs(a) + ' asks for a secret';
+    }
+    function secretAnnouncement(a) {
+        var p = secretPurpose(a);
+        if (p === 'refresh') return secretWs(a) + ' asks for a new value: ' + secretName(a) + '.';
+        if (p === 'remove') return secretWs(a) + ' no longer needs ' + secretName(a) + '.';
+        return secretWs(a) + ' asks for a secret: ' + secretName(a) + '.';
+    }
+    /** "1 asks for a secret", "2 ask for a secret". */
+    function secretPillText(n) { return n + (n > 1 ? ' ask' : ' asks') + ' for a secret'; }
+    /** Plain text to safe HTML. Only a full https:// address becomes a link (new tab, noopener noreferrer). */
+    function linkifyHtml(text) {
+        var t = String(text == null ? '' : text);
+        var out = '';
+        var last = 0;
+        var re = /https:\/\/[^\s<>"']+/g;
+        var m;
+        while ((m = re.exec(t)) !== null) {
+            var url = m[0];
+            var trail = '';
+            var tm = /[.,;:!?)\]]+$/.exec(url);
+            if (tm) { trail = tm[0]; url = url.slice(0, url.length - trail.length); }
+            if (url.length <= 'https://'.length) continue;
+            out += esc(t.slice(last, m.index));
+            out += '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(url) + '</a>' + esc(trail);
+            last = m.index + m[0].length;
+        }
+        return out + esc(t.slice(last));
+    }
+    /** "14:02 AEDT": the time of day in the local time zone of this browser, with the zone name. */
+    function secretTime(sec) {
+        var n = parseInt(sec, 10);
+        if (!n) return '';
+        try {
+            return new Intl.DateTimeFormat('en-AU', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).format(new Date(n * 1000));
+        } catch (e) { return ''; }
+    }
+    function secretHowTo(a, which) {
+        var h = a && a.meta && a.meta.howTo && typeof a.meta.howTo === 'object' ? a.meta.howTo : {};
+        return typeof h[which] === 'string' ? h[which].trim() : '';
+    }
+    function secretStepsDetails(a, which, summary, open) {
+        var steps = secretHowTo(a, which);
+        if (steps === '') return '';
+        return '<details class="c-tech c-howto" data-card-opid="' + esc(a.opId) + ':' + esc(which) + '"' + (open ? ' open' : '') + '>'
+            + '<summary>' + esc(summary) + '</summary><div class="c-steps" data-testid="secret-steps">' + linkifyHtml(steps) + '</div></details>';
+    }
+    /** The card of a pending secret request (wireframe W1). Buttons are drawn by the row. */
+    function secretCardHtml(a, cardOpen) {
+        var m = a.meta || {};
+        var p = secretPurpose(a);
+        var h = '<div class="card" data-testid="secret-card">'
+            + '<div class="c-name" data-testid="secret-headline">' + esc(secretHeadline(a)) + '</div>'
+            + '<div class="c-path c-secretname" data-testid="secret-name">' + esc(secretName(a)) + '</div>';
+        var chips = '';
+        if (m.readOnly === true && p !== 'remove') chips += '<span class="c-chip">read-only is enough</span> ';
+        if (m.replaces === true || p === 'refresh') chips += '<span class="c-chip">replaces the current value</span>';
+        if (chips !== '') h += '<div class="c-chips" data-testid="secret-chips">' + chips + '</div>';
+        var reason = String(m.reason || '').trim();
+        if (reason !== '') {
+            h += '<div class="c-quote-label">The agent wrote:</div><blockquote class="c-quote" tabindex="0" data-testid="secret-reason">' + esc(reason) + '</blockquote>';
+        }
+        var when = secretTime(m.askedAt);
+        if (when !== '') h += '<div class="c-meta" data-testid="secret-asked">Asked ' + esc(when) + '</div>';
+        var sum = p === 'refresh' ? 'How do I refresh this?' : (p === 'remove' ? 'How do I delete it at the provider?' : 'How do I create this?');
+        h += secretStepsDetails(a, p, sum, !!(cardOpen && cardOpen[a.opId + ':' + p]));
         return h + '</div>';
     }
 
@@ -595,6 +680,14 @@
         + '.card .c-techlist dd { margin: 0; font-size: 11px; overflow-wrap: anywhere; }'
         + '.card .c-techlist dd.mono { font-family: monospace; }'
         + '.card .c-chain { margin: 0; padding-left: 16px; }'
+        // #1284 secret request card: the name wraps at "_", the chips carry words, the steps are plain text with https links only.
+        + '.card .c-secretname { font-size: 12px; overflow-wrap: anywhere; }'
+        + '.card .c-chips { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }'
+        + '.card .c-meta { margin-top: 6px; font-size: 11px; opacity: 0.75; }'
+        + '.card .c-steps { margin: 2px 0 0; padding: 4px 8px; border-left: 3px solid rgba(128,128,128,0.6); background: rgba(128,128,128,0.12);'
+        + '  max-height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }'
+        + '.card .c-steps a { color: inherit; text-decoration: underline; }'
+        + '.btn.danger { border-color: #d9534f; color: color-mix(in srgb, #d9534f 60%, var(--text-color, #e0e0e0)); font-weight: 700; }'
         + '@media (pointer: coarse) { .btn { min-height: 44px; } }'
         // #1271: the script run card. The status is an icon and a word; the colour only repeats it.
         + '.run-status { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; border: 1px solid currentColor; white-space: nowrap; }'
@@ -1316,6 +1409,85 @@
             return '';
         }
 
+        /**
+         * #1284: open the secret dialog of one request. Same seam as _gotoMoveDialog: on the terminal page it sets the hash
+         * `#aicli-secret=<requestId>`; on any other page it goes to the terminal page with that hash. The hash holds the request id only.
+         * Returns '' when started, or a short sentence for the row.
+         */
+        _gotoSecretDialog(requestId) {
+            if (!requestId || !SECRET_ID_RE.test(requestId)) return 'This request has no id, so nothing was opened.';
+            var hash = '#aicli-secret=' + encodeURIComponent(requestId);
+            if (document.getElementById('aicliagents-root')) {
+                if (window.location.hash === hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+                window.location.hash = hash;
+                return '';
+            }
+            window.location.href = '/AICliAgents' + hash;
+            return '';
+        }
+
+        /** #1284: decline, keep or remove. The value is never part of these calls. A refusal shows in the row. */
+        _secretCall(action, opId, requestId, button) {
+            var self = this;
+            if (!requestId || !SECRET_ID_RE.test(requestId)) {
+                this._relayNote[opId] = 'This request has no id, so nothing was sent.';
+                this._render();
+                return;
+            }
+            if (button) button.disabled = true;
+            ajaxFetch(action, { request_id: requestId })
+                .then(function (r) {
+                    return Promise.resolve().then(function () { return r.json(); }).then(
+                        function (res) { return { res: res }; },
+                        function () { return { res: undefined }; }
+                    );
+                })
+                .then(function (box) {
+                    var res = box.res;
+                    if (!res || typeof res !== 'object') {
+                        self._relayNote[opId] = 'The server did not answer. Nothing changed. Try again.';
+                    } else if (res.status === 'error') {
+                        var m = typeof res.message === 'string' ? res.message.trim() : '';
+                        self._relayNote[opId] = m || 'The server did not accept this. Nothing changed.';
+                    } else {
+                        delete self._relayNote[opId];
+                    }
+                    self._render();
+                    self._poll();
+                })
+                .catch(function () {
+                    self._relayNote[opId] = 'The server did not answer. Nothing changed. Try again.';
+                    self._render();
+                });
+        }
+
+        /** #1284 D1.1 to D1.5: the card of a pending secret request, with its own buttons. Never Approve or Reject. */
+        _secretRow(a) {
+            var m = a.meta || {};
+            var p = secretPurpose(a);
+            var reqId = String(m.requestId || '');
+            var name = secretName(a);
+            var ws = secretWs(a);
+            var rq = ' data-opid="' + esc(a.opId) + '" data-request="' + esc(reqId) + '"';
+            var btns = '';
+            if (p === 'remove') {
+                btns += '<button class="btn danger" data-act="secret_remove"' + rq + ' data-secret="' + esc(name) + '" data-ws="' + esc(ws) + '"'
+                    + ' title="Asks you to confirm. Nothing is deleted until you do.">Remove&hellip;</button>';
+                btns += '<button class="btn" data-act="secret_keep"' + rq + ' title="Keeps the secret. The request closes.">Keep it</button>';
+            } else {
+                btns += '<button class="btn approve" data-act="secret_fill"' + rq + ' title="Opens the dialog where you enter the value. Nothing is saved until you press Save there.">Fill in&hellip;</button>';
+                btns += '<button class="btn" data-act="secret_decline"' + rq + ' title="Tells the agent that you decline. The agent can ask again.">Decline</button>';
+            }
+            if (!this._cardOpen) this._cardOpen = {};
+            return '<div class="row has-card" data-testid="secret-row">'
+                + '<div class="top"><span class="label" title="' + esc(secretHeadline(a)) + '">' + esc(secretHeadline(a)) + '</span>'
+                + '<span class="status pending_approval">needs you</span></div>'
+                + secretCardHtml(a, this._cardOpen)
+                + (this._relayNote[a.opId] ? '<div class="consequence" role="alert">' + esc(this._relayNote[a.opId]) + '</div>' : '')
+                + '<div class="btns">' + btns + '</div>'
+                + '</div>';
+        }
+
         /** The single-note page of a note in the Global Notebook (#915), or '' for a bad id. Same shape as noteTabUrl() in the app. */
         _globalNoteUrl(noteId) {
             if (!noteId || !/^[A-Za-z0-9_-]{1,128}$/.test(noteId)) return '';
@@ -1355,7 +1527,9 @@
             var stalled = all.filter(function (a) { return a.status === 'stalled'; }).length;
             var failed = all.filter(function (a) { return a.status === 'failed'; }).length;
             var waiting = all.filter(function (a) { return a.status === 'waiting'; }).length;
-            var pending = all.filter(function (a) { return a.status === 'pending_approval'; }).length;
+            // #1284: a secret request is counted on its own, so the pill can lead with it.
+            var secretAsks = all.filter(function (a) { return a.status === 'pending_approval' && isSecretRequest(a); }).length;
+            var pending = all.filter(function (a) { return a.status === 'pending_approval'; }).length - secretAsks;
             var relayWaiting = all.filter(function (a) { return a.status === 'relay_waiting'; }).length;
             // NOTEBOOK_REFRESH_REQUEST.md R6: a note an agent just made or changed is news the person
             // wants to see, so it is the one `done` entry that may show the pill (it has an Open note button).
@@ -1379,7 +1553,7 @@
                 }
             });
             var earlier = historyEarlier(this._hist, currentIds);
-            var needsPerson = running + stalled + failed + waiting + pending + relayWaiting + notes;
+            var needsPerson = running + stalled + failed + waiting + pending + secretAsks + relayWaiting + notes;
 
             // Invisible when idle: transient `done` entries (every successful
             // session start produces one for up to 60 s) must not summon the pill.
@@ -1401,7 +1575,9 @@
             // a proposal sitting unread is the one state that needs a human to act,
             // not just notice.
             if (pending > 0) pillText = pending + ' need' + (pending > 1 ? '' : 's') + ' approval' + (pillText ? ', ' + pillText : '');
-            var dotClass = pending > 0 ? 'dot approve'
+            // #1284: a secret request leads the pill text, before approvals and failures.
+            if (secretAsks > 0) pillText = secretPillText(secretAsks) + (pillText ? ', ' + pillText : '');
+            var dotClass = (pending > 0 || secretAsks > 0) ? 'dot approve'
                 : (failed > 0 ? 'dot bad'
                 : (stalled > 0 ? 'dot stall'
                 : (running > 0 ? 'dot spin'
@@ -1431,7 +1607,7 @@
                 html += '</div>';
             }
             var fullText = quiet ? 'Activity' : (pillText || all.length + ' item' + (all.length > 1 ? 's' : ''));
-            var shortText = _pillShortText({ running: running, stalled: stalled, failed: failed, waiting: waiting + notes, pending: pending, relay: relayWaiting }, all.length);
+            var shortText = _pillShortText({ running: running, stalled: stalled, failed: failed, waiting: waiting + notes, pending: pending + secretAsks, relay: relayWaiting }, all.length);
             html += '<button type="button" class="pill" data-act="toggle" aria-expanded="' + (this._open ? 'true' : 'false') + '"'
                 + ' aria-label="' + (quiet ? 'Activity' : 'Activity: ' + esc(fullText)) + '" title="' + esc(fullText) + '">'
                 + '<span class="' + dotClass + '" aria-hidden="true"></span>'
@@ -1592,6 +1768,30 @@
                         }, 1500);
                         return;
                     }
+                    // #1284: "Fill in…" opens the shared dialog on the terminal page. The request stays open until it is answered.
+                    if (act === 'secret_fill') {
+                        var sfWhy = self._gotoSecretDialog(el.getAttribute('data-request') || '');
+                        if (sfWhy) { self._relayNote[opId] = sfWhy; self._render(); }
+                        return;
+                    }
+                    if (act === 'secret_decline' || act === 'secret_keep') {
+                        self._secretCall(act === 'secret_decline' ? 'secret_request_decline' : 'secret_request_keep', opId, el.getAttribute('data-request') || '', el);
+                        return;
+                    }
+                    // #1284 D1.5: removing a secret asks first. The text says it cannot be undone.
+                    if (act === 'secret_remove') {
+                        var srName = el.getAttribute('data-secret') || 'this secret';
+                        var srWs = el.getAttribute('data-ws') || 'this workspace';
+                        var srReq = el.getAttribute('data-request') || '';
+                        var srText = 'The plugin deletes the value from ' + srWs + '. You cannot undo this. The token still works at the provider until you delete it there.';
+                        trayConfirm({
+                            title: 'Remove ' + srName + '?',
+                            html: '<div style="text-align:left;line-height:1.6">The plugin deletes the value from <b>' + esc(srWs) + '</b>. You cannot undo this. The token still works at the provider until you delete it there.</div>',
+                            plain: srText,
+                            confirmText: 'Remove secret',
+                        }, function () { self._secretCall('secret_request_remove', opId, srReq, el); });
+                        return;
+                    }
                     // #982 slice 5: open the move dialog (hash route), then record the item as seen. The approval runs no move.
                     if (act === 'open_move_dialog') {
                         var mvWs = el.getAttribute('data-session') || '', mvTarget = el.getAttribute('data-target') || '';
@@ -1704,6 +1904,8 @@
         }
 
         _row(a) {
+            // #1284: a secret request has its own card and buttons.
+            if (a.status === 'pending_approval' && isSecretRequest(a)) return this._secretRow(a);
             // #1271: a script run has its own card (one name, one status, one button); a pending approval keeps its card.
             if (a.meta && a.meta.tool === 'aicli_run' && a.meta.runStatus && a.status !== 'pending_approval') return this._runRow(a);
             var isLocal = !!this._local[a.opId] && this._activities.every(function (sa) { return sa.opId !== a.opId; });
@@ -1866,6 +2068,9 @@
                 + (actorLine(a) ? '<div class="step" data-testid="activity-actor">' + esc(actorLine(a)) + '</div>' : '')
                 + (a.error && a.status === 'failed' ? clampedHtml('err', a.error, a.opId, 'error', tOpen('error')) : '')
                 + (pending ? '' : filesHtml(a, !!this._filesOpen[a.opId]))
+                // #1284 D1.5: a removed secret keeps the steps to delete the token at the provider, one tap away.
+                + (isSecretRequest(a) && a.status === 'done' && a.meta && a.meta.secretState === 'removed'
+                    ? '<div class="card">' + secretStepsDetails(a, 'remove', 'How do I delete it at the provider?', !!this._cardOpen[a.opId + ':remove']) + '</div>' : '')
                 + (active ? '<div class="bar' + (a.status === 'stalled' ? ' stalled' : '') + '"><div style="width:' + pct + '%"></div></div>' : '')
                 + btns
                 + '</div>';
@@ -1879,6 +2084,7 @@
         clampText: clampText, filesOf: filesOf, stepText: stepText, failedActionOf: failedActionOf, pillWord: pillWord, greyLine: greyLine, actorLine: actorLine, ageText: ageText,
         isRecord: isRecord, showsCancel: showsCancel, statementText: statementText, cardOf: cardOf, threeWay: threeWay,
         focusKeyOf: focusKeyOf, focusSelectorOf: focusSelectorOf, historyRemember: historyRemember, historyEarlier: historyEarlier, announcementFor: announcementFor,
+        linkifyHtml: linkifyHtml, secretPillText: secretPillText, secretHeadline: secretHeadline,
         waitsForPerson: waitsForPerson, orderForTray: orderForTray, orderWhileOpen: orderWhileOpen
     };
 

@@ -40,6 +40,8 @@ class NotebookFormat {
         'media'       => ['json', 'json'],
         'link'        => ['json', 'json'],
         'progress'    => ['json', 'json'],
+        // SECRET_REQUEST.md (#1284): written by the plugin only. It never holds a value and has no field.
+        'secret-request' => ['json', 'json'],
     ];
 
     public const AREAS = ['inbox', 'working', 'notes', 'archive'];
@@ -290,6 +292,7 @@ class NotebookFormat {
             case 'walkthrough':return ['stops' => []];
             case 'media':      return ['items' => []];
             case 'link':       return ['url' => '', 'title' => $title, 'checkedAt' => '', 'status' => ''];
+            case 'secret-request': return ['requestId' => '', 'workspace' => '', 'name' => '', 'purpose' => 'create', 'reason' => '', 'readOnly' => false, 'status' => 'open', 'answeredAt' => ''];
             case 'progress':   return ['state' => 'running', 'percent' => 0, 'status' => '', 'steps' => [], 'tiles' => [], 'log' => []];
         }
         return '';

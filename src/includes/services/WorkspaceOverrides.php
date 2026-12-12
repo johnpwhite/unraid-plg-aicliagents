@@ -47,6 +47,9 @@ final class WorkspaceOverrides {
         // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5. The server switch move_enabled stays the master: an override of On never moves a workspace on a server where moving is off.
         'move'            => ['label' => 'Allow moving this workspace', 'values' => ['on', 'off'], 'server' => 'move_enabled',
             'text' => 'Whether this workspace may move to another server. Off removes Move to another server from its menu and refuses an agent\'s proposal. The server switch (Settings, Move workspaces) must be on for On to work.'],
+        // SECRET_REQUEST.md (#1284): whether the agent of this workspace may ask the person for a secret. The override decides; without one the server default secret_request_enabled does.
+        'secretRequest'   => ['label' => 'Ask the person for secrets', 'values' => ['on', 'off'], 'server' => 'secret_request_enabled',
+            'text' => 'Whether the agent in this workspace may ask you for a token or password. You always decide. Off: the agent gets a refusal.'],
         // AGENT_BACKGROUND_JOBS.md (#1076). These settings affect only jobs of this workspace.
         'backgroundJobs' => ['label' => 'Background jobs', 'values' => ['on', 'off'], 'server' => 'background_jobs_enabled',
             'text' => 'Whether this workspace may start and control background jobs. The server switch must be on for On to work.'],
@@ -305,6 +308,7 @@ final class WorkspaceOverrides {
         'continueRestart' => ['off' => 'Never'],
         'continueError'   => ['off' => 'Never'],
         'move'            => ['on' => 'On', 'off' => 'Off'],
+        'secretRequest'   => ['on' => 'On', 'off' => 'Off'],
         'quotaHold'       => ['on' => 'On', 'off' => 'Off'],
     ];
 
@@ -327,6 +331,7 @@ final class WorkspaceOverrides {
             'spawnMax' => $cfgNum('spawn_max_children', '8'),
             'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
             'move' => $cfgNum('move_enabled', '1') === '0' ? 'Off' : 'On',
+            'secretRequest' => $cfgNum('secret_request_enabled', '1') === '0' ? 'Off' : 'On',
             'quotaHold' => $cfgNum('quota_injection_hold', '1') === '0' ? 'Off' : 'On',
             'continueError' => ucfirst(str_replace('recommended', 'recommended agents', $cfgNum('transient_error_continue', 'recommended'))),
             'backgroundJobs' => $cfgNum('background_jobs_enabled', '1') === '1' ? 'On' : 'Off',
