@@ -512,6 +512,15 @@ class TerminalService {
         return $rc === 124 || $rc === 137;
     }
 
+    /** #1338: `aicli-view-start.sh` uses 71 when its FIFO has no complete code. */
+    public const ENSURE_EMPTY_RESULT_RC = 71;
+
+    /** A missing view result is accepted only when the workspace session answers live. */
+    public static function isReconciledEnsureResult(int $rc, bool $sessionLive): bool
+    {
+        return $rc === self::ENSURE_EMPTY_RESULT_RC && $sessionLive;
+    }
+
     /** What a person does after any failed start (ACTIVITY_TRAY_PLAIN_NOTICES.md R5). */
     public const START_RECOVERY = 'Open the workspace and press Restart, or close and reopen it.';
 
@@ -1588,6 +1597,13 @@ class TerminalService {
         } else {
             exec(self::wrapEnsureTimeout($ensureCmd) . " > " . escapeshellarg($ensureLog) . " 2>&1", $ensureOut, $ensureRc);
         }
+        }
+        if ($ensureRc === self::ENSURE_EMPTY_RESULT_RC
+            && self::isReconciledEnsureResult($ensureRc, ProcessManager::findTmuxSessionForId((string)$id)[0] !== '')) {
+            // #1338: the view init may have ended before its exit-code line
+            // reached the host. A live tmux session proves the agent started.
+            LogService::log("ensure-session returned no complete result for $id, but its tmux session is live; continuing to start ttyd.", LogService::LOG_WARN, 'TerminalService');
+            $ensureRc = 0;
         }
         if ($origin === self::ORIGIN_BRIDGE_WARM) {
             // No ensure-session ran; nothing to report.

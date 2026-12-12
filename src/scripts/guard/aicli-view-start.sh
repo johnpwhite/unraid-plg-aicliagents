@@ -11,8 +11,9 @@
 #   - this script gets TERM, INT or HUP (the ensure timeout): exit 124.
 # On the normal path the process is left running: it is the view, and it lives until its last process ends.
 #
-# Other failure paths, none of them hangs: if the background process ends before it reports (the guard script exits 70,
-# `unshare` fails, the init script dies), this script exits with that code (70 when it is 0) and a reason on stderr.
+# Other failure paths, none of them hangs: if the background process ends with a nonzero status before it reports (the guard script
+# exits 70, `unshare` fails), this script returns that status. A zero status with no complete result returns 71 so the caller can
+# check whether the tmux session is live. A malformed non-empty code returns 70.
 #
 # #781: every file descriptor above 2 is closed first, so neither this script nor the view (which outlives it) holds a
 # descriptor of the caller. The fifo is in a fresh root-only folder (mode 700) and is removed on every exit.
@@ -72,27 +73,51 @@ fi
 pid=$!
 
 rc=''
+partial=''
+got_line=0
 elapsed=0
-while :; do
-    if read -r -t 1 -u 3 rc; then break; fi
-    rc=''
+process_ended=0
+waited=0
+child_status=0
+while ((elapsed < deadline)); do
+    chunk=''
+    if read -r -t 1 -u 3 chunk; then
+        rc="${partial}${chunk}"
+        got_line=1
+        break
+    fi
+    # Bash can return the bytes it read when its timeout expires. Keep them;
+    # the next read may return only the newline that completes the code.
+    partial="${partial}${chunk}"
     if ! kill -0 "$pid" 2>/dev/null; then
-        # The process ended. A code that was written just before is still in the fifo.
-        if read -r -t 1 -u 3 rc; then break; fi
-        rc=''
-        wait "$pid" 2>/dev/null
-        st=$?
-        ((st == 0)) && st=70
-        printf '[aicli-view-start] failed: the view process ended (exit %s) before it reported an exit code\n' "$st" >&2
-        exit "$st"
+        process_ended=1
+        if ((waited == 0)); then
+            wait "$pid" 2>/dev/null
+            child_status=$?
+            waited=1
+        fi
+        if ((child_status != 0)); then
+            printf '[aicli-view-start] failed: the view process ended (exit %s) before it reported an exit code\n' "$child_status" >&2
+            exit "$child_status"
+        fi
     fi
     elapsed=$((elapsed + 1))
-    if ((elapsed >= deadline)); then
-        stop_child
-        printf '[aicli-view-start] failed: no exit code after %s seconds; the view process was stopped\n' "$deadline" >&2
-        exit 124
-    fi
 done
 
+if ((got_line == 0)); then
+    if ((process_ended == 1)) || ! kill -0 "$pid" 2>/dev/null; then
+        if ((waited == 0)); then wait "$pid" 2>/dev/null || true; fi
+        printf '[aicli-view-start] no complete exit code arrived within %s seconds; the caller must check for a live session\n' "$deadline" >&2
+        exit 71
+    fi
+    stop_child
+    printf '[aicli-view-start] failed: no exit code after %s seconds; the view process was stopped\n' "$deadline" >&2
+    exit 124
+fi
+
+if [[ -z "$rc" ]]; then
+    printf '[aicli-view-start] no complete exit code arrived; the caller must check for a live session\n' >&2
+    exit 71
+fi
 [[ "$rc" =~ ^[0-9]{1,3}$ ]] && ((rc <= 255)) || { printf '[aicli-view-start] failed: the exit code is not valid: %s\n' "$rc" >&2; exit 70; }
 exit "$rc"

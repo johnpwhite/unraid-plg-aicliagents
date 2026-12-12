@@ -30,12 +30,6 @@ for _fd in /proc/$$/fd/*; do
 done
 unset _fd _n
 
-[[ "${1:-}" == '--' ]] && shift
-if (($# == 0)); then
-    printf '[aicli-view-init] failed: the command to start is missing\n' >&2
-    exit 64
-fi
-
 rc_fifo=${AICLI_VIEW_RC_FIFO:-}
 unset AICLI_VIEW_RC_FIFO
 exit_file=${AICLI_VIEW_EXIT_FILE:-}
@@ -50,12 +44,68 @@ note() {
     fi
     printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" "$1" >> "$exit_file" 2>/dev/null || true
 }
+
+# Report one numeric result even when an early check or a signal ends this
+# script. The host keeps the FIFO open while it waits for this complete line.
+rc_open=0
+rc_written=0
+rc_writing=0
+pending_signal=''
+dispatch_rc_signal() {
+    local signal="$pending_signal"
+    pending_signal=''
+    [[ -n "$signal" ]] || return 0
+    note "init-exit: reason=signal_$signal empty_checks=${empty:-0} last_children=${last:-0} child_rc=${rc:-0}"
+    case "$signal" in TERM) exit 143 ;; INT) exit 130 ;; HUP) exit 129 ;; esac
+}
+defer_rc_signal() {
+    local signal="$1"
+    if ((rc_writing == 1)); then
+        pending_signal="$signal"
+        return 0
+    fi
+    case "$signal" in TERM) exit 143 ;; INT) exit 130 ;; HUP) exit 129 ;; esac
+}
+write_rc() {
+    local code="${1:-70}"
+    ((rc_open == 1 && rc_written == 0)) || return 0
+    [[ "$code" =~ ^[0-9]{1,3}$ ]] || code=70
+    # The TERM trap can run between printf and the next shell command. Mark
+    # the write in progress first so the trap cannot start a second write.
+    rc_writing=1
+    rc_written=1
+    if printf '%s\n' "$code" >&9 2>/dev/null; then
+        rc_writing=0
+        dispatch_rc_signal
+        return 0
+    fi
+    rc_written=0
+    rc_writing=0
+    dispatch_rc_signal
+    return 1
+}
+on_exit() {
+    local status=$?
+    write_rc "$status"
+}
+trap on_exit EXIT
+trap 'defer_rc_signal TERM' TERM
+trap 'defer_rc_signal INT' INT
+trap 'defer_rc_signal HUP' HUP
+
 poll=${AICLI_VIEW_INIT_POLL:-1}
 proc=${AICLI_VIEW_INIT_PROC:-/proc}
 
 # Open read-write: this never blocks, also when the reader is not there yet.
 if [[ -n "$rc_fifo" ]]; then
     exec 9<>"$rc_fifo" || { printf '[aicli-view-init] failed: cannot open the exit code channel\n' >&2; exit 70; }
+    rc_open=1
+fi
+
+[[ "${1:-}" == '--' ]] && shift
+if (($# == 0)); then
+    printf '[aicli-view-init] failed: the command to start is missing\n' >&2
+    exit 64
 fi
 
 # Plain background job, no stdin, and not the exit code channel.
@@ -67,7 +117,11 @@ child=$!
 # child has ended, there is nothing to forward to: the signal ends the init script, with its reason in the exit file. (It used to
 # forward to an empty child and keep running, and such a process could only be stopped with SIGKILL.)
 on_signal() {
-    if [[ -n "$child" ]]; then
+    if ((rc_writing == 1)); then
+        pending_signal="$1"
+        return 0
+    fi
+    if [[ -n "${child:-}" ]]; then
         note "init-signal: a stop signal ($1) reached the init script; it was passed to the command"
         kill -TERM "$child" 2>/dev/null
         return 0
@@ -90,8 +144,10 @@ done
 child=''
 
 if [[ -n "$rc_fifo" ]]; then
-    printf '%s\n' "$rc" >&9
-    exec 9>&-
+    if write_rc "$rc"; then
+        exec 9>&-
+        rc_open=0
+    fi
 fi
 
 # Sets CHILD_N to the number of live processes that have this process as their parent. It runs in the CURRENT shell: a command
