@@ -457,6 +457,7 @@ use AICliAgents\Services\AgentRunService;
 const ADMIN_AGENT_USAGE = [
     'overview' => 'overview',
     'workspaces' => 'workspaces',
+    'helpers' => 'helpers -- the helpers this workspace started (start, report, close) and the worktrees it made itself',
     'workspace' => 'workspace [id]',
     'voices' => 'voices -- the voices the speech engine offers, plus the default; hear one with speak --voice=<id>',
     'agents' => 'agents',
@@ -682,6 +683,17 @@ try {
             break;
         case 'workspaces':
             $result = AdminMcpTools::call('aicli_list_workspaces', []);
+            break;
+        case 'helpers':
+            // #1279: the helpers this workspace started and the worktrees it made itself (survives a context reset).
+            $hSid = (string)(getenv('AICLI_SESSION_ID') ?: '');
+            $hPath = '';
+            foreach (\AICliAgents\Services\ConfigService::getWorkspaces()['sessions'] ?? [] as $hw) {
+                if ((string)($hw['id'] ?? '') === $hSid) { $hPath = (string)($hw['path'] ?? ''); break; }
+            }
+            $result = $hPath === ''
+                ? ['status' => 'error', 'message' => 'helpers works only inside a workspace (its folder holds the log).']
+                : ['status' => 'ok', 'log' => \AICliAgents\Services\HelperLog::file($hPath), 'summary' => \AICliAgents\Services\HelperLog::summary($hPath)];
             break;
         case 'voices':
             $result = AdminMcpTools::call('aicli_list_voices', []);

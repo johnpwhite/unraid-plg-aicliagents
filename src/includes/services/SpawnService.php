@@ -1137,6 +1137,13 @@ class SpawnService
             // A run as the run user has no Relay and no admin command (R18), so its command environment is not written.
             $relayEnv = $runAs === RunUserService::USER ? 'restricted_run_user' : AgentCommandEnvService::ensure($agentId, CodexTrustService::$homeForTests)['state'];
 
+            // #1279: the helper commits under its own git name, so its work is never taken for the parent's (or an unknown actor's).
+            if (!$isRun) {
+                try {
+                    EnvService::updateWorkspaceEnvs($folder, $agentId, static fn(array $cur): array => HelperLog::withGitNames($cur, (string)$name, (string)$callerName));
+                } catch (\Throwable $e) { /* the names are a help, not a condition of the start */ }
+            }
+
             AutoLaunchSuppression::clear($id);
             $started = self::startWorkspaceProcess($id, $folder, $agentId, true);
 
@@ -1146,6 +1153,12 @@ class SpawnService
             self::emit('workspace.spawned', ['workspaceId' => $id, 'agentId' => $agentId],
                 ($isRun ? "Run workspace '$name'" : "Sub-agent workspace '$name'") . " started by '$callerName'",
                 ['parent' => $callerId, 'taskTitle' => $title, 'autoClose' => $autoClose, 'delivery' => $delivery]);
+            // #1279: the parent's own record of what it started; it survives a context reset and the helper's close.
+            if (!$isRun) {
+                $parentPath = (string)(self::findRecord($callerId)['path'] ?? '');
+                HelperLog::append($parentPath, 'started', ['id' => $id, 'name' => (string)$name,
+                    'branch' => (string)($worktree['branch'] ?? ''), 'worktree' => (string)$folder, 'task' => (string)$title]);
+            }
 
             // R5: one Activity entry for a grant. Names only, never a value.
             if ($scoped && $secretGrant !== []) GuardEventService::recordSecretGrant($callerId, $callerName, $id, $name, $secretGrant);
@@ -2110,6 +2123,10 @@ class SpawnService
             $name = (string)($record['name'] ?? $callerId);
             self::emit('workspace.task_reported', ['workspaceId' => $callerId, 'agentId' => (string)($record['agentId'] ?? '')],
                 "Sub-agent '$name' reported: $status", ['parent' => $parentId, 'status' => $status, 'autoClose' => $autoClose]);
+            if ($parentId !== '') {   // #1279
+                $parentPath = (string)(self::findRecord($parentId)['path'] ?? '');
+                HelperLog::append($parentPath, 'reported ' . $status, ['id' => $callerId, 'name' => $name]);
+            }
 
             $notified = false;
             if ($parentId !== '') {
@@ -2296,6 +2313,11 @@ class SpawnService
             self::emit('workspace.helper_closed', ['workspaceId' => $id, 'agentId' => $agentId],
                 "$noun '$name' closed", ['parent' => (string)($spawn['parent'] ?? ''), 'worktreeKept' => $worktree['kept'], 'branch' => $worktree['branch']]);
             if ($notify) self::notify("$noun closed: " . $name, $detail, $id);
+            $parentId = (string)($spawn['parent'] ?? '');
+            if ($parentId !== '') {   // #1279
+                $parentPath = (string)(self::findRecord($parentId)['path'] ?? '');
+                HelperLog::append($parentPath, 'closed', ['id' => $id, 'name' => $name, 'branch' => (string)($worktree['branch'] ?? '')]);
+            }
         }
         return $result;
     }

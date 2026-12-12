@@ -658,6 +658,18 @@ background-job read-log <jobId> [--offset=N] [--max-bytes=N]
 background-job stop <jobId>
 ```
 
+## Who else works in this repository?
+
+After a context reset you may not remember the helpers and worktrees you made. Before you tell the person that an
+unknown actor works in your repository, check these, in this order:
+1. `.aicli/worktrees/HELPERS.md` in your workspace folder (or `admin-agent.php helpers`): every helper you started,
+   with its branch, worktree and task, and when it reported and closed. A worktree folder under `.aicli/worktrees/` that
+   the log does not name was made by you.
+2. `git worktree list` and `git log --all --format='%an %ad %s'`: a helper commits under its own name,
+   "<helper> (helper of <you>)"; your own commits use your usual name.
+3. `aicli_list_workspaces`: the helpers that still run (`createdBy` is your id).
+Only when none of these explains the change, ask the person.
+
 ## Start a sub-agent workspace
 
 Sometimes you need a second agent to do one task in a separate folder.
