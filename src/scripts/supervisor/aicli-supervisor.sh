@@ -113,9 +113,6 @@ USER_CONSOLIDATE_WAIT_CAP_S="${user_consolidate_wait_cap_s:-180}"
 # are gone — home consolidation is now driven by the storagectl `status` policy
 # (layers >= consolidate_max_layers-2, or space pressure). See _check_consolidate_policy.
 
-# Notify script path
-NOTIFY_SCRIPT="${AICLI_NOTIFY_BIN:-/usr/local/emhttp/plugins/dynamix/scripts/notify}"
-
 # Notify rate-limit state (in-memory per boot)
 _LAST_HARD_NOTIFY=0
 _LAST_CRITICAL_NOTIFY=0
@@ -399,6 +396,7 @@ _supervisor_notify() {
     local rate_key="${4:-}"         # unique key for per-boot rate-limit
     local rate_limit_seconds="${5:-3600}"  # default: 1 per hour
     local link="${6:-}"             # optional page address: a click on the notice opens it (notify -l)
+    local notice_key="${7:-}"       # #1310: the key of the notice in the router table (docs/specs/NOTICE_ROUTING.md)
 
     mkdir -p "$_NOTIFIED_DIR" 2>/dev/null || true
 
@@ -420,18 +418,9 @@ _supervisor_notify() {
         date +%s > "$notified_file" || _log "WARN" "_supervisor_notify: failed to write rate-limit file $notified_file"
     fi
 
-    if [ -x "$NOTIFY_SCRIPT" ]; then
-        # #1319: Unraid accepts only normal|warning|alert for -i; "critical" would be archived
-        # with no pop-up. One shared map (resolve_paths.sh). The text goes in -d, never empty.
-        local importance
-        importance="$(aicli_notify_importance "$severity")"
-        [ -n "$message" ] || message="$subject"
-        if [ -n "$link" ]; then
-            "$NOTIFY_SCRIPT" -e "AICliAgents" -s "$subject" -d "$message" -i "$importance" -l "$link" 2>/dev/null || true
-        else
-            "$NOTIFY_SCRIPT" -e "AICliAgents" -s "$subject" -d "$message" -i "$importance" 2>/dev/null || true
-        fi
-    fi
+    # #1310: one router decides the push (the server setting notice_push_level) and writes the sticky
+    # tray notice. #1319: the importance map and the -d text rules live in resolve_paths.sh.
+    aicli_notice_send "$notice_key" "$severity" "$subject" "$message" "$link" "$rate_key"
 
     lifecycle_log "info" "supervisor" "notification_fired" \
         "{\"severity\":\"$severity\",\"subject\":\"$subject\",\"rate_key\":\"$rate_key\"}" 2>/dev/null || true
@@ -983,9 +972,9 @@ _watchdog_check_child() {
 
         _terminate_op_tree "$_CHILD_PID" "$(_op_term_grace)"
 
-        _supervisor_notify "critical" "AICliAgents: Op timeout" \
-            "Operation $_CHILD_OP for $_CHILD_ENTITY exceeded time ceiling (${elapsed}s). The supervisor killed the worker." \
-            "op_timeout_${_CHILD_ENTITY}_${_CHILD_OP}" 3600
+        _supervisor_notify "warning" "AICliAgents: a storage job took too long" \
+            "A storage job (${_CHILD_OP}) for ${_CHILD_ENTITY} ran for ${elapsed} seconds. That is longer than its time limit, so the plugin stopped it. Check the Storage tab if this comes again." \
+            "op_timeout_${_CHILD_ENTITY}_${_CHILD_OP}" 3600 "" "op_timeout"
 
         if [ "$_CHILD_OP" = "consolidate" ]; then
             local count
@@ -996,7 +985,7 @@ _watchdog_check_child() {
                 _write_halt "$_CHILD_ENTITY" "consolidate-disabled" "Two consecutive consolidate kills"
                 _supervisor_notify "critical" "AICliAgents: Consolidation disabled" \
                     "Consolidation for $_CHILD_ENTITY has failed twice. Auto-consolidation is paused. Use the Storage tab to resume manually." \
-                    "consolidate_disabled_${_CHILD_ENTITY}" 86400
+                    "consolidate_disabled_${_CHILD_ENTITY}" 86400 "" "consolidation_disabled"
                 lifecycle_log "critical" "supervisor" "consolidate_auto_disabled" \
                     "{\"entity\":\"$_CHILD_ENTITY\",\"fail_count\":$count}" 2>/dev/null || true
             fi
@@ -1422,7 +1411,7 @@ _op_reconcile() {
             _write_halt "$entity" "path_drift" "Manifest path $manifest_stored_path != current $persist_path"
             _supervisor_notify "critical" "AICliAgents: Storage path drift detected" \
                 "Entity $entity: manifest records path '$manifest_stored_path' but current config resolves to '$persist_path'. Storage halted pending migration." \
-                "path_drift_${entity}" 3600
+                "path_drift_${entity}" 3600 "" "storage_path_drift"
             lifecycle_log "critical" "supervisor" "reconcile_halted_entity" \
                 "{\"entity\":\"$entity\",\"reason\":\"path_drift\",\"manifest_path\":\"$manifest_stored_path\",\"current_path\":\"$persist_path\"}" 2>/dev/null || true
             continue
@@ -1629,7 +1618,7 @@ _op_reconcile() {
                 _write_halt "$entity" "corrupt_layers" "Expected layer $exp_file not found on disk"
                 _supervisor_notify "critical" "AICliAgents: Missing layer detected" \
                     "Entity $entity is missing expected layer $exp_file. Storage halted." \
-                    "missing_layer_${entity}_${exp_file}" 3600
+                    "missing_layer_${entity}_${exp_file}" 3600 "" "missing_layer"
                 lifecycle_log "critical" "supervisor" "reconcile_halted_entity" \
                     "{\"entity\":\"$entity\",\"reason\":\"missing_layer\",\"filename\":\"$exp_file\"}" 2>/dev/null || true
             fi
@@ -1679,7 +1668,7 @@ _op_reconcile() {
                     _write_halt "$entity" "corrupt_layers" "confirmed sha256 mismatch for $exp_file"
                     _supervisor_notify "critical" "AICliAgents: Layer corruption detected" \
                         "Entity $entity: layer $exp_file has a confirmed sha256 mismatch. Storage halted." \
-                        "sha256_mismatch_${entity}_${exp_file}" 3600
+                        "sha256_mismatch_${entity}_${exp_file}" 3600 "" "layer_corruption"
                     lifecycle_log "critical" "supervisor" "reconcile_halted_entity" \
                         "{\"entity\":\"$entity\",\"reason\":\"sha256_mismatch\",\"filename\":\"$exp_file\",\"expected_sha256\":\"$expected_sha256\",\"actual_sha256\":\"$_LAYER_VERIFY_ACTUAL\",\"identity\":\"$_LAYER_VERIFY_IDENTITY\"}" 2>/dev/null || true
                     break
@@ -2101,7 +2090,7 @@ _bake_no_space_alert() {
     [ -f "$f" ] && read -r need free < "$f" 2>/dev/null
     _supervisor_notify "warning" "AICliAgents: not enough boot disk space to save the home" \
         "Saving '$id' needs about ${need} MB of free space on the boot disk and only ${free} MB is free. Nothing was saved; your changes stay in RAM and are lost if the server restarts. Free some space (Storage, Boot disk space, shows what uses it), then save again." \
-        "bake_no_space_${id}" 21600
+        "bake_no_space_${id}" 21600 "" "bake_no_space"
     mkdir -p "$_NOTIFIED_DIR" 2>/dev/null || true
     if [ ! -f "${_NOTIFIED_DIR}/tray_bake_no_space_${safe_id}" ]; then
         : > "${_NOTIFIED_DIR}/tray_bake_no_space_${safe_id}" 2>/dev/null || true
@@ -2286,7 +2275,7 @@ _op_consolidate() {
             _write_halt "$entity" "consolidate-disabled" "Two consecutive consolidate failures"
             _supervisor_notify "critical" "AICliAgents: Consolidation disabled" \
                 "Consolidation for $entity has failed twice. Auto-consolidation is paused. Use the Storage tab to resume." \
-                "consolidate_disabled_${entity}" 86400
+                "consolidate_disabled_${entity}" 86400 "" "consolidation_disabled"
             lifecycle_log "critical" "supervisor" "consolidate_auto_disabled" \
                 "{\"entity\":\"$entity\",\"fail_count\":$fail_count}" 2>/dev/null || true
         fi
@@ -2404,7 +2393,7 @@ _finalize_upgrade_activation() {
             "{\"entity\":\"$entity\",\"job_id\":\"$job_id\",\"attempt\":$tries,\"failures\":$fails,\"outcome\":\"$outcome\"}" 2>/dev/null || true
         _supervisor_notify "warning" "AICliAgents: Agent update not activated" \
             "The new version of $id is installed, but switching to it failed $fails times ($outcome). Workspaces keep the version they run. Close the workspaces of $id, or install the agent again, to try once more." \
-            "upgrade_activation_halted_${entity}" 3600
+            "upgrade_activation_halted_${entity}" 3600 "" "agent_update_not_activated"
         return 0
     fi
     [ "$rc" -eq 2 ] && UA_STATE="deferred" || UA_STATE="failed"
@@ -2743,15 +2732,15 @@ _op_graduate() {
         if [ "$type" = "home" ]; then
             _supervisor_notify "normal" "AICliAgents: Home is now plain folders" \
                 "The home of $id is now plain folders. It no longer needs tidy-ups. The old layers are kept for ${GRADUATED_RETENTION_DAYS} days." \
-                "graduate_ok_${entity}" 3600
+                "graduate_ok_${entity}" 3600 "" "convert_done"
         elif [ "$closes_agent" -eq 1 ]; then
             _supervisor_notify "normal" "AICliAgents: Agent is now plain folders" \
                 "The agent $id is now plain folders. It starts faster and needs no merges. The old layers are kept for ${GRADUATED_RETENTION_DAYS} days; you can remove them sooner in Storage, Boot disk space." \
-                "graduate_ok_${entity}" 3600
+                "graduate_ok_${entity}" 3600 "" "convert_done"
         else
-            _supervisor_notify "normal" "AICliAgents: Storage graduated" \
-                "$entity has moved off the layering engine onto the passthrough backend. Old layers are retained in .graduated/ for ${GRADUATED_RETENTION_DAYS} days." \
-                "graduate_ok_${entity}" 3600
+            _supervisor_notify "normal" "AICliAgents: storage is now plain folders" \
+                "The storage of $entity now uses plain folders, not compressed layers. The old layers are kept for ${GRADUATED_RETENTION_DAYS} days." \
+                "graduate_ok_${entity}" 3600 "" "convert_done"
         fi
         if [ "$closes_home" -eq 1 ]; then
             [ -n "$_CURRENT_JOB_ID" ] && job_ledger_set_phase "$_CURRENT_JOB_ID" "relaunching" 2>/dev/null
@@ -2781,12 +2770,12 @@ _op_graduate() {
         if [ "$closes_home" -eq 1 ]; then
             _supervisor_notify "warning" "AICliAgents: Home not converted" \
                 "The home of $id was not converted to plain folders (${_OP_DEFER_REASON:-precondition}). Nothing was changed. The debug log has the details." \
-                "graduate_refused_${entity}" 3600
+                "graduate_refused_${entity}" 3600 "" "convert_failed"
         fi
         if [ "$closes_agent" -eq 1 ]; then
             _supervisor_notify "warning" "AICliAgents: Agent not converted" \
                 "The agent $id was not converted to plain folders (${_OP_DEFER_REASON:-precondition}). Nothing was changed. Its workspaces open again." \
-                "graduate_refused_${entity}" 3600
+                "graduate_refused_${entity}" 3600 "" "convert_failed"
             _relaunch_agent_convert_set "$id"
         fi
     fi
@@ -2810,9 +2799,9 @@ _op_graduate() {
         # A failed agent conversion put the layers back or never touched them:
         # open its workspaces again.
         [ "$closes_agent" -eq 1 ] && _relaunch_agent_convert_set "$id"
-        _supervisor_notify "warning" "AICliAgents: Storage graduation failed" \
-            "Converting $entity to plain folders failed (exit $exit_code). The layers are in place, as before. The debug log has the details." \
-            "graduate_failed_${entity}" 3600
+        _supervisor_notify "warning" "AICliAgents: the move to plain folders failed" \
+            "The move of $entity to plain folders failed. Nothing changed: your data stays in its layers. Try again from the Storage tab. The debug log has the details (exit code $exit_code)." \
+            "graduate_failed_${entity}" 3600 "" "convert_failed"
     fi
 }
 
@@ -3203,7 +3192,7 @@ _job_finalize() {
                 log_warn "Convert job $job_id for $entity still deferred after ${g_elapsed}s (${defer}) — giving up, opening the workspaces again"
                 _supervisor_notify "warning" "AICliAgents: Home not converted" \
                     "The home of $id could not be converted to plain folders: it stayed busy for $(( g_elapsed / 60 )) minutes (${defer}). Nothing was changed, and its workspaces open again. Try again later." \
-                    "graduate_wait_timeout_${entity}" 3600
+                    "graduate_wait_timeout_${entity}" 3600 "" "convert_failed"
                 lifecycle_log "warn" "supervisor" "graduate_job_wait_exhausted" \
                     "{\"entity\":\"$entity\",\"job_id\":\"$job_id\",\"elapsed_s\":$g_elapsed,\"cap_s\":$g_cap,\"defer_reason\":\"$defer\"}" 2>/dev/null || true
                 [ "$type" = "home" ] && _relaunch_home_sessions "$id" "$job_id"
@@ -3211,9 +3200,9 @@ _job_finalize() {
             elif [ "$g_elapsed" -ge "$g_cap" ]; then
                 state="failed"
                 log_warn "Graduate job $job_id for $entity exhausted its 24 h wait budget (${g_elapsed}s >= ${g_cap}s) — failing"
-                _supervisor_notify "warning" "AICliAgents: Storage graduation timed out" \
-                    "Graduating $entity to the passthrough backend kept deferring for 24 h (last reason: ${defer}). The layered data is untouched — retry from the Storage tab when the home is idle." \
-                    "graduate_wait_timeout_${entity}" 3600
+                _supervisor_notify "warning" "AICliAgents: the move to plain folders timed out" \
+                    "The move of $entity to plain folders waited 24 hours and did not start, because the storage stayed busy (reason: ${defer}). Nothing changed. Try again from the Storage tab when no workspace uses it." \
+                    "graduate_wait_timeout_${entity}" 3600 "" "convert_failed"
                 lifecycle_log "warn" "supervisor" "graduate_job_wait_exhausted" \
                     "{\"entity\":\"$entity\",\"job_id\":\"$job_id\",\"elapsed_s\":$g_elapsed,\"cap_s\":$g_cap,\"defer_reason\":\"$defer\"}" 2>/dev/null || true
             else
@@ -3281,9 +3270,9 @@ _job_finalize() {
             elif [ "$uc_elapsed" -ge "$uc_cap" ]; then
                 state="failed"
                 log_warn "User $op job $job_id for $entity kept deferring ($defer) past its ${uc_cap}s wait budget (${uc_elapsed}s) — failing"
-                _supervisor_notify "warning" "AICliAgents: Consolidation could not complete" \
-                    "Your requested ${op} of $entity kept deferring because the workspace stayed busy (last reason: ${defer}). The layered data is untouched — close the workspace and retry from the Storage tab." \
-                    "user_consolidate_wait_timeout_${entity}" 3600
+                _supervisor_notify "warning" "AICliAgents: the storage tidy-up did not run" \
+                    "The tidy-up of $entity that you asked for did not run, because a workspace kept the storage busy (reason: ${defer}). Nothing changed. Close the workspace, then try again from the Storage tab." \
+                    "user_consolidate_wait_timeout_${entity}" 3600 "" "consolidate_incomplete"
                 lifecycle_log "warn" "supervisor" "user_consolidate_wait_exhausted" \
                     "{\"entity\":\"$entity\",\"job_id\":\"$job_id\",\"op\":\"$op\",\"elapsed_s\":$uc_elapsed,\"cap_s\":$uc_cap,\"defer_reason\":\"$defer\"}" 2>/dev/null || true
                 # HOME_CONSOLIDATE give-up: the user must NEVER be stranded waiting
@@ -3323,7 +3312,7 @@ _job_finalize() {
                 log_warn "Mount job $job_id for $entity exhausted storage_target_wait_s (${elapsed}s >= ${wait_cap}s) — failing"
                 _supervisor_notify "warning" "AICliAgents: Storage target wait timed out" \
                     "The persistence target for $entity did not become available within ${wait_cap}s (last reason: ${defer}). Check that the device/pool is mounted, then reopen the workspace." \
-                    "mount_wait_timeout_${entity}" 3600
+                    "mount_wait_timeout_${entity}" 3600 "" "storage_target_timeout"
                 lifecycle_log "warn" "supervisor" "mount_job_wait_exhausted" \
                     "{\"entity\":\"$entity\",\"job_id\":\"$job_id\",\"elapsed_s\":$elapsed,\"cap_s\":$wait_cap,\"defer_reason\":\"$defer\"}" 2>/dev/null || true
             else
@@ -3866,7 +3855,7 @@ _check_dirty_pressure() {
             local total_mb=$(( total_bytes / 1024 / 1024 ))
             _supervisor_notify "critical" "AICliAgents: Critical storage pressure" \
                 "Critical: ${total_mb}MB of unflushed changes in ZRAM. New sessions are suspended. Existing sessions continue but no new agent starts allowed." \
-                "_global_critical_pressure" 1800
+                "_global_critical_pressure" 1800 "" "storage_pressure_critical"
         fi
 
         # Sort by size descending, enqueue bake for each
@@ -3886,8 +3875,8 @@ _check_dirty_pressure() {
             _LAST_HARD_NOTIFY=$now
             local total_mb=$(( total_bytes / 1024 / 1024 ))
             _supervisor_notify "warning" "AICliAgents: High storage pressure" \
-                "Warning: ${total_mb}MB of unflushed changes. The supervisor is flushing now; consider closing non-critical sessions." \
-                "_global_hard_pressure" 1800
+                "${total_mb} MB of changes are in memory and not saved yet. The plugin is saving them now. Close sessions you do not need to help it." \
+                "_global_hard_pressure" 1800 "" "storage_pressure_high"
         fi
 
         local sorted_entities
@@ -4573,7 +4562,7 @@ _check_force_reclaim_escalation() {
                         "$id" "$_RECLAIM_REASON" "$now")" || true
                 _supervisor_notify "warning" "AICliAgents: storage maintenance waiting" \
                     "Home '$id' needs storage maintenance but has live sessions. Maintenance will wait; close those sessions when convenient." \
-                    "force_reclaim_${id}" 3600
+                    "force_reclaim_${id}" 3600 "" "maintenance_waiting"
                 lifecycle_log "warn" "supervisor" "reclaim_waiting_for_idle" \
                     "{\"entity\":\"home/$id\",\"reason\":\"$_RECLAIM_REASON\"}" 2>/dev/null || true
                 log_info "Storage maintenance waiting for home/$id to become idle (reason=$_RECLAIM_REASON)"

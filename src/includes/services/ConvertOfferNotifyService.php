@@ -21,7 +21,6 @@ class ConvertOfferNotifyService
 {
     /** The marker that records the last announced set. Live default on flash (the flash root under test is the sandbox). */
     public static function markerPath(): string { return SecretPaths::flashRoot() . '/convert_offer_notified.json'; }
-    public const NOTIFY_SCRIPT = '/usr/local/emhttp/plugins/dynamix/scripts/notify';
     /** The Manager page (Menu="Utilities" lives under Settings), plus the deep link the Storage tab reads. */
     public const PAGE_LINK     = '/Settings/AICliAgentsManager';
 
@@ -51,17 +50,6 @@ class ConvertOfferNotifyService
             'description' => $n . ' home' . ($n === 1 ? '' : 's') . ' can move to plain folders: no more tidy-ups.',
             'link' => $n > 0 ? self::PAGE_LINK . '#aicli-convert=home:' . $homes[0] : self::PAGE_LINK,
         ];
-    }
-
-    /** The notify command line for a plan. Pure. */
-    public static function command(array $plan, string $script = self::NOTIFY_SCRIPT): string
-    {
-        return escapeshellcmd($script)
-            . " -e 'AICliAgents'"
-            . ' -s ' . escapeshellarg((string)$plan['subject'])
-            . ' -d ' . escapeshellarg((string)$plan['description'])
-            . " -i 'warning'"
-            . ' -l ' . escapeshellarg((string)$plan['link']);
     }
 
     /** The set stored in the marker, or null when the marker is missing or unreadable. */
@@ -94,12 +82,12 @@ class ConvertOfferNotifyService
      * notification, then write the marker. Never throws.
      *
      * @param list<string>|null $homes  the convertible homes (null = compute them)
-     * @param callable|null     $exec   runs the notify command line and returns its exit code
-     *                                  (null counts as 0; test seam)
+     * @param callable|null     $send   fn(array $plan): bool. Sends the notice and says whether it was delivered
+     *                                  (default: NoticeRouter, #1310; test seam). A false keeps the marker, so the
+     *                                  next install tries again.
      * @return array{sent:bool,homes:list<string>}
      */
-    public static function run(?array $homes = null, ?string $markerPath = null,
-                               string $notifyScript = self::NOTIFY_SCRIPT, ?callable $exec = null): array
+    public static function run(?array $homes = null, ?string $markerPath = null, ?callable $send = null): array
     {
         $markerPath ??= self::markerPath();
         try {
@@ -107,23 +95,15 @@ class ConvertOfferNotifyService
             $plan = self::plan($homes, self::readMarker($markerPath));
             $sent = false;
             if ($plan['send']) {
-                if (!is_file($notifyScript)) {
-                    // No notify subsystem: leave the marker as it is, so the next install tries again.
-                    return ['sent' => false, 'homes' => $plan['homes']];
-                }
-                $cmd = self::command($plan, $notifyScript);
-                if ($exec !== null) {
-                    $r = $exec($cmd);
-                    $rc = $r === null ? 0 : (int)$r;   // a seam that returns nothing means "ran"
-                } else {
-                    $o = [];
-                    $rc = 1;
-                    // nosemgrep: php.lang.security.exec-use.exec-use
-                    @exec($cmd . ' 2>/dev/null', $o, $rc);
-                }
-                if ($rc !== 0) {
-                    // #629: the notify daemon may not be ready at install time. Leave the
-                    // marker alone, so the next install or boot tries again.
+                $send = $send ?? static function (array $p): bool {
+                    $r = NoticeRouter::send('convert_offer', (string)$p['subject'], (string)$p['description'],
+                        ['severity' => 'warning', 'link' => (string)$p['link']]);
+                    return $r['push'] || $r['tray'];
+                };
+                $r = $send($plan);
+                if ($r === false) {
+                    // #629: nothing could be delivered at install time. Leave the marker alone,
+                    // so the next install or boot tries again.
                     return ['sent' => false, 'homes' => $plan['homes']];
                 }
                 $sent = true;

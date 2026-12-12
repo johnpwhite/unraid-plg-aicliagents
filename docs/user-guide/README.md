@@ -63,6 +63,7 @@ something looks wrong. You do not need to read code.
 ## Every setting
 
 - [Feature switches](feature-switches.md): the On or Off switch of each feature that is not core, and what Off does.
+- [Notices and Unraid notifications](notices.md): which notices go to Unraid as a pop-up, and which stay in the Activity tray.
 - [Settings reference](settings-reference.md): each setting on each tab, with its meaning, default and
   effect.
 

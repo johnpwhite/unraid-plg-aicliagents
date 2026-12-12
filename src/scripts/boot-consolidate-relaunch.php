@@ -32,23 +32,19 @@ require_once dirname(__DIR__) . '/includes/services/ConsolidateState.php';
 require_once dirname(__DIR__) . '/includes/services/NotifyImportance.php';
 
 /**
- * #131: raise an Unraid notification (dynamix) so the user is told a large
- * storage tidy-up is underway even if they are not on the plugin page — it
- * persists in the notification centre and is therefore visible on next login.
- * One at start, one at finish; never per-tick.
+ * #131: tell the person that a large storage tidy-up is underway, postponed or finished, even if they are
+ * not on the plugin page. #1310: the notice goes through the router (docs/specs/NOTICE_ROUTING.md). By
+ * default it is a sticky Activity tray notice; the level "Everything" also sends it to Unraid.
+ * One at start, one at finish; never per-tick. $key is boot_tidy_started, boot_tidy_postponed or boot_tidy_finished.
  */
-function bcr_notify_command(string $notify, string $subject, string $message, string $icon = 'normal'): string {
-    // #1319: the text goes in -d (-m shows "No description"); -i is normal|warning|alert.
-    return escapeshellcmd($notify) . ' -e ' . escapeshellarg('AICliAgents')
-        . ' -s ' . escapeshellarg($subject)
-        . ' -d ' . escapeshellarg($message !== '' ? $message : $subject)
-        . ' -i ' . escapeshellarg(\AICliAgents\Services\NotifyImportance::map($icon));
-}
-
-function bcr_notify(string $subject, string $message, string $icon = 'normal'): void {
-    $notify = getenv('AICLI_NOTIFY_BIN') ?: '/usr/local/emhttp/plugins/dynamix/scripts/notify';
-    if (!is_executable($notify)) return;
-    @exec(bcr_notify_command($notify, $subject, $message, $icon));
+function bcr_notify(string $subject, string $message, string $icon = 'normal', string $key = 'boot_tidy_finished', string $user = ''): void {
+    // One tray row for the whole tidy-up of a home: "started" is a row in progress, "finished" or "postponed" closes it.
+    $opts = ['severity' => $icon, 'link' => '/Settings/AICliAgentsManager'];
+    if ($user !== '') {
+        $opts['trayId'] = 'notice_boot_tidy_' . preg_replace('/[^A-Za-z0-9_]/', '_', $user);
+        $opts['trayRunning'] = $key === 'boot_tidy_started';
+    }
+    \AICliAgents\Services\NoticeRouter::send($key, $subject, $message, $opts);
 }
 
 /**
@@ -102,7 +98,7 @@ function bcr_run_job(string $jobFile, array $seams = []): void {
             LogService::log("Boot consolidate: home/$user recommended and idle — consolidating before relaunch (#129)", LogService::LOG_INFO, 'BootConsolidate');
             $notify('Storage tidy-up started',
                 "Consolidating the $user home to reclaim disk space. This can take a few minutes; your sessions will start automatically when it finishes.",
-                'normal');
+                'normal', 'boot_tidy_started', $user);
             try {
                 $consolidate($user, $deferred);
                 if ($deferred) {
@@ -110,11 +106,11 @@ function bcr_run_job(string $jobFile, array $seams = []): void {
                     // R-103: a deferred consolidate did not tidy anything up. Do not say it finished.
                     $notify('Storage tidy-up postponed',
                         "The $user home storage could not be tidied up now. It will be tried again later. Your workspaces are starting now.",
-                        'warning');
+                        'warning', 'boot_tidy_postponed', $user);
                 } else {
                     $notify('Storage tidy-up finished',
                         "The $user home storage was tidied up. Your workspaces are starting now.",
-                        'normal');
+                        'normal', 'boot_tidy_finished', $user);
                 }
             } catch (\Throwable $e) {
                 LogService::log("Boot consolidate: home/$user failed (" . $e->getMessage() . ") — relaunching sessions anyway", LogService::LOG_ERROR, 'BootConsolidate');

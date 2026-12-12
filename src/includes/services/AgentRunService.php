@@ -54,7 +54,6 @@ final class AgentRunService
     public const TIME_LIMIT_CONTINUE_MESSAGE = 'A person gave you more time; continue.';
 
     public const MODES = ['read-only', 'may-change'];
-    public const NOTIFY_SCRIPT = '/usr/local/emhttp/webGui/scripts/notify';
     public const MAY_CHANGE_RESTRICTED_WARNING = 'In a restricted run, the run marker, Git hooks and config, Claude settings and MCP config stay read-only. A root run can change them and may leave commands for a later root workspace.';
 
     /** Defaults of the settings that slice 1 reads. The values are the strings the .cfg file stores. */
@@ -1469,7 +1468,7 @@ final class AgentRunService
         if ($who['kind'] !== 'script') {
             self::emit('run.refused', $actor, 'Run refused: no script file found behind the call', ['runId' => $runId, 'reason' => 'interactive'], $who);
             self::noticeInteractive($req, $who);
-            self::notifyOnce('interactive', 'refused', 'AICliAgents: a run was refused', 'A person typed aicli-run in a shell. Only a script file on the Authorised scripts list may start a run.', 'warning');
+            self::notifyOnce('interactive', 'refused', 'AICliAgents: a run was refused', 'A person typed aicli-run in a shell. Only a script file on the Authorised scripts list may start a run.', 'warning', 'run_refused');
             return self::reply('refused', 'No script file was found behind this call (an interactive shell, a pipe or a command line). Put the call in a script file and add the file to Settings, Script runs, Authorised scripts.', self::EXIT_REFUSED, $runId);
         }
 
@@ -1768,7 +1767,7 @@ final class AgentRunService
         $runName = self::runNameParts($record)['name'];
         if ($status === 'done') {
             if (self::settings()['run_notify_routine'] === '1') {
-                self::notifyOnce(self::noticeKey($record), 'done', 'AICliAgents: ' . $runName . ' is done', $noticeSummary, 'normal');
+                self::notifyOnce(self::noticeKey($record), 'done', 'AICliAgents: ' . $runName . ' is done', $noticeSummary, 'normal', 'run_done');
             }
         } else {
             $subjectState = match ($status) {
@@ -1777,7 +1776,7 @@ final class AgentRunService
                 'timed_out' => 'ran out of time',
                 default => 'reported an unknown result',
             };
-            self::notifyOnce(self::noticeKey($record), $status, 'AICliAgents: ' . $runName . ' ' . $subjectState, $noticeSummary, 'warning');
+            self::notifyOnce(self::noticeKey($record), $status, 'AICliAgents: ' . $runName . ' ' . $subjectState, $noticeSummary, 'warning', 'run_failed');
         }
         return self::waitReply($record);
     }
@@ -2284,7 +2283,7 @@ final class AgentRunService
                     }
                 } elseif (in_array($state, ['done', 'failed', 'blocked', 'timed_out', 'time_limit'], true) && self::finishedRunExpired($record)) {
                     self::notifyOnce(self::noticeKey($record), 'keep_open_expired', 'AICliAgents: a run keep-open time ended',
-                        'The run workspace stayed open until its keep-open time ended, so it was closed.', 'normal');
+                        'The run workspace stayed open until its keep-open time ended, so it was closed.', 'normal', 'run_keepopen_ended');
                     self::closeRunWorkspace($runId, $workspaceId);
                 }
                 if (self::workspaceOfRun($runId) === '') $closed[] = $runId;
@@ -2375,7 +2374,7 @@ final class AgentRunService
         if (empty($out['reply']['changed'])) return;
         $record = (array)($out['reply']['record'] ?? []);
         if (!empty($out['reply']['failedBeforeReport'])) {
-            self::notifyOnce(self::noticeKey($record), 'failed', 'AICliAgents: a run failed', (string)$record['summary'], 'warning');
+            self::notifyOnce(self::noticeKey($record), 'failed', 'AICliAgents: a run failed', (string)$record['summary'], 'warning', 'run_ended_unreported');
         }
         self::emit('run.closed', 'script ' . (string)($record['script'] ?? ''), 'Run workspace closed',
             ['runId' => $runId, 'workspaceId' => $workspaceId, 'key' => (string)($record['key'] ?? ''),
@@ -2745,7 +2744,7 @@ final class AgentRunService
             if ($tray !== null) ActivityService::update($opId, ['actor' => 'script ' . $path, 'meta' => ['count' => 1]]);
         }
         self::emit('run.refused', 'script ' . $path, 'Run refused: ' . $why, ['runId' => $runId, 'reason' => $changed ? 'changed' : 'unknown', 'sha256' => $who['sha256'], 'oldSha256' => $changed ? $entry['sha256'] : '', 'opId' => $opId], $who);
-        self::notifyOnce($path . '|' . $who['sha256'], 'refused', 'AICliAgents: a script wants to run', $summary . '. A person decides in the Activity tray.', 'warning');
+        self::notifyOnce($path . '|' . $who['sha256'], 'refused', 'AICliAgents: a script wants to run', $summary . '. A person decides in the Activity tray.', 'warning', 'run_script_wants');
         return self::reply('refused', $why . ' A person can approve it in the Activity tray.', self::EXIT_REFUSED, $runId, '', ['opId' => $opId]);
     }
 
@@ -3009,7 +3008,7 @@ final class AgentRunService
             if ($tray !== null) {
                 ActivityService::update($opId, ['actor' => 'script ' . $path, 'meta' => ['count' => 1]]);
                 self::notifyOnce($path . '|' . $sha, 'access', 'AICliAgents: a script asks for access',
-                    "The script $path asks to be put on the Authorised scripts list. Approve or Reject it in the Activity tray.", 'warning');
+                    "The script $path asks to be put on the Authorised scripts list. Approve or Reject it in the Activity tray.", 'warning', 'run_access_asked');
             }
         }
         self::emit('run.access_requested', 'script ' . $path, 'Access requested: ' . self::limitsText($asked), ['opId' => $opId, 'label' => $label, 'sha256' => $sha, 'oldSha256' => $changed ? $entry['sha256'] : ''], $who);
@@ -3156,7 +3155,7 @@ final class AgentRunService
             'key' => $req['key'], 'agent' => $req['agent'], 'folder' => $req['folder'], 'mode' => $req['mode'], 'user' => $req['user'], 'temp' => !empty($req['temp']),
             'timeLimitMinutes' => self::timeLimitMinutes($entry), 'state' => 'pending_approval', 'opId' => $opId, 'workspaceId' => '', 'expiresAt' => $expiresAt]);
         self::emit('run.approval_needed', 'script ' . $who['path'], "Approval needed for run: {$req['title']}", ['runId' => $runId, 'opId' => $opId, 'label' => $entry['label'], 'agent' => $req['agent'], 'key' => $req['key']], $who);
-        self::notifyOnce($req['key'] !== '' ? $req['key'] : $runId, 'approval', 'AICliAgents: a run needs your approval', "The script '{$entry['label']}' asks to run {$req['agent']} (" . $req['mode'] . '). Approve or reject it in the Activity tray.', 'warning');
+        self::notifyOnce($req['key'] !== '' ? $req['key'] : $runId, 'approval', 'AICliAgents: a run needs your approval', "The script '{$entry['label']}' asks to run {$req['agent']} (" . $req['mode'] . '). Approve or reject it in the Activity tray.', 'warning', 'run_needs_approval');
         return self::reply('pending_approval', 'A person must approve this run in the Activity tray.', self::EXIT_PENDING, $runId, '', ['opId' => $opId]);
     }
 
@@ -3486,7 +3485,7 @@ final class AgentRunService
         self::trayRecord(['runId' => $runId, 'workspaceId' => $wsId, 'label' => (string)$entry['label'], 'title' => (string)($existing['title'] ?? $req['title']), 'key' => $req['key'],
             'script' => self::safeText((string)$who['path'], 300), 'mode' => (string)$req['mode']]);
         if (self::settings()['run_notify_routine'] === '1') {
-            self::notifyOnce($req['key'] !== '' ? $req['key'] : $runId, 'start', 'AICliAgents: a run started', "The script '{$entry['label']}' started {$req['agent']} (" . $req['mode'] . '): ' . $req['title'], 'normal');
+            self::notifyOnce($req['key'] !== '' ? $req['key'] : $runId, 'start', 'AICliAgents: a run started', "The script '{$entry['label']}' started {$req['agent']} (" . $req['mode'] . '): ' . $req['title'], 'normal', 'run_started');
         }
         $extra = [];
         if (!empty($started['note'])) $extra['note'] = (string)$started['note'];
@@ -4045,7 +4044,7 @@ final class AgentRunService
     /**
      * An Unraid notification, at most once for each key and state in one hour (R21). Best effort.
      */
-    private static function notifyOnce(string $key, string $state, string $subject, string $description, string $level): void
+    private static function notifyOnce(string $key, string $state, string $subject, string $description, string $level, string $noticeKey = 'run_done'): void
     {
         try {
             $dir = self::runsDir();
@@ -4055,22 +4054,25 @@ final class AgentRunService
             $now = self::now();
             if ($last !== false && ($now - $last) < self::NOTIFY_GAP_SECONDS) return;
             @touch($marker, $now);
-            self::notify($subject, self::safeText($description, 500) ?: $subject, $level);
+            self::notify($subject, self::safeText($description, 500) ?: $subject, $level, $noticeKey, $key);
         } catch (\Throwable $e) {
             // Best effort.
         }
     }
 
-    private static function notify(string $subject, string $description, string $level): void
+    /**
+     * #1310: the notice goes through the router. The run cards of the tray are the tray rows for most run notices,
+     * so the router writes a tray notice only for a key that has none (run_keepopen_ended, run_ended_unreported).
+     */
+    private static function notify(string $subject, string $description, string $level, string $noticeKey = 'run_done', string $identity = ''): void
     {
-        if (self::seam('notifier') !== null) {
-            (self::seam('notifier'))($subject, $description, $level);
-            return;
+        // The program path is fixed. No environment variable can point it at another program (finding 7).
+        // The identity (the run key) makes the tray row stable for one run.
+        $opts = ['severity' => $level, 'fixedProgram' => true, 'identity' => $identity];
+        $seam = self::seam('notifier');
+        if ($seam !== null) {
+            $opts['push'] = static function (string $subject, string $text, string $importance) use ($seam, $level): void { $seam($subject, $text, $level); };
         }
-        // The path is fixed. No environment variable can point it at another program (finding 7).
-        $script = self::NOTIFY_SCRIPT;
-        if (!file_exists($script)) return;
-        $lvl = NotifyImportance::map($level);
-        exec(escapeshellcmd($script) . " -e 'AICliAgents' -s " . escapeshellarg($subject) . ' -d ' . escapeshellarg($description) . ' -i ' . escapeshellarg($lvl) . ' 2>/dev/null');
+        NoticeRouter::send($noticeKey, $subject, $description, $opts);
     }
 }

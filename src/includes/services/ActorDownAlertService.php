@@ -281,8 +281,14 @@ class ActorDownAlertService
 
     private static function send(string $message, string $subject): void
     {
-        if (is_callable(self::$notifier)) { call_user_func(self::$notifier, $message, $subject); return; }
-        UtilityService::notify($message, $subject);
+        // #1310: the router decides the push. The workspace row of this alert is the tray row, so the router writes none.
+        // The mirror to the Relay topic stays (the router posts it, and it never blocks).
+        $opts = ['severity' => 'warning', 'relay' => true];
+        if (is_callable(self::$notifier)) {
+            $notifier = self::$notifier;
+            $opts['push'] = static function (string $subject, string $text, string $importance) use ($notifier): void { call_user_func($notifier, $text, $subject); };
+        }
+        NoticeRouter::send('relay_owner_down', $subject, $message, $opts);
     }
 
     private static function cleanId(string $id): string

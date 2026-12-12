@@ -575,7 +575,9 @@ class HubHandler
         $changes = HubProjector::instructionChangeSummary($managedBefore, $result['results'] ?? []);
         if (!empty($changes)) {
             $parts = array_map(static fn($c) => $c['label'] . ' ' . $c['kind'], $changes);
-            \AICliAgents\Services\UtilityService::notify(implode('; ', $parts), 'Config Hub — Global Instructions');
+            // #1310: a routine notice. By default it is a sticky Activity tray notice, not an Unraid pop-up.
+            // The Relay topic still gets the post that the old Unraid notice made (relay => true).
+            \AICliAgents\Services\NoticeRouter::send('hub_instructions_changed', 'Config Hub: global instructions changed', implode('; ', $parts) . '.', ['relay' => true]);
         }
 
         // Affected RUNNING sessions for the changed agents — the UI offers

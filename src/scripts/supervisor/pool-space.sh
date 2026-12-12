@@ -299,8 +299,9 @@ _pool_space_tick() {
             if [ $(( now - last_pct )) -ge 21600 ]; then
                 echo "$now" > "$d" 2>/dev/null || true
                 if declare -f _supervisor_notify >/dev/null 2>&1; then
-                    severity="warning"; [ "$pct" -lt "$critical" ] || severity="critical"
-                    _supervisor_notify "$severity" "AICliAgents: the boot disk is ${pct}% full" "$msg" "$op" 21600 "/AICliAgentsManager#boot-space" || true
+                    severity="warning"; notice_key="boot_disk_warning"
+                    if [ "$pct" -ge "$critical" ]; then severity="critical"; notice_key="boot_disk_critical"; fi
+                    _supervisor_notify "$severity" "AICliAgents: the boot disk is ${pct}% full" "$msg" "$op" 21600 "/AICliAgentsManager#boot-space" "$notice_key" || true
                 fi
             fi
         fi

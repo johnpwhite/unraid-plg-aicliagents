@@ -469,6 +469,17 @@ Each feature that is not core has one switch on the Configuration tab. A switch 
 | **Allow agent version checks** | Checks and guide | On |
 | **Show the welcome guide** | Checks and guide | On |
 
+### Notices (Unraid notifications)
+
+Two server settings decide which notices of the plugin also go to Unraid as a pop-up and a bell entry. Every notice is in the Activity tray whatever these say. The Settings page does not show the two settings yet, so the defaults apply. See [Notices and Unraid notifications](notices.md).
+
+| Setting | What it does | Default | Allowed values | When to change it | At once | Agent |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| **Unraid notifications from this plugin** | Chooses which notices go to Unraid. An Unraid notification shows a pop-up and a bell entry on every Unraid page, and can go out by e-mail or to a phone agent. Urgent means that data can be lost, a protection stopped or work cannot go on. | Urgent and items that need me | Urgent only; Urgent and items that need me; Everything; None | Choose **Urgent only** when pop-ups disturb you. Choose **Everything** to get a pop-up for each notice. | The next notice follows the new value. | No |
+| **Unraid notification when something waits for my approval** | Sends an Unraid notification when an agent or a script waits for **Approve** or **Reject**. The item is always in the Activity tray. | On | On; Off | Turn it Off when you look at the Activity tray often enough. | The next approval follows the new value. | No |
+
+Only a person changes these two settings. Each change shows in the Activity tray with the old value, the new value and who made it.
+
 ## Warning dialogs
 
 Three Configuration settings move stored data. Each one shows a dialog before anything moves. In each dialog, **Cancel**, the Escape key and a click outside the dialog all put the setting back. A click outside the dialog does not close it by accident. Nothing moves until you press the confirm button.
@@ -778,6 +789,7 @@ Open the "..." menu of a workspace row to reach these. On a phone, the menu rows
 - **2026-12-11** — Each stored workspace secret has the switch **Agent may use this now** (off by default, a person only; the agent can read the value). Spec `docs/specs/SECRET_REQUEST.md`, issue #1284.
 - **2026-12-11** — New setting **Agents may ask for secrets** on the **Protections** card (On by default), with a per-workspace row **Ask the person for secrets** in **Agent rights and limits…**. Spec `docs/specs/SECRET_REQUEST.md`, issue #1284.
 - **2026-12-12** — New settings **Open approval requests for each workspace** (default 5) and **Days before an approval request expires** (default 7), with matching rows in a workspace's **Agent rights and limits…**. Spec `docs/specs/APPROVAL_LIMITS.md`, issue #1321.
+- **2026-12-12** — New server settings **Unraid notifications from this plugin** and **Unraid notification when something waits for my approval**. They have no control on the Settings page yet. Spec `docs/specs/NOTICE_ROUTING.md`, issue #1310.
 - **2026-12-09** — The git login moves into a hidden folder when a protected helper starts, so a new git login no longer uncovers it for running helpers (docs/specs/HELPER_SECRET_GUARD.md, #1248, #1149).
 - **2026-12-09** — New setting **OpenCode 2 session tabs** in the card **Terminal** (Off by default), with a per-workspace row **Session tabs** in **Agent rights and limits…** for OpenCode 2 workspaces (issue #1228). Spec `docs/specs/OPENCODE2_SESSION_TABS.md`.
 - **2026-12-05** — The **ChatGPT Remote** card is a full-width band when it is open. Every control saves when you change it, so **Save defaults** is gone. Numbers show units (MiB, seconds, minutes) and their defaults. Each choice names the server default that it follows. A device has its own **Connections at one time**, and a workspace has its own upgrade block. Turning **Block extra SSH channels** or **Restrict Remote keys to an address** Off asks first. Spec `docs/specs/CHATGPT_REMOTE_CARD_REDESIGN.md`, issue #1212.

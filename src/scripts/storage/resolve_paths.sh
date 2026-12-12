@@ -643,6 +643,112 @@ aicli_notify_send() {
     return 0
 }
 
+# ---- #1310: the notice router (bash twin of PHP NoticeRouter) ------------------
+# docs/specs/NOTICE_ROUTING.md. Every script notice goes through aicli_notice_send. It decides the
+# push to Unraid from the server setting notice_push_level, and it writes a sticky Activity tray
+# notice. aicli_notify_send above is called only from here. Keep the table in step with
+# NoticeRouter::CATALOG (a guard test compares them).
+_RP_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)"
+
+# aicli_notice_class <key> <severity> -> urgent | routine (the run and approval keys are PHP only)
+# An unknown key is urgent when its severity maps to alert, so a new caller never hides an urgent notice.
+aicli_notice_class() {
+    case "${1:-}" in
+        consolidation_disabled|storage_path_drift|missing_layer|layer_corruption|bake_no_space) echo urgent ;;
+        storage_target_timeout|storage_pressure_critical|boot_disk_critical|layer_damaged_at_mount|fat32_refused) echo urgent ;;
+        op_timeout|agent_update_not_activated|convert_done|convert_failed|consolidate_incomplete) echo routine ;;
+        storage_pressure_high|maintenance_waiting|boot_disk_warning) echo routine ;;
+        boot_tidy_started|boot_tidy_postponed|boot_tidy_finished) echo routine ;;
+        *)
+            if [ "$(aicli_notify_importance "${2:-}")" = "alert" ]; then echo urgent; else echo routine; fi ;;
+    esac
+}
+
+# aicli_notice_own_row <key> -> 0 when the caller already writes its own tray row for this notice
+aicli_notice_own_row() {
+    case "${1:-}" in
+        bake_no_space|boot_disk_critical|maintenance_waiting|boot_disk_warning) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# aicli_notice_level -> urgent_and_needs_me | urgent_only | everything | none (a bad value reads as the default)
+aicli_notice_level() {
+    local v; v="$(_rp_read_cfg notice_push_level 2>/dev/null)"
+    case "$v" in
+        urgent_and_needs_me|urgent_only|everything|none) echo "$v" ;;
+        *) echo urgent_and_needs_me ;;
+    esac
+}
+
+# aicli_notice_should_push <class> <level> <approvals 0|1> -> 0 when the notice goes to Unraid
+aicli_notice_should_push() {
+    local class="${1:-routine}" level="${2:-urgent_and_needs_me}" approvals="${3:-1}"
+    case "$level" in
+        none)         return 1 ;;
+        urgent_only)  [ "$class" = "urgent" ] ;;
+        everything)   [ "$class" != "approval" ] || [ "$approvals" != "0" ] ;;
+        *)            [ "$class" = "urgent" ] || [ "$class" = "needs_me" ] || { [ "$class" = "approval" ] && [ "$approvals" != "0" ]; } ;;
+    esac
+}
+
+# The overrides of the php program, of the tray script and of the synchronous tray write count only in test mode
+# (AICLI_NOTICE_TEST_MODE=1), like the fixed program path of the PHP router. Else the fixed paths are used.
+aicli_notice_php_bin() {
+    if [ "${AICLI_NOTICE_TEST_MODE:-}" = "1" ] && [ -n "${AICLI_PHP_BIN:-}" ]; then echo "$AICLI_PHP_BIN"; else echo php; fi
+}
+aicli_notice_tray_script() {
+    if [ "${AICLI_NOTICE_TEST_MODE:-}" = "1" ] && [ -n "${AICLI_NOTICE_TRAY_SCRIPT:-}" ]; then
+        echo "$AICLI_NOTICE_TRAY_SCRIPT"
+    else
+        echo "${_RP_SCRIPTS_DIR}/notice-tray.php"
+    fi
+}
+
+# aicli_notice_tray <key> <severity> <subject> <description> [identity]
+# The sticky Activity tray notice, written by a PHP child (notice-tray.php) that runs DETACHED in the background with
+# a 5 second limit, so it can never stall the supervisor loop. The identity (the rate key) makes the row stable.
+# Best effort. Skipped when AICLI_NOTICE_TRAY=0, in a test run (AICLI_JOBS_DIR set), without php, or without the file.
+aicli_notice_tray() {
+    [ "${AICLI_NOTICE_TRAY:-1}" != "0" ] || return 0
+    [ -z "${AICLI_JOBS_DIR:-}" ] || return 0
+    local php script
+    php="$(aicli_notice_php_bin)"; script="$(aicli_notice_tray_script)"
+    command -v "$php" >/dev/null 2>&1 || return 0
+    [ -f "$script" ] || return 0
+    if [ "${AICLI_NOTICE_TEST_MODE:-}" = "1" ] && [ "${AICLI_NOTICE_TRAY_SYNC:-}" = "1" ]; then
+        timeout 5 "$php" -d display_errors=0 "$script" "$1" "$2" "$3" "$4" "${5:-}" >/dev/null 2>&1 || true
+        return 0
+    fi
+    (
+        if [ -n "${SUP_LOCK_FD:-}" ]; then
+            exec {SUP_LOCK_FD}>&-
+        fi
+        timeout 5 "$php" -d display_errors=0 "$script" "$1" "$2" "$3" "$4" "${5:-}" >/dev/null 2>&1
+    ) >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+    return 0
+}
+
+# aicli_notice_send <key> <severity> <subject> <description> [link] [identity]
+# Decide, push (if the level says so) and write the tray notice (unless the caller has its own row). Best effort.
+aicli_notice_send() {
+    local key="${1:-}" sev="${2:-normal}" subj="${3:-AICliAgents}" desc="${4:-}" link="${5:-}" identity="${6:-}"
+    local class level approvals
+    [ -n "$desc" ] || desc="$subj"
+    class="$(aicli_notice_class "$key" "$sev")"
+    level="$(aicli_notice_level)"
+    approvals="$(_rp_read_cfg notice_push_approvals 2>/dev/null)"
+    [ "$approvals" = "0" ] || approvals=1
+    if aicli_notice_should_push "$class" "$level" "$approvals"; then
+        aicli_notify_send "$sev" "$subj" "$desc" "$link"
+    fi
+    if ! aicli_notice_own_row "$key"; then
+        aicli_notice_tray "$key" "$sev" "$subj" "$desc" "$identity"
+    fi
+    return 0
+}
+
 # zram_upper <type> <id>
 # type: home or agent
 zram_upper() {

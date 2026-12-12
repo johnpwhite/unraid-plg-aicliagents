@@ -452,13 +452,6 @@ function aicli_exec_bg($cmd) {
 }
 
 /**
- * Utility Wrapper: GUI Notification.
- */
-function aicli_notify($message, $subject = "AICliAgents") {
-    return UtilityService::notify($message, $subject);
-}
-
-/**
  * Utility Wrapper: User Retrieval.
  */
 function getUnraidUsers() {

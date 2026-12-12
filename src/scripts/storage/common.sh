@@ -227,10 +227,10 @@ _fat32_cap_refuse() {
     fi
     mkdir -p "$_dir" 2>/dev/null || true
     echo "$_now" > "$_key" 2>/dev/null || true
-    # #1319: -e names the plugin; -d holds the text; the importance is one Unraid accepts.
-    aicli_notify_send warning "AICliAgents: your home is too big to save here" \
+    # #1310: the router decides the push and writes the tray notice. #1319: -e names the plugin; -d holds the text.
+    aicli_notice_send fat32_refused warning "AICliAgents: your home is too big to save here" \
         "The home \"${_id}\" has a file that would pass the 4 GB file limit of the boot disk (FAT32). Your changes were not saved. Move this home to a disk pool in the Storage tab, or make the large file smaller. This notice comes at most once every 6 hours." \
-        "/AICliAgentsManager"
+        "/AICliAgentsManager" "fat32_cap_${_type}_${_id}"
     return 0
 }
 

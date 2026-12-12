@@ -188,7 +188,7 @@ class CommandApprovalService
 
             self::record('requested', $targetId, $agentId, $name, $caller, $line, $key);
             // The notification text can reach a web page: the angle brackets and the ampersand are encoded.
-            SpawnService::systemNotify('A command waits for your answer', htmlspecialchars("$callerName wants to run $line in $name ($kind)", ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+            SpawnService::systemNotify('A command waits for your answer', htmlspecialchars("$callerName wants to run $line in $name ($kind)", ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'), 'command_approval');
             return self::pendingResult($entry, $targetId, false);
         });
         if (isset($r['error'])) return $r;

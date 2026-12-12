@@ -2462,21 +2462,21 @@ class SpawnService
     /** @var callable|null fn(string $subject, string $description, string $level): void. Replaces the Unraid notify script. */
     public static $systemNotifier = null;
 
-    /** The Unraid notify script. The path is fixed: no variable can point it at another program. */
-    public const NOTIFY_SCRIPT = '/usr/local/emhttp/webGui/scripts/notify';
-
     /**
-     * An Unraid notification. Unraid's own notification settings decide whether and where it shows. Best effort.
+     * A notice through the router (#1310). $key is command_approval (an approval waits) or helper_closed (news).
+     * The router decides the push from the server setting; Unraid's own notification settings then decide where it
+     * shows. Both callers write their own Activity tray row, so the router writes none. The program path is fixed:
+     * no variable can point it at another program. Best effort.
      */
-    public static function systemNotify(string $subject, string $description): void
+    public static function systemNotify(string $subject, string $description, string $key = 'helper_closed'): void
     {
         try {
+            $opts = ['severity' => 'normal', 'fixedProgram' => true];
             if (self::$systemNotifier !== null) {
-                (self::$systemNotifier)($subject, $description, 'normal');
-                return;
+                $seam = self::$systemNotifier;
+                $opts['push'] = static function (string $subject, string $text, string $importance) use ($seam): void { $seam($subject, $text, 'normal'); };
             }
-            if (!file_exists(self::NOTIFY_SCRIPT)) return;
-            exec(escapeshellcmd(self::NOTIFY_SCRIPT) . " -e 'AICliAgents' -s " . escapeshellarg($subject) . ' -d ' . escapeshellarg($description) . ' -i normal 2>/dev/null');
+            NoticeRouter::send($key, $subject, $description, $opts);
         } catch (\Throwable $e) {
             // Best effort.
         }

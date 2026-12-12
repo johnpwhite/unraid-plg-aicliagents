@@ -151,6 +151,9 @@ final class ProtectionChangeRecorder {
         'notebook_enabled'              => 'Notebook',
         'notebook_allow_prod_secrets'   => 'Production secrets in the Notebook',
         'notebook_change_notices'       => 'Notices about Notebook changes',
+        // NOTICE_ROUTING.md (#1310): which notices also go to Unraid. Hiding a notice weakens oversight, so a change is recorded.
+        'notice_push_level'             => 'Unraid notifications from this plugin',
+        'notice_push_approvals'         => 'Unraid notification when something waits for my approval',
         // SETTINGS_2026_11.md (#1005).
         'run_cpu_cores'                 => 'CPU cores of a restricted run',
         'run_memory_gb'                 => 'Memory of a restricted run (GB)',
@@ -220,6 +223,7 @@ final class ProtectionChangeRecorder {
         'approval_max_open_per_workspace' => ['0' => 'No limit'],
         'approval_expiry_days' => ['0' => 'Never expires'],
         'notebook_change_notices' => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
+        'notice_push_level' => ['urgent_and_needs_me' => 'Urgent and items that need me', 'urgent_only' => 'Urgent only', 'everything' => 'Everything', 'none' => 'None'],
         'transient_error_continue' => ['recommended' => 'Recommended agents', 'all' => 'All agents', 'off' => 'Off'],
         'backup_quiesce' => ['cold' => 'Cold (sessions close first)', 'warm' => 'Warm (live copy)'],
         'secret_sweep_speed' => ['low' => 'Low priority, any hour', 'offpeak' => 'Off-peak hours only'],
@@ -322,7 +326,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|hub_secret_launcher|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|auto_update_script_agents|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|hub_secret_launcher|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|auto_update_script_agents|notice_push_approvals|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */

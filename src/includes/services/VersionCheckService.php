@@ -818,10 +818,8 @@ class VersionCheckService {
         if (!FeatureSwitches::enabled('versions')) return; // FEATURE_SWITCHES.md (#1010)
         $cache = self::checkAllAgents(true);
         $registry = AgentRegistry::getRegistry();
-        $notifyScript = '/usr/local/emhttp/webGui/scripts/notify';
-        if (!file_exists($notifyScript)) return;
-
         $server = @trim(file_get_contents('/etc/hostname')) ?: 'Unraid';
+        $lines = [];
 
         foreach ($registry as $id => $agent) {
             if (!($agent['is_installed'] ?? false)) continue;
@@ -837,14 +835,43 @@ class VersionCheckService {
             $subject = "Agent Update [$server] - $name $ver$channelLabel available";
             $description = "A new version of $name is available ($ver$channelLabel)";
 
-            exec(escapeshellarg($notifyScript)
-                . " -e " . escapeshellarg($event)
-                . " -s " . escapeshellarg($subject)
-                . " -d " . escapeshellarg($description)
-                . " -i " . escapeshellarg("normal")
-                . " -l '/Settings/AICliAgentsManager' -x 2>/dev/null");
+            // #1310: routine news. The router sends the Unraid notification only at the level "Everything"
+            // (one ticket for each agent and version, -x). The tray gets one summary notice below.
+            NoticeRouter::send('agent_update_available', $subject, $description, [
+                'link' => '/Settings/AICliAgentsManager', 'event' => $event, 'once' => true, 'tray' => false,
+            ]);
+            $lines[] = "$name $ver$channelLabel";
 
             LogService::log("Notification posted: $name update $ver available ($channel channel).", LogService::LOG_INFO, "VersionCheck");
+        }
+        self::trayUpdateNotice($lines);
+    }
+
+    /**
+     * #1310: one sticky tray notice that lists the agents with an update. It is written again only when the list
+     * changes, so a person who dismissed it is not told the same news each day. It goes when no update is left.
+     *
+     * @param list<string> $lines
+     */
+    private static function trayUpdateNotice(array $lines): void {
+        try {
+            $dir = rtrim((string)ConfigService::getUserStatePath(), '/') . '/notices';
+            $marker = $dir . '/agent_update_available.sig';
+            $id = 'notice_agent_update_available';
+            if ($lines === []) {
+                if (is_file($marker)) { @unlink($marker); ActivityService::dismiss($id); }
+                return;
+            }
+            $sig = sha1(implode("\n", $lines));
+            if (is_file($marker) && trim((string)@file_get_contents($marker)) === $sig) return;
+            $n = count($lines);
+            NoticeRouter::trayNotice('agent_update_available', 'normal',
+                $n === 1 ? 'An agent update is available' : "Agent updates are available ($n agents)",
+                implode('; ', $lines) . '. Open the Agent Store to update.', $id);
+            if (!is_dir($dir)) @mkdir($dir, 0755, true);
+            @file_put_contents($marker, $sig);
+        } catch (\Throwable $e) {
+            // Best effort.
         }
     }
 

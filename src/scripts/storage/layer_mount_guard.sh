@@ -71,12 +71,11 @@ _layer_quarantine() {
     fi
     lifecycle_log "critical" "mount_stack" "home_layer_quarantined" \
         "{\"type\":\"$type\",\"id\":\"$id\",\"layer\":\"$name\",\"reason\":\"$reason\",\"moved_to\":\"$(_lmg_json_str "$dest")\"}" 2>/dev/null || true
-    if [ -x "${AICLI_NOTIFY_BIN:-/usr/local/emhttp/plugins/dynamix/scripts/notify}" ]; then
-        "${AICLI_NOTIFY_BIN:-/usr/local/emhttp/plugins/dynamix/scripts/notify}" -e "AICliAgents" -i warning \
-            -s "AICliAgents: a saved layer of your home was damaged" \
-            -d "The newest saved layer of home $id ($name) is damaged ($reason). It was moved to $bad and your home started without it. Changes saved only in that layer are not in the home now." \
-            2>/dev/null || true
-    fi
+    # #1310: the router decides the push and writes the tray notice. Load it when the caller has not.
+    declare -f aicli_notice_send >/dev/null 2>&1 \
+        || source "$(dirname "${BASH_SOURCE[0]}")/resolve_paths.sh" 2>/dev/null || true
+    aicli_notice_send layer_damaged_at_mount warning "AICliAgents: a saved layer of your home was damaged" \
+        "The newest saved layer of home $id ($name) is damaged ($reason). It was moved to $bad and your home started without it. Changes saved only in that layer are not in the home now." "" "layer_damaged_${type}_${id}_${name}"
     return 0
 }
 

@@ -17,7 +17,7 @@
  *     the budget guard). compute() never throws (per-check fault isolation -> warn). Pure eval*
  *     methods carry the decision logic so PHPUnit needs no real daemon/mounts. Test hooks:
  *     AICLI_RUNTIME_DIR (cache + notify fingerprint + defer markers), AICLI_HEALTH_TTL_S,
- *     AICLI_NOTIFY_SCRIPT, plus the existing AICLI_DEBUG_LOG_DIR / AICLI_DEBUG_LOG_MAX_BYTES /
+ *     (a test replaces the notify program as NoticeRouter says), plus the existing AICLI_DEBUG_LOG_DIR / AICLI_DEBUG_LOG_MAX_BYTES /
  *     AICLI_MANIFEST_PATH / AICLI_JOBS_DIR hooks. See docs/specs/HEALTH_MONITORING.md.</constraints>
  * </module_context>
  */
@@ -44,7 +44,6 @@ class HealthService {
     private const PUSH_FAILURE_BUDGET_PER_H = 5;
     /** debug.log tail window scanned for client errors (bytes — bounded read). */
     private const CLIENT_ERROR_TAIL_BYTES = 262144;
-    private const NOTIFY_SCRIPT = '/usr/local/emhttp/plugins/dynamix/scripts/notify';
     /** Name of the "test run active" marker in the runtime dir (#892). Only the smoke harness writes it. */
     public const TEST_RUN_MARKER = 'test-run-active';
     /** Longest time a marker can lie in the future and still count (seconds). Caps how long a bad marker can soften a mounts drift. */
@@ -1133,17 +1132,9 @@ class HealthService {
         return $out;
     }
 
-    /** Unraid notify (UtilityService::notify pattern + severity level, like BootIntegrityService). */
+    /** #1310: the notice goes through the router. A failed check is urgent (health_fail); a warning is routine (health_warning). */
     private static function notify(string $subject, string $description, string $severity): void {
-        $script = getenv('AICLI_NOTIFY_SCRIPT') ?: self::NOTIFY_SCRIPT;
-        if (!file_exists($script)) {
-            return;
-        }
-        $cmd = escapeshellcmd($script)
-            . " -e 'AICliAgents' -s " . escapeshellarg($subject)
-            . ' -d ' . escapeshellarg($description)
-            . ' -i ' . escapeshellarg($severity);
-        exec($cmd . ' 2>/dev/null');
+        NoticeRouter::send($severity === 'alert' ? 'health_fail' : 'health_warning', $subject, $description, ['severity' => $severity]);
     }
 
     private static function result(string $status, string $message): array {

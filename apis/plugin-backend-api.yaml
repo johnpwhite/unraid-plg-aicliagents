@@ -8,6 +8,9 @@ info:
     unreported run at its time limit. Agent tools use the MCP service instead.
     The Storage action retry_supervisor_halt is a person-only POST action
     with CSRF; it is not in this file, and no agent tool can call it.
+    The Config Hub project action sends no Unraid pop-up when an instruction
+    file changes. It writes one sticky notice in the Activity tray and posts
+    it to the Relay topic if one is set (#1310).
 servers:
   - url: /
 paths:

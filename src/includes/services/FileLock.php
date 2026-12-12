@@ -11,8 +11,6 @@
 namespace AICliAgents\Services;
 
 class FileLock {
-    private const NOTIFY_SCRIPT = '/usr/local/emhttp/plugins/dynamix/scripts/notify';
-
     /** @var array<string,int> depth of the holding frames for each lock path in this process */
     private static array $depth = [];
 
@@ -79,9 +77,7 @@ class FileLock {
      * notification. The text names files only, never a value. No notify script: nothing is sent.
      */
     public static function notifyDamagedFile(string $notice): void {
-        $script = getenv('AICLI_NOTIFY_SCRIPT') ?: self::NOTIFY_SCRIPT;
-        if (!is_executable($script)) return;
-        @exec(escapeshellarg($script) . ' -e AICliAgents -s ' . escapeshellarg('AI CLI Agents: a saved file was damaged')
-            . ' -d ' . escapeshellarg($notice) . ' -i warning >/dev/null 2>&1');
+        // #1310: through the router. Urgent: the file was set aside, so the saved value is not in use.
+        NoticeRouter::send('saved_file_damaged', 'AI CLI Agents: a saved file was damaged', $notice, ['severity' => 'warning', 'identity' => sha1($notice)]);
     }
 }

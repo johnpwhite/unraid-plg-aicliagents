@@ -364,6 +364,11 @@ class ConfigService {
             'notebook_journal'                     => '0',
             // NOTEBOOK_ANSWER_NOTIFY.md: tell the agent when a person answers in the Notebook (1 = on).
             'notebook_notify_agent'                => '1',
+            // NOTICE_ROUTING.md (#1310): which notices of the plugin also go to Unraid (a pop-up and a bell entry).
+            // notice_push_level: urgent_and_needs_me (default) | urgent_only | everything | none. notice_push_approvals: 1 sends a
+            // notice when an approval waits, 0 does not. Every notice is in the Activity tray whatever these say. Only a person changes them.
+            'notice_push_level'                     => 'urgent_and_needs_me',
+            'notice_push_approvals'                 => '1',
             // NOTEBOOK_CHANGE_NOTICES.md: which Notebook changes tell the person (all | needs_you | none).
             'notebook_change_notices'               => 'all',
             'notebook_quiet_hours'                 => '',
@@ -915,6 +920,14 @@ class ConfigService {
                 $valid = preg_match('/^\d{1,3}$/D', $raw) === 1 && (int)$raw >= 1 && (int)$raw <= $crMax;
                 $newConfig[$crConnections] = (string)($valid ? (int)$raw : $crDefault);
             }
+        }
+
+        // NOTICE_ROUTING.md (#1310): a level is one of the four words; a bad value becomes the default. The approvals flag is 0 or 1.
+        if (array_key_exists('notice_push_level', $newConfig)) {
+            $newConfig['notice_push_level'] = NoticeRouter::cleanLevel($newConfig['notice_push_level']);
+        }
+        if (array_key_exists('notice_push_approvals', $newConfig)) {
+            $newConfig['notice_push_approvals'] = ((string)$newConfig['notice_push_approvals'] === '1') ? '1' : '0';
         }
 
         // AGENT_RUN_ENTRY_POINT.md: the script-run settings. The two switches are 0 or 1. Each number is inside its

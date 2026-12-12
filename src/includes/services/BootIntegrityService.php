@@ -37,7 +37,6 @@ class BootIntegrityService {
     public const STATE_UNAVAILABLE      = 'unavailable';
 
     private const COMPONENT      = 'BootIntegrityService';
-    private const NOTIFY_SCRIPT  = '/usr/local/emhttp/plugins/dynamix/scripts/notify';
 
     /** States that map to Unraid "critical" severity. */
     private const CRITICAL_STATES = [
@@ -716,7 +715,8 @@ class BootIntegrityService {
         $subject  = 'AICliAgents boot integrity: ' . $state . ' for ' . $entity;
         $desc     = self::buildNotificationDescription($entity, $state, $evidence);
 
-        self::fireNotification($subject, $desc, $severity);
+        $strict = (string)(ConfigService::getConfig()['boot_integrity_strict'] ?? '1') === '1';
+        self::fireNotification($subject, $desc, $severity, self::noticeKeyForState($state, $strict), $key);
 
         $notifiedFile = self::notifiedFile();
         $dir = dirname($notifiedFile);
@@ -759,22 +759,22 @@ class BootIntegrityService {
         }
     }
 
-    private static function fireNotification(string $subject, string $description, string $severity): void {
-        if (!file_exists(self::NOTIFY_SCRIPT)) {
-            LifecycleLogService::log(
-                LifecycleLogService::LEVEL_WARN,
-                self::COMPONENT,
-                'notify_script_missing',
-                ['subject' => $subject]
-            );
-            return;
-        }
-        // Unraid notify takes -i normal|warning|alert; -l is the link. 'critical' maps to alert.
-        $lvl = escapeshellarg(NotifyImportance::map($severity));
-        $sub = escapeshellarg($subject);
-        $dsc = escapeshellarg($description);
-        $cmd = self::NOTIFY_SCRIPT . " -e 'AICliAgents' -s $sub -d $dsc -i $lvl";
-        exec($cmd . ' 2>/dev/null');
+    /**
+     * #1310: the notice goes through the router. A lost, partly lost, moved or foreign layer set is urgent
+     * (boot_integrity_loss); a set that the supervisor recovers by itself is routine (boot_integrity_recovery).
+     */
+    private static function fireNotification(string $subject, string $description, string $severity, string $key = 'boot_integrity_loss', string $identity = ''): void {
+        NoticeRouter::send($key, $subject, $description, ['severity' => $severity, 'identity' => $identity]);
+    }
+
+    /**
+     * #1310: the notice key of a state. A critical state, path drift, and any state that halts the home in strict
+     * mode (HALT_STATES) is urgent (boot_integrity_loss). A state that the supervisor recovers by itself is routine.
+     */
+    public static function noticeKeyForState(string $state, bool $strict): string {
+        if (in_array($state, self::CRITICAL_STATES, true) || $state === self::STATE_PATH_DRIFT) return 'boot_integrity_loss';
+        if ($strict && in_array($state, self::HALT_STATES, true)) return 'boot_integrity_loss';
+        return 'boot_integrity_recovery';
     }
 
     // --- Sweep cache (tmpfs) ---------------------------------------------------
