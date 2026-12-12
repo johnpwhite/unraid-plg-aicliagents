@@ -645,10 +645,47 @@ _backup_sqlite_fixup() {
 # Redact a detached snapshot tree before it becomes a backup or restore safety copy.
 _backup_secret_guard_scrub() {
     local user="${1:-}" tree="${2:-}" cli="${AICLI_SECRET_GUARD_CLI:-${STORAGE_DIR}/secret-guard.php}"
+    local limit output rc scan_timeout
+    BK_SECRET_GUARD_REASON_CODE='tool_error'
+    BK_SECRET_GUARD_FILE_COUNT=0
+    BK_SECRET_GUARD_REASON='The secret check did not finish because its check program had an error. The backup may contain unchecked secrets. Open the Debug Console, then run it again'
     [ -f "$cli" ] && [ -d "$tree" ] || return 1
     # #1070: BK_LIVE_ROOT names the live home the tree was copied from, so the
     # clean-scan cache also checks that the live file is unchanged since its scan.
-    AICLI_SECRET_GUARD_LIVE_ROOT="${BK_LIVE_ROOT:-}" php "$cli" scrub-snapshot "$tree" "$user" "${@:3}" >/dev/null 2>&1
+    if ! limit="$(php "$cli" limit snapshot 2>/dev/null)" || [[ ! "$limit" =~ ^[0-9]+$ ]]; then
+        return 1
+    fi
+    scan_timeout=$((limit + 30))
+    if output="$(AICLI_SECRET_GUARD_LIVE_ROOT="${BK_LIVE_ROOT:-}" timeout "$scan_timeout" php "$cli" scrub-snapshot-backup "$tree" "$user" "${@:3}" 2>/dev/null)"; then
+        BK_SECRET_GUARD_REASON_CODE=''
+        BK_SECRET_GUARD_REASON=''
+        return 0
+    else
+        rc=$?
+    fi
+    case "$output" in
+        secret_found:*)
+            limit="${output#secret_found:}"
+            if [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
+                BK_SECRET_GUARD_REASON_CODE='secret_found'
+                BK_SECRET_GUARD_FILE_COUNT="$limit"
+                BK_SECRET_GUARD_REASON="The backup stopped because $(_backup_count_words "$limit" home file home files) look like they hold secrets. The copy could expose them. Open the Secret Guard notice in the Activity tray for file details. Move the secrets into the workspace's secrets, then run the backup again"
+            fi
+            ;;
+        file_unreadable)
+            BK_SECRET_GUARD_REASON_CODE='file_unreadable'
+            BK_SECRET_GUARD_REASON='A home file could not be read or checked, so the backup may not be safe. Open Home Storage → Backups, fix access to the home, then run the backup again'
+            ;;
+        timeout)
+            BK_SECRET_GUARD_REASON_CODE='timeout'
+            BK_SECRET_GUARD_REASON='The secret check did not finish before its time limit. The backup may contain unchecked secrets. Increase the Secret check time limit for saves and backups in Settings → Security, then run it again'
+            ;;
+    esac
+    if ((rc == 124)); then
+        BK_SECRET_GUARD_REASON_CODE='timeout'
+        BK_SECRET_GUARD_REASON='The secret check did not finish before its time limit. The backup may contain unchecked secrets. Increase the Secret check time limit for saves and backups in Settings → Security, then run it again'
+    fi
+    return 1
 }
 
 # _backup_sqlite_copy <live_db> <snapshot_db> — 0 when the snapshot's file
@@ -995,8 +1032,14 @@ _backup_home_execute() {
     if ! BK_LIVE_ROOT="$home_mnt" _backup_secret_guard_scrub "$user" "$snap_dir/tree" "${BK_SQLITE_LIVE[@]:-}"; then
         rm -rf "$snap_dir" 2>/dev/null || true
         rm -f "$excludes_file" 2>/dev/null || true
-        lifecycle_log "error" "supervisor" "backup_secret_guard_failed" "{\"entity\":\"$entity\"}" 2>/dev/null || true
-        _backup_ledger "storage.backup.failed" "$user" "home backup of $user failed: secret check failed" '{"cause":"secret_guard_failed"}'
+        local guard_reason="${BK_SECRET_GUARD_REASON:-The secret check did not finish because its check program had an error. The backup may contain unchecked secrets. Open the Debug Console, then run it again}"
+        local guard_reason_json; guard_reason_json="$(_backup_json_str "$guard_reason")"
+        local guard_summary="The backup stopped: $guard_reason."
+        lifecycle_log "error" "supervisor" "backup_secret_guard_failed" \
+            "{\"entity\":\"$entity\",\"reason_code\":\"${BK_SECRET_GUARD_REASON_CODE:-tool_error}\",\"file_count\":${BK_SECRET_GUARD_FILE_COUNT:-0},\"reason\":$guard_reason_json}" 2>/dev/null || true
+        _backup_debug_log "ERROR" "Home backup of $entity stopped: $guard_reason."
+        _backup_ledger "storage.backup.failed" "$user" "$guard_summary" \
+            "{\"cause\":\"secret_guard_failed\",\"job_id\":\"$job_id\",\"reason_code\":\"${BK_SECRET_GUARD_REASON_CODE:-tool_error}\",\"file_count\":${BK_SECRET_GUARD_FILE_COUNT:-0},\"reason\":$guard_reason_json}"
         if [ "$warm" -eq 0 ]; then job_ledger_set_phase "$job_id" "relaunching" 2>/dev/null || true; _backup_relaunch_home "$user" "$BK_NUDGE"; fi
         exit 1
     fi

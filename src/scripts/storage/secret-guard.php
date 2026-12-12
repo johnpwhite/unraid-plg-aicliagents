@@ -49,6 +49,32 @@ switch ($command) {
         $json($result);
         exit(!empty($result['ok']) ? 0 : 1);
 
+    case 'scrub-snapshot-backup':
+        // Backups need a safe failure code. Do not print the result's file names.
+        $root = (string)($argv[2] ?? '');
+        $user = (string)($argv[3] ?? '');
+        $result = SecretGuardService::scrubSnapshot($root, $user, array_slice($argv, 4));
+        if (!empty($result['ok'])) {
+            echo "ok\n";
+            exit(0);
+        }
+        $error = (string)($result['error'] ?? '');
+        if ($error === 'scrub_deadline_exceeded') {
+            echo "timeout\n";
+        } elseif ($error === 'secret_found' || $error === '') {
+            $changed = is_array($result['changed'] ?? null) ? $result['changed'] : [];
+            if ($changed !== []) {
+                echo 'secret_found:' . count($changed) . "\n";
+            } else {
+                echo "tool_error\n";
+            }
+        } elseif (preg_match('/^(?:home_unavailable|text_(?:read_failed|redaction_failed|write_failed|changed_during_scan)|stage_write_failed|sqlite_(?:file_unavailable|invalid|redaction_failed|quick_check_failed|index_rebuild_failed|commit_failed|temp_store_failed))$/D', $error) === 1) {
+            echo "file_unreadable\n";
+        } else {
+            echo "tool_error\n";
+        }
+        exit(1);
+
     case 'stage-text':
         $root = (string)($argv[2] ?? '');
         $stage = (string)($argv[3] ?? '');
@@ -84,6 +110,6 @@ switch ($command) {
         exit(($result['status'] ?? '') === 'failed' ? 1 : 0);
 
     default:
-        fwrite(STDERR, "Usage: secret-guard.php limit|policy|scrub-snapshot|stage-text|scrub-sqlite|save-complete|sweep ...\n");
+        fwrite(STDERR, "Usage: secret-guard.php limit|policy|scrub-snapshot|scrub-snapshot-backup|stage-text|scrub-sqlite|save-complete|sweep ...\n");
         exit(64);
 }
