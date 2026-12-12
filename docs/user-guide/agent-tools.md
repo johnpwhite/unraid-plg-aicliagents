@@ -55,6 +55,17 @@ A destructive job waits for you in the Activity tray.
 
 A proposal does not depend on the agent that made it. It stays in the tray if the agent or its session ends. The tray offers only **Approve** and **Reject** on a proposal. It does not offer **Cancel** or **Dismiss**, so you cannot sweep a proposal away by mistake.
 
+### How many requests can wait, and for how long
+
+An agent cannot bury the tray in requests. Each workspace may leave at most **5** requests waiting for your answer. The sixth is refused, and the agent reads a sentence that names the limit and says that it must stop and wait. A refused request writes no row.
+
+- An identical request from the same workspace does not make a second row. It joins the row that waits. You see one row.
+- A request that nobody answers for **7 days** ends as **Expired**. The row says "Expired: nobody answered in 7 days. Nothing was done." If you press **Approve** on an old row in the moment before it expires, the plugin expires it and does nothing.
+- You can change both numbers. In **Rights and protections ▸ Agent rights and limits…** a workspace has the rows **Open approval requests** and **Days before a request expires**. Each row is **Use the server default** or its own number. Zero turns the rule off for that workspace. The server default is in the plugin configuration (the Settings page gets a control for it later).
+- An agent can lower the number of open requests, but it cannot raise it or turn the rule off. An agent cannot change the days before a request expires at all, not even to a shorter time. Only you can. Each change appears in the Activity tray.
+- A request that was already waiting when you installed this update does not expire at once. Its seven days count from the first check after the update.
+- If the plugin cannot check how many requests wait (for example it is busy), the agent is told to wait a moment and try again, and nothing is written.
+
 > [!WARNING]
 > Read a proposal before you press **Approve**. Deleting a workspace removes it from the drawer. A backup, a restore or a merge of a home closes every running session of that user, and that includes the workspace where you read the proposal. The plugin saves each conversation first and starts the sessions again afterwards.
 
@@ -254,6 +265,8 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 
 - **2026-12-11** — A parent keeps a list of its sub-agents, and each sub-agent commits under its own git name. Spec `docs/specs/HELPER_LOG.md`, issue #1279.
 - **2026-12-11** — A tool call with an unknown or missing argument is refused in plain words, so an agent never sends half a message. Spec `docs/specs/MCP_ARGUMENT_GUARD.md`, issue #1283.
+- **2026-12-12** — A workspace may leave at most 5 requests waiting, an identical request joins the open one, and an unanswered request expires after 7 days. Both numbers can be changed for the server and for each workspace. Spec `docs/specs/APPROVAL_LIMITS.md`, issue #1321.
+
 - **2026-12-03** — A sub-agent that is still starting shows "Starting…" with its step and no **Start** button, and connects by itself. Spec `docs/specs/DRAWER_LOADING_STATE.md`, issue #1206.
 - **2026-11-27** — A sub-agent start reply may warn that its task names files the sub-agent cannot see. Read the warning and the visible paths. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #1100.
 - **2026-11-24** — A Relay direct message can request ordinary work when its inbox mode allows it. An agent can set its own or a sub-agent's mode to Information only; only a person can loosen the setting. A direct message does not provide the human agreement or approval needed for an administrative change. Spec `docs/specs/RELAY_NOTICE_WORDING.md`, issue #1082.

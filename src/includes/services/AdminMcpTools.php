@@ -1333,6 +1333,7 @@ class AdminMcpTools {
         'backup_target' => 'Backup folder', 'backup_quiesce' => 'Backup mode', 'backup_keep' => 'Backups kept',
         'backup_schedule' => 'Backup schedule', 'backup_excludes' => 'Backup exclusions',
         'backup_nudge_working' => 'Continue after backup', 'upload_max_bytes' => 'Upload size limit',
+        'approval_max_open_per_workspace' => 'Open approval requests for each workspace', 'approval_expiry_days' => 'Days before an approval request expires',
     ];
 
     /** One line of text, whitespace collapsed, cut at $max characters with an ellipsis. */

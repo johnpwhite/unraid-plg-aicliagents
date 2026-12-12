@@ -90,6 +90,11 @@ final class WorkspaceOverrides {
             'text' => 'One conversation per workspace is easier to follow. Applies at the next start.'],
         'backgroundJobsCiLockDeadline' => ['label' => 'CI lock wait limit (minutes)', 'values' => ['int:1-120'], 'server' => 'background_jobs_ci_lock_deadline_minutes',
             'text' => 'Maximum time a helper CI job waits for another CI run on this plugin.'],
+        // APPROVAL_LIMITS.md (#1321). Person-only: 0 turns the rule off for this workspace.
+        'approvalMax'     => ['label' => 'Open approval requests', 'values' => ['int:0-50'], 'server' => 'approval_max_open_per_workspace',
+            'text' => 'The most requests that an agent in this workspace may leave waiting for your answer. The next one is refused. No limit turns the rule off for this workspace.'],
+        'approvalExpiry'  => ['label' => 'Days before a request expires', 'values' => ['int:0-365'], 'server' => 'approval_expiry_days',
+            'text' => 'A request that nobody answers for this many days ends as Expired and nothing is done. Zero means it never expires.'],
     ];
 
     /** @return list<string> */
@@ -310,6 +315,8 @@ final class WorkspaceOverrides {
         'move'            => ['on' => 'On', 'off' => 'Off'],
         'secretRequest'   => ['on' => 'On', 'off' => 'Off'],
         'quotaHold'       => ['on' => 'On', 'off' => 'Off'],
+        'approvalMax'     => ['0' => 'No limit'],
+        'approvalExpiry'  => ['0' => 'Never expires'],
     ];
 
     /**
@@ -353,6 +360,8 @@ final class WorkspaceOverrides {
             'backgroundJobsRegexBudget' => $cfgNum('background_jobs_regex_budget_ms', '10'),
             'backgroundJobsCiLockDeadline' => $cfgNum('background_jobs_ci_lock_deadline_minutes', '30'),
             'opencode2SessionTabs' => $cfgNum('opencode2_session_tabs', 'off') === 'on' ? 'On' : 'Off',
+            'approvalMax' => $cfgNum('approval_max_open_per_workspace', '5') === '0' ? 'No limit' : $cfgNum('approval_max_open_per_workspace', '5'),
+            'approvalExpiry' => $cfgNum('approval_expiry_days', '7') === '0' ? 'Never expires' : $cfgNum('approval_expiry_days', '7') . ' days',
         ];
         $rows = [];
         foreach (self::SPEC as $name => $spec) {
@@ -362,7 +371,7 @@ final class WorkspaceOverrides {
                 if (strpos($v, 'int:') === 0) {
                     [$lo, $hi] = array_map('intval', explode('-', substr($v, 4)));
                     if ($hi - $lo <= 100) {
-                        for ($i = $lo; $i <= $hi; $i++) $options[] = ['value' => (string)$i, 'label' => (string)$i];
+                        for ($i = $lo; $i <= $hi; $i++) $options[] = ['value' => (string)$i, 'label' => $i === 0 && isset(self::VALUE_WORDS[$name]['0']) ? self::VALUE_WORDS[$name]['0'] : (string)$i];
                     } else $range = ['min' => $lo, 'max' => $hi, 'inputType' => 'number'];
                 } else {
                     $options[] = ['value' => $v, 'label' => self::VALUE_WORDS[$name][$v] ?? $v];

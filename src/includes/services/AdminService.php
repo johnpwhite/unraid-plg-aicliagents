@@ -672,6 +672,8 @@ class AdminService {
             'boot_space_critical_pct'           => ['group' => 'storage', 'description' => 'Boot drive critical level, in percent full (60 to 99, default 95). An agent may lower it to warn earlier.'],
             'secret_sweep_file_budget'          => ['group' => 'general', 'description' => 'Files one timed secret sweep reads before it pauses (50 to 10000, default 500). The next sweep continues where it stopped. An agent may lower it to be stricter on the CPU, but only a person can raise it.'],
             'boot_write_limit_pct'              => ['group' => 'storage', 'description' => 'Boot disk write limit, in percent full (80 to 99, default 95): the plugin starts no large write to the boot disk, such as an agent upgrade, that would push the use above this. An agent may lower it to be stricter, but only a person can raise it.'],
+            'approval_max_open_per_workspace'   => ['group' => 'general', 'description' => 'The most approval requests that one agent workspace may have open at the same time, 0 to 50 (default 5; 0 means no limit). The next request is refused. An identical request joins the open one. An agent may lower it, but only a person can raise it or set 0. A workspace can override it.'],
+            'approval_expiry_days'              => ['group' => 'general', 'description' => 'Days after which an approval request that nobody answered ends as Expired and nothing is done, 0 to 365 (default 7; 0 means never). Only a person can change it: an agent cannot, not even to a shorter time. A workspace can override it.'],
             'boot_fill_warn_hours'              => ['group' => 'storage', 'description' => 'Warn when the boot drive may fill within this many hours (0 to 72, default 12; 0 turns the warning off). An agent may raise the value but cannot turn the warning off.'],
 
             // RESPONSIVE_PRIORITY.md
@@ -1203,6 +1205,9 @@ class AdminService {
         'boot_space_critical_pct'         => ['min' => 60, 'max' => 99],
         'boot_fill_warn_hours'            => ['min' => 0, 'max' => 72],
         'boot_write_limit_pct'            => ['min' => 80, 'max' => 99],
+        // APPROVAL_LIMITS.md (#1321): 0 turns the rule off, so only a person may set it (see SETTING_DIRECTION).
+        'approval_max_open_per_workspace' => ['min' => 0, 'max' => 50],
+        'approval_expiry_days'            => ['min' => 0, 'max' => 365],
         // SECRET_GUARD.md "Sweep speed" (#1214): a smaller budget reads fewer files per run.
         'secret_sweep_file_budget'        => ['min' => 50, 'max' => 10000],
     ];
@@ -2191,6 +2196,12 @@ class AdminService {
         'boot_write_limit_pct'            => ['kind' => 'lower', 'whole_number' => true, 'effective' => 'boot_write_limit_pct'],
         // #1214: a lower file budget makes the sweep gentler, so lower is stricter. Plain digits only from an agent.
         'secret_sweep_file_budget'        => ['kind' => 'lower', 'whole_number' => true],
+        // #1321 (APPROVAL_LIMITS.md): fewer open proposals are stricter, and 0 turns the rule off (the loosest). The EFFECTIVE
+        // values are compared (a stored value that the plugin reads as the default counts as the default).
+        'approval_max_open_per_workspace' => ['kind' => 'lower', 'whole_number' => true, 'zero_is_unlimited' => true, 'effective' => 'approval_max_open'],
+        // John, 12 Dec 2026: no tool may change the expiry, not even shorter. A shorter server expiry would end requests
+        // of other workspaces that no person has decided yet.
+        'approval_expiry_days'            => ['kind' => 'person_only'],
     ];
 
     /**
@@ -2323,6 +2334,11 @@ class AdminService {
             if ($n === 0) return $message;           // off is the loosest
             if ($c === 0) return null;                // from off, any hour count is stricter
             return $n < $c ? $message : null;
+        }
+        if (isset($rule['effective']) && $rule['effective'] === 'approval_max_open') {
+            // Compare what the plugin really applies: a stored 99 (out of range) is read as the default 5. 0 (no limit) is the loosest.
+            $rank = static fn(string $v): int => ($n = ApprovalLimitService::effectiveMaxOpen($v)) === 0 ? PHP_INT_MAX : $n;
+            return $rank($new) > $rank($current) ? $message : null;
         }
         if (isset($rule['effective']) && $rule['effective'] === 'boot_write_limit_pct') {
             // Compare what the plugin really applies: a stored 100 or a bad value is read as 95.
@@ -4315,19 +4331,23 @@ class AdminService {
      */
     private static function proposePending(string $tool, string $description, array $params): array {
         $caller = self::callerIdentity();
-        $opId = 'pending_' . preg_replace('/[^a-z0-9_]/', '_', $tool) . '_' . bin2hex(random_bytes(4));
-        // ACTIVITY_TRAY_PLAIN_NOTICES.md R6: the title is a short question; the full
-        // statement of what approval does stays in meta.statement for the block below it.
-        $entry = ActivityService::propose($opId, $tool, $description, $params, $caller,
-            ['label' => self::pendingQuestion($tool, $description, $params)]);
-        if ($entry === null) {
-            return ['error' => 'Could not create the pending approval item.'];
-        }
-        return [
-            'opId'        => $opId,
-            'description' => $description,
-            'message'     => 'Nothing has happened yet. Waiting for a human to Approve or Reject this in the Manager UI, Activity tray.',
-        ];
+        // APPROVAL_LIMITS.md (#1321): the limit check, the join and the row write happen under one cross-process lock.
+        return ApprovalLimitService::guarded((string)$caller['workspaceId'], $tool, $params, $description,
+            static function () use ($tool, $description, $params, $caller): array {
+                $opId = 'pending_' . preg_replace('/[^a-z0-9_]/', '_', $tool) . '_' . bin2hex(random_bytes(4));
+                // ACTIVITY_TRAY_PLAIN_NOTICES.md R6: the title is a short question; the full
+                // statement of what approval does stays in meta.statement for the block below it.
+                $entry = ActivityService::propose($opId, $tool, $description, $params, $caller,
+                    ['label' => self::pendingQuestion($tool, $description, $params)]);
+                if ($entry === null) {
+                    return ['error' => 'Could not create the pending approval item.'];
+                }
+                return [
+                    'opId'        => $opId,
+                    'description' => $description,
+                    'message'     => 'Nothing has happened yet. Waiting for a human to Approve or Reject this in the Manager UI, Activity tray.',
+                ];
+            });
     }
 
     /**
@@ -4360,6 +4380,10 @@ class AdminService {
                     CommandApprovalService::expire($peek);
                     return ['error' => 'This request is older than 30 minutes, so it expired. Nothing was typed.'];
                 }
+            } elseif (ApprovalLimitService::isExpired($peek)) {
+                // APPROVAL_LIMITS.md R3: an old proposal ends "Expired" and nothing runs, even when the sweep has not seen it yet.
+                ApprovalLimitService::expire($peek);
+                return ['error' => 'This request expired because nobody answered it in time. Nothing was done. Ask the agent to send it again if you still want it.'];
             }
         }
         $entry = ActivityService::approve($opId);

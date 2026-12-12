@@ -833,6 +833,15 @@ class ActivityService {
             }
         }
 
+        // APPROVAL_LIMITS.md R3 (#1321): a proposal that nobody answered for approval_expiry_days ends "Expired".
+        if (class_exists('\AICliAgents\Services\ApprovalLimitService')) {
+            try {
+                \AICliAgents\Services\ApprovalLimitService::sweepExpired();
+            } catch (\Throwable $e) {
+                // Best-effort — the next sweep tries again.
+            }
+        }
+
         return $counts;
     }
 

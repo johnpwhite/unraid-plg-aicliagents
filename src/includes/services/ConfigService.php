@@ -94,6 +94,10 @@ class ConfigService {
             'boot_fill_warn_hours' => '12',
             // #1203 (BOOT_DISK_SPACE.md R8): a large write to the boot disk keeps the use at or below this percent. 80 to 99.
             'boot_write_limit_pct' => '95',
+            // APPROVAL_LIMITS.md (#1321): an agent workspace holds at most this many open approval proposals (0 = no limit),
+            // and an unanswered proposal ends "Expired" after this many days (0 = never). Person-only to loosen.
+            'approval_max_open_per_workspace' => '5',
+            'approval_expiry_days' => '7',
             // BOOT_DISK_SPACE.md R4: 1 = each agent keeps its previous version for rollback;
             // 0 = only the version in use stays (saves space on the boot disk).
             'keep_previous_version' => '1',
@@ -856,7 +860,8 @@ class ConfigService {
             }
         }
         // #982 slice 5: the days to keep the source copy (1 to 90) and the move rate limit (0 to 10000 MB per second, 0 = no limit). A bad value becomes the default.
-        foreach (['move_keep_days' => [1, 90, 14], 'move_bandwidth_mbps' => [0, 10000, 0]] as $moveKey => [$moveMin, $moveMax, $moveDefault]) {
+        // APPROVAL_LIMITS.md (#1321): the open-proposal limit (0 to 50) and the expiry in days (0 to 365); 0 turns the rule off.
+        foreach (['move_keep_days' => [1, 90, 14], 'move_bandwidth_mbps' => [0, 10000, 0], 'approval_max_open_per_workspace' => [0, 50, 5], 'approval_expiry_days' => [0, 365, 7]] as $moveKey => [$moveMin, $moveMax, $moveDefault]) {
             if (array_key_exists($moveKey, $newConfig)) {
                 $moveRaw = $newConfig[$moveKey];
                 $moveOk = is_scalar($moveRaw) && preg_match('/^\\d{1,5}$/D', (string)$moveRaw) === 1 && (int)$moveRaw >= $moveMin && (int)$moveRaw <= $moveMax;

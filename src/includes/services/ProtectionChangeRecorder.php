@@ -39,6 +39,9 @@ final class ProtectionChangeRecorder {
         'guard_allow_git_index'         => 'Allow git index reads through the guard',
         // BOOT_DISK_SPACE.md R8 (#1203).
         'boot_write_limit_pct'          => 'Boot disk write limit (percent)',
+        // APPROVAL_LIMITS.md (#1321).
+        'approval_max_open_per_workspace' => 'Open approval requests for each workspace',
+        'approval_expiry_days'          => 'Days before an unanswered approval request expires',
         // RELAY_NOTICE_WORDING.md (#1082): a direct message mode and custom typed notice.
         'relay_dm_mode'                 => 'Relay direct-message handling',
         'relay_dm_act_custom'           => 'Relay direct-message notice text',
@@ -214,6 +217,8 @@ final class ProtectionChangeRecorder {
         'relay_notifications_mirrored' => ['0' => 'Off', '1' => 'On'],
         'relay_dm_mode' => ['act' => 'Act if it fits', 'data' => 'Information only'],
         'quota_injection_hold' => ['0' => 'Off', '1' => 'On'],
+        'approval_max_open_per_workspace' => ['0' => 'No limit'],
+        'approval_expiry_days' => ['0' => 'Never expires'],
         'notebook_change_notices' => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
         'transient_error_continue' => ['recommended' => 'Recommended agents', 'all' => 'All agents', 'off' => 'Off'],
         'backup_quiesce' => ['cold' => 'Cold (sessions close first)', 'warm' => 'Warm (live copy)'],

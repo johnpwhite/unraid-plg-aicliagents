@@ -1018,18 +1018,23 @@ class NotebookService {
             // ACTIVITY_TRAY_PLAIN_NOTICES.md R6: the tray title is a short question; the full
             // statement of what approval does goes in meta.statement, for the block under the title.
             $question = 'Remove the Notebook file "' . $rec['meta']['title'] . '" for good?';
-            if (self::$activitySink !== null) {
-                (self::$activitySink)($opId, $tool, $question, $params, $caller, $desc);
-                $entry = true;
-            } else {
-                if (!class_exists('AICliAgents\Services\ActivityService', false)) require_once __DIR__ . '/ActivityService.php';
-                $entry = ActivityService::propose($opId, $tool, $desc, $params, $caller, ['label' => $question]);
-            }
-            if ($entry === null) return ['error' => 'Could not create the pending approval item.'];
-            return [
-                'opId' => $opId, 'description' => $desc,
-                'message' => 'Nothing has been removed. Waiting for a person to Approve or Reject this in the Manager UI, Activity tray.',
-            ];
+            // APPROVAL_LIMITS.md (#1321): the limit check, the join and the row write happen under one cross-process lock,
+            // and they run also when a test replaces the tray writer ($activitySink).
+            if (!class_exists('AICliAgents\Services\ApprovalLimitService', false)) require_once __DIR__ . '/ApprovalLimitService.php';
+            return ApprovalLimitService::guarded($caller['workspaceId'], $tool, $params, $desc, function () use ($opId, $tool, $question, $params, $caller, $desc): array {
+                if (self::$activitySink !== null) {
+                    (self::$activitySink)($opId, $tool, $question, $params, $caller, $desc);
+                    $entry = true;
+                } else {
+                    if (!class_exists('AICliAgents\Services\ActivityService', false)) require_once __DIR__ . '/ActivityService.php';
+                    $entry = ActivityService::propose($opId, $tool, $desc, $params, $caller, ['label' => $question]);
+                }
+                if ($entry === null) return ['error' => 'Could not create the pending approval item.'];
+                return [
+                    'opId' => $opId, 'description' => $desc,
+                    'message' => 'Nothing has been removed. Waiting for a person to Approve or Reject this in the Manager UI, Activity tray.',
+                ];
+            });
         } catch (\Throwable $e) {
             self::log('purgeRequest failed: ' . $e->getMessage());
             return ['error' => 'The purge request could not be created.'];

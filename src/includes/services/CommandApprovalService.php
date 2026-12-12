@@ -158,36 +158,45 @@ class CommandApprovalService
         if ($pending !== null) {
             return self::pendingResult($pending, $targetId, true);
         }
+        // APPROVAL_LIMITS.md (#1321): the command request keeps its own join and 30 minute expiry; the open-request limit is
+        // shared, and the check, the join and the row write happen under one cross-process lock.
+        $r = ApprovalLimitService::guarded($caller, self::TOOL, $params, '', function () use ($targetId, $caller, $line, $key, $params, $name, $agentId): array {
+            $callerRec = SpawnService::findRecord($caller);
+            $callerName = $callerRec !== null ? trim((string)($callerRec['name'] ?? '')) : '';
+            if ($callerName === '') $callerName = $caller;
+            $callerKind = $callerRec !== null ? UtilityService::trayAgentName((string)($callerRec['agentId'] ?? '')) : '';
+            $kind = UtilityService::trayAgentName($agentId);
 
-        $callerRec = SpawnService::findRecord($caller);
-        $callerName = $callerRec !== null ? trim((string)($callerRec['name'] ?? '')) : '';
-        if ($callerName === '') $callerName = $caller;
-        $callerKind = $callerRec !== null ? UtilityService::trayAgentName((string)($callerRec['agentId'] ?? '')) : '';
-        $kind = UtilityService::trayAgentName($agentId);
+            $shown = mb_strlen($line) > 60 ? mb_substr($line, 0, 59) . '…' : $line;
+            $label = 'Run "' . $shown . '" in ' . $name . '?';
+            $description = "$callerName wants to type this line into the $kind workspace \"$name\" and press Enter: $line";
+            $opId = 'pending_send_command_' . bin2hex(random_bytes(4));
+            $card = [
+                'subject' => ['name' => $line, 'detail' => 'To be typed into ' . $name],
+                'facts' => [
+                    ['label' => 'From', 'value' => $callerName . ($callerKind !== '' ? " ($callerKind)" : '')],
+                    ['label' => 'To', 'value' => "$name ($kind)"],
+                ],
+                'effect' => 'Allow once types the line now. Always allow types it now and lets ' . $callerName . ' send "' . $key
+                    . '" to ' . $name . ' without asking again. Block types nothing.',
+                'actions' => ['once', 'always', 'block'],
+            ];
+            $entry = ActivityService::propose($opId, self::TOOL, $description, $params,
+                ['workspaceId' => $caller, 'agentId' => (string)($callerRec['agentId'] ?? ''), 'name' => $callerName],
+                ['label' => $label, 'card' => $card]);
+            if ($entry === null) return ['error' => 'Could not create the pending approval item.'];
 
-        $shown = mb_strlen($line) > 60 ? mb_substr($line, 0, 59) . '…' : $line;
-        $label = 'Run "' . $shown . '" in ' . $name . '?';
-        $description = "$callerName wants to type this line into the $kind workspace \"$name\" and press Enter: $line";
-        $opId = 'pending_send_command_' . bin2hex(random_bytes(4));
-        $card = [
-            'subject' => ['name' => $line, 'detail' => 'To be typed into ' . $name],
-            'facts' => [
-                ['label' => 'From', 'value' => $callerName . ($callerKind !== '' ? " ($callerKind)" : '')],
-                ['label' => 'To', 'value' => "$name ($kind)"],
-            ],
-            'effect' => 'Allow once types the line now. Always allow types it now and lets ' . $callerName . ' send "' . $key
-                . '" to ' . $name . ' without asking again. Block types nothing.',
-            'actions' => ['once', 'always', 'block'],
-        ];
-        $entry = ActivityService::propose($opId, self::TOOL, $description, $params,
-            ['workspaceId' => $caller, 'agentId' => (string)($callerRec['agentId'] ?? ''), 'name' => $callerName],
-            ['label' => $label, 'card' => $card]);
-        if ($entry === null) return ['error' => 'Could not create the pending approval item.'];
-
-        self::record('requested', $targetId, $agentId, $name, $caller, $line, $key);
-        // The notification text can reach a web page: the angle brackets and the ampersand are encoded.
-        SpawnService::systemNotify('A command waits for your answer', htmlspecialchars("$callerName wants to run $line in $name ($kind)", ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'));
-        return self::pendingResult($entry, $targetId, false);
+            self::record('requested', $targetId, $agentId, $name, $caller, $line, $key);
+            // The notification text can reach a web page: the angle brackets and the ampersand are encoded.
+            SpawnService::systemNotify('A command waits for your answer', htmlspecialchars("$callerName wants to run $line in $name ($kind)", ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+            return self::pendingResult($entry, $targetId, false);
+        });
+        if (isset($r['error'])) return $r;
+        if (!empty($r['joined']) && !isset($r['status'])) {
+            $open = ActivityService::get((string)($r['opId'] ?? ''));
+            if ($open !== null) return self::pendingResult($open, $targetId, true);
+        }
+        return $r;
     }
 
     /** @param array<string,mixed> $entry @return array<string,mixed> */
