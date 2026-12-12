@@ -1249,17 +1249,11 @@ PRIOEOF
     fi
     printf 'export NODE_OPTIONS=%q\n' "--max-old-space-size=$MEM_LIMIT" >> "$RUN_SCRIPT"
 
-    # D-59: Prevent Auto-Updates on Launch (agent-specific)
-    # Only set the disable variable for the agent actually being launched.
+    # D-59: Prevent Auto-Updates on Launch. The verified switch of each agent lives only in the registry
+    # (`default_envs`, AGENT_SELF_UPDATE_SUPPRESSION.md). #1112: the per-agent case that stood here set four
+    # unverified names (Gemini, Kilo, Pi, NanoCoder) and drifted from the registry; it is gone.
     printf 'export DISABLE_AUTOUPDATER=1\n' >> "$RUN_SCRIPT"
     printf 'export DISABLE_UPDATE_CHECK=1\n' >> "$RUN_SCRIPT"
-    case "$AGENT_ID" in
-        gemini-cli)  printf 'export GEMINI_CLI_DISABLE_AUTO_UPDATE=true\n' >> "$RUN_SCRIPT" ;;
-        opencode|opencode2) printf 'export OPENCODE_DISABLE_AUTOUPDATE=true\n' >> "$RUN_SCRIPT" ;;
-        nanocoder)   printf 'export NANOCODER_DISABLE_AUTO_UPDATE=1\n' >> "$RUN_SCRIPT" ;;
-        kilocode)    printf 'export KILO_DISABLE_AUTO_UPDATE=1\n' >> "$RUN_SCRIPT" ;;
-        pi-coder)    printf 'export PI_CODER_DISABLE_AUTO_UPDATE=1\n' >> "$RUN_SCRIPT" ;;
-    esac
 
     # 2. Minimalist Logic (Atomic Environment Injection)
     # D-159: Variables are injected PRIOR to the here-doc to prevent environmental leakage
