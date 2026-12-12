@@ -355,7 +355,8 @@ class NotebookService {
             $note = trim((string)preg_replace('/[\x00-\x1f\x7f]+/', ' ', $note));
             if (function_exists('mb_substr')) $note = mb_substr($note, 0, 300); else $note = substr($note, 0, 300);
             $text = 'Please refresh the Notebook note "' . $title . '" (file: ' . $path . ', id ' . $id . '). '
-                . 'Read it again, update it so it matches the current state, and save your answer in the Notebook, not here.'
+                . 'Read it again, update it so it matches the current state, and save your answer in the Notebook, not here. '
+                . 'Read its comments too (aicli_get_artefact returns them): act on what they ask, and answer each open comment with aicli_comment_artefact.'
                 . ($note !== '' ? ' What changed: ' . $note : '');
             $send = $seams['send'] ?? static function (string $ws, string $t): array {
                 if (!class_exists('AICliAgents\Services\AdminService', false)) require_once __DIR__ . '/AdminService.php';
