@@ -226,6 +226,27 @@ class AgentRegistry {
     }
 
     /**
+     * The agent version in the output of its version probe. Pure.
+     *
+     * - A labelled agent version wins over a tool version printed before it ("curl 8.5.0; agent 1.2.3").
+     * - #1282: when the output also holds a build-qualified form of the same version, that form wins, so the recorded
+     *   version uses the same name as the vendor's catalogue. Muse Code prints "Muse Code 1.4.28 (1.4.28-R10562.1)" and
+     *   its manifest names the release 1.4.28-R10562.1.
+     */
+    public static function versionFromProbeOutput(string $out): ?string {
+        $re = '(\d+\.\d+\.\d+(?:[-+][\w.]+)?)';
+        if (preg_match('/\bagent(?:\s+version)?\s*[:=]?\s*v?' . $re . '/i', $out, $m)) $v = $m[1];
+        elseif (preg_match('/' . $re . '/', $out, $m)) $v = $m[1];
+        else return null;
+        if (preg_match_all('/' . $re . '/', $out, $all)) {
+            foreach ($all[1] as $cand) {
+                if (strpos($cand, $v . '-') === 0 || strpos($cand, $v . '+') === 0) return $cand;
+            }
+        }
+        return $v;
+    }
+
+    /**
      * #1084/#1085: the shell command of an agent's version probe. It runs with
      * the agent's own `default_envs`, so a self-update switch kept there (for
      * example MUSE_NO_AUTO_UPDATE, KIMI_CODE_NO_AUTO_UPDATE) also applies to

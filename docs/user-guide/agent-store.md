@@ -150,6 +150,8 @@ The **Version** chip opens a panel with the release channel and a list of versio
 
 Expect: the plugin opens the confirm box at once. A newer version is an **Upgrade**. An older version is a **Downgrade**. The same version is a **Reinstall**. Choosing a version never changes the channel.
 
+The installed version uses the same name as the list. For Muse Code, both show the build name, for example `v1.4.28-R10562.1`. So the installed release shows **Reinstall** and never **Downgrade**.
+
 The list hides versions that are built for other systems, such as Windows, macOS or ARM processors, because they cannot run on Unraid. On the **Stable** channel the list hides alpha, beta, canary, nightly and release-candidate builds. When no version fits the channel, the list says "No versions available on this channel".
 
 ### Release channels
@@ -505,6 +507,7 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-11** — Muse Code shows the same version name as its list of versions, so the picker offers **Reinstall** and not **Downgrade** for the installed release. Spec `docs/specs/AGENT_VERSION_PROBE.md`, issue #1282.
 - **2026-12-10** — The card of an agent that is not installed lists the variables and secrets it still keeps, and **Remove** deletes one. Spec `docs/specs/ENV_AND_SECRETS_TIERS.md`, issue #1230.
 - **2026-11-30** — Ctrl-C then Enter in a Muse Code, Kimi Code or Grok Build pane resumes the same conversation, and **New workspace** lists their earlier conversations. Spec `docs/specs/RESUME_IDENTITY_PER_WORKSPACE.md`, issues #1127, #1134.
 - **2026-11-25** — New setting **Automatic updates for script-installed agents** (Settings, Protections), Off by default: the plugin does not reinstall a script-installed agent by itself. Press **Install** or **Upgrade** on the card. Spec `docs/specs/NON_NPM_INSTALLER.md`, issue #996.

@@ -218,12 +218,9 @@ class GithubReleaseSource implements AgentSource {
             // #1084/#1085: the probe runs with the agent's default_envs.
             $cmd = AgentRegistry::versionProbeCommand($agent, $bin);
             $out = @shell_exec($cmd) ?: '';
-            // Some probes print a tool dependency before the agent version
-            // (for example: "curl 8.5.0; agent 1.2.3"). Prefer the labelled
-            // agent version, then keep the first-version fallback for legacy
-            // output that has no label.
-            if (preg_match('/\bagent(?:\s+version)?\s*[:=]?\s*v?(\d+\.\d+\.\d+(?:[-+][\w.]+)?)/i', $out, $m)) return $m[1];
-            if (preg_match('/(\d+\.\d+\.\d+(?:[-+][\w.]+)?)/', $out, $m)) return $m[1];
+            // The shared parser: a labelled agent version first, the build-qualified form of it when printed too (#1282).
+            $v = AgentRegistry::versionFromProbeOutput($out);
+            if ($v !== null) return $v;
         }
         if (file_exists("$agentDir/VERSION")) {
             $v = trim((string)@file_get_contents("$agentDir/VERSION"));
