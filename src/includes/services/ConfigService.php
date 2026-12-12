@@ -3209,7 +3209,45 @@ class ConfigService {
      * Record a conversation for a workspace. The folder pointer is always updated
      * (it serves the NEXT workspace on this folder) and names its owner.
      */
-    public static function saveResumeId($path, $agentId, $chatId, ?string $sessionId = null) {
+    /**
+     * #1116 (binding record v2, SESSION_MANAGEMENT_DESIGN.md section 2): how sure the plugin is of a conversation id,
+     * by where it came from. Additive only in this slice: the record says it; no rule reads it yet.
+     */
+    public const BINDING_CONFIDENCE = ['native-api' => 'high', 'hook' => 'high', 'person' => 'high', 'moved' => 'high',
+        'screen' => 'medium', 'disk-guess' => 'low', 'unknown' => 'low'];
+
+    /**
+     * #1116: the v2 fields of a workspace's binding record, from the previous record and this save.
+     * bound_at stays while the conversation stays; a new conversation starts a new bound_at and the old one goes to
+     * `history` (newest last, at most 10). Pure.
+     * @param array<string,mixed>|null $previous
+     * @return array<string,mixed>
+     */
+    public static function bindingV2Fields(?array $previous, string $chatId, string $source, string $agentVersion, int $now): array
+    {
+        $source = array_key_exists($source, self::BINDING_CONFIDENCE) ? $source : 'unknown';
+        $prevChat = is_array($previous) ? (string)($previous['chat_id'] ?? '') : '';
+        $history = is_array($previous['history'] ?? null) ? array_values($previous['history']) : [];
+        $boundAt = $now;
+        if ($prevChat !== '' && $prevChat === $chatId) {
+            $boundAt = (int)($previous['bound_at'] ?? $previous['saved_at'] ?? $now);
+        } elseif ($prevChat !== '') {
+            $history[] = ['chat_id' => $prevChat, 'until' => $now, 'reason' => 'replaced'];
+            $history = array_slice($history, -10);
+        }
+        return [
+            'schema' => 2,
+            'source' => $source,
+            'confidence' => self::BINDING_CONFIDENCE[$source],
+            'agent_version' => $agentVersion,
+            'bound_at' => $boundAt,
+            'verified_at' => $now,
+            'state' => 'bound',
+            'history' => $history,
+        ];
+    }
+
+    public static function saveResumeId($path, $agentId, $chatId, ?string $sessionId = null, string $source = 'unknown') {
         $sid = (string)($sessionId ?? '');
         $now = time();
         // #988: a close races the removal of the workspace. A workspace that is being deleted or
@@ -3228,8 +3266,12 @@ class ConfigService {
         $ok = AtomicWriteService::writeJson(self::getResumeFilePath($path, $agentId),
             ['chat_id' => $chatId, 'saved_at' => $now, 'owner' => $sid]);
         if ($sid !== '') {
-            $ok = AtomicWriteService::writeJson(self::getSessionResumeFilePath($sid),
-                ['chat_id' => $chatId, 'path' => (string)$path, 'agent' => (string)$agentId, 'saved_at' => $now]) && $ok;
+            $file = self::getSessionResumeFilePath($sid);
+            $version = '';
+            try { $version = (string)AgentRegistry::getInstalledVersion((string)$agentId); } catch (\Throwable $e) { /* unknown */ }
+            $ok = AtomicWriteService::writeJson($file,
+                ['chat_id' => $chatId, 'path' => (string)$path, 'agent' => (string)$agentId, 'saved_at' => $now]
+                + self::bindingV2Fields(self::readResumeJson($file), (string)$chatId, $source, $version, $now)) && $ok;
         }
         return $ok;
     }
@@ -3250,7 +3292,7 @@ class ConfigService {
                 . " attributed on a folder another open workspace shares", LogService::LOG_INFO, 'ConfigService');
             return false;
         }
-        return (bool)self::saveResumeId($path, $agentId, $chatId, $sessionId);
+        return (bool)self::saveResumeId($path, $agentId, $chatId, $sessionId, 'disk-guess');
     }
 
     /** "Start as new": drop this workspace's record, and the folder pointer only if it is ours to drop. */

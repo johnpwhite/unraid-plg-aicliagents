@@ -1756,7 +1756,7 @@ class TerminalHandler {
                 $sidForResume = self::sessionIdFromSessionName($sessName, $agentId);
                 $resumeSaved = $fromDisk
                     ? \AICliAgents\Services\ConfigService::saveDiskFallbackResumeId($path, $agentId, $capturedId, $sidForResume)
-                    : (bool)\AICliAgents\Services\ConfigService::saveResumeId($path, $agentId, $capturedId, $sidForResume);
+                    : (bool)\AICliAgents\Services\ConfigService::saveResumeId($path, $agentId, $capturedId, $sidForResume, 'screen');
                 if ($resumeSaved) aicli_log("captureResumeForClose: saved resume_id=$capturedId for (workspace=$path, agent=$agentId) | $ctx", AICLI_LOG_INFO, "TerminalHandler");
             } else {
                 aicli_log("captureResumeForClose: captured resume_id=$capturedId but could not save (missing workspace or agent) | $ctx", AICLI_LOG_WARN, "TerminalHandler");

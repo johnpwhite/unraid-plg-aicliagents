@@ -72,7 +72,7 @@ final class RegistryMoveHistoryStep implements MoveHistoryStep {
         $this->items[$token] = ['ctx' => $tctx, 'agent' => $agent, 'path' => $path, 'resume' => false];
         $saved = self::$saveResume !== null
             ? (bool)(self::$saveResume)($path, $agent, $chat, $newId)
-            : (bool)ConfigService::saveResumeId($path, $agent, $chat, $newId);
+            : (bool)ConfigService::saveResumeId($path, $agent, $chat, $newId, 'moved');
         if (!$saved) {
             $this->undo([$token]);
             return ['ok' => false, 'error' => 'resume_not_written'];
