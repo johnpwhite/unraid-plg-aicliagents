@@ -90,7 +90,10 @@ class NotebookNotifyService
                     elseif ((int)($c['fail'] ?? 0) > (int)($b['fail'] ?? 0)) $event = 'checklist_fail';
                     break;
                 case 'notebook_comment':
-                    $event = 'comment';
+                    // #1281: a comment that is kept in the durable queue gets its own notice with the comment text. No second line.
+                    $cm = (array)($reply['comment'] ?? []);
+                    $last = !empty($cm['replies']) ? (array)end($cm['replies']) : $cm;
+                    if (empty($last['delivery'])) $event = 'comment';
                     break;
                 case 'notebook_secret_set':
                     if (($after['type'] ?? '') === 'connection') $event = 'connection';

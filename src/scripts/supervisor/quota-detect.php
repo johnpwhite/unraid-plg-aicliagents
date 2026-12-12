@@ -18,14 +18,19 @@ use AICliAgents\Services\QuotaDetectionService;
 
 if (class_exists(EventActor::class)) EventActor::$override = ['type' => 'system'];
 
-try {
-    QuotaDetectionService::pollAll();
-} catch (\Throwable $e) {
-    // Quota observation is advisory and must never disturb the supervisor.
+// --drain-only (NOTEBOOK_COMMENT_DELIVERY.md R7): the supervisor passes it when the quota detection switch is off. The queue of held input
+// is more than a quota hold now (Notebook comments wait in it), so it is still drained; no terminal is read.
+$drainOnly = in_array('--drain-only', $argv ?? [], true);
+if (!$drainOnly) {
+    try {
+        QuotaDetectionService::pollAll();
+    } catch (\Throwable $e) {
+        // Quota observation is advisory and must never disturb the supervisor.
+    }
 }
 // QUOTA_INJECTION_HOLD.md: give each reset probe its verdict, then deliver what was held. Never disturbs the supervisor either.
 try {
-    \AICliAgents\Services\QuotaHoldService::drainTick();
+    \AICliAgents\Services\QuotaHoldService::drainTick($drainOnly);
 } catch (\Throwable $e) {
 }
 exit(0);

@@ -5,7 +5,7 @@
  *     <description>AJAX handler for the Notebook drawer (docs/specs/ARTEFACTS.md,
  *     docs/specs/ARTEFACTS_CONTRACT.md section 5): every notebook_* action. Reads: info, list,
  *     get, search, history, comments, backlinks, templates, wiki_index. Writes: lock (a person locks a page so agents may only comment), create, save, patch, move, pin,
- *     archive, restore, item_state, answer, comment, comment_resolve, mark_read, secret_set,
+ *     archive, restore, item_state, answer, comment, comment_resolve, comment_resend, mark_read, secret_set,
  *     secret_reveal, secret_clear, check_url, asset_upload, import, share, read_aloud. Two RAW
  *     actions stream bytes instead of JSON: notebook_asset (an image, video, audio or PDF inside the
  *     notebook's assets/ folder) and notebook_export (a download), dispatched through rawAsset() and
@@ -155,6 +155,11 @@ class NotebookHandler
                 }
                 case 'notebook_comment_resolve':
                     return self::reply(NotebookService::resolveComment($ctx, $aid, self::str('commentId'), self::flag('resolved'), $author));
+                case 'notebook_comment_resend': {
+                    // NOTEBOOK_COMMENT_DELIVERY.md R4: a person only. The browser author is always a person; no agent tool calls this.
+                    $ri = self::str('reply');
+                    return self::reply(\AICliAgents\Services\NotebookCommentDelivery::resend($ctx, $aid, self::str('commentId'), $ri === '' ? null : max(0, (int)$ri)));
+                }
                 case 'notebook_mark_read': {
                     $all = self::flag('all');
                     return self::reply(NotebookService::markRead($ctx, $all ? null : $aid, $all));
@@ -206,7 +211,7 @@ class NotebookHandler
             'notebook_info', 'notebook_list', 'notebook_get', 'notebook_search', 'notebook_history', 'notebook_comments',
             'notebook_backlinks', 'notebook_templates', 'notebook_wiki_index', 'notebook_asset', 'notebook_export', 'notebook_lock', 'notebook_remove',
             'notebook_create', 'notebook_save', 'notebook_patch', 'notebook_move', 'notebook_pin', 'notebook_archive',
-            'notebook_restore', 'notebook_item_state', 'notebook_answer', 'notebook_comment', 'notebook_comment_resolve',
+            'notebook_restore', 'notebook_item_state', 'notebook_answer', 'notebook_comment', 'notebook_comment_resolve', 'notebook_comment_resend',
             'notebook_mark_read', 'notebook_secret_set', 'notebook_secret_reveal', 'notebook_secret_clear',
             'notebook_check_url', 'notebook_asset_upload', 'notebook_import', 'notebook_share', 'notebook_read_aloud',
             'notebook_read_plan', 'notebook_read_clip', 'notebook_request_refresh', 'notebook_wiki_projects',

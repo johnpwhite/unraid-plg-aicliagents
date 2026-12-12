@@ -393,22 +393,96 @@ final class QuotaHoldService
     /**
      * Keep an input for later. At more than QUEUE_MAX items the oldest is dropped and the tray says so.
      *
+     * $ref (optional) says which stored thing the text is about, for example a Notebook comment
+     * (docs/specs/NOTEBOOK_COMMENT_DELIVERY.md). The drain tells the owner of the ref when the text was typed (sent)
+     * and when the item was dropped (failed), so the person sees the truth.
+     *
+     * @param array<string,mixed>|null $ref
      * @return array{queued:bool,count:int}
      */
-    public static function enqueue(string $workspaceId, string $text, bool $enter, string $source, string $actor = ''): array
+    public static function enqueue(string $workspaceId, string $text, bool $enter, string $source, string $actor = '', ?array $ref = null, bool $pasted = false): array
     {
-        $dropped = 0;
+        $droppedItems = [];
         // The queue is a file on disk: the text goes through the redaction of the plugin first, like every text that is stored.
         try { $text = RedactionService::redact($text); } catch (\Throwable $e) { /* the text was checked by sendInput already */ }
-        $count = self::withQueueLock(function () use ($workspaceId, $text, $enter, $source, $actor, &$dropped): int {
+        $count = self::withQueueLock(function () use ($workspaceId, $text, $enter, $source, $actor, $ref, $pasted, &$droppedItems): int {
             $items = self::queueItems($workspaceId);
-            $items[] = ['id' => bin2hex(random_bytes(6)), 'text' => $text, 'enter' => $enter, 'source' => $source, 'actor' => $actor, 'queued_at' => self::now()];
-            while (count($items) > self::QUEUE_MAX) { array_shift($items); $dropped++; }
+            $item = ['id' => bin2hex(random_bytes(6)), 'text' => $text, 'enter' => $enter, 'source' => $source, 'actor' => $actor, 'queued_at' => self::now()];
+            if ($ref !== null) $item['ref'] = $ref;
+            // pasted: the text is already on the input line of the pane (sendInput said pasted_unsent). The drain sends Enter only.
+            if ($pasted) $item['pasted'] = true;
+            $items[] = $item;
+            while (count($items) > self::QUEUE_MAX) { $droppedItems[] = array_shift($items); }
             self::saveQueue($workspaceId, $items);
             return count($items);
         });
-        if ($dropped > 0) self::droppedNotice($workspaceId, $dropped, 'the queue is full');
+        if ($droppedItems !== []) {
+            self::droppedNotice($workspaceId, count($droppedItems), 'the queue is full');
+            foreach ($droppedItems as $d) self::tellRef($d, 'failed', 'the list of waiting messages was full');
+        }
         return ['queued' => true, 'count' => (int)$count];
+    }
+
+    /**
+     * Tell the owner of an item's ref that the item was typed (sent) or dropped (failed). Best effort: a fault here never stops the drain.
+     * @param array<string,mixed> $item
+     */
+    private static function tellRef(array $item, string $state, string $reason = ''): bool
+    {
+        if (!is_array($item['ref'] ?? null)) return true;
+        try {
+            $ok = NotebookCommentDelivery::mark($item['ref'], $state, $reason);
+        } catch (\Throwable $e) {
+            $ok = false;
+        }
+        if (!$ok && function_exists('aicli_log')) {
+            aicli_log('The delivery record of a queued Notebook comment could not be set to ' . $state . ' (the item stays or is dropped, the reconcile covers it).', defined('AICLI_LOG_WARN') ? AICLI_LOG_WARN : 1, 'QuotaHoldService');
+        }
+        return $ok;
+    }
+
+    /** The reason shown to the person for an item that was dropped after too many failed tries. */
+    private static function dropReason(array $item): string
+    {
+        if (!empty($item['pasted'])) return "The text was typed but sending it could not be confirmed. Check the agent's screen before you send it again.";
+        return 'the agent did not accept it after ' . self::DRAIN_MAX_TRIES . ' tries';
+    }
+
+    /** Clock for the callers that keep their own records of the queue (the same clock as the queue). */
+    public static function clock(): int { return self::now(); }
+
+    /** The text of this item went into the pane; only the note to its ref is missing. */
+    private static function markTyped(string $workspaceId, string $itemId): void
+    {
+        self::withQueueLock(function () use ($workspaceId, $itemId): void {
+            $items = self::queueItems($workspaceId);
+            foreach ($items as &$i) {
+                if ((string)($i['id'] ?? '') === $itemId) $i['typed'] = true;
+            }
+            unset($i);
+            self::saveQueue($workspaceId, $items);
+        });
+    }
+
+    /** Every ref key that a queue holds now. @return array<string,true> */
+    private static function queuedRefKeys(): array
+    {
+        $keys = [];
+        foreach (glob(self::dir() . '/queue-*.json') ?: [] as $f) {
+            $d = json_decode((string)@file_get_contents($f), true);
+            foreach ((is_array($d['items'] ?? null) ? $d['items'] : []) as $i) {
+                if (is_array($i['ref'] ?? null)) $keys[NotebookCommentDelivery::keyOf($i['ref'])] = true;
+            }
+        }
+        return $keys;
+    }
+
+    /** Comments that wait with no item in any queue turn to failed, at most once in 10 minutes (NOTEBOOK_COMMENT_DELIVERY.md). */
+    private static function reconcileComments(): void
+    {
+        try {
+            NotebookCommentDelivery::reconcile(self::now(), static fn(): array => self::queuedRefKeys());
+        } catch (\Throwable $e) { /* advisory */ }
     }
 
     private static function droppedNotice(string $workspaceId, int $n, string $why): void
@@ -438,10 +512,14 @@ final class QuotaHoldService
     /**
      * One tick: judge the probes, then deliver at most one queued item for each workspace whose limit is clear, then wake the Relay.
      * It stops for a workspace as soon as the limit returns. Safe to call often.
+     *
+     * $drainOnly (quota detection is switched off, NOTEBOOK_COMMENT_DELIVERY.md R7): only the queue is delivered. The probes and the
+     * Relay wake belong to the usage-limit hold and are skipped. The plugin cannot see a usage limit then, so "delivered" means typed.
      */
-    public static function drainTick(): void
+    public static function drainTick(bool $drainOnly = false): void
     {
-        self::judgeProbes();
+        if (!$drainOnly) self::judgeProbes();
+        self::reconcileComments();
         $files = glob(self::dir() . '/queue-*.json') ?: [];
         $workspaces = [];
         foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $s) {
@@ -463,6 +541,11 @@ final class QuotaHoldService
             // The limit may be back since the last tick: check again before each item.
             if (self::enabledFor($wsId) && self::limitFor($wsId, $agentId) !== null) continue;
             $item = $items[0];
+            // The text was typed on an earlier tick but the owner of its ref could not be told. Tell it again. Never type twice.
+            if (!empty($item['typed'])) {
+                if (self::tellRef($item, 'sent')) self::removeItem($wsId, (string)$item['id']);
+                continue;
+            }
             // An item that was pasted but not sent gets its Enter only. Pasting it again would type the text twice.
             if (!empty($item['pasted'])) {
                 $res = self::$enterSender !== null
@@ -472,6 +555,7 @@ final class QuotaHoldService
                     $tries = self::countFailure($wsId, (string)$item['id']);
                     if ($tries >= self::DRAIN_MAX_TRIES) {
                         self::droppedNotice($wsId, 1, 'it could not be typed after ' . self::DRAIN_MAX_TRIES . ' tries');
+                        self::tellRef($item, 'failed', self::dropReason($item));
                         self::removeItem($wsId, (string)$item['id']);
                     } else {
                         self::clearPasted($wsId, (string)$item['id']);
@@ -486,18 +570,21 @@ final class QuotaHoldService
             }
             $failed = isset($res['error']) && strpos((string)$res['error'], 'too recently') === false && strpos((string)$res['error'], 'not running') === false;
             if (!empty($res['delivered'])) {
-                self::removeItem($wsId, (string)$item['id']);
+                // Tell the owner first and remove the item only when it knew. If it did not, keep the item marked typed: the next tick tells again and never types twice.
+                if (self::tellRef($item, 'sent')) self::removeItem($wsId, (string)$item['id']);
+                else self::markTyped($wsId, (string)$item['id']);
             } elseif ($failed) {
                 // An item is dropped only after DRAIN_MAX_TRIES failed tries, so one bad item never blocks the rest and a short fault loses nothing.
                 $tries = self::countFailure($wsId, (string)$item['id']);
                 if ($tries >= self::DRAIN_MAX_TRIES) {
                     self::droppedNotice($wsId, 1, 'it could not be typed after ' . self::DRAIN_MAX_TRIES . ' tries');
+                    self::tellRef($item, 'failed', self::dropReason($item));
                     self::removeItem($wsId, (string)$item['id']);
                 }
             }
         }
         // After the queue is empty, one Relay wake for each workspace that has pending Relay input.
-        foreach ($workspaces as $wsId => $rec) {
+        foreach ($drainOnly ? [] : $workspaces as $wsId => $rec) {
             if (self::queueItems($wsId) !== []) continue;
             $agentId = (string)($rec['agentId'] ?? '');
             if ($agentId === '' || !self::wasHeld($wsId) || !empty(self::heldMap()[$wsId]['woken'])) continue;
@@ -659,16 +746,18 @@ final class QuotaHoldService
 
     private static function expire(string $workspaceId): void
     {
-        $dropped = 0;
-        self::withQueueLock(function () use ($workspaceId, &$dropped): void {
-            $items = self::queueItems($workspaceId);
-            $keep = array_values(array_filter($items, function (array $i): bool {
-                return self::now() - (int)($i['queued_at'] ?? 0) < self::QUEUE_EXPIRY_SECONDS;
-            }));
-            $dropped = count($items) - count($keep);
-            if ($dropped > 0) self::saveQueue($workspaceId, $keep);
+        $gone = [];
+        foreach (self::queueItems($workspaceId) as $i) {
+            if (self::now() - (int)($i['queued_at'] ?? 0) >= self::QUEUE_EXPIRY_SECONDS) $gone[] = $i;
+        }
+        if ($gone === []) return;
+        // Tell the owners first, then remove. An item whose owner could not be told is still removed (it is 48 hours old); the reconcile covers it.
+        foreach ($gone as $i) self::tellRef($i, 'failed', 'the agent did not take it within 48 hours');
+        $ids = array_map(static fn(array $i): string => (string)($i['id'] ?? ''), $gone);
+        self::withQueueLock(function () use ($workspaceId, $ids): void {
+            self::saveQueue($workspaceId, array_values(array_filter(self::queueItems($workspaceId), static fn(array $i): bool => !in_array((string)($i['id'] ?? ''), $ids, true))));
         });
-        if ($dropped > 0) self::droppedNotice($workspaceId, $dropped, 'older than 48 hours');
+        self::droppedNotice($workspaceId, count($gone), 'older than 48 hours');
     }
 
     /** The count of held items of a workspace: the queue plus pending Relay input. */

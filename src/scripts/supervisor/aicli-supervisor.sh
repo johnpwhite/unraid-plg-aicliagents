@@ -4918,7 +4918,10 @@ _background_jobs_tick() {
 _QUOTA_DETECT_LAST=0
 _quota_detect_tick() {
     [ "$(command -v php)" ] || return 0
-    _feature_switch_on quota_detection_enabled || return 0   # FEATURE_SWITCHES.md (#1010)
+    # FEATURE_SWITCHES.md (#1010): with the switch off nothing reads a terminal. The queue of held input is still drained
+    # (NOTEBOOK_COMMENT_DELIVERY.md R7: Notebook comments wait in it), so the worker runs with --drain-only.
+    local drain_only=""
+    _feature_switch_on quota_detection_enabled || drain_only="--drain-only"
     local now; now=$(date +%s)
     [ $(( now - _QUOTA_DETECT_LAST )) -ge 30 ] || return 0
     _QUOTA_DETECT_LAST="$now"
@@ -4928,7 +4931,7 @@ _quota_detect_tick() {
         if [ -n "${SUP_LOCK_FD:-}" ]; then
             exec {SUP_LOCK_FD}>&-
         fi
-        timeout 20 php -d display_errors=0 "$detector" >/dev/null 2>&1
+        timeout 20 php -d display_errors=0 "$detector" $drain_only >/dev/null 2>&1
     ) || true
 }
 

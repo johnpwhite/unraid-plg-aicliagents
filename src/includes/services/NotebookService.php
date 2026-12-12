@@ -39,6 +39,7 @@ require_once __DIR__ . '/PoolPathService.php';
 require_once __DIR__ . '/SecretService.php';
 require_once __DIR__ . '/EventBus.php';
 require_once __DIR__ . '/PerfTrace.php';
+require_once __DIR__ . '/NotebookCommentDelivery.php';
 
 class NotebookService {
 
@@ -312,6 +313,7 @@ class NotebookService {
             $full['body'] = $rec['body'];
             $full['meta'] = $rec['meta'];
             $full['unresolvedComments'] = self::countUnresolved($ctx, $id);
+            $full['commentsSig'] = self::commentsSig($ctx, $id);
             if ($rec['type'] === 'connection') {
                 $present = [];
                 $vault = self::vaultLoad($ctx);
@@ -336,7 +338,7 @@ class NotebookService {
      * docs/specs/NOTEBOOK_REFRESH_REQUEST.md R2/R3). One message is typed into the workspace
      * terminal through AdminService::sendInput, so the idle-prompt check, the rate limit, the
      * ledger event and the tray entry all apply. The text names the note by title, absolute
-     * path and id. Nothing is queued: a busy agent answers `deferred`.
+     * path and id. A busy agent answers `deferred` and the request is kept in the durable input queue (#1281).
      *
      * @param array<string,mixed> $ctx
      * @param array<string,mixed> $seams optional `send` callable(workspaceId, text): array
@@ -364,9 +366,19 @@ class NotebookService {
             };
             $r = $send((string)$ctx['workspaceId'], $text);
             if (isset($r['error'])) return ['error' => (string)$r['error']];
+            // NOTEBOOK_COMMENT_DELIVERY.md R6: a busy agent does not lose the request. A quota hold already queued it inside sendInput.
+            $queued = !empty($r['queued']);
+            if (!empty($r['deferred']) && !$queued) {
+                // The text was pasted but Enter was not pressed (pasted_unsent): it is on the input line already, so the drain presses Enter only.
+                $pasted = !empty($r['pasted']);
+                $enq = $seams['enqueue'] ?? static fn(string $ws, string $t, bool $p): bool => NotebookCommentDelivery::enqueueNotice($ws, $t, null, true, $p);
+                $queued = (bool)$enq((string)$ctx['workspaceId'], $text, $pasted);
+            }
+            if ($queued) $r['reason'] = 'Queued: the agent gets it when it is free.';
             return [
                 'delivered' => !empty($r['delivered']),
                 'deferred' => !empty($r['deferred']),
+                'queued' => $queued,
                 'reason' => (string)($r['reason'] ?? ''),
                 'chars' => strlen($text),
                 'path' => $path,
@@ -1100,7 +1112,11 @@ class NotebookService {
             if (mb_strlen($ref) > 200) return ['error' => 'The comment reference is longer than 200 characters.'];
             if ($e = self::rateCheck($ctx, $author)) return ['error' => $e];
             $by = ['kind' => ($author['kind'] ?? '') === 'agent' ? 'agent' : 'human', 'name' => (string)($author['name'] ?? '') ?: 'Person'];
-            $res = self::withLock($ctx, function () use ($ctx, $id, $kind, $ref, $text, $parent, $by) {
+            // NOTEBOOK_COMMENT_DELIVERY.md R1, R8: only a person's comment in a workspace notebook goes to the agent, and only while the person's
+            // setting "Tell the agent when I answer in the Notebook" is on (NotebookNotifyService::enabled). Off: no record and no queue.
+            $queueIt = $by['kind'] === 'human' && NotebookNotifyService::enabled() && (($ctx['scope'] ?? '') !== 'global') && (string)($ctx['workspaceId'] ?? '') !== '' && $ctx['workspaceId'] !== 'global';
+            $waiting = $queueIt ? ['state' => 'waiting', 'at' => NotebookFormat::now()] : null;
+            $res = self::withLock($ctx, function () use ($ctx, $id, $kind, $ref, $text, $parent, $by, $waiting) {
                 $rec = self::findRecord($ctx, $id);
                 if ($rec === null) return ['error' => "There is no artefact with id '$id' in this notebook."];
                 if ($fault = self::commentFileFault($ctx, $id)) return ['error' => $fault];
@@ -1110,20 +1126,29 @@ class NotebookService {
                     $found = null;
                     foreach ($doc['comments'] as $i => $c) if (($c['id'] ?? '') === $parent) { $found = $i; break; }
                     if ($found === null) return ['error' => "There is no comment '$parent' on this artefact."];
-                    $doc['comments'][$found]['replies'][] = ['by' => $by, 'at' => $now, 'text' => $text];
+                    $reply = ['by' => $by, 'at' => $now, 'text' => $text];
+                    if ($waiting !== null) $reply['delivery'] = $waiting;
+                    $doc['comments'][$found]['replies'][] = $reply;
                     $out = $doc['comments'][$found];
+                    $cid = (string)$parent;
+                    $replyIndex = count($doc['comments'][$found]['replies']) - 1;
                 } else {
                     do { $cid = 'c_' . bin2hex(random_bytes(4)); $clash = false; foreach ($doc['comments'] as $c) if (($c['id'] ?? '') === $cid) $clash = true; } while ($clash);
                     $out = ['id' => $cid, 'target' => ['kind' => $kind, 'ref' => $ref], 'by' => $by, 'at' => $now, 'text' => $text, 'resolved' => false, 'replies' => []];
+                    if ($waiting !== null) $out['delivery'] = $waiting;
+                    $replyIndex = null;
                     $doc['comments'][] = $out;
                 }
                 if (count($doc['comments']) > 500) return ['error' => 'This artefact already has 500 comments, which is the limit.'];
+                // The index of waiting comments is written BEFORE the comments file: a stop between the two leaves an entry whose comment does not wait, which the reconcile drops.
+                if ($waiting !== null) NotebookCommentDelivery::track(NotebookCommentDelivery::refFor($ctx, $id, (string)$cid, $replyIndex), $ctx);
                 if (!AtomicWriteService::writeJson(self::commentsPath($ctx, $id), $doc)) return ['error' => 'The comment could not be saved.'];
                 self::$gitCache = [];
-                return ['comment' => $out, 'title' => $rec['meta']['title']];
+                return ['comment' => $out, 'title' => $rec['meta']['title'], 'cid' => $cid, 'replyIndex' => $replyIndex];
             });
             if (isset($res['error'])) return $res;
             self::publish($ctx, $id, 'comment', ['title' => (string)$res['title'], 'by' => self::byLabel($author)]);
+            if ($queueIt) NotebookCommentDelivery::queue($ctx, $id, (string)$res['cid'], $res['replyIndex']);
             return ['comment' => $res['comment']];
         } catch (\Throwable $e) {
             return ['error' => 'The comment could not be added.'];
@@ -1152,6 +1177,94 @@ class NotebookService {
             return ['ok' => true, 'comment' => $res['comment']];
         } catch (\Throwable $e) {
             return ['error' => 'The comment could not be changed.'];
+        }
+    }
+
+    /**
+     * NOTEBOOK_COMMENT_DELIVERY.md: what the notice to the agent needs about one comment or reply.
+     * @return array<string,mixed>|array{error:string} title, path (absolute), text, byKind, delivery
+     */
+    public static function commentFacts(array $ctx, string $id, string $commentId, ?int $reply): array {
+        if (isset($ctx['error'])) return $ctx;
+        try {
+            $rec = self::findRecord($ctx, $id);
+            if ($rec === null) return ['error' => "There is no artefact with id '$id' in this notebook."];
+            foreach (self::readComments($ctx, $id)['comments'] as $c) {
+                if (($c['id'] ?? '') !== $commentId) continue;
+                $node = $reply === null ? $c : ($c['replies'][$reply] ?? null);
+                if (!is_array($node)) return ['error' => "There is no reply $reply on comment '$commentId'."];
+                return [
+                    'title' => trim((string)preg_replace('/[\x00-\x1f\x7f]+/', ' ', (string)($rec['meta']['title'] ?? ''))),
+                    'path' => rtrim((string)$ctx['root'], '/') . '/' . ltrim((string)($rec['rel'] ?? ''), '/'),
+                    'text' => (string)($node['text'] ?? ''),
+                    'byKind' => (string)($node['by']['kind'] ?? 'human'),
+                    'delivery' => is_array($node['delivery'] ?? null) ? $node['delivery'] : null,
+                ];
+            }
+            return ['error' => "There is no comment '$commentId' on this artefact."];
+        } catch (\Throwable $e) {
+            return ['error' => 'The comment could not be read.'];
+        }
+    }
+
+    /**
+     * A context for a notebook folder that a stored ref names (the workspace may be gone or may point elsewhere now).
+     * @return array<string,mixed>
+     */
+    public static function contextForRoot(string $root, string $projectPath, string $notebookId, string $workspaceId): array {
+        try {
+            $root = rtrim($root, '/');
+            if (!self::isAbsoluteClean($root)) return ['error' => 'The notebook folder is not an absolute path.'];
+            if (self::unsafeInTest($root)) return ['error' => 'Test guard: this notebook folder is outside the test temp area.'];
+            if (!is_dir($root)) return ['error' => 'The notebook folder is gone.'];
+            return [
+                'root' => $root, 'projectPath' => $projectPath, 'notebookId' => $notebookId, 'scope' => 'notebook',
+                'workspaceId' => $workspaceId, 'name' => basename($root), 'workspaceName' => '', 'settings' => self::settings(),
+            ];
+        } catch (\Throwable $e) {
+            return ['error' => 'The notebook could not be located.'];
+        }
+    }
+
+    /** A short fingerprint of the comments file of one note. It changes when a comment or a delivery record changes (the note file does not). */
+    public static function commentsSig(array $ctx, string $id): string {
+        $f = self::commentsPath($ctx, $id);
+        if (self::commentFileFault($ctx, $id) !== null || !is_file($f)) return '';
+        $h = @md5_file($f);
+        return $h === false ? '' : substr($h, 0, 12);
+    }
+
+    /**
+     * Write the delivery record of one comment or reply, under the Notebook lock. $onlyFrom limits the change to a record that
+     * is in one of those states (null in the list means "no record yet"), and the answer says `skipped` when it was not.
+     * The decision is made inside the lock, so two quick presses of "Send again" change the record once.
+     * @param array<string,mixed> $delivery state, at, reason?
+     * @param list<string|null>|null $onlyFrom
+     * @return array{ok:bool,skipped:bool} ok is false only when the record could not be written (try again later). A comment that is gone counts as ok and skipped.
+     */
+    public static function setCommentDelivery(array $ctx, string $id, string $commentId, ?int $reply, array $delivery, ?array $onlyFrom = null): array {
+        if (isset($ctx['error'])) return ['ok' => false, 'skipped' => false];
+        try {
+            $res = self::withLock($ctx, function () use ($ctx, $id, $commentId, $reply, $delivery, $onlyFrom) {
+                if (self::commentFileFault($ctx, $id) !== null) return ['error' => 'link'];
+                $doc = self::readComments($ctx, $id);
+                foreach ($doc['comments'] as $i => $c) {
+                    if (($c['id'] ?? '') !== $commentId) continue;
+                    if ($reply !== null && !isset($c['replies'][$reply])) return ['ok' => true, 'skipped' => true];
+                    $cur = $reply === null ? ($c['delivery']['state'] ?? null) : ($c['replies'][$reply]['delivery']['state'] ?? null);
+                    if ($onlyFrom !== null && !in_array($cur, $onlyFrom, true)) return ['ok' => true, 'skipped' => true];
+                    if ($reply === null) $doc['comments'][$i]['delivery'] = $delivery; else $doc['comments'][$i]['replies'][$reply]['delivery'] = $delivery;
+                    if (!AtomicWriteService::writeJson(self::commentsPath($ctx, $id), $doc)) return ['error' => 'write'];
+                    self::$gitCache = [];
+                    return ['ok' => true, 'skipped' => false, 'changed' => true];
+                }
+                return ['ok' => true, 'skipped' => true];
+            });
+            if (isset($res['error'])) return ['ok' => false, 'skipped' => false];
+            if (!empty($res['changed'])) self::publish($ctx, $id, 'delivery', ['by' => 'plugin', 'delivery' => (string)($delivery['state'] ?? '')]);
+            return ['ok' => true, 'skipped' => !empty($res['skipped'])];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'skipped' => false];
         }
     }
 

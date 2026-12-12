@@ -157,6 +157,14 @@ Each note has a **Comments** section at the bottom. It starts closed. A chip sho
 
 A comment can point at the whole file, a section, a checklist step, a diagram node, a line, a walkthrough stop or a slide. A step of a checklist has its own comment box.
 
+A comment that you write in the Notebook of a workspace is kept until the agent gets it. A line under your comment says what happened:
+
+- **Waiting for the agent. It gets this comment when it is free.** The comment is saved. The agent is busy, stopped or at its usage limit. It gets the comment when it is ready.
+- **Sent to the agent** with the time. The agent has the comment in its terminal. When usage-limit detection is switched off, the plugin cannot see a usage limit, so "Sent" only means that the text was typed.
+- **Not delivered** with the reason, and a **Send again** button. The agent did not take the comment in 48 hours, or after five tries. Press **Send again** to put it back in the queue.
+
+This needs the setting **Tell the agent when I answer in the Notebook** to be on. When it is off, a comment is only saved and shows no line. The line goes away when an agent answers your comment or when you resolve it. A **Refresh** request to a busy agent is kept in the same way. The message says "Queued: the agent gets it when it is free."
+
 A note is marked **Needs you** when one of these is true:
 
 - An agent marked the note as waiting for you.
@@ -186,7 +194,7 @@ If the setting **Open the Notebook when an agent asks** is on, the drawer opens 
 
 A **Question** card asks for a choice, several choices, yes or no, approve or reject, or a text, number or date. Choose your answers and press **Submit**. Expect: the card shows "Answered". When the setting **Tell the agent when I answer** is on, the Notebook types one short line into the terminal of the workspace. The line names the card. It never holds your answer. The agent reads the answer from the card.
 
-The same setting covers four more actions. The Notebook tells the agent when you finish a checklist, mark a step as failed, add a comment, or save a login on a connection card. A busy agent is not interrupted. The Notebook then says that the answer is saved and that you must tell the agent to read it. Nothing is queued.
+The same setting covers four more actions. The Notebook tells the agent when you finish a checklist, mark a step as failed, add a comment, or save a login on a connection card. A busy agent is not interrupted. The Notebook then says that the answer is saved and that you must tell the agent to read it. A checklist, a failed step and a login are not queued. A comment is different, see below.
 
 ### Pins
 
@@ -372,6 +380,7 @@ A notebook is a folder called notebook in the root of the project. It holds one 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-11** — A comment of a person is kept until the agent gets it and shows Waiting, Sent or Not delivered with Send again; a Refresh request to a busy agent is kept too. Spec `docs/specs/NOTEBOOK_COMMENT_DELIVERY.md`, issue #1281.
 - **2026-11-23** — The Notebook announces agent changes to screen readers, keeps each announcement until the next one, and leaves keyboard focus where it was when a note opens by itself. Spec `docs/specs/NOTEBOOK_CHANGE_NOTICES.md`, issue #1077.
 - **2026-11-16** — The Notebook key is Alt+N. Chrome and Edge keep Ctrl+Shift+N for a private window. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.
 - **2026-11-16** — A diagram can be written in Graphviz. The web preview says when a page cannot be shown in a frame. A board card has **Make a checklist**. Spec `docs/specs/ARTEFACTS.md`, issues #402, #413 and #415.
