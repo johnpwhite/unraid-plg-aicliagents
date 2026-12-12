@@ -942,7 +942,12 @@ class TmuxService {
      */
     public static function notifyRelayActor(string $agentId, string $sessionId, string $topic, string $itemKind = '', string $itemId = ''): array {
         if (!preg_match('/^[a-z][a-z0-9_.-]{1,127}$/D',$topic)) return ['status'=>'error','message'=>'Invalid Relay topic.'];
-        return self::submitFixedRelayNotice($agentId, $sessionId, self::relayActorNotice($topic, $itemKind, $itemId, RelayNoticeWording::resolve($agentId)));
+        RelayDeliveryJournal::setContext('actor');   // #1109
+        try {
+            return self::submitFixedRelayNotice($agentId, $sessionId, self::relayActorNotice($topic, $itemKind, $itemId, RelayNoticeWording::resolve($agentId)));
+        } finally {
+            RelayDeliveryJournal::clearContext();
+        }
     }
 
     /**
@@ -989,7 +994,12 @@ class TmuxService {
         // delivery attempt also drains the backlog for this session.
         self::drainPendingRelay($agentId, $sessionId);
         $notice = self::relayDirectNotice([['id'=>$sender, 'name'=>$senderName]], RelayNoticeWording::resolve($agentId, null, $sessionId));
-        $res = self::submitFixedRelayNotice($agentId, $sessionId, $notice);
+        RelayDeliveryJournal::setContext('direct');   // #1109
+        try {
+            $res = self::submitFixedRelayNotice($agentId, $sessionId, $notice);
+        } finally {
+            RelayDeliveryJournal::clearContext();
+        }
         // Not safe to inject right now (a question/permission/pager is on the pane, or
         // the pane is parked on a dead agent): NEVER press Enter into that — queue the
         // sender so the notice re-fires on the next drain instead of auto-answering the
@@ -1100,13 +1110,18 @@ class TmuxService {
         // R-105: one delivery at a time per session. A web request and the supervisor tick
         // could both pass the "nothing typed yet" checks and type the notice twice. The
         // lock is non-blocking: the loser defers, and the next drain tries again.
+        $t0 = microtime(true);
         $lock = self::takeNoticeLock($agentId, $sessionId);
         if ($lock === null) {
             LogService::log("Relay notice for aicli-agent-$agentId-$sessionId deferred: another delivery is running", LogService::LOG_INFO, 'TmuxService');
-            return ['status'=>'deferred', 'reason'=>'delivery-in-progress'];
+            $res = ['status'=>'deferred', 'reason'=>'delivery-in-progress'];
+            RelayDeliveryJournal::noteAttempt($agentId, $sessionId, $res, $t0);   // #1109: every attempt is counted
+            return $res;
         }
         try {
-            return self::submitFixedRelayNoticeLocked($agentId, $sessionId, $notice, $force);
+            $res = self::submitFixedRelayNoticeLocked($agentId, $sessionId, $notice, $force);
+            RelayDeliveryJournal::noteAttempt($agentId, $sessionId, $res, $t0);
+            return $res;
         } finally {
             @flock($lock, LOCK_UN);
             @fclose($lock);
@@ -3407,6 +3422,7 @@ class TmuxService {
             return ['senders'=>$cur['senders'],'written'=>\AICliAgents\Services\AtomicWriteService::writeJson($file, $cur)];
         });
         if (!is_array($result) || empty($result['written'])) return false;
+        RelayDeliveryJournal::noteQueued($agentId, $sessionId, $reason);   // #1109
         $cur = ['senders'=>(array)($result['senders'] ?? [])];
 
         try {
@@ -3592,10 +3608,22 @@ class TmuxService {
         // queued sender, so submitFixedRelayNotice() finishes this drain without a key.
         if ($gate['ready'] !== true && !in_array($gate['reason'] ?? '', ['own-notice-unsent', 'own-notice-queued'], true)) {
             self::noteRelayWait($sendersMap, (string)($gate['reason'] ?? ''));
+            // #1109: counted once per reason change, not on every tick.
+            RelayDeliveryJournal::recordDeferralOnce($sessionId, $agentId, 'drain', (string)($gate['reason'] ?? 'not-ready'), time());
             return ['status'=>'deferred', 'reason'=>$gate['reason'], 'senders'=>count($entries)];
         }
 
-        $res = self::submitFixedRelayNotice($agentId, $sessionId, self::relayQueuedNotice($agentId, $sessionId, $entries), $force);
+        $firstAt = null;
+        foreach ($sendersMap as $meta) {
+            $t = is_array($meta) ? strtotime((string)($meta['first_at'] ?? $meta['at'] ?? '')) : false;
+            if ($t !== false && ($firstAt === null || $t < $firstAt)) $firstAt = $t;
+        }
+        RelayDeliveryJournal::setContext('drain', (int)($firstAt ?? 0));   // #1109: a typed drain row has its wait
+        try {
+            $res = self::submitFixedRelayNotice($agentId, $sessionId, self::relayQueuedNotice($agentId, $sessionId, $entries), $force);
+        } finally {
+            RelayDeliveryJournal::clearContext();
+        }
         if (($res['status'] ?? '') === 'ok' && ($res['confirmed'] ?? null) === false) {
             // #320: typed, but no Enter took. Keep the queue so the next drain presses
             // Enter on it again (Enter only), and say why on the pill.
