@@ -263,9 +263,9 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 <details>
 <summary>Change history</summary>
 
+- **2026-12-12** — A workspace may leave at most 5 requests waiting, an identical request joins the open one, and an unanswered request expires after 7 days. Both numbers can be changed for the server and for each workspace. Spec `docs/specs/APPROVAL_LIMITS.md`, issue #1321.
 - **2026-12-11** — A parent keeps a list of its sub-agents, and each sub-agent commits under its own git name. Spec `docs/specs/HELPER_LOG.md`, issue #1279.
 - **2026-12-11** — A tool call with an unknown or missing argument is refused in plain words, so an agent never sends half a message. Spec `docs/specs/MCP_ARGUMENT_GUARD.md`, issue #1283.
-- **2026-12-12** — A workspace may leave at most 5 requests waiting, an identical request joins the open one, and an unanswered request expires after 7 days. Both numbers can be changed for the server and for each workspace. Spec `docs/specs/APPROVAL_LIMITS.md`, issue #1321.
 
 - **2026-12-03** — A sub-agent that is still starting shows "Starting…" with its step and no **Start** button, and connects by itself. Spec `docs/specs/DRAWER_LOADING_STATE.md`, issue #1206.
 - **2026-11-27** — A sub-agent start reply may warn that its task names files the sub-agent cannot see. Read the warning and the visible paths. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #1100.
