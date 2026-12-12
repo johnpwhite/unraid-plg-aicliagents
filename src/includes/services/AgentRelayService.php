@@ -1239,12 +1239,13 @@ class AgentRelayService {
         foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) if (($w['id'] ?? '')===$sessionId && ProcessManager::isRunning($sessionId)) {
             // Same delivery decision as a direct message: an agent that watches its
             // own inbox must not also be interrupted by a pasted actor notice.
-            if (self::deliveryMode((string)($w['agentId'] ?? '')) !== 'paste') return ['status'=>'ok','notified'=>false,'reason'=>'agent receives Relay notices without a paste'];
+            $agentId=(string)($w['agentId'] ?? '');
+            // #1115: the delivery router decides (same rule as before for a topic notice).
+            if (DeliveryRouter::kindFor($agentId, $sessionId, 'actor') !== DeliveryRouter::KIND_PASTE) return ['status'=>'ok','notified'=>false,'reason'=>'agent receives Relay notices without a paste'];
             $item=self::pendingActorItem($sessionId,$topic);
             if ($item===null) return ['status'=>'ok','notified'=>false,'reason'=>'nothing pending for this actor on this topic'];
             // #1110: the notice waits in the durable queue (like a direct message) and the drain types it when the pane is
             // ready, so a busy or starting owner no longer loses it after a few short tries.
-            $agentId=(string)($w['agentId'] ?? '');
             if (!TmuxService::queueRelayActor($agentId,$sessionId,$topic,$item['kind'],$item['id'])) return ['status'=>'error','message'=>'The topic notice could not be queued.'];
             TmuxService::kickRelayDrain($agentId,$sessionId);
             return ['status'=>'ok','notified'=>true,'queued'=>true,'item'=>$item];
@@ -2494,7 +2495,8 @@ class AgentRelayService {
             // Queue first. The detached drain can start at once, while the
             // supervisor tick remains the recovery path after a crash. Respect
             // the existing per-workspace choice for terminal notices.
-            if (self::shouldPasteTo($agentId, $recipient)) $queued = TmuxService::queueTrustedRelayDirect(
+            // #1115: the delivery router decides (the same rule as shouldPasteTo today).
+            if (DeliveryRouter::kindFor($agentId, $recipient, 'direct') === DeliveryRouter::KIND_PASTE) $queued = TmuxService::queueTrustedRelayDirect(
                 $agentId,
                 $recipient,
                 $sender,

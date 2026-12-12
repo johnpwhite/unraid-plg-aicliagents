@@ -938,6 +938,10 @@ class TerminalService {
             return ['ok' => false, 'reason' => 'agent_unknown'];
         }
 
+        // #1114: the integration plan of this launch (today always the terminal path) goes in the workspace state
+        // record, so the drawer and diagnostics can read it. Best effort; it changes nothing in the start.
+        IntegrationResolver::recordForStart((string)$id, (string)$agentId, (array)$agent);
+
         $runtimePrograms = self::requiredRuntimePrograms();
         $missingRuntime = self::missingRequiredRuntimePrograms($runtimePrograms);
         if ($missingRuntime !== []) {
