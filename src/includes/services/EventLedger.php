@@ -216,6 +216,8 @@ final class EventLedger {
         }
         if ($channel === 'workspaces') {
             $event = (string)($payload['event'] ?? '');
+            // AGENT_OPEN_LINK.md: a link an agent asks to open is routine. Keep no row (the URL stays out of the ledger).
+            if ($event === 'open_link') return null;
             return 'workspace.' . ($event !== '' ? $event : 'updated');
         }
         if ($channel === 'storage_status') {

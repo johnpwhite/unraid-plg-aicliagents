@@ -57,6 +57,16 @@ A link to one of the plugin's own pages (for example, a link to the file viewer 
 
 A reference to a Notebook note that an agent prints (it looks like `artefact:a_` followed by twelve letters and digits) is a link as well. Click it, and the Notebook drawer opens on that note. See [The Notebook](notebook.md).
 
+### Open a link that a full-screen agent sends
+
+Some agents fill the whole terminal and take the mouse for themselves. When you click a web address in such an agent, the agent cannot open it on the server. The plugin sends the address to your browser instead.
+
+1. Click the web address in the agent.
+2. Expect: a small bar shows at the top of that workspace's terminal. It says "The agent wants to open a link:" and then the site name and the start of the path. Point at the text to see the full address.
+3. Press **Open link**. The address opens in a new browser tab. The bar goes away.
+
+Press **Copy** to copy the full address instead. Press the close button (**×**) to hide the bar and open nothing. The bar shows only in the workspace whose agent asked. A new link replaces the old one in the same bar. Nothing opens until you press **Open link**. The agent also prints the line "Link:" with the address, so you can read it there. A word that is not a web address (a file name, for example) is not sent to your browser.
+
 ### Copy text out of the terminal
 
 There are three ways to copy.
@@ -197,6 +207,7 @@ When the plugin types a fixed notice into an agent (for example, a Relay notice)
 | A file name in the terminal is not a link. | The file does not exist (check for a typo), it is in a place that the plugin does not open, or the name is not in the workspace folder. | Check the path. Ask the agent to write the path from the workspace folder, for example `./notes.txt`. |
 | The message "File not found" shows when you click a link. | The path does not point to a file now. The agent may have named a wrong or removed file. | Check the path. Ask the agent for the right one. |
 | The message "That location cannot be opened from here" shows. | The path is outside the places that the plugin opens. | Open the file with the Unraid file browser or another tool. |
+| A click on a link in a full-screen agent shows no bar. | The page for that workspace is not open in a browser, or the link is not an http or https address. | Open the workspace in the terminal page and click the link again. Read the "Link:" line that the agent prints. |
 | A plain drag does not select text. | The terminal uses the mouse for the agent. | Hold Shift while you drag, or use the **Copy from terminal** icon. |
 | The **Paste into Terminal** box opens each time. | The page runs on plain HTTP, or the browser blocks clipboard reads. | Use the box. Or open the Unraid page with HTTPS. |
 | "Paste too large (max 256 KB)". | The paste is above the limit. | Save the text in a file and upload the file. |
@@ -220,6 +231,7 @@ When the plugin types a fixed notice into an agent (for example, a Relay notice)
 <details>
 <summary>Change history</summary>
 
+- **2026-12-12** — A click on a link in a full-screen agent shows a bar with **Open link**, **Copy** and a close button, and no longer fails with "Executable not found: xdg-open". Spec `docs/specs/AGENT_OPEN_LINK.md`, issue #1324.
 - **2026-11-23** — New notices are announced without taking focus from the terminal. Open the Activity tray or another panel to move focus there. Issue #1077.
 - **2026-11-17** — A file that is not a text file and is outside `/mnt` and `/boot` opens read only in the editor window, not on Unraid's file browser page. Issue #1014.
 - **2026-10-31** — A missing terminal program appears as a failed start in the Activity tray. Open the Debug Console to see which program is unavailable. Spec `docs/specs/RUNTIME_PROVISIONING_FAIL_CLOSED.md`, issue #870.

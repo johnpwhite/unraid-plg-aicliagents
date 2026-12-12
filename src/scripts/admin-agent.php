@@ -506,6 +506,7 @@ const ADMIN_AGENT_USAGE = [
     'set-setting' => 'set-setting <key> <value> -- CHANGES state; key must be on the allow-list',
     'preview-voice' => 'preview-voice <voiceId> [text...] [--speed=<0.5-2.0>] [--workspace=<id>] -- CHANGES state; speaks one short line in that voice so you can hear it, saves nothing',
     'speak' => 'speak [--voice=<id>] [--workspace=<id>] <text...> -- CHANGES state; speaks on every voice-enabled tab',
+    'open-link' => 'open-link <http(s) url> -- asks the browser terminal of YOUR OWN workspace to show an "Open link" bar; the person clicks; nothing opens by itself; used by the xdg-open helper, changes no plugin state',
     'send-input' => 'send-input <workspaceId> [--no-enter] [--force] [--answer] [--command] <text...> -- CHANGES state; types into a running workspace and presses Enter; --answer gives an allow-once answer to a permission prompt of a sub-agent that you started; --command sends one direct command line (no tag) to a sub-agent that you started, after a person allows it in the Activity tray',
     'favourite-add' => 'favourite-add <workspaceId> -- CHANGES state; bookmarks a workspace\'s agent and folder',
     'favourite-remove' => 'favourite-remove <id> -- CHANGES state; removes one favourite by id',
@@ -938,6 +939,10 @@ try {
             if ($spVoice !== null && $spVoice !== '') $spArgs['voice'] = $spVoice;
             if ($spWorkspace !== null && $spWorkspace !== '') $spArgs['workspaceId'] = $spWorkspace;
             $result = AdminMcpTools::call('aicli_speak', $spArgs);
+            break;
+        case 'open-link':
+            // AGENT_OPEN_LINK.md (#1324): not a management tool, so no tool audit and no Activity tray row.
+            $result = \AICliAgents\Services\AgentLinkService::push((string)($argv[2] ?? ''));
             break;
         case 'preview-voice':
             $pvWorkspace = null;

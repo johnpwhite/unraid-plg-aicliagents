@@ -304,6 +304,42 @@ _aicli_guard_view_setup() {
     return 0
 }
 
+# _aicli_open_link_setup (docs/specs/AGENT_OPEN_LINK.md, #1324): Unraid has no xdg-open. A full-screen agent that takes the mouse
+# runs `xdg-open <url>` when a person clicks a link, and it failed with "Executable not found". Every workspace gets a folder
+# of links (xdg-open, sensible-browser, www-browser) to one helper, first on its PATH, and BROWSER names the same helper. The
+# helper sends the URL to the plugin, which shows a bar in the browser terminal. A failure is logged and never blocks a launch.
+_aicli_open_link_setup() {
+    local _odir _helper _n
+    _helper="$PLUGIN_SRC/scripts/open-link/aicli-open-link"
+    if [ -z "${ID:-}" ] || [ ! -x "$_helper" ]; then
+        log_aicli "WARN" 1 "Open link: the helper is missing; links in a full-screen agent will not open."
+        return 0
+    fi
+    _odir="$(mktemp -d "$USER_WORK_DIR/aicli-open-${ID}.XXXXXX" 2>/dev/null)" || _odir=''
+    if [ -n "$_odir" ] && [ -d "$_odir" ] && [ ! -L "$_odir" ]; then
+        if ! chmod 700 "$_odir" 2>/dev/null || [ "$(stat -c %a "$_odir" 2>/dev/null)" != "700" ]; then
+            rm -rf -- "${_odir:?}" 2>/dev/null
+            _odir=''
+        fi
+    fi
+    if [ -n "$_odir" ] && [ -d "$_odir" ] && [ ! -L "$_odir" ] && mkdir -m 700 "$_odir/bin" 2>/dev/null \
+        && [ -d "$_odir/bin" ] && [ ! -L "$_odir/bin" ]; then
+        for _n in xdg-open sensible-browser www-browser; do
+            ln -s "$_helper" "$_odir/bin/$_n" 2>/dev/null
+        done
+        AICLI_OPEN_LINK_DIR=$_odir
+        SESSION_PATH=$_odir/bin:$SESSION_PATH   # unquoted on purpose, like the docker wrapper above
+        printf 'export AICLI_OPEN_LINK_DIR=%q\n' "$_odir" >> "$RUN_SCRIPT"
+        printf 'export BROWSER=%q\n' "$_odir/bin/xdg-open" >> "$RUN_SCRIPT"
+        printf '%s\n' 'aicli_open_link_cleanup() { if [ -n "${AICLI_OPEN_LINK_DIR:-}" ] && [ -d "$AICLI_OPEN_LINK_DIR" ] && [ ! -L "$AICLI_OPEN_LINK_DIR" ]; then rm -rf -- "${AICLI_OPEN_LINK_DIR:?}"; fi; }' 'trap aicli_open_link_cleanup EXIT' >> "$RUN_SCRIPT"
+        log_aicli "DEBUG" 3 "Open link: helper on for session $ID."
+    else
+        [ -n "$_odir" ] && [ -d "$_odir" ] && [ ! -L "$_odir" ] && rm -rf -- "${_odir:?}" 2>/dev/null
+        log_aicli "WARN" 1 "Open link: cannot make a private helper folder; links in a full-screen agent will not open."
+    fi
+    return 0
+}
+
 # Unified terminal output logging (no string interpolation).
 BRIDGE_SCRIPT="$PLUGIN_SRC/scripts/log-bridge.php"
 _AICLI_LOG_CTX="SHELL-$USER_NAME-$ID"
@@ -1182,6 +1218,7 @@ PRIOEOF
     # AICLI_MANAGED_PATH below, so a login shell keeps it (the profile.d restore reads that variable).
     _aicli_guard_setup
     _aicli_guard_view_setup
+    _aicli_open_link_setup
     printf 'export PATH=%q\n' "$SESSION_PATH" >> "$RUN_SCRIPT"
     # GitHub #12: a Bash LOGIN shell started inside this session (an agent's own
     # shell tool running `bash -lc`, or ssh-attach.sh's `bash --login` fallback)

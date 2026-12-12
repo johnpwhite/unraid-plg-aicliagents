@@ -1,0 +1,55 @@
+#!/bin/bash
+# aicli-open-link: the `xdg-open` of an agent workspace (docs/specs/AGENT_OPEN_LINK.md, Forgejo #1324).
+# Unraid has no desktop and no xdg-open. A full-screen agent runs `xdg-open <url>` when a person clicks a link.
+# This helper sends the URL to the plugin, which shows a bar in the person's browser. A person clicks "Open link".
+# The launcher links the names xdg-open, sensible-browser and www-browser to this file, and sets BROWSER.
+# Rules: one http:// or https:// URL, at most 2048 bytes, no control character, no space. Anything else gets one
+# plain line on stderr. The exit code is always 0, so an agent never shows an error.
+
+url_max=2048
+
+if [ "$#" -ne 1 ]; then
+    echo "aicli: this server opens one http or https link at a time. Nothing was opened." >&2
+    exit 0
+fi
+url="$1"
+
+if [ "${#url}" -gt "$url_max" ] || [ "$(printf '%s' "$url" | wc -c)" -gt "$url_max" ]; then
+    echo "aicli: the link is too long (more than 2048 bytes). Nothing was opened." >&2
+    exit 0
+fi
+case "$url" in
+    http://?*|https://?*) ;;
+    *)
+        echo "aicli: this server opens only http and https links. Nothing was opened." >&2
+        exit 0
+        ;;
+esac
+# No control character (including newline and tab), no space, no DEL.
+if [[ "$url" =~ [[:cntrl:][:space:]] ]]; then
+    echo "aicli: the link has a space or a control character. Nothing was opened." >&2
+    exit 0
+fi
+# A scheme and a host: "https://" with nothing after it, or "https:///x", is not a link.
+rest="${url#*://}"
+authority="${rest%%[/?#]*}"
+case "$authority" in
+    *@*)
+        echo "aicli: links with a user name or password cannot be opened. Nothing was opened." >&2
+        exit 0
+        ;;
+esac
+host="$authority"
+if [ -z "$host" ]; then
+    echo "aicli: the link has no host name. Nothing was opened." >&2
+    exit 0
+fi
+
+printf 'Link: %s\n' "$url"
+
+# Send it to the plugin. The plugin takes the workspace from the caller itself. A failure is silent.
+admin="${AICLI_ADMIN_COMMAND:-}"
+if [ -n "$admin" ] && [ -x "$admin" ]; then
+    "$admin" open-link "$url" >/dev/null 2>&1 </dev/null || true
+fi
+exit 0

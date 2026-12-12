@@ -676,6 +676,8 @@ class ProcessManager {
         'scripts/guard/aicli-guard-shim',
         'scripts/guard/aicli-guard-render.sh',
         'scripts/guard/aicli-guard-docker',
+        // #1324: named by _aicli_open_link_setup, which is defined above the new-session block (the test reads text).
+        'scripts/open-link/aicli-open-link',
         // #961: the saved-flags check that _load_id_args_with_capabilities runs (defined above the new-session block, so the test reads it as an attach file).
         'scripts/launch-capability-check.php',
     ];

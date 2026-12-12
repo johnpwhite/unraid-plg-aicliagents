@@ -300,6 +300,7 @@ if (isset($_GET['action'])) {
             $result = $aicliLean ? \AICliAgents\Handlers\NotebookHandler::handle($action, $id) : (\AICliAgents\Handlers\TerminalHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\StorageHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\AgentHandler::handle($action, $id)
+                   ?? \AICliAgents\Handlers\AgentLinkHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\TmuxHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\ArgsHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\AutoLaunchHandler::handle($action, $id)
