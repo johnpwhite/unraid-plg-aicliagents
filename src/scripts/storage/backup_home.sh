@@ -669,7 +669,7 @@ _backup_secret_guard_scrub() {
             if [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
                 BK_SECRET_GUARD_REASON_CODE='secret_found'
                 BK_SECRET_GUARD_FILE_COUNT="$limit"
-                BK_SECRET_GUARD_REASON="The backup stopped because $(_backup_count_words "$limit" home file home files) look like they hold secrets. The copy could expose them. Open the Secret Guard notice in the Activity tray for file details. Move the secrets into the workspace's secrets, then run the backup again"
+                BK_SECRET_GUARD_REASON="The backup stopped because $(_backup_count_words "$limit" 'home file' 'home files') look like they hold secrets. The copy could expose them. Open the Secret Guard notice in the Activity tray for file details. Move the secrets into the workspace's secrets, then run the backup again"
             fi
             ;;
         file_unreadable)
