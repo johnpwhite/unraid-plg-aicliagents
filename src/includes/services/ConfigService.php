@@ -21,6 +21,8 @@ class ConfigService {
     /** @var array<string,array{0:string,1:string}> Old default => current default. */
     /** #978: set once the old sub-agent limit defaults were raised, so the migration never runs again. */
     private const SPAWN_CAP_MIGRATION_MARKER = 'spawn_caps_migrated';
+    /** #1346: set once a stored old sweep interval default (15) became the new default (60). */
+    private const SWEEP_INTERVAL_MIGRATION_MARKER = 'sweep_interval_migrated';
 
     /**
      * #1000: stored keys that no code reads. They sat in the defaults, on the agent allow-list and in the
@@ -216,7 +218,7 @@ class ConfigService {
             'secret_mcp_only'                      => '1',
             'secret_snapshot_redaction'            => '1',
             'secret_live_sweep'                    => '1',
-            'secret_sweep_interval_minutes'        => '15',
+            'secret_sweep_interval_minutes'        => '60', // #1346: was 15
             'secret_sweep_limit_seconds'           => '300',
             // SECRET_GUARD.md "Sweep speed" (#1214): low priority at any hour (default) or only in the off-peak hours; files per run; the hours.
             'secret_sweep_speed'                   => 'low',
@@ -502,6 +504,7 @@ class ConfigService {
 
         $config = self::dropDeadKeys($config);
         $config = self::migrateSpawnCapDefaults($config);
+        $config = self::migrateSweepIntervalDefault($config);
 
         $merged = self::withStorageKinds(array_merge($defaults, $config), $config);
 
@@ -561,6 +564,26 @@ class ConfigService {
         foreach ($changed as [$key, $oldValue, $newDefault]) {
             LogService::log("Migrated $key from $oldValue to default $newDefault.", LogService::LOG_INFO, 'ConfigService');
         }
+        return $raw;
+    }
+
+    /**
+     * #1346: ONE time only (marker sweep_interval_migrated). A stored sweep interval equal to the old default (15)
+     * becomes the new default (60); any other value belongs to the person. A missing key needs nothing.
+     *
+     * @param array<string,mixed> $raw Values read from the plugin config file.
+     * @return array<string,mixed>
+     */
+    private static function migrateSweepIntervalDefault(array $raw): array {
+        if ((string)($raw[self::SWEEP_INTERVAL_MIGRATION_MARKER] ?? '') === '1') return $raw;
+        $moved = array_key_exists('secret_sweep_interval_minutes', $raw) && (string)$raw['secret_sweep_interval_minutes'] === '15';
+        if ($moved) $raw['secret_sweep_interval_minutes'] = '60';
+        $raw[self::SWEEP_INTERVAL_MIGRATION_MARKER] = '1';
+        if (!self::writeConfigFile($raw)) {
+            LogService::log('Could not save the secret sweep interval default migration.', LogService::LOG_ERROR, 'ConfigService');
+            return $raw;
+        }
+        if ($moved) LogService::log('Migrated secret_sweep_interval_minutes from 15 to default 60.', LogService::LOG_INFO, 'ConfigService');
         return $raw;
     }
 

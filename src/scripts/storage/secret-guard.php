@@ -109,7 +109,17 @@ switch ($command) {
         $json($result);
         exit(($result['status'] ?? '') === 'failed' ? 1 : 0);
 
+    case 'pause': // #1346: a release check on the test server pauses the timed sweep; it ends by itself
+        $until = SecretGuardService::pauseSweep((int)($argv[2] ?? 0));
+        $json(['ok' => $until > 0, 'until' => $until]);
+        exit($until > 0 ? 0 : 1);
+
+    case 'resume':
+        SecretGuardService::resumeSweep();
+        $json(['ok' => true]);
+        exit(0);
+
     default:
-        fwrite(STDERR, "Usage: secret-guard.php limit|policy|scrub-snapshot|scrub-snapshot-backup|stage-text|scrub-sqlite|save-complete|sweep ...\n");
+        fwrite(STDERR, "Usage: secret-guard.php limit|policy|scrub-snapshot|scrub-snapshot-backup|stage-text|scrub-sqlite|save-complete|sweep|pause <minutes>|resume ...\n");
         exit(64);
 }

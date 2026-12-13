@@ -732,8 +732,9 @@ final class SecretGuardService
     {
         $now = $now ?? time();
         if (self::sweepDeferredBySpeed($now)) return ['status' => 'off_peak'];
+        if (self::sweepPausedUntil($now) > 0) return ['status' => 'paused']; // #1346: a release check runs
         $config = ConfigService::getConfig();
-        $minutes = self::normaliseInterval($config[self::INTERVAL_KEY] ?? 15);
+        $minutes = self::normaliseInterval($config[self::INTERVAL_KEY] ?? 60);
         $state = rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep.ts';
         $lock = rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep.lock';
         $fp = @fopen($lock, 'c');
@@ -809,9 +810,9 @@ final class SecretGuardService
 
     public static function normaliseInterval($value): int
     {
-        if (!is_scalar($value) || preg_match('/^\\d{1,4}$/D', (string)$value) !== 1) return 15;
+        if (!is_scalar($value) || preg_match('/^\\d{1,4}$/D', (string)$value) !== 1) return 60;
         $minutes = (int)$value;
-        return ($minutes >= 1 && $minutes <= 1440) ? $minutes : 15;
+        return ($minutes >= 1 && $minutes <= 1440) ? $minutes : 60;
     }
 
     /** The sweep speed: 'low' (default, any hour, low priority) or 'offpeak' (only inside the off-peak hours). */
@@ -856,6 +857,57 @@ final class SecretGuardService
         if ($start === $end) return true;
         $hour = (int)date('G', $now ?? self::now());
         return $start < $end ? ($hour >= $start && $hour < $end) : ($hour >= $start || $hour < $end);
+    }
+
+    /** #1346: the longest pause one call may set (minutes). The pause file ends by itself. */
+    public const SWEEP_PAUSE_MAX_MINUTES = 120;
+
+    /** #1346: the file that pauses the timed sweep until the unix time it holds. */
+    public static function sweepPauseFile(): string
+    {
+        return rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-sweep-paused-until';
+    }
+
+    /**
+     * #1346: the unix time the pause ends, or 0 when the sweep may run. A pause that has ended, or that reaches
+     * further than the longest pause, is ignored.
+     */
+    public static function sweepPausedUntil(?int $now = null): int
+    {
+        $now = $now ?? time();
+        $file = self::sweepPauseFile();
+        if (!is_file($file)) return 0;
+        $until = (int)trim((string)@file_get_contents($file));
+        if ($until <= $now || $until > $now + self::SWEEP_PAUSE_MAX_MINUTES * 60) return 0;
+        return $until;
+    }
+
+    /**
+     * #1346: pause the timed sweep for a release check on the test server, for 1 to 120 minutes. A call while paused
+     * moves the end. The start of a pause is one protection change in the Activity log. Returns the end, or 0.
+     */
+    public static function pauseSweep(int $minutes, ?int $now = null): int
+    {
+        if ($minutes < 1 || $minutes > self::SWEEP_PAUSE_MAX_MINUTES) return 0;
+        $now = $now ?? time();
+        $wasPaused = self::sweepPausedUntil($now) > 0;
+        $until = $now + $minutes * 60;
+        if (@file_put_contents(self::sweepPauseFile(), (string)$until) === false) return 0;
+        if (!$wasPaused) {
+            ProtectionChangeRecorder::recordChangeLabelled('secret_sweep_pause', 'Timed secret sweep (paused for a release check)', 'Runs', 'Paused, ends by itself at ' . date('H:i', $until));
+        }
+        return $until;
+    }
+
+    /** #1346: end a pause now. Records the resume when a pause was on. */
+    public static function resumeSweep(): void
+    {
+        $file = self::sweepPauseFile();
+        $wasPaused = self::sweepPausedUntil() > 0;
+        if (is_file($file)) @unlink($file);
+        if ($wasPaused) {
+            ProtectionChangeRecorder::recordChangeLabelled('secret_sweep_pause', 'Timed secret sweep (paused for a release check)', 'Paused', 'Runs');
+        }
     }
 
     /** True when the speed is "offpeak" and it is not off-peak now: the sweep waits for its hours. */
