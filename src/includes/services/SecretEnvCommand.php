@@ -5,10 +5,11 @@
  *     <description>`admin-agent.php secret-env <workspace|self> -- <command>` (docs/specs/SECRET_REQUEST.md R10, #1284).
  *     It starts ONE command with some saved secrets of a workspace in the environment of that command. The agent that
  *     asked for a secret uses it at once this way, with no restart. John decided on 11 Dec 2026 which secrets: ONLY the
- *     names that a person filled for a request of this workspace, and the names that a person switched on with "Agent
- *     may use this now" in the workspace secrets list. Every other saved secret keeps its protection. The agent CAN read
+ *     names that a person filled for a request or let a request use from the workspace secrets or shared vault, and the
+ *     names that a person switched on with "Agent may use this now" in the workspace secrets list. Every other saved
+ *     secret keeps its protection. The agent CAN read
  *     such a value: the command that it runs can print it. The plugin does not promise otherwise.</description>
- *     <dependencies>SecretService (getWorkspaceSecrets), SecretRequestService (the usable names and the setting),
+ *     <dependencies>SecretService (workspace secrets and the agent-facing shared vault), SecretRequestService (the usable names and the setting),
  *     CallerIdentity (the trusted caller), SpawnService (the record of a workspace), EnvService (names that are never passed).</dependencies>
  *     <constraints>The verb never prints a value itself. The output of the command passes through a filter that replaces each
  *     exact value (also its base64 and URL-encoded forms) with [secret], so an accidental print does not reach the transcript;
@@ -99,12 +100,14 @@ final class SecretEnvCommand {
             return ['error' => 'Not usable by the agent: ' . implode(', ', $notUsable) . '. The person must fill a request for it, or switch on "Agent may use this now".'];
         }
         $store = SecretService::getWorkspaceSecrets((string)($record['path'] ?? ''), (string)($record['agentId'] ?? ''));
+        $vault = SecretService::getAgentFacingSecrets();
         $env = [];
         $missing = [];
         $blocked = [];
         foreach ($names as $n) {
             if (EnvService::isLoaderKey($n) || EnvService::isReservedKey($n)) { $blocked[] = $n; continue; }
             $v = $store[$n] ?? null;
+            if ($v === null || (string)$v === '') $v = $vault[$n] ?? null;
             if ($v === null || (string)$v === '') { $missing[] = $n; continue; }
             $env[$n] = (string)$v;
         }

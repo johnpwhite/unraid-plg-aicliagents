@@ -5,15 +5,15 @@
  *     <description>An agent asks the person for a secret (docs/specs/SECRET_REQUEST.md, #1284). The agent calls
  *     the tool aicli_request_secret (or the verb request-secret). The plugin keeps the request (never a value), shows
  *     it in the Activity tray and in the Notebook of the workspace, and only a person answers it. A person saves the
- *     value into the workspace secrets (SecretService, the existing workspace tier), declines, confirms a removal or
- *     keeps the secret. The plugin never restarts the agent for a secret: the agent uses a saved value at once through
+ *     value into the workspace secrets (SecretService, the existing workspace tier), lets one request use its saved
+ *     workspace or shared-vault value, declines, confirms a removal or keeps the secret. The plugin never restarts the agent for a secret: the agent uses a saved value at once through
  *     `admin-agent.php secret-env self -- command` (SecretEnvCommand), and the value is in its environment at its next
  *     start.</description>
  *     <dependencies>SecretService, EnvService, ActivityService, NotebookService, AgentRelayService, WorkspaceOverrides,
  *     FeatureSwitches, FileLock, AtomicWriteService, SpawnService, QuotaDetectionService (the provider of a model).</dependencies>
  *     <constraints>A value passes through fill() only. It is never stored in a request, never logged, never put in a
- *     notice, a tray entry or a Notebook card. fill, decline, confirmRemove, keep and refresh are for a person: an
- *     agent actor is refused. An agent may only request and cancel its own request. A request has no end date and no
+ *     notice, a tray entry or a Notebook card. fill, useSaved, decline, confirmRemove, keep and refresh are for a
+ *     person: an agent actor is refused. An agent may only request and cancel its own request. A request has no end date and no
  *     limit; it stays open until it is answered or cancelled.</constraints>
  * </module_context>
  */
@@ -390,6 +390,7 @@ final class SecretRequestService {
         if ($r === null || !self::relationOk($r)) return ['status' => 'error', 'error' => 'not_found', 'message' => 'This request is not known. It may be old, or another window answered it.'];
         $howTo = self::howToFor((string)$r['workspaceId'])[(string)$r['name']] ?? [];
         $ws = SpawnService::findRecord((string)$r['workspaceId']);
+        $source = self::savedSourceForRecord($r, $ws);
         $agentName = (string)($r['agentId'] ?? '');
         try { $agentName = (string)(AgentRegistry::getRegistry()[$agentName]['name'] ?? $agentName); } catch (\Throwable $e) { /* keep the id */ }
         return ['status' => 'ok', 'request' => [
@@ -402,8 +403,32 @@ final class SecretRequestService {
             'howToWrittenAt' => (int)($howTo['writtenAt'] ?? 0),
             'allowed' => $ws !== null && self::allowedFor($ws),
             'workspaceExists' => $ws !== null,
+            'savedValueSource' => $source,
             'otherProvider' => $ws !== null ? self::otherProvider($ws) : null,
         ]];
+    }
+
+    /** Find the source of one saved value without returning the value itself. Only open, answerable requests qualify. */
+    public static function savedValueSource(string $id): ?string {
+        $r = self::get($id);
+        if ($r === null || !self::relationOk($r)) return null;
+        return self::savedSourceForRecord($r, SpawnService::findRecord((string)($r['workspaceId'] ?? '')));
+    }
+
+    /** @param array<string,mixed> $r @param array<string,mixed>|null $ws */
+    private static function savedSourceForRecord(array $r, ?array $ws): ?string {
+        if ((string)($r['state'] ?? '') !== 'open' || (string)($r['purpose'] ?? '') !== 'create' || $ws === null || !self::allowedFor($ws)) return null;
+        return self::savedSourceForWorkspace($ws, (string)($r['name'] ?? ''));
+    }
+
+    /** A workspace value takes precedence over the shared vault. This returns a source label only, never a value. @param array<string,mixed> $ws */
+    private static function savedSourceForWorkspace(array $ws, string $name): ?string {
+        if (preg_match(self::NAME_PATTERN, $name) !== 1 || EnvService::isReservedKey($name) || EnvService::isLoaderKey($name) || SecretService::isInternalKey($name)) return null;
+        $own = SecretService::getWorkspaceSecrets((string)($ws['path'] ?? ''), (string)($ws['agentId'] ?? ''));
+        if (isset($own[$name]) && (string)$own[$name] !== '') return 'workspace';
+        $vault = SecretService::getAgentFacingSecrets();
+        if (isset($vault[$name]) && (string)$vault[$name] !== '') return 'vault';
+        return null;
     }
 
     /** The steps of every secret of one workspace for the secrets list (R12). */
@@ -496,7 +521,7 @@ final class SecretRequestService {
         if (preg_match(self::NAME_PATTERN, $name) !== 1) return ['status' => 'error', 'error' => 'bad_name', 'message' => 'The name of the secret is not valid.'];
         $ws = SpawnService::findRecord($workspaceId);
         if ($ws === null) return ['status' => 'error', 'error' => 'not_found', 'message' => 'This workspace no longer exists.'];
-        if ($on && !array_key_exists($name, SecretService::getWorkspaceSecrets((string)($ws['path'] ?? ''), (string)($ws['agentId'] ?? '')))) {
+        if ($on && self::savedSourceForWorkspace($ws, $name) === null) {
             return ['status' => 'error', 'error' => 'no_secret', 'message' => "$name has no value in this workspace."];
         }
         $was = in_array($name, self::usableNames($workspaceId), true);
@@ -521,6 +546,32 @@ final class SecretRequestService {
         } catch (\Throwable $e) { /* the log line below is the record */ }
         LogService::log("Secret $name of workspace " . (string)($ws['name'] ?? $workspaceId) . ' is now ' . ($on ? 'usable' : 'not usable') . ' by the agent (' . ($agent ? 'agent' : 'person') . ').', LogService::LOG_INFO, 'SecretRequestService');
         return ['status' => 'ok', 'usable' => $on, 'later' => $later, 'message' => $on ? '' : self::revokedText($name, (string)($ws['name'] ?? $workspaceId))];
+    }
+
+    /** A person lets one open request use its saved value. The name comes from the request, never from the caller. */
+    public static function useSaved(string $id): array {
+        if (self::actorIsAgent()) return self::agentRefusal();
+        $r = self::get($id);
+        if ($r === null || (string)($r['state'] ?? '') !== 'open' || !self::relationOk($r)) return self::closedError();
+        if ((string)($r['purpose'] ?? '') === 'remove') return ['status' => 'error', 'error' => 'wrong_purpose', 'message' => 'This request asks to remove the secret. Use Remove, or Keep it.'];
+        // A refresh asks for a NEW value: the saved one no longer works for the agent.
+        if ((string)($r['purpose'] ?? '') === 'refresh') return ['status' => 'error', 'error' => 'wrong_purpose', 'message' => 'This request asks for a new value, because the saved one no longer works. Use Fill in.'];
+        $workspaceId = (string)$r['workspaceId'];
+        $ws = SpawnService::findRecord($workspaceId);
+        if ($ws === null) return ['status' => 'error', 'error' => 'not_found', 'message' => self::goneText()];
+        if (!self::allowedFor($ws)) {
+            return ['status' => 'error', 'error' => 'not_allowed',
+                'message' => (string)($r['workspaceName'] ?? $ws['name'] ?? 'This workspace') . ' may no longer ask for secrets, so nothing was saved. You can still add the secret by hand in the workspace dialog.'];
+        }
+        $name = (string)$r['name'];
+        if (self::savedSourceForWorkspace($ws, $name) === null) {
+            return ['status' => 'error', 'error' => 'no_secret', 'message' => "$name has no saved value this workspace can use. Nothing changed."];
+        }
+        $grant = self::setUsable($workspaceId, $name, true);
+        if (($grant['status'] ?? '') !== 'ok') return $grant;
+        $later = !empty($grant['later']);
+        self::closeRecord($id, 'filled', self::savedText((string)$r['workspaceName'], $name, (string)$r['purpose']), self::savedNotice($name, (string)$r['purpose'], $later), $later);
+        return ['status' => 'ok', 'usable' => true, 'later' => $later];
     }
 
     /** What a revoke does and does not do. A running agent keeps the value in its environment until it starts again; nothing restarts it. */

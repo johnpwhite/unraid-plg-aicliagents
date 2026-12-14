@@ -73,6 +73,21 @@ class ActivityHandler
         // (same lazy pattern as the watchdog itself).
         \AICliAgents\Services\SupervisorService::syncJobActivities();
         $activities = ActivityService::listAll();
+        // #1344: resolve saved-secret availability when the tray is drawn, so old open requests get the same choice.
+        foreach ($activities as &$activity) {
+            $meta = is_array($activity['meta'] ?? null) ? $activity['meta'] : [];
+            if ((string)($activity['status'] ?? '') !== ActivityService::STATUS_PENDING_APPROVAL
+                || (string)($meta['tool'] ?? '') !== 'aicli_request_secret'
+                || !is_string($meta['requestId'] ?? null)) continue;
+            try {
+                $source = \AICliAgents\Services\SecretRequestService::savedValueSource((string)$meta['requestId']);
+                if ($source === null) unset($activity['meta']['savedValueSource']);
+                else $activity['meta']['savedValueSource'] = $source;
+            } catch (\Throwable $e) {
+                unset($activity['meta']['savedValueSource']);
+            }
+        }
+        unset($activity);
         // RELAY_WAITING_PILL.md Part 1: append one synthesized `relay_waiting`
         // entry per session with a non-empty pending queue. These are a LIVE
         // PROJECTION of TmuxService's own durable queue — never persisted to

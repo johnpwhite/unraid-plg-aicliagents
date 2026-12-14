@@ -348,6 +348,8 @@
         if (m.readOnly === true && p !== 'remove') chips += '<span class="c-chip">read-only is enough</span> ';
         if (m.replaces === true || p === 'refresh') chips += '<span class="c-chip">replaces the current value</span>';
         if (chips !== '') h += '<div class="c-chips" data-testid="secret-chips">' + chips + '</div>';
+        if (m.savedValueSource === 'vault') h += '<div class="c-meta" data-testid="secret-saved-source">This uses the shared vault secret ' + esc(secretName(a)) + ', set in Settings under Agent secrets.</div>';
+        else if (m.savedValueSource === 'workspace') h += '<div class="c-meta" data-testid="secret-saved-source">This uses the secret ' + esc(secretName(a)) + ' already saved for this workspace.</div>';
         var reason = String(m.reason || '').trim();
         if (reason !== '') {
             h += '<div class="c-quote-label">The agent wrote:</div><blockquote class="c-quote" tabindex="0" data-testid="secret-reason">' + esc(reason) + '</blockquote>';
@@ -1519,6 +1521,9 @@
                 btns += '<button class="btn" data-act="secret_keep"' + rq + ' title="Keeps the secret. The request closes.">Keep it</button>';
             } else {
                 btns += '<button class="btn approve" data-act="secret_fill"' + rq + ' title="Opens the dialog where you enter the value. Nothing is saved until you press Save there.">Fill in&hellip;</button>';
+                if (m.savedValueSource === 'vault' || m.savedValueSource === 'workspace') {
+                    btns += '<button class="btn" data-act="secret_use_saved"' + rq + ' title="Lets this workspace use the saved value.">Let it use the saved value</button>';
+                }
                 btns += '<button class="btn" data-act="secret_decline"' + rq + ' title="Tells the agent that you decline. The agent can ask again.">Decline</button>';
             }
             if (!this._cardOpen) this._cardOpen = {};
@@ -1833,6 +1838,10 @@
                     if (act === 'secret_fill') {
                         var sfWhy = self._gotoSecretDialog(el.getAttribute('data-request') || '');
                         if (sfWhy) { self._relayNote[opId] = sfWhy; self._render(); }
+                        return;
+                    }
+                    if (act === 'secret_use_saved') {
+                        self._secretCall('secret_request_use_saved', opId, el.getAttribute('data-request') || '', el);
                         return;
                     }
                     if (act === 'secret_decline' || act === 'secret_keep') {

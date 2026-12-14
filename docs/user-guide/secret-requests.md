@@ -19,7 +19,7 @@ The Activity tray shows a card. Its headline says which workspace asks, for exam
 - the time of the request;
 - the closed part **How do I create this?**, with the steps that the agent wrote.
 
-The Notebook of the workspace gets a card **Secret request** with the mark **Needs you**. The card has the same words and one button, **Fill in…**. It has no field. The tray pill shows **1 asks for a secret** while a request waits.
+The Notebook of the workspace gets a card **Secret request** with the mark **Needs you**. The card has the same words and one button, **Fill in…**. It has no field. If the same name is already saved, the Activity tray card also names its source and offers **Let it use the saved value**. The tray pill shows **1 asks for a secret** while a request waits.
 
 The agent writes the reason and the steps. Treat them as text from the agent, not as a fact. Only a full `https://` address is a link. Check the address before you open it.
 
@@ -27,9 +27,8 @@ The agent writes the reason and the steps. Treat them as text from the agent, no
 
 1. Select **Fill in…** on the card. The terminal page opens, with the dialog **my-workspace asks for a secret**.
 2. Read the reason and the steps. Select the info icon next to **How to create it** for the same steps in a small window, with the tabs **Create**, **Refresh** and **Remove**.
-3. Make the token at the provider. Give it the least access that the agent needs.
-4. Paste the token in the field **Value of HA_READONLY_TOKEN**. Select **Show value** to check what you pasted.
-5. Select **Save secret**.
+3. If the dialog names a saved source, decide if this workspace may use that value. Select **Let it use the saved value** to allow this name for this workspace. The value stays where it is saved.
+4. To enter a new value, make the token at the provider. Give it the least access that the agent needs. Paste it in **Value of HA_READONLY_TOKEN**. Select **Show value** to check what you pasted, then select **Save secret**.
 
 After you save, the tray says that the secret is saved and that the agent can use it now. Nobody can see the value again in the page, not even you. The plugin keeps it in the secrets of the workspace, with the same protection as every other workspace secret. A line break at the end of the value is removed, and the dialog tells you.
 
@@ -43,10 +42,10 @@ Select **Decline** on the card or in the dialog. Nothing is saved. The agent get
 
 The plugin does not restart the agent for a secret. The agent runs one command with some saved secrets in its environment, through the command `secret-env`. **The agent can read these values.** Only two kinds of name are given to it:
 
-- the names that you saved through a request of that workspace;
+- the names that you saved through a request, or let that request use from the workspace secrets or shared **Agent secrets** vault;
 - the names that you marked with the switch **Agent may use this now**, in the block **Secrets for this workspace**. The switch is off by default. You turn it on. An agent can only turn it off. The plugin writes each change in the activity log.
 
-Every other saved secret stays as protected as before. The command `secret-env` prints no value itself. If a command prints a value, the output shows `[secret]` in its place, but that is only a safety net. An agent can use only the secrets of its own workspace. If you turn off **Agents may ask for secrets** for a workspace, `secret-env` is off there too. A workspace that runs with a protected copy of its secrets (a helper on a model of another provider) gets a new secret after its next start, and the agent is told so.
+Every other saved secret stays as protected as before. A value in the shared vault stays there. Only the name that you allow for this request can reach this workspace through `secret-env`. The command `secret-env` prints no value itself. If a command prints a value, the output shows `[secret]` in its place, but that is only a safety net. An agent can use only the secrets of its own workspace. If you turn off **Agents may ask for secrets** for a workspace, `secret-env` is off there too. A workspace that runs with a protected copy of its secrets (a helper on a model of another provider) gets a new secret after its next start, and the agent is told so.
 
 A secret value can have at most 4096 characters, and no line break inside. The plugin removes a line break at the end and tells you.
 
@@ -78,6 +77,7 @@ The setting **Agents may ask for secrets** is on the **Protections** card of the
 <details>
 <summary>Change history</summary>
 
+- **2026-12-13** — A request can use a saved workspace or shared-vault value with one person action. The tray and dialog name the source, and the value stays protected for every other workspace. Spec `docs/specs/SECRET_REQUEST.md`, issue #1344.
 - **2026-12-11** — New guide for the secret request: an agent asks, you save or decline in a dialog, the agent uses the value at once with no restart. There is no end date and no limit on open requests. Spec `docs/specs/SECRET_REQUEST.md`, issue #1284.
 
 </details>

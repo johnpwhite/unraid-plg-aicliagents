@@ -3,7 +3,8 @@
  * <module_context>
  *     <name>SecretRequestHandler</name>
  *     <description>AJAX handler for the secret request (docs/specs/SECRET_REQUEST.md, #1284): secret_request_get,
- *     secret_request_fill, secret_request_decline, secret_request_remove, secret_request_keep, secret_howto_get and secret_usable_set (the switch "Agent may use this now"). Every
+ *     secret_request_fill, secret_request_decline, secret_request_remove, secret_request_keep, secret_howto_get,
+ *     secret_usable_set (the switch "Agent may use this now") and secret_request_use_saved. Every
  *     action is a POST with the CSRF token (AICliAjax); the value of a secret travels in the POST body only.</description>
  *     <dependencies>SecretRequestService, EventActor</dependencies>
  *     <constraints>A person only: SecretRequestService refuses an agent actor, and no agent tool, MCP verb or admin CLI
@@ -18,7 +19,7 @@ use AICliAgents\Services\SecretRequestService;
 class SecretRequestHandler {
 
     public static function actions(): array {
-        return ['secret_request_get', 'secret_request_fill', 'secret_request_decline', 'secret_request_remove', 'secret_request_keep', 'secret_howto_get', 'secret_usable_set'];
+        return ['secret_request_get', 'secret_request_fill', 'secret_request_decline', 'secret_request_remove', 'secret_request_keep', 'secret_howto_get', 'secret_usable_set', 'secret_request_use_saved'];
     }
 
     public static function handle(string $action, string $id): ?array {
@@ -30,6 +31,7 @@ class SecretRequestHandler {
             case 'secret_request_keep':    return SecretRequestService::keep(self::text('request_id'));
             case 'secret_howto_get':       return SecretRequestService::howToView(self::text('workspace_id'));
             case 'secret_usable_set':      return SecretRequestService::setUsable(self::text('workspace_id'), self::text('name'), self::text('on') === '1');
+            case 'secret_request_use_saved': return SecretRequestService::useSaved(self::text('request_id'));
             default: return null;
         }
     }
