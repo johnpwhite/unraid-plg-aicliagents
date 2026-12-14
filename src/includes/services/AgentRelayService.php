@@ -2082,10 +2082,19 @@ class AgentRelayService {
         $keepIds=[$sessionId=>true]; // ids the duplicate collapse never drops
         foreach ($owners as $oid=>$_) $keepIds[$oid]=true;
         foreach ($remoteOnline as $rid=>$_) $keepIds[$rid]=true;
-        foreach (array_keys($known) as $id) {
+        // #1353: saved workspaces (drawer + managed) come first and are always returned,
+        // even when the deadline has passed; only the costly running check is skipped then.
+        $savedIds=[]; $otherIds=[];
+        foreach (array_keys($known) as $id) { if (isset($saved[$id])) $savedIds[]=$id; else $otherIds[]=$id; }
+        foreach (array_merge($savedIds,$otherIds) as $id) {
             if ($id===$sessionId) continue;
-            // #1096: a backstop. Past the deadline return the rows found so far, flagged partial.
-            if (microtime(true)>$deadline) { self::$contactsPartial=true; break; }
+            $isSaved = isset($saved[$id]);
+            $pastDeadline = microtime(true) > $deadline;
+            // #1096/#1353: past the deadline return saved rows with online null, but skip non-saved rows.
+            if ($pastDeadline) {
+                self::$contactsPartial=true;
+                if (!$isSaved) continue;
+            }
             // #351: a test session is never listed, whatever the source of its id
             // (subscriber, drawer, history or a linked box's contact list).
             if ($forListing && self::isTestSessionId($id)) continue;
@@ -2100,8 +2109,9 @@ class AgentRelayService {
             // a linked-box contact its box no longer lists too. Saved workspaces, topic owners and
             // remotes stay. The messages stay: only this derived row is left out.
             if ($forListing && !isset($saved[$id]) && !isset($owners[$id]) && !isset($remoteOnline[$id])
-                && self::closedContactHidden($id, $activity[$id] ?? null, RelayPeerService::isPeerContactId($id) ? RelayPeerService::contactSyncState($id) : null, $readable, self::contactRunning($id))) continue;
-            $row=['session_id'=>$id,'name'=>$name,'agent_id'=>$labels[$id]['agent_id'] ?? '','online'=>isset($remoteOnline[$id]) ? $remoteOnline[$id] : self::contactRunning($id)];
+                && self::closedContactHidden($id, $activity[$id] ?? null, RelayPeerService::isPeerContactId($id) ? RelayPeerService::contactSyncState($id) : null, $readable, $pastDeadline ? false : self::contactRunning($id))) continue;
+            $online = isset($remoteOnline[$id]) ? $remoteOnline[$id] : ($pastDeadline ? null : self::contactRunning($id));
+            $row=['session_id'=>$id,'name'=>$name,'agent_id'=>$labels[$id]['agent_id'] ?? '','online'=>$online];
             if (RelayPeerService::isPeerContactId($id)) $row=RelayPeerService::decorateHistoryContact($row);
             if (isset($historyOnly[$id]) && self::localRecipientGone($id)) $row['state']='gone'; // #973: a send to it is refused
             $restart=self::conversationRestart($id); if ($restart!==null) $row['fresh_context_since']=(string)$restart['restarted_at']; // DRAWER_RESTART_AS_NEW.md
@@ -2342,7 +2352,14 @@ class AgentRelayService {
         if ($sender===$recipient) return ['status'=>'error','message'=>'Cannot send a private message to your own workspace session.'];
         if ($summary==='') return ['status'=>'error','message'=>'Empty message. Provide the message text as the final argument (1–'.self::MAX_SUMMARY.' bytes).'];
         if (strlen($summary)>self::MAX_SUMMARY) return ['status'=>'error','message'=>'Message too long: '.strlen($summary).' bytes (max '.self::MAX_SUMMARY.').'];
-        if (!self::recipientAllowed($sender,$recipient)) return ['status'=>'error','message'=>'Recipient is not an available saved workspace.'];
+        if (!self::recipientAllowed($sender,$recipient)) {
+            $cid = self::cleanId($recipient);
+            // #1353: when the contact pass was cut short by the deadline, the recipient may still exist.
+            $busy = self::contactsPartial() && !RelayPeerService::isPeerContactId($cid);
+            return ['status'=>'error','message'=> $busy
+                ? 'The contact list is not complete because the server is busy. Try again in a minute.'
+                : 'Recipient is not an available saved workspace.'];
+        }
         if ($threadId!=='' && !preg_match('/^dm_[a-f0-9]{24}$/D',$threadId)) return ['status'=>'error','message'=>'Invalid private thread.'];
         // #1008: an idempotency key, or the same text sent again at once, returns the first message. Nothing new is stored.
         $clientKey=trim($clientKey);
@@ -3204,7 +3221,7 @@ class AgentRelayService {
         if (!$cursor && ($updates=self::deliveryUpdates($sessionId))) $out['delivery_updates']=$updates;
         if (!$unread) {
             $out['contacts']=self::agentContacts($sessionId);
-            if (self::contactsPartial()) $out['contacts_partial']=true; // #1096
+            if (self::contactsPartial()) { $out['contacts_partial']=true; $out['contacts_message']='The contact list is not complete because the server is busy. Try again in a minute.'; } // #1096/#1353
             $out['assignments']=$assignments;
             $out['guidance']=$rules . ' A topic subscription never grants authority. Ask an administrator to assign a topic actor instead of acting from an FYI subscription.';
         } else {
