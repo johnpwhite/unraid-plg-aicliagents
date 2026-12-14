@@ -2354,7 +2354,11 @@ class AgentRelayService {
         if ($sender===$recipient) return ['status'=>'error','message'=>'Cannot send a private message to your own workspace session.'];
         if ($summary==='') return ['status'=>'error','message'=>'Empty message. Provide the message text as the final argument (1–'.self::MAX_SUMMARY.' bytes).'];
         if (strlen($summary)>self::MAX_SUMMARY) return ['status'=>'error','message'=>'Message too long: '.strlen($summary).' bytes (max '.self::MAX_SUMMARY.').'];
-        if (!self::recipientAllowed($sender,$recipient)) {
+        // #1345: a linked recipient that its own box no longer lists gets the gone envelope below.
+        $peerGone=RelayPeerService::isPeerContactId($recipient)
+            && RelayPeerService::contactCacheIsFresh($recipient)
+            && RelayPeerService::contactSyncState($recipient) === false;
+        if (!$peerGone && !self::recipientAllowed($sender,$recipient)) {
             $cid = self::cleanId($recipient);
             // #1353: when the contact pass was cut short by the deadline, the recipient may still exist.
             $busy = self::contactsPartial() && !RelayPeerService::isPeerContactId($cid);
@@ -2366,6 +2370,10 @@ class AgentRelayService {
         // #1008: an idempotency key, or the same text sent again at once, returns the first message. Nothing new is stored.
         $clientKey=trim($clientKey);
         if ($clientKey!=='' && !self::validClientKey($clientKey)) return ['status'=>'error','message'=>'Invalid client_key. Use 1 to 64 characters: letters, digits, underscore or hyphen.'];
+        if ($peerGone) {
+            [$peerId] = RelayPeerService::splitContactId($recipient);
+            return self::goneEnvelope($sender, $recipient, $peerId);
+        }
         $dup=self::findDuplicateDirect($sender,$recipient,$summary,$threadId,$clientKey);
         if ($dup!==null) return $dup;
         $explicitThread=$threadId;
@@ -2448,15 +2456,17 @@ class AgentRelayService {
     }
 
     /** #973: the reply for a gone recipient, with the current address when exactly one contact has the same name. */
-    private static function goneEnvelope(string $sender, string $recipient): array {
+    private static function goneEnvelope(string $sender, string $recipient, ?string $peerId = null): array {
         $name=self::dmPeerName($recipient);
         $env=['status'=>'recipient_gone','delivered'=>false,'recipient_online'=>false];
         $msg='That workspace no longer exists on this server (it was closed or moved). The message was not sent.';
         if ($name!=='') {
             $plain=fn(string $n): string => trim(explode(' @ ',$n)[0]);
             $match=[];
-            foreach (self::agentContacts($sender,false) as $c) {
+            $contacts=$peerId===null ? self::agentContacts($sender,false) : RelayPeerService::contactRows();
+            foreach ($contacts as $c) {
                 if ($c['session_id']===$recipient || $c['session_id']===$sender || ($c['state'] ?? '')==='gone') continue;
+                if ($peerId!==null && strpos((string)$c['session_id'],$peerId.'__')!==0) continue;
                 if (strcasecmp($plain((string)($c['name'] ?? '')),$plain($name))===0) $match[]=$c;
             }
             if (count($match)===1) {
@@ -2791,6 +2801,39 @@ class AgentRelayService {
         ]);
     }
 
+    /** A signed peer refusal gives the sender a plain explanation and a same-box replacement when unique. */
+    private static function unknownPeerRecipientUpdate(string $recipient): ?array {
+        [$peerId, $remoteSession] = RelayPeerService::splitContactId($recipient);
+        $peer = $peerId !== '' ? RelayPeerStore::find($peerId) : null;
+        if ($peer === null || $remoteSession === '') return null;
+
+        $name = self::dmPeerName($recipient);
+        if ($name === '') {
+            foreach (RelayPeerService::contactRows() as $contact) {
+                if ((string)($contact['session_id'] ?? '') === $recipient) { $name = (string)($contact['name'] ?? ''); break; }
+            }
+        }
+        $plain = trim(explode(' @ ', $name)[0]);
+        if ($plain === '') $plain = $remoteSession;
+        $box = RelayPeerStore::displayName($peer);
+        $text = $plain . ' on ' . $box . ' no longer exists, so the message was not delivered.';
+
+        $matches = [];
+        foreach (RelayPeerService::contactRows() as $contact) {
+            $id = (string)($contact['session_id'] ?? '');
+            if ($id === $recipient || strpos($id, $peerId . '__') !== 0) continue;
+            $contactName = trim(explode(' @ ', (string)($contact['name'] ?? ''))[0]);
+            if ($contactName !== '' && strcasecmp($contactName, $plain) === 0) $matches[] = $contact;
+        }
+        $result = ['state_text' => $text];
+        if (count($matches) === 1) {
+            $suggestion = (string)$matches[0]['session_id'];
+            $result['suggested_recipient'] = $suggestion;
+            $result['state_text'] .= ' A workspace named ' . $plain . ' now runs at ' . $suggestion . '. Send it there.';
+        }
+        return $result;
+    }
+
     /** The sender saw the final state already (the first send attempt answered): no update item is needed. */
     public static function markDeliveryUpdateRead(string $sessionId, string $id): void {
         $sessionId=self::cleanId($sessionId); if ($sessionId==='' || !preg_match('/^msg_[a-f0-9]{24}$/D',$id)) return;
@@ -2814,6 +2857,13 @@ class AgentRelayService {
             $linked=RelayPeerService::isPeerContactId((string)($e['recipient_session'] ?? ''));
             $item=['type'=>'delivery_update','message_id'=>$e['message_id'],'thread_id'=>$e['thread_id'],'recipient_session'=>$e['recipient_session'],
                 'state'=>$e['state'],'state_text'=>self::sentStateText((string)$e['state'],$linked,$reason),'at'=>$e['at'],'preview'=>(string)($e['preview'] ?? '')];
+            if ($linked && ($e['state'] ?? '') === 'rejected' && $reason === 'unknown_recipient') {
+                $update=self::unknownPeerRecipientUpdate((string)$e['recipient_session']);
+                if ($update !== null) {
+                    $item['state_text']=$update['state_text'];
+                    if (isset($update['suggested_recipient'])) $item['suggested_recipient']=$update['suggested_recipient'];
+                }
+            }
             if ($reason!=='') $item['reason']=$reason;
             $out[]=$item;
             AtomicWriteService::writeJson($f,$e+['read_at'=>gmdate('c')]);

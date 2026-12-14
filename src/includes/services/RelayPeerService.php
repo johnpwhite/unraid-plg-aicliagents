@@ -197,6 +197,18 @@ class RelayPeerService {
         return false;
     }
 
+    /** The tick refreshes contacts with the hello interval; older or unknown cache data cannot refuse a send. */
+    public static function contactCacheIsFresh(string $id): bool {
+        if (!self::enabled()) return false;
+        [$peerId] = self::splitContactId($id);
+        $row = $peerId !== '' ? RelayPeerStore::find($peerId) : null;
+        if ($row === null || in_array($row['state'], ['unlinked', 'unlinked_by_peer'], true)) return false;
+        $cache = RelayPeerStore::readRuntime($peerId, 'contacts', []);
+        $fetchedAt = !empty($cache['fetched_at']) ? (strtotime((string)$cache['fetched_at']) ?: 0) : 0;
+        $age = self::now() - $fetchedAt;
+        return $fetchedAt > 0 && $age >= 0 && $age <= self::HELLO_INTERVAL;
+    }
+
     public static function decorateHistoryContact(array $contact): array {
         [$peerId] = self::splitContactId((string)$contact['session_id']);
         $row = RelayPeerStore::find($peerId);
