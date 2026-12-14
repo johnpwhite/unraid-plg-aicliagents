@@ -1244,6 +1244,8 @@ class AgentRelayService {
             if (DeliveryRouter::kindFor($agentId, $sessionId, 'actor') !== DeliveryRouter::KIND_PASTE) return ['status'=>'ok','notified'=>false,'reason'=>'agent receives Relay notices without a paste'];
             $item=self::pendingActorItem($sessionId,$topic);
             if ($item===null) return ['status'=>'ok','notified'=>false,'reason'=>'nothing pending for this actor on this topic'];
+            // The workspace switch also keeps a pending topic notice in the inbox.
+            if (!self::shouldPasteTo($agentId, $sessionId)) return ['status'=>'ok','notified'=>false,'reason'=>'workspace direct delivery is off; the topic notice remains in the inbox'];
             // #1110: the notice waits in the durable queue (like a direct message) and the drain types it when the pane is
             // ready, so a busy or starting owner no longer loses it after a few short tries.
             if (!TmuxService::queueRelayActor($agentId,$sessionId,$topic,$item['kind'],$item['id'])) return ['status'=>'error','message'=>'The topic notice could not be queued.'];

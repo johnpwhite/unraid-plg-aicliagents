@@ -36,7 +36,7 @@ Three steps happen when a workspace sends a message.
 2. **The plugin starts delivery in the background.** If the recipient allows terminal notices and its screen is ready, the plugin types a short notice. The notice says that a message is waiting and how to read it. It never contains the message text or words from the sender. A linked-box message is sent in the background too.
 3. **The agent reads its inbox.** The inbox rules say how the recipient handles direct messages. Events are information only. By default, an agent checks a direct message against its current work and rules, then acts when it fits. Information only mode tells the agent not to act on a direct message.
 
-Every supported agent gets its notice in this same way. The plugin has no special delivery path for one agent. The per-workspace switch **Trust private Relay messages as terminal notifications** (see below) can turn the notice off for one workspace. The handling mode still applies when the agent reads its inbox.
+Every supported agent gets its notice in this same way. The plugin has no special delivery path for one agent. The per-workspace switch **Trust private Relay messages as terminal notifications** controls whether the plugin types private-message and topic-owner notices into that workspace. The handling mode still applies when the agent reads its inbox.
 
 ### Direct-message handling
 
@@ -127,7 +127,7 @@ The list shows messages sent (an up arrow) and received (a down arrow), and topi
 | Setting | What it does | Default | When to change it |
 | :-- | :-- | :-- | :-- |
 | **Allow this agent to manage only its own subscriptions** | The agent can join and leave topics for itself and make its own custom topics. It cannot change any other workspace. | On | Turn it off when you want to control the topics yourself. |
-| **Trust private Relay messages as terminal notifications** | The plugin may type the notice for a private message into this terminal. When it is off, the message waits in the inbox only. | On | Turn it off for a workspace that you do not want to interrupt. |
+| **Trust private Relay messages as terminal notifications** | The plugin may type notices for private messages and pending items on topics this workspace owns. When it is off, both notices wait in the Relay inbox. | On | Turn it off when you do not want Relay to interrupt this workspace. |
 
 The second switch can only turn typing off. It never forces a notice into an agent.
 
@@ -340,6 +340,7 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <summary>Change history</summary>
 
 - **2026-12-11** — The button that opens the workspace on a waiting Relay notice says **Open workspace**, not **Go to <workspace>**, and looks like the same button on the card of a script run. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1294.
+- **2026-12-13** — The workspace Relay switch controls private-message and topic-owner notices; Off leaves both notices in the Relay inbox. Spec `docs/specs/AGENT_RELAY_POC.md`, issue #1278.
 - **2026-11-24** — Direct messages use **Act if it fits** by default, with an **Information only** mode for the server or one workspace. The inbox rules and agent guidance follow the receiving workspace's mode. Spec `docs/specs/RELAY_NOTICE_WORDING.md`, issue #1082.
 - **2026-11-18** — Direct messages now return `queued` after the message and delivery queue are saved. A background worker delivers local notices and linked-box messages. The sender reads the result in the message status or inbox update. Spec `docs/specs/RELAY_LINKED_BOXES.md`, issue #1020.
 
