@@ -206,7 +206,7 @@ try {
                 // Busy / mid-prompt — try again next tick; do not consume the occurrence.
                 // #1241: a quota Continue that waits says so (5 minutes and an hour after it is due), never silently.
                 if ((string)($entry['source'] ?? '') === 'quota-detect' && QuotaDetectionService::waitLogDue($at, $now)) {
-                    \AICliAgents\Services\LogService::log(QuotaDetectionService::fireTraceLine($name, 'waiting', 'the agent screen does not accept input (' . (string)($gate['reason'] ?? 'busy') . ')'), \AICliAgents\Services\LogService::LOG_WARN, 'QuotaDetection');
+                    \AICliAgents\Services\LogService::log(QuotaDetectionService::fireTraceLine($name, 'waiting', 'the agent screen does not accept input (' . (string)($gate['reason'] ?? 'busy') . ')'), \AICliAgents\Services\LogService::LOG_ERROR, 'QuotaDetection');
                 }
                 continue;
             }
@@ -222,7 +222,7 @@ try {
             // A probe that typed its text but got no confirmed Enter (busy) still used up its occurrence: the verdict waits for it too.
             if ($isProbe && \AICliAgents\Services\QuotaHoldService::probeConsumed($res)) \AICliAgents\Services\QuotaHoldService::markProbe($sid, $agentId, $at);
             // #1241: the result of every quota Continue goes to the log.
-            if ($isProbe) \AICliAgents\Services\LogService::log(QuotaDetectionService::fireTraceLine($name, $ok ? 'ok' : (string)($res['status'] ?? 'error'), (string)($res['message'] ?? $res['reason'] ?? '')), $ok ? \AICliAgents\Services\LogService::LOG_INFO : \AICliAgents\Services\LogService::LOG_WARN, 'QuotaDetection');
+            if ($isProbe) \AICliAgents\Services\LogService::log(QuotaDetectionService::fireTraceLine($name, $ok ? 'ok' : (string)($res['status'] ?? 'error'), (string)($res['message'] ?? $res['reason'] ?? '')), $ok ? \AICliAgents\Services\LogService::LOG_INFO : \AICliAgents\Services\LogService::LOG_ERROR, 'QuotaDetection');
 
             // Consume this occurrence whether the nudge was accepted or the pane just
             // turned busy at the last moment (ok/deferred both count as "fired"); a

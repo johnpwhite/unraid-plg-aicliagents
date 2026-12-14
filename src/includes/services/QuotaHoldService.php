@@ -25,6 +25,7 @@ final class QuotaHoldService
     public const QUEUE_EXPIRY_SECONDS = 172800;       // 48 hours
     public const VERDICT_TIMEOUT_SECONDS = 600;       // 10 minutes
     public const VERDICT_MIN_WAIT_SECONDS = 20;       // the agent needs a moment to answer the probe
+    public const STUCK_PROBE_HOLD_SECONDS = 900;      // 15 minutes
     public const ORIGINS_THAT_PASS = ['person', 'probe', 'drain'];
     public const MEMO_SECONDS = 3;
     public const DRAIN_MAX_TRIES = 5;
@@ -192,13 +193,14 @@ final class QuotaHoldService
     }
 
     /**
-     * A quota-detect schedule of the same agent whose time has come but whose probe has not typed yet. activeLimit() ignores such an
-     * entry, so the clock alone would clear the hold.
+     * A quota-detect schedule of the same agent whose time has come but whose probe has not typed yet. It holds its own workspace
+     * without a time limit. It holds sibling workspaces for STUCK_PROBE_HOLD_SECONDS, then lets them through and posts one notice.
      *
      * @return array{reset_at:int,workspaceId:string}|null
      */
     private static function dueProbeLimit(string $agentId, string $workspaceId, int $now): ?array
     {
+        $ownDue = null;
         $agentOf = [];
         foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $s) {
             if (is_array($s) && (string)($s['id'] ?? '') !== '') $agentOf[(string)$s['id']] = (string)($s['agentId'] ?? '');
@@ -207,11 +209,38 @@ final class QuotaHoldService
             if (($agentOf[(string)$sid] ?? '') !== $agentId) continue;
             $entry = QuotaDetectionService::entryOfSource(ConfigService::normalizeScheduledEntries($raw, (string)$sid), 'quota-detect');
             if ($entry === null) continue;
-            if ((int)($entry['last_fired_at'] ?? 0) >= (int)($entry['at'] ?? 0)) continue;
+            $at = (int)($entry['at'] ?? 0);
+            if ((int)($entry['last_fired_at'] ?? 0) >= $at) continue;
             if (!self::sameProvider($agentId, (string)$sid, $workspaceId)) continue;
-            return ['reset_at' => (int)($entry['at'] ?? 0), 'workspaceId' => (string)$sid];
+            if ($now - $at >= self::STUCK_PROBE_HOLD_SECONDS) {
+                self::stuckProbeNotice((string)$sid, $agentId, $entry);
+                if ((string)$sid === $workspaceId) $ownDue = ['reset_at' => $at, 'workspaceId' => (string)$sid];
+                continue;
+            }
+            return ['reset_at' => $at, 'workspaceId' => (string)$sid];
         }
-        return null;
+        return $ownDue;
+    }
+
+    /** Tell the person once when a due reset check stays un-fired. */
+    private static function stuckProbeNotice(string $workspaceId, string $agentId, array $entry): void
+    {
+        try {
+            if (defined('AICLI_TEST_TMP') && getenv('AICLI_ACTIVITY_DIR') === false) return;
+            $entryId = (string)($entry['id'] ?? '');
+            if ($entryId === '') $entryId = (string)((int)($entry['at'] ?? 0));
+            $id = 'quota_hold_stuck_' . substr(sha1($workspaceId . '|' . $entryId), 0, 24);
+            if (ActivityService::get($id) !== null) return;
+            $agents = AgentRegistry::getDefaultAgents();
+            $agentLabel = trim((string)($agents[$agentId]['name'] ?? ''));
+            if ($agentLabel === '') $agentLabel = $agentId;
+            $minutes = intdiv(self::STUCK_PROBE_HOLD_SECONDS, 60);
+            ActivityService::register($id, 'system', 'Usage-limit reset check is delayed', [
+                'meta' => ['kind' => 'record', 'workspaceId' => $workspaceId, 'problem' => true],
+            ]);
+            ActivityService::finish($id, self::workspaceName($workspaceId) . ': its usage-limit reset check has not run for '
+                . $minutes . ' minutes, so other ' . $agentLabel . ' workspaces no longer wait for it. Open that workspace to see why.');
+        } catch (\Throwable $e) { /* best effort */ }
     }
 
     private static function noticeUnreadable(): void
