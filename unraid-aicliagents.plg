@@ -3,6 +3,43 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.15.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.15.01
+
+**New**
+
+- **Agents can ask you for a secret.** An agent asks for a password or API key through the plugin. You type it into a card in the Activity tray, and the agent can use it at once with no restart. The value never goes through the chat. This works the same way for every agent kind.
+- **You choose what pops up and what the Activity tray shows.** A new Settings card, "Notices and Activity tray", sets which messages become Unraid notifications, the limits for approval requests, and what each tray group shows. Each workspace can override the server choice.
+- **Fewer Unraid notifications.** Only urgent problems and items that need you pop up. Routine news goes to the Activity tray, and a repeated notice updates its card instead of adding a new one.
+- **A quieter, shorter Activity tray.** Repeated records group into one row with a count. Agent Notebook edits leave after one hour. A long list folds older rows behind a "Show older items" button; approvals and rows that need you are never folded.
+- **Links inside an agent open.** When an agent opens a link, a small bar in the workspace offers "Open link" and "Copy". Before, the click showed an "xdg-open not found" error.
+- **Helpers are easier to track.** A parent agent keeps a log of the helpers and worktrees it started, and each helper gets its own git name.
+- **An agent can use a secret you already saved.** When an agent asks for a secret, you can pick a saved one on the card and not type it again.
+
+**Fixed**
+
+- Restart, upgrade and Close no longer force-quit an agent that still runs background work. You now see "Restart anyway" / "Close anyway".
+- Critical storage notices now reach you. Before, some were never sent.
+- Urgent notices use plain English: which home or agent, what happened, and what to do next.
+- Messages that only said "Queued, watch the Activity tray" no longer pop up; a short line next to the button says it instead.
+- An agent can no longer fill the tray with approval requests that never leave: requests expire after 7 days, with at most 5 open per workspace (both are settings).
+- Several protections against a helper pretending to be another workspace, or switching on test mode to skip a guard.
+- A comment you write on a Notebook note now reaches the agent, and the refresh notice tells the agent to read it.
+- Agents ask short questions in the terminal again, instead of sending every question to the Notebook.
+- OpenCode 2: a helper started with a task uses the model set for it; when the quota runs out, the plugin says so and the message is not left unsent.
+- An unknown argument to a Relay or admin tool is now refused with a clear message, instead of being dropped.
+- A workspace that an agent creates and starts is recorded as the agent's, so the agent can stop it.
+- Setting up a second server on the same computer no longer removes the Relay entry of the first server.
+- Muse Code shows the same version as its store.
+- Activity tray cards use one button style, and Dismiss is always visible.
+- Relay notices go through one delivery queue with a record of each attempt, so a missed notice can be found and sent again.
+- The timed check for saved secrets in agent homes now runs once an hour by default, instead of every 15 minutes. This keeps a busy server cooler. You can change it in Settings, Protections, **Secret sweep interval**; a value you chose before stays.
+- On a boot disk that cannot keep file permissions (FAT32), the refusal notice is sent once, not on every save.
+- An agent update that runs beside your open workspaces no longer covers them with the update screen.
+- A Codex workspace no longer stays on hold after its usage limit has reset.
+- The Relay contact list is no longer empty on a busy server.
+- A message to a closed workspace on a linked server is refused at once, and the answer names the workspace that replaced it.
+- A topic notice waits in the inbox when direct delivery is off for that workspace.
+
 ## 2026.12.10.01
 
 **OpenCode 2**
