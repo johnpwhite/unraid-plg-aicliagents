@@ -339,8 +339,8 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
-- **2026-12-11** — The button that opens the workspace on a waiting Relay notice says **Open workspace**, not **Go to <workspace>**, and looks like the same button on the card of a script run. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1294.
 - **2026-12-13** — The workspace Relay switch controls private-message and topic-owner notices; Off leaves both notices in the Relay inbox. Spec `docs/specs/AGENT_RELAY_POC.md`, issue #1278.
+- **2026-12-11** — The button that opens the workspace on a waiting Relay notice says **Open workspace**, not **Go to <workspace>**, and looks like the same button on the card of a script run. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1294.
 - **2026-11-24** — Direct messages use **Act if it fits** by default, with an **Information only** mode for the server or one workspace. The inbox rules and agent guidance follow the receiving workspace's mode. Spec `docs/specs/RELAY_NOTICE_WORDING.md`, issue #1082.
 - **2026-11-18** — Direct messages now return `queued` after the message and delivery queue are saved. A background worker delivers local notices and linked-box messages. The sender reads the result in the message status or inbox update. Spec `docs/specs/RELAY_LINKED_BOXES.md`, issue #1020.
 
