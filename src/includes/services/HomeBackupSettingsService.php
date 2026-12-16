@@ -34,7 +34,17 @@ class HomeBackupSettingsService {
         'nudge_working' => 'backup_nudge_working',
     ];
 
-    public const DEFAULT_EXCLUDES = ".claude/plugins/**\n**/node_modules/**\n.grok/marketplace-cache/**\n.gemini/antigravity-cli/**\n.cache/**\n.claude/image-cache/**\n**/*.tmp";
+    /**
+     * BACKUP_WITHOUT_AGENT_UNDO_COPIES.md (#1367): the last four lines are the undo copies of OpenCode, OpenCode 2 and
+     * Kilo. They are compressed, so the secret check cannot read them.
+     */
+    public const DEFAULT_EXCLUDES = ".claude/plugins/**\n**/node_modules/**\n.grok/marketplace-cache/**\n.gemini/antigravity-cli/**\n.cache/**\n.claude/image-cache/**\n**/*.tmp\n.local/share/opencode/snapshot/**\n.local/share/aicli-opencode/*/opencode/snapshot/**\n.local/share/opencode2-xdg/data/opencode/snapshot/**\n.local/share/kilo/snapshot/**";
+
+    /** The default before #1367. A file of version 1 that still has it gets the new default, once. */
+    private const EXCLUDES_V1 = ".claude/plugins/**\n**/node_modules/**\n.grok/marketplace-cache/**\n.gemini/antigravity-cli/**\n.cache/**\n.claude/image-cache/**\n**/*.tmp";
+
+    /** Version of the settings file. 2 = the excluded files are the choice of a person, also when they equal EXCLUDES_V1. */
+    private const VERSION = 2;
 
     /** Test seam: a callable($path) => resolveBackupTarget()-shaped array. */
     private static $targetResolver = null;
@@ -325,7 +335,7 @@ class HomeBackupSettingsService {
     /** Coerce any stored/seeded array into the full, valid shape (bad values fall back to defaults). */
     private static function normalise(string $user, array $in): array {
         $out = [
-            'version'               => 1,
+            'version'               => self::VERSION,
             'user'                  => $user,
             'target'                => '',
             'quiesce'               => 'cold',
@@ -346,6 +356,7 @@ class HomeBackupSettingsService {
             $v = self::validate($k, $in[$k]);
             if ($v['ok']) $out[$k] = $v['value'];
         }
+        if ((int)($in['version'] ?? 1) < self::VERSION && $out['excludes'] === self::EXCLUDES_V1) $out['excludes'] = self::DEFAULT_EXCLUDES;
         return $out;
     }
 

@@ -473,8 +473,8 @@ class ConfigService {
             'backup_schedule'                       => 'off',
             // Newline list of rsync exclude patterns. These are re-downloadable
             // caches (2026-09-12 incident loss list) — never the agent's own
-            // config, memory, transcripts, or secrets.
-            'backup_excludes'                       => ".claude/plugins/**\n**/node_modules/**\n.grok/marketplace-cache/**\n.gemini/antigravity-cli/**\n.cache/**\n.claude/image-cache/**\n**/*.tmp",
+            // config, memory, transcripts, or secrets. The undo copies of OpenCode and Kilo are the exception (#1367).
+            'backup_excludes'                       => HomeBackupSettingsService::DEFAULT_EXCLUDES,
             // When on, a session recorded 'working' at close time gets one
             // Continue nudge after it is resumed post-backup.
             'backup_nudge_working'                  => '1',

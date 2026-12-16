@@ -2431,7 +2431,7 @@ function aicliOpenHomeBackup(user) {
               '<summary>Advanced: excluded files</summary>' +
               '<div class="hb-label-row"><label class="hb-label" for="hb-excludes">Excluded files, one pattern per line</label>' + aicliHbIndicator('excludes') + '</div>' +
               '<textarea id="hb-excludes" rows="5" spellcheck="false"></textarea>' +
-              '<div class="hb-help">Saved when you leave the field.</div>' +
+              '<div class="hb-help">Saved when you leave the field. The lines that end with snapshot/** leave out the undo copies of OpenCode and Kilo: the secret check cannot read them. Remove these lines to put the undo copies back into the backup.</div>' +
             '</details>' +
           '</fieldset>' +
           '<div class="hb-field">' +
