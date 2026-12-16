@@ -28,7 +28,8 @@ final class BackgroundJobsHandler
                     'workspaceId' => self::postString('workspaceId'),
                 ]);
             case 'background_jobs_read_log':
-                $result = BackgroundJobService::readLogForCaller(self::postString('jobId'), self::postInt('offset', 0), self::postInt('maxBytes', 8192), true);
+                $result = BackgroundJobService::readLogForCaller(self::postString('jobId'), self::postInt('offset', 0), self::postInt('maxBytes', 8192), true,
+                    isset($_POST['before']) ? self::postInt('before', -1) : null);
                 return isset($result['error']) ? ['status' => 'error', 'message' => (string)$result['error']] : $result;
             case 'background_jobs_stop':
                 $result = BackgroundJobService::stopForCaller(self::postString('jobId'), true);

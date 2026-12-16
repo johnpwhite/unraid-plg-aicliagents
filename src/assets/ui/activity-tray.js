@@ -1502,6 +1502,23 @@
         }
 
         /**
+         * #1374: open the log of one background job. Same seam as _gotoMoveDialog: on the terminal page it sets the hash
+         * `#aicli-job-log=<jobId>`; on any other page it goes to the terminal page with that hash.
+         * Returns '' when started, or a short sentence for the row.
+         */
+        _gotoJobLog(jobId) {
+            if (!SECRET_ID_RE.test(jobId || '')) return 'This notice does not name a job, so nothing was opened.';
+            var hash = '#aicli-job-log=' + encodeURIComponent(jobId);
+            if (document.getElementById('aicliagents-root')) {
+                if (window.location.hash === hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+                window.location.hash = hash;
+                return '';
+            }
+            window.location.href = '/AICliAgents' + hash;
+            return '';
+        }
+
+        /**
          * #1284: open the secret dialog of one request. Same seam as _gotoMoveDialog: on the terminal page it sets the hash
          * `#aicli-secret=<requestId>`; on any other page it goes to the terminal page with that hash. The hash holds the request id only.
          * Returns '' when started, or a short sentence for the row.
@@ -1896,6 +1913,12 @@
                         }, 1500);
                         return;
                     }
+                    // #1374: the log of a job that did not finish well. The card stays: a person reads the log and comes back.
+                    if (act === 'open_job_log') {
+                        var logWhy = self._gotoJobLog(el.getAttribute('data-jobid') || '');
+                        if (logWhy) { self._relayNote[opId] = logWhy; self._render(); }
+                        return;
+                    }
                     // #1284: "Fill in…" opens the shared dialog on the terminal page. The request stays open until it is answered.
                     if (act === 'secret_fill') {
                         var sfWhy = self._gotoSecretDialog(el.getAttribute('data-request') || '');
@@ -2173,6 +2196,8 @@
                 if (isBgJob && bgActive) {
                     // Background job active state: show Stop instead of Cancel.
                     primary.push(D('stop_background_job', 'Stop', 'Stops this background job.', '', { jobid: String(a.meta && a.meta.jobId || '') }));
+                } else if (isBgJob && a.status === 'failed' && SECRET_ID_RE.test(String(a.meta.jobId || ''))) {
+                    primary.push(D('open_job_log', 'Open log', 'Shows the saved output of this job.', 'deliver', { jobid: String(a.meta.jobId) }));
                 } else if (showsCancel(a)) {
                     primary.push(D('cancel_activity', 'Cancel', 'Stops this task.', ''));
                 }

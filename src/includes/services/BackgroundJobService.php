@@ -481,8 +481,12 @@ final class BackgroundJobService
         }
     }
 
-    /** @return array<string,mixed> */
-    public static function readLogForCaller(string $jobId, int $offset = 0, int $maxBytes = 8192, bool $manager = false): array
+    /**
+     * One redacted part of a job log, from $offset forward. With $before (#1375) it is the part that ENDS there: -1 is the end
+     * of the log, and the `offset` of one part is the $before of the part above it.
+     * @return array<string,mixed>
+     */
+    public static function readLogForCaller(string $jobId, int $offset = 0, int $maxBytes = 8192, bool $manager = false, ?int $before = null): array
     {
         try { $callerId = SpawnService::callerId(); } catch (\Throwable $e) { if (!$manager) return ['error' => 'The caller could not be verified.']; $callerId = ''; }
         $job = BackgroundJobStore::read($jobId);
@@ -492,12 +496,22 @@ final class BackgroundJobService
         if (is_link($path) || SecretPaths::linkInFlashDataPath($path)) return ['error' => 'The job log is not available.'];
         $size = is_file($path) ? (int)(@filesize($path) ?: 0) : 0;
         $offset = max(0, min($size, $offset)); $maxBytes = max(1, min(32768, $maxBytes));
+        if ($before !== null) {
+            $end = $before < 0 ? $size : min($size, $before);
+            $offset = max(0, $end - $maxBytes);
+            $maxBytes = $end - $offset;
+        }
         $fh = is_file($path) ? @fopen($path, 'rb') : false;
-        if (!is_resource($fh)) return ['status' => 'ok', 'jobId' => $jobId, 'offset' => $offset, 'nextOffset' => $offset, 'text' => ''];
+        if (!is_resource($fh) || $maxBytes === 0) return ['status' => 'ok', 'jobId' => $jobId, 'offset' => $offset, 'nextOffset' => $offset, 'size' => $size, 'text' => '', 'title' => self::jobTitle($job)];
         try {
             if (fseek($fh, $offset) !== 0) return ['error' => 'The requested log position is not available.'];
             $rawText = (string)fread($fh, $maxBytes);
         } finally { fclose($fh); }
+        if ($before !== null && $offset > 0) {
+            $skip = self::bytesToLineStart($rawText);
+            $rawText = substr($rawText, $skip);
+            $offset += $skip;
+        }
         $readBytes = strlen($rawText);
         $text = $rawText;
         // A byte-limited read can end in the middle of one UTF-8 character.
@@ -516,7 +530,7 @@ final class BackgroundJobService
             $text = RedactionService::redact($text);
             if (!self::assertSafeText($text)) return ['error' => 'The log could not be checked for secrets.'];
         } catch (\Throwable $e) { return ['error' => 'The log could not be checked for secrets.']; }
-        return ['status' => 'ok', 'jobId' => $jobId, 'offset' => $offset, 'nextOffset' => $offset + $readBytes, 'text' => $text];
+        return ['status' => 'ok', 'jobId' => $jobId, 'offset' => $offset, 'nextOffset' => $offset + $readBytes, 'size' => $size, 'text' => $text, 'title' => self::jobTitle($job)];
     }
 
     /** @return array<string,mixed> */
@@ -1228,6 +1242,17 @@ final class BackgroundJobService
             ActivityService::fail($op, $error, 'Open the job log for details.');
         } elseif ($job['state'] === 'stopped') ActivityService::cancel($op);
         else ActivityService::finish($op, 'Completed with exit code ' . (string)($job['exitCode'] ?? 'unknown'));
+    }
+
+    /**
+     * How many bytes to drop so that a part read backwards starts at a line start. A cut inside a line could leave half of a
+     * secret, which the redaction cannot see. A part that is one long line starts at a whole character instead. Pure.
+     */
+    private static function bytesToLineStart(string $raw): int
+    {
+        $newline = strpos($raw, "\n");
+        if ($newline !== false && $newline < strlen($raw) - 1) return $newline + 1;
+        return min(3, strspn($raw, implode('', array_map('chr', range(0x80, 0xBF)))));
     }
 
     private static function lastSafeLogLine(string $id): string

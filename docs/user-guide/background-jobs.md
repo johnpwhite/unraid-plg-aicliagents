@@ -11,7 +11,7 @@ An agent can start a command that keeps running after the request returns. The p
 ## Common tasks
 
 1. **See jobs for a workspace.** Open the drawer, press **…** on the workspace row, then press **Background jobs…**. Expect: the job list dialog opens.
-2. **Read a job log.** In the job list, press **Log**. Press **Load more** if you need more lines. Expect: the log shows the redacted output.
+2. **Read a job log.** In the job list, press **Log**. Press **Show earlier output** if you need more lines. Expect: the log shows the redacted output.
 3. **Stop a running job.** In the job list or in the Activity tray, press **Stop**. Expect: the job stops and the workspace keeps running.
 4. **Clear finished jobs.** In the job list, press **Clear finished jobs**, then confirm. Expect: a message says how many jobs were cleared.
 5. **Change job limits.** Open **Settings**, **AI CLI Agents**, **Configuration**, card **Background jobs**. Change a value. Expect: the setting saves at once.
@@ -56,8 +56,8 @@ A group with no recent job does not appear. When there are no recent jobs, the d
 ### Read a job log
 
 1. In the **Background jobs** dialog, press **Log**.
-2. Expect: the **Background job log** dialog opens. The log is redacted before it reaches the page.
-3. Press **Load more** to read the next part. Each request reads at most 8 KiB. One open view stops after 64 KiB.
+2. Expect: the **Background job log** dialog opens at the end of the log. The last lines say why a job failed. Secrets are hidden.
+3. Press **Show earlier output** to read the part before it. You can do this seven times. After that, the dialog says that earlier output is not shown.
 4. Press **Close** to leave the log view.
 
 ### Stop a job
@@ -108,7 +108,7 @@ When a helper has a running job, the default is to refuse its completion report.
 | A job shows that it was interrupted. | The server restarted, or the plugin lost track of the command. The plugin does not run the command again. | Read the job log for the last saved output. Start the job again if you need it. |
 | A job stops at the log limit. | **Stop job at log cap** is On and the log reached its limit. | Raise **Maximum job log size (bytes)** or turn **Stop job at log cap** Off. |
 | A helper cannot finish. | **Block helper completion while jobs run** is On and the helper still has a running job. | Stop the job, or wait for it to finish. |
-| An Activity card says that a job failed. | The card gives the reason. | Open the row menu of the workspace, press **Background jobs…**, then press **Log** to read the last saved output. |
+| An Activity card says that a job failed. | The card gives the reason. | Press **Open log** on the card to read the saved output. The card stays until you press **Dismiss**. |
 
 ## Related pages
 
@@ -120,6 +120,8 @@ When a helper has a running job, the default is to refuse its completion report.
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — The job log opens at its end, and **Show earlier output** goes back. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1375.
+- **2026-12-17** — The Activity card of a job that failed or was stopped has **Open log**. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1374.
 - **2026-12-16** — A job starts in its own folder, and a running job of a helper no longer shows as interrupted. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issues #1362 and #1363.
 - **2026-12-16** — The drawer counts active jobs, groups recent jobs by state and lets a person clear finished jobs for one workspace. Spec `docs/specs/DRAWER_JOBS_AND_PLANNED_CONTINUES.md`, issues #1360 and #1361.
 - **2026-12-14** — Added the full Background jobs settings list and clearer steps for the drawer, log view and stop actions. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1350.

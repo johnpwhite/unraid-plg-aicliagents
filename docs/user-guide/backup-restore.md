@@ -121,7 +121,7 @@ The Health check for backups warns when the last snapshot of a home is older tha
 
 ### Retention
 
-**Keep** is the number of snapshots the plugin holds for the home. The range is 1 to 50. The default is 5. After each good backup, the plugin removes the oldest snapshots beyond that number. It never removes the newest snapshot.
+**Keep** is the number of snapshots the plugin holds for the home. The range is 1 to 50. The default is 5. Only finished backups count. After each good backup, the plugin removes the oldest snapshots beyond that number, and what an interrupted backup left behind. It never removes the newest snapshot.
 
 A snapshot you delete by hand lowers the count. The next backup does not refill the gap.
 
@@ -312,6 +312,7 @@ A backup is a job in the same queue as saves and merges. Only one storage job ru
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — **Keep** counts finished backups only, and the plugin removes what an interrupted backup left behind. Spec `docs/specs/HOME_BACKUP.md`, issue #1377.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-16** — A home backup leaves out the undo copies of OpenCode, OpenCode 2 and Kilo, because the secret check cannot read them. A list of excluded files that you changed stays as it is. Spec `docs/specs/BACKUP_WITHOUT_AGENT_UNDO_COPIES.md`, issue #1367.
 - **2026-12-14** — Added common tasks and checked the page against the current backup and restore screens. Spec `docs/specs/HOME_BACKUP.md`, issue #1350.

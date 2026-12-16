@@ -721,7 +721,8 @@ _backup_update_latest() {
 }
 
 # _backup_prune <target> <user> <keep> [protect_dir] — remove the oldest snapshot
-# dirs beyond <keep>, never the newest (== the one `latest` points to).
+# dirs beyond <keep>, never the newest (== the one `latest` points to). Also removes
+# the folders that a killed job left unfinished; they do not count in <keep> (#1377).
 # [protect_dir] (#582) is a snapshot that must stay: a restore passes the snapshot
 # it is copying from, so the safety snapshot's prune cannot delete the source of
 # the restore. A protected snapshot is skipped, not replaced by another one.
@@ -743,7 +744,7 @@ _backup_prune() {
     case "$keep" in ''|*[!0-9]*) keep=5 ;; esac
     [ "$keep" -ge 1 ] || keep=1
 
-    local names=() entry name
+    local names=() unfinished=() entry name
     shopt -s nullglob
     # R-133: "Delete snapshot" moves a snapshot to .deleting-<name>-<hex> and then
     # removes it. A crash or a failed rmdir leaves that tree, and no list or prune
@@ -758,7 +759,13 @@ _backup_prune() {
         name="$(basename "$entry")"
         case "$name" in
             [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z)
-                names+=("$name")
+                # #1377: a killed job leaves its folder with no backup.json and with its .excludes file, which a
+                # finished job removes. It is not a backup, so it must not push a good one out.
+                if [ ! -f "$entry/backup.json" ] && [ -f "$entry.excludes" ]; then
+                    unfinished+=("$name")
+                else
+                    names+=("$name")
+                fi
                 ;;
         esac
     done
@@ -770,12 +777,20 @@ _backup_prune() {
     done < <(printf '%s\n' "${names[@]}" | sort)
 
     local total="${#dirs[@]}"
-    local remove=$(( total - keep ))
-    [ "$remove" -gt 0 ] || return 0
     local protect_real="" i
     if [ -n "${4:-}" ]; then
         protect_real="$(readlink -f -- "${4%/}" 2>/dev/null || printf '%s' "${4%/}")"
     fi
+    # An unfinished folder older than the newest backup is waste. A newer one can belong to a job that runs now.
+    if [ "$total" -gt 0 ]; then
+        local newest; newest="$(basename "${dirs[$((total - 1))]}")"
+        for name in "${unfinished[@]}"; do
+            [[ "$name" < "$newest" ]] || continue
+            rm -rf -- "${base:?}/$name" "${base:?}/$name.excludes" 2>/dev/null || true
+        done
+    fi
+    local remove=$(( total - keep ))
+    [ "$remove" -gt 0 ] || return 0
     for (( i = 0; i < remove; i++ )); do
         if [ -n "$protect_real" ] && \
            [ "$(readlink -f -- "${dirs[$i]}" 2>/dev/null || printf '%s' "${dirs[$i]}")" = "$protect_real" ]; then
