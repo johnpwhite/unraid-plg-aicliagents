@@ -168,6 +168,7 @@ switch ($action) {
     // #546: the supervisor's periodic sweep of subscriptions left by closed sessions
     // (a fresh file, a topic owner, a workspace, a DM peer and a remote client are kept).
     // R-056 (#634): the same periodic run also applies the store retention (once an hour at most).
+    // #1365: this sweep repairs pending direct messages and checks the full index count.
     case 'sweep-orphans': $result = ['status'=>'ok', 'swept'=>AgentRelayService::sweepOrphanedSubscriptions(600), 'pruned'=>AgentRelayService::pruneStore()]; break;
     case 'purge-test-traces': $result = ['status'=>'ok', 'purged'=>AgentRelayService::purgeTestSessionTraces()]; break;
     case 'http-listener-reconcile': $result = AgentRelayService::ensureHttpListener(); break;
