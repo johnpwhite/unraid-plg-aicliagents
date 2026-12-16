@@ -47,6 +47,10 @@ class CodexProjector extends VendorProjector {
     public function desired(array $servers): array {
         $out = [];
         if (!empty($servers)) {
+            // CODEX_TOOL_QUESTIONS.md (#1343): only the general default. A per-tool table here is an answer of a person (#970).
+            if ($this->agentId() === \AICliAgents\Services\CodexToolQuestions::AGENT_ID) {
+                $servers = \AICliAgents\Services\CodexToolQuestions::projectedServers($servers, \AICliAgents\Services\CodexToolQuestions::serverChoice());
+            }
             $out[self::FENCE_KEY] = self::FENCE_OPEN . "\n" . Transpiler::toCodexToml($servers, $this->headersKey()) . "\n" . self::FENCE_CLOSE;
         }
         $policy = $this->envPolicyBody();

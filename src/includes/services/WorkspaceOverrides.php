@@ -29,6 +29,8 @@ final class WorkspaceOverrides {
     public const SPEC = [
         'adminTools'      => ['label' => 'Plugin management tools', 'values' => ['full', 'read', 'off'], 'server' => 'admin_tools_enabled',
             'text' => 'What this workspace may do with the plugin management tools. Read only: it reads state and cannot change anything. Off: it gets no tools.'],
+        'codexToolQuestions' => ['label' => 'Codex asks before the plugin\'s own tools', 'values' => ['changes', 'always', 'never'], 'server' => 'codex_tool_questions',
+            'text' => 'When Codex asks before this workspace uses the plugin tools. This setting applies the next time Codex starts.'],
         'screenRead'      => ['label' => 'Other agents may read this workspace screen', 'values' => ['on', 'parent', 'off'], 'server' => 'screen_read_default',
             'text' => 'Whether an agent in another workspace may read the screen of this workspace. "Only the workspace that started it" lets the parent read it.'],
         'screenType'      => ['label' => 'Other agents may type into this workspace', 'values' => ['on', 'parent', 'off'], 'server' => 'screen_type_default',
@@ -329,6 +331,7 @@ final class WorkspaceOverrides {
     /** Words for the values, for the dialog. name => value => words. */
     private const VALUE_WORDS = [
         'adminTools'      => ['full' => 'Read and change', 'read' => 'Read only', 'off' => 'Off'],
+        'codexToolQuestions' => ['changes' => 'For changes only', 'always' => 'Always', 'never' => 'Never'],
         'screenRead'      => ['on' => 'On', 'parent' => 'Only the workspace that started it', 'off' => 'Off'],
         'screenType'      => ['on' => 'On', 'parent' => 'Only the workspace that started it', 'off' => 'Off'],
         'spawn'           => ['on' => 'On', 'off' => 'Off'],
@@ -364,6 +367,7 @@ final class WorkspaceOverrides {
         /** @var array<string,string> $server */
         $server = [
             'adminTools' => (string)($config['admin_tools_enabled'] ?? '0') === '1' ? 'Read and change' : 'Off (the server switch is off)',
+            'codexToolQuestions' => ['changes' => 'For changes only', 'always' => 'Always', 'never' => 'Never'][CodexToolQuestions::serverChoice($config)],
             'screenRead' => $cfgNum('screen_read_default', '1') === '0' ? 'Off' : 'On',
             'screenType' => $cfgNum('screen_type_default', '1') === '0' ? 'Off' : 'On',
             'spawn' => $cfgNum('spawn_enabled', '0') === '1' ? 'On' : 'Off',
@@ -407,6 +411,7 @@ final class WorkspaceOverrides {
         $rows = [];
         foreach (self::SPEC as $name => $spec) {
             if ($name === 'opencode2SessionTabs' && (string)($record['agentId'] ?? '') !== 'opencode2') continue;
+            if ($name === 'codexToolQuestions' && (string)($record['agentId'] ?? '') !== 'codex-cli') continue;
             $options = []; $range = null;
             foreach ($spec['values'] as $v) {
                 if (strpos($v, 'int:') === 0) {

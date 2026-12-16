@@ -365,9 +365,8 @@ class AgentRelayService {
         $from = (string)($existing['args'][0] ?? '');
         $existing['command'] = 'php';
         $existing['args']    = [$want];
-        // Auto-approve the relay MCP's own tools so agent-to-agent messaging "just
-        // works" without a per-tool prompt. Baked into the canonical def so it
-        // survives reprojection (Codex transpiles it to default_tools_approval_mode).
+        // Keep the canonical fallback for vendors that ignore this field. CodexProjector
+        // applies the person's server choice and the per-tool Relay approvals.
         $existing['toolsApprovalMode'] = 'auto';
         $errors = [];
         if (!\AICliAgents\Services\Hub\HubStore::saveServer('aicli-relay', $existing, $errors)) {
@@ -390,8 +389,8 @@ class AgentRelayService {
         if (!is_array($existing)) return false;
         return ($existing['command'] ?? '') !== 'php'
             || (string)($existing['args'][0] ?? '') !== $want
-            // Also refresh a def stored before auto-approve was the default, so existing
-            // installs pick it up on the next boot/ensure (relay tools "just work").
+            // Keep the canonical fallback consistent. CodexProjector supplies the
+            // selected Codex policy when it writes the shared Codex file.
             || (string)($existing['toolsApprovalMode'] ?? '') !== 'auto';
     }
     // --- Remote clients (docs/specs/RELAY_REMOTE_CLIENTS.md) ----------------------

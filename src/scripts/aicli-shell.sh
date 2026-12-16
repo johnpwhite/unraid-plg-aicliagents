@@ -1449,6 +1449,19 @@ _build_fresh_cmd() {
     printf '%s' "$_cmd"
 }
 
+# CODEX_TOOL_QUESTIONS.md (#1343): Codex does not start ("invalid transport") when a start option names a server that its
+# file does not have. Remove the options of such a server. This runs before each start, because a person can turn the
+# plugin management tools or the Relay off while the workspace runs.
+_aicli_codex_question_filter() {
+    local _cmd="$1" _s _toml="${CODEX_HOME:-$HOME/.codex}/config.toml"
+    for _s in aicli-admin aicli-relay; do
+        case "$_cmd" in *" -c mcp_servers.$_s."*) ;; *) continue ;; esac
+        grep -qE "^[[:space:]]*\[mcp_servers\.\"?${_s}\"?\][[:space:]]*(#.*)?$" "$_toml" 2>/dev/null && continue
+        _cmd=$(printf '%s' "$_cmd" | sed -E "s/ -c mcp_servers\.${_s}\.[^ ]*//g")
+    done
+    printf '%s' "$_cmd"
+}
+
 # ---- Codex Remote launch (docs/specs/CODEX_REMOTE_APP.md, "Policy mapping") ----------------------------------------
 # In shared mode the workspace app-server owns the sandbox and the approval policy, and Codex 0.172 refuses explicit
 # permission overrides when a TUI resumes a remote task. So the remote TUI gets its arguments without the permission
@@ -2570,6 +2583,7 @@ while true; do
         # token that bash re-parses back to the literal. Bare-UUID ids round-
         # trip unchanged, so existing agents are unaffected.
         FINAL_CMD=$(_aicli_build_resume_cmd "$launch_resume_cmd" "$frozen_chat_id" "$frozen_binary" "$launch_effective_args")
+        [ "$AGENT_ID" = codex-cli ] && FINAL_CMD=$(_aicli_codex_question_filter "$FINAL_CMD")
         log_aicli "INFO" 2 "Attempting Resume: $FINAL_CMD"
 
         # 1. Command-based Execution (Uses PATH or absolute path)
@@ -2592,6 +2606,7 @@ while true; do
         fi
     elif [ "$can_resume" == "1" ]; then
         LATEST_CMD=$(_aicli_build_resume_cmd "$launch_resume_latest" "" "$frozen_binary" "$launch_effective_args")
+        [ "$AGENT_ID" = codex-cli ] && LATEST_CMD=$(_aicli_codex_question_filter "$LATEST_CMD")
         log_aicli "INFO" 2 "Attempting Latest Resume: $LATEST_CMD"
         _attempt_started=$(date +%s)
         safe_exec "$LATEST_CMD"
@@ -2635,6 +2650,7 @@ while true; do
         # args so codex's last-`-c`-wins makes the plugin value override any
         # user workspace arg. These are plugin-injected and not user-editable.
         FRESH_CMD=$(_build_fresh_cmd "$frozen_binary" "$launch_fresh_effective_args" "$launch_fresh_plugin_args")
+        [ "$AGENT_ID" = codex-cli ] && FRESH_CMD=$(_aicli_codex_question_filter "$FRESH_CMD")
         # Helper workspace: the first prompt goes in once, on the first fresh launch only.
         FRESH_CMD="$FRESH_CMD$(_aicli_task_prompt_suffix)"
         log_aicli "INFO" 2 "Attempting Fresh Launch: $FRESH_CMD"

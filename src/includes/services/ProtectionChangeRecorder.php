@@ -63,6 +63,7 @@ final class ProtectionChangeRecorder {
         'auto_update_script_agents'    => 'Automatic updates for script-installed agents',
         // Agent tools and agent write rights.
         'admin_tools_enabled'           => 'Plugin management tools for agents',
+        'codex_tool_questions'          => 'Codex questions before plugin tools',
         // Sub-agent workspaces (AGENT_SPAWN_WORKSPACE.md).
         'move_enabled'                  => 'Moving workspaces to another server',
         'move_carry_history'             => 'Carry chat history when a workspace moves',
@@ -233,6 +234,7 @@ final class ProtectionChangeRecorder {
         'relay_notifications_mirrored' => ['0' => 'Off', '1' => 'On'],
         'relay_dm_mode' => ['act' => 'Act if it fits', 'data' => 'Information only'],
         'quota_injection_hold' => ['0' => 'Off', '1' => 'On'],
+        'codex_tool_questions' => ['changes' => 'For changes only', 'always' => 'Always', 'never' => 'Never'],
         'approval_max_open_per_workspace' => ['0' => 'No limit'],
         'approval_expiry_days' => ['0' => 'Never expires'],
         'notebook_change_notices' => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],

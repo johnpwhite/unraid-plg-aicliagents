@@ -102,6 +102,7 @@ class RelayMcpTools {
         // Every Relay tool says it takes no other argument, and every `summary` says it is the WHOLE text.
         foreach ($tools as &$t) {
             $t['inputSchema']['additionalProperties'] = false;
+            $t['annotations'] = ['readOnlyHint' => in_array($t['name'], self::READ_ONLY_TOOLS, true)];
             if (is_array($t['inputSchema']['properties'] ?? null) && isset($t['inputSchema']['properties']['summary'])) {
                 $t['inputSchema']['properties']['summary'] = ['type' => 'string', 'description' => 'The WHOLE text of the message, request or event, up to ' . AgentRelayService::MAX_SUMMARY . ' bytes. There is no separate body or message argument; anything not in summary is not sent.'];
             }
@@ -149,6 +150,12 @@ class RelayMcpTools {
     /** The tools that only read. Every other tool of names() is treated as one that changes or sends something. */
     // relay_get_inbox is not in this list: reading the unread items moves the read position of the inbox.
     public const READ_ONLY_TOOLS = ['relay_list_topics', 'relay_get_assignments', 'relay_list_contacts', 'relay_request_status', 'relay_message_status'];
+
+    /** Codex tools that keep a helper's Relay and completion paths free of questions. */
+    public const CODEX_QUESTION_EXEMPT_TOOLS = [
+        'relay_get_inbox', 'relay_send_direct_message', 'relay_publish_event', 'relay_request',
+        'relay_cancel_request', 'relay_acknowledge_request', 'relay_resolve_request', 'relay_fail_request',
+    ];
 
     /** Relay CLI-only topic verbs. They have no MCP twin but use the same audit exit. */
     public const CLI_ONLY_TOOLS = [

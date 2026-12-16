@@ -159,6 +159,45 @@ final class AgentChangeGuard
         return array_values(array_diff(self::bypassFlags($new), self::bypassFlags($old)));
     }
 
+    /** True when an agent changes a Codex approval setting for either plugin MCP server. */
+    public static function questionSettingsChanged(string $old, string $new): bool
+    {
+        return self::codexQuestionOverrides($old) !== self::codexQuestionOverrides($new);
+    }
+
+    /** The refusal for an agent tool that tries to change a person-only Codex approval setting. */
+    public static function questionSettingsRefusal(): string
+    {
+        return 'Refused: only a person can change when Codex asks before the plugin tools. Use Settings or the workspace menu.';
+    }
+
+    /** @return array<string,string> Codex MCP approval keys set through -c or --config. */
+    private static function codexQuestionOverrides(string $args): array
+    {
+        $words = self::words($args);
+        $out = [];
+        for ($i = 0, $n = count($words); $i < $n; $i++) {
+            $word = $words[$i];
+            $key = '';
+            $value = '';
+            $eq = strpos($word, '=');
+            if ($eq !== false && in_array(substr($word, 0, $eq), self::CONFIG_OPTIONS, true)) {
+                $key = substr($word, 0, $eq);
+                $value = substr($word, $eq + 1);
+            } elseif (in_array($word, self::CONFIG_OPTIONS, true)) {
+                $key = $word;
+                $value = $words[$i + 1] ?? '';
+                $i++;
+            }
+            // Every spelling counts: a quoted server name, a whole table as the value, spaces around the equals sign.
+            if ($key === '' || preg_match('/^\s*["\']?mcp_servers\b.*approval_mode/is', $value) !== 1) continue;
+            [$path, $setting] = array_pad(explode('=', $value, 2), 2, '');
+            $out[strtolower($path)] = $setting;
+        }
+        ksort($out);
+        return $out;
+    }
+
     /** The refusal of an added bypass option. */
     public static function bypassRefusal(array $added): string
     {

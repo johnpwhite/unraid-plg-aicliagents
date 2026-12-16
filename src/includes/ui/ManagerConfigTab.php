@@ -33,7 +33,8 @@ $secretSweepStatus = \AICliAgents\Services\SecretGuardService::sweepStatus();
 $secretSweepStatusText = (int)$secretSweepStatus['at'] > 0
     ? 'Last sweep: ' . gmdate('Y-m-d H:i:s', (int)$secretSweepStatus['at']) . ' UTC · ' . (int)$secretSweepStatus['files'] . ' file(s) changed'
     : 'Last sweep: not run yet';
-$stProtections = 'Share guard: ' . ($protectionsGuardOn ? 'On' : 'Off') . ' · ' . $protectionsOn . ' of ' . count($protectionKeys) . ' share protections on · Secret guard: ' . $secretProtectionsOn . ' of ' . count($secretProtectionKeys) . ' protections on · Agents may manage the plugin: ' . ((string)($config['admin_tools_enabled'] ?? '0') === '1' ? 'On' : 'Off');
+$codexToolQuestionLabel = ['changes' => 'For changes only', 'always' => 'Always', 'never' => 'Never'][\AICliAgents\Services\CodexToolQuestions::serverChoice($config)];
+$stProtections = 'Share guard: ' . ($protectionsGuardOn ? 'On' : 'Off') . ' · ' . $protectionsOn . ' of ' . count($protectionKeys) . ' share protections on · Secret guard: ' . $secretProtectionsOn . ' of ' . count($secretProtectionKeys) . ' protections on · Agents may manage the plugin: ' . ((string)($config['admin_tools_enabled'] ?? '0') === '1' ? 'On' : 'Off') . ' · Codex tool questions: ' . $codexToolQuestionLabel;
 $protectionsWarn = !$protectionsGuardOn || $secretProtectionsOn < count($secretProtectionKeys);
 $cardKindWord = static fn($v): string => (string)($v ?? 'layering') === 'passthrough' ? 'Plain folders' : 'Compressed layers';
 $stStorage = 'Homes: ' . $cardKindWord($config['storage_backend_homes'] ?? null)
@@ -466,6 +467,17 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['admin_tools_enabled'] ?? '0', "0", _('Off (default)'))?>
                             </select>
                             <?=aicli_help_panel('admin-tools')?>
+                        </dd>
+
+                        <?php /* CODEX_TOOL_QUESTIONS.md (#1343): one person-only default for the two plugin MCP servers. The Codex projector writes the shared default; a workspace choice reaches Codex at its next start. */ ?>
+                        <dt>Codex asks before the plugin's own tools <?=aicli_help_btn('codex-tool-questions', 'Codex asks before the plugin\'s own tools')?></dt>
+                        <dd>
+                            <select name="codex_tool_questions" data-aicli-weaker="never" data-aicli-protection="Codex tool questions" data-aicli-confirm-title="Use Never for Codex tool questions?" data-aicli-confirm-text="This removes questions set by this choice. A per-tool choice saved in Codex stays in effect. The new value applies the next time Codex starts." data-aicli-confirm-button="Use Never" aria-label="Codex asks before the plugin's own tools" data-testid="codex-tool-questions" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['codex_tool_questions'] ?? 'changes', 'changes', _('For changes only'))?>
+                                <?=mk_option($config['codex_tool_questions'] ?? 'changes', 'always', _('Always'))?>
+                                <?=mk_option($config['codex_tool_questions'] ?? 'changes', 'never', _('Never'))?>
+                            </select>
+                            <?=aicli_help_panel('codex-tool-questions')?>
                         </dd>
 
                         <?php /* SHFS_RECURSIVE_READ_GUARD.md R13 (#972): the share-filesystem guard. On by default. It saves through aicliProtectionChanged() (a question first when it turns Off), then autoSaveConfig(); ConfigService::saveConfig() projects the agent hooks again when it changes. The per-workspace exemption is in the workspace menu of the terminal page, never here. */ ?>

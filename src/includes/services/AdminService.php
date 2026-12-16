@@ -1650,6 +1650,10 @@ class AdminService {
                 return ['error' => 'Rejected characters: ' . implode(', ', $errors)];
             }
 
+            if (AgentChangeGuard::questionSettingsChanged(self::currentWorkspaceArgs($id, $path, $agentId), $args)) {
+                return ['error' => AgentChangeGuard::questionSettingsRefusal()];
+            }
+
             // #990 (AGENT_CHANGE_SCOPE.md R1): a tool never ADDS an option that turns off the permission prompts.
             $added = AgentChangeGuard::addedBypassFlags(self::currentWorkspaceArgs($id, $path, $agentId), $args);
             if ($added !== []) return ['error' => AgentChangeGuard::bypassRefusal($added)];
@@ -1726,6 +1730,9 @@ class AdminService {
             $errors = ArgsService::validateArgs($args);
             if ($errors) {
                 return ['error' => 'Rejected characters: ' . implode(', ', $errors)];
+            }
+            if (AgentChangeGuard::questionSettingsChanged(ArgsService::getAgentArgs($agentId), $args)) {
+                return ['error' => AgentChangeGuard::questionSettingsRefusal()];
             }
             // #990 R1: never ADD an option that turns off the permission prompts.
             $added = AgentChangeGuard::addedBypassFlags(ArgsService::getAgentArgs($agentId), $args);
@@ -2995,15 +3002,10 @@ class AdminService {
     // TIER 3 — destructive-proposal (docs/specs/PLUGIN_MANAGEMENT_TOOLS.md
     // "Phase 3 as built", 2026-09-09).
     //
-    // WHY this tier carries more weight than the spec originally assumed: the
-    // spec hoped MCP `toolsApprovalMode` could provide a per-call human
-    // approval boundary. GAP 3 (Phase 2 gap closure, same date) found it
-    // cannot — exactly one of ~13 registered vendors (Codex, via
-    // Transpiler::toCodexToml()) even emits that key, and it stays 'auto' on
-    // this box regardless (AdminMcpTools::setMcpRegistered()'s own doc
-    // comment). So THIS tier plus the projected skill's confirm-before-change
-    // rule is the only real boundary between an agent and a destructive
-    // action — not a client-side approval prompt.
+    // The Activity tray proposal is the server-side approval boundary for a
+    // destructive action. Codex also asks before plugin MCP tools according to
+    // the person's setting, but that client-side prompt does not replace this
+    // server-side check.
     //
     // Every method below is one of two shapes:
     //   validate*()  — refuses a bad request NOW (unknown id, nothing to do,

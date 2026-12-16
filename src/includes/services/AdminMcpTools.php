@@ -241,6 +241,9 @@ class AdminMcpTools {
         'aicli_request_secret'       => 'destructive',
     ];
 
+    /** Codex tools that must not ask before a helper can report its result. */
+    public const CODEX_QUESTION_EXEMPT_TOOLS = ['aicli_finish_task'];
+
     /** Hard upper bound for the `limit` argument of `aicli_list_activities`. */
     const MAX_ACTIVITIES_LIMIT = 200;
 
@@ -347,15 +350,10 @@ class AdminMcpTools {
     }
 
     /**
-     * MCP tool annotations (spec revision 2025-03-26): a client-facing HINT, not a
-     * guarantee, so this must never be the ONLY thing that keeps a tool safe — the
-     * real enforcement stays in TIERS/call()'s enable check and AdminService's own
-     * validation. Populated per GAP 3 (2026-09-09, PLUGIN_MANAGEMENT_TOOLS.md
-     * "toolsApprovalMode"): Codex CLI's `writes` approval mode (v0.144.0+) decides
-     * whether to prompt for a tool call by reading exactly this readOnlyHint — a
-     * tool with no annotation is NOT treated as read-only and would prompt even for
-     * a Tier 1 read. This is prepared groundwork for that mode, not yet switched on
-     * (see setMcpRegistered()'s own doc comment for why 'auto' stays for now).
+     * MCP tool annotations (spec revision 2025-03-26): a client-facing hint, not a
+     * safety boundary. Codex asks for each tool that is not marked
+     * read-only (docs/specs/CODEX_TOOL_QUESTIONS.md). Enforcement
+     * stays in TIERS/call() and AdminService validation.
      */
     private static function readOnly(bool $ro): array { return ['annotations' => ['readOnlyHint' => $ro]]; }
 
@@ -1830,48 +1828,9 @@ class AdminMcpTools {
      * while the feature is disabled. Registration and projection therefore both
      * follow the one `admin_tools_enabled` switch.
      *
-     * GAP 3 investigation and decision (2026-09-09, PLUGIN_MANAGEMENT_TOOLS.md
-     * "toolsApprovalMode"), left at 'auto' — record of WHY, not a guess:
-     *
-     *   - `toolsApprovalMode` is a CANONICAL field HubStore validates against 4
-     *     values (auto/prompt/writes/approve — HubStore::normalizeServer()), but
-     *     only ONE transpiler consumes it: Transpiler::toCodexToml() emits it as
-     *     Codex's `default_tools_approval_mode`. Every JsonMcpProjector-based
-     *     vendor (Claude Code, Gemini CLI, Qwen Code, GH Copilot, Factory,
-     *     Nanocoder, OpenCode, Kilo — JsonMcpProjector::stdioShape()) and
-     *     GooseProjector (Transpiler::toGooseYaml()) never read this key at all.
-     *     Support is therefore inconsistent across vendors BY CONSTRUCTION, not
-     *     by omission: 1 of ~13 registered vendors honours it, the rest silently
-     *     drop it. Confirmed by reading every transpiler/projector, not assumed.
-     *   - Codex CLI's `writes` mode (added v0.144.0, 2026-07-09) IS the "prompts
-     *     only for writes" mode the spec asks to prefer if one exists — verified
-     *     against Codex's own release notes and MCP docs. But it decides
-     *     read-vs-write per TOOL by reading that tool's MCP `readOnlyHint`
-     *     annotation (spec revision 2025-03-26), which `definitions()` did not
-     *     set before this change. Flipping to 'writes' without that annotation
-     *     would have prompted for EVERY call, including Tier 1 reads — the
-     *     opposite of Phase 1's "no confirmation, no tray entry" design for
-     *     reads. This change adds `readOnlyHint` (true for every Tier 1 tool,
-     *     false for every Tier 2 tool — see readOnly()) so a future flip would
-     *     classify correctly; it does not itself flip the mode.
-     *   - Decision: LEAVE 'auto' for this change. Even with the annotation now
-     *     correct, (a) 'writes' is version-gated in Codex (>=0.144.0) and this
-     *     box's actually-installed Codex CLI version has not been verified
-     *     against that gate — flipping a live, shared, in-use box's approval
-     *     behaviour on an unverified version is exactly the blind change the
-     *     spec says not to make; (b) even a verified flip would change behaviour
-     *     for Codex CLI only — the other ~12 registered vendors would see zero
-     *     difference, so this single knob cannot deliver a fleet-wide "prompt
-     *     only for writes" boundary. Recommended follow-up: verify the installed
-     *     Codex CLI version on `.4` against the 0.144.0 gate, flip
-     *     toolsApprovalMode to 'writes' for the `aicli-admin` server specifically
-     *     (not `aicli-relay`, which has its own separate justification below),
-     *     and confirm live that a Tier 1 call runs silently while a Tier 2 call
-     *     prompts, before treating it as a safety boundary rather than a UX nicety.
-     *   - `toolsApprovalMode` on the SIBLING `aicli-relay` server (see
-     *     AgentRelayService) stays 'auto' for its own, already-shipped reason
-     *     (commit 23f9f4ba): every Relay tool there is genuinely side-effect-free
-     *     messaging, not a mix of tiers, so 'writes' has nothing to gain there.
+     * Canonical `toolsApprovalMode` stays `auto` as the fallback for vendors that
+     * do not read the field. CodexProjector replaces it with the server choice of
+     * the person. See docs/specs/CODEX_TOOL_QUESTIONS.md.
      */
     public static function setMcpRegistered(bool $enabled): array {
         $name = 'aicli-admin';
@@ -1883,8 +1842,8 @@ class AdminMcpTools {
                 'args'       => [self::mcpScriptPath()],
                 'env'        => [],
                 'enabledFor' => array_keys(\AICliAgents\Services\Hub\HubProjector::supportedVendors()),
-                // See this method's own doc comment ("GAP 3 investigation") for the
-                // full evidence trail behind staying at 'auto' rather than 'writes'.
+                // Other vendors keep this canonical fallback. CodexProjector uses
+                // the person's Codex tool question setting instead.
                 'toolsApprovalMode' => 'auto',
             ];
             if (!\AICliAgents\Services\Hub\HubStore::saveServer($name, $definition, $errors)) {

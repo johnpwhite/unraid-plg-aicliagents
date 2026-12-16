@@ -1014,6 +1014,13 @@ class TerminalService {
 
         // R16: the workspace record and sign-in flag were captured before the launch trap was armed.
         $workspaceRecord = $runUserContext["record"];
+        // CODEX_TOOL_QUESTIONS.md (#1343): the tools that never ask and the workspace choice. They follow the saved
+        // arguments, so they win. The start script drops the options of a server that the Codex file does not have.
+        if ((string)$agentId === 'codex-cli') {
+            $workspaceOverrides = WorkspaceOverrides::of(is_array($workspaceRecord) ? $workspaceRecord : []);
+            $questionArgs = CodexToolQuestions::launchArgsForWorkspace($workspaceOverrides, $config);
+            $agent['plugin_args'] = trim((string)($agent['plugin_args'] ?? '') . ' ' . $questionArgs);
+        }
         // #1009: the guard record is read by the START id, also when the store record is missing (a helper cannot start with no
         // store record: see startTerminalLocked). This copy carries the id for every guard decision below.
         $guardRecord = array_merge((array)$workspaceRecord, ["id" => (string)$id]);

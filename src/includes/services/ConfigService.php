@@ -187,6 +187,8 @@ class ConfigService {
             // '0' here makes that explicit instead of relying on the service's
             // own fallback. Settings > Configuration > Plugin management.
             'admin_tools_enabled'                  => '0',
+            // CODEX_TOOL_QUESTIONS.md (#1343): only a person changes this server default.
+            'codex_tool_questions'                  => 'changes',
             // SHFS_RECURSIVE_READ_GUARD.md R13 (#972): the share-filesystem guard (the shell wrappers and the agent
             // pre-tool hooks refuse a recursive read over /mnt/user, /mnt/remotes and network mounts). On by default.
             // A person changes it on Settings only: it is not on the Tier 2 allow-list. A real change projects the
@@ -833,6 +835,10 @@ class ConfigService {
         if (isset($newConfig['storage_upper_mode'])) {
             $newConfig['storage_upper_mode'] = ((string)$newConfig['storage_upper_mode'] === 'disk') ? 'disk' : 'zram';
         }
+        // CODEX_TOOL_QUESTIONS.md (#1343): accept only the three person-facing choices.
+        if (array_key_exists('codex_tool_questions', $newConfig)) {
+            $newConfig['codex_tool_questions'] = CodexToolQuestions::normalize($newConfig['codex_tool_questions']);
+        }
 
         // AGENT_TEMP_FOLDER.md R2: the three settings of the agent temporary folder. A refused value is never
         // stored: the stored one stays (UtilityHandler::save tells the person the reason).
@@ -1119,6 +1125,7 @@ class ConfigService {
         $oldVersionSchedule = $config['version_check_schedule'] ?? '0 6 * * *';
         $oldHealthSchedule  = $config['health_check_schedule'] ?? '*/30 * * * *';
         $oldAdminTools      = (string)($config['admin_tools_enabled'] ?? '0');
+        $oldCodexToolQuestions = CodexToolQuestions::serverChoice($config);
         $oldShfsGuard       = (string)($config['shfs_guard'] ?? '1');
         $oldHubLauncher     = (string)($config['hub_secret_launcher'] ?? '1');
         $oldVoiceEnabled    = (string)($config['voice_enabled'] ?? '0');
@@ -1231,11 +1238,12 @@ class ConfigService {
         // so a real change projects again at once (on: the entries come back; off: the plugin withdraws them from the agent files).
         // HUB_SECRET_LAUNCHER.md (#1126): the launcher setting changes what the Hub writes for a server with a secret.
         $hubLauncherMoved = (string)($config['hub_secret_launcher'] ?? '1') !== $oldHubLauncher;
-        if ($featureMoved('relay_enabled') || $featureMoved('hub_enabled') || $hubLauncherMoved) {
+        $codexToolQuestionsMoved = CodexToolQuestions::serverChoice($config) !== $oldCodexToolQuestions;
+        if ($featureMoved('relay_enabled') || $featureMoved('hub_enabled') || $hubLauncherMoved || $codexToolQuestionsMoved) {
             try {
                 \AICliAgents\Services\Hub\HubProjector::projectAll();
             } catch (\Throwable $e) {
-                LogService::log("HubProjector::projectAll() failed after a feature switch change: " . $e->getMessage(), LogService::LOG_WARN, "ConfigService");
+                LogService::log("HubProjector::projectAll() failed after a feature or Codex tool question setting change: " . $e->getMessage(), LogService::LOG_WARN, "ConfigService");
             }
         }
 
