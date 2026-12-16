@@ -584,6 +584,7 @@ body.aicli-swal-above-env .sweet-alert { z-index: 2000011 !important; }
 /* Floating tooltip anchored to cursor rect, rendered at document root */
 .aicli-tooltip {
     position: fixed;
+    box-sizing: border-box;
     width: 300px;
     max-width: calc(100vw - 40px);
     padding: 10px 12px;
