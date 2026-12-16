@@ -1747,6 +1747,23 @@ _aicli_preflight_notice() {
 # modern session store is partitioned by its dasherised cwd under
 # ~/.claude/projects; scanning all projects can select another workspace's chat
 # and turn the subsequent failed resume into a blank conversation.
+# #1372: the id of the last used Codex conversation of THIS folder, or nothing. `codex resume --last` with the shared
+# Codex server opened the newest conversation of any folder. The first line of each conversation file holds its folder.
+# A conversation of a Codex sub-agent does not count.
+_aicli_codex_chat_here() {
+    [ -d "$HOME_DIR/.codex/sessions" ] || return 0
+    find "$HOME_DIR/.codex/sessions" -name 'rollout-*.jsonl' -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2- \
+        | AICLI_A="${AICLI_WORKSPACE_PATH%/}" AICLI_B="${AICLI_CWD%/}" awk '
+            function want(p) { gsub(/\\/, "\\\\", p); gsub(/"/, "\\\"", p); return p == "" ? "" : "\"cwd\":\"" p "\"" }
+            BEGIN { a = want(ENVIRON["AICLI_A"]); b = want(ENVIRON["AICLI_B"]) }
+            {
+                f = $0; l = ""; r = (getline l < f); close(f)
+                if (r < 1 || l ~ /"source":\{/ || l ~ /"thread_source":"subagent"/) next
+                if (!((a != "" && index(l, a)) || (b != "" && index(l, b)))) next
+                if (match(l, /"id":"[^"]+"/)) { print substr(l, RSTART + 6, RLENGTH - 7); exit }
+            }'
+}
+
 _aicli_discover_claude_chat() {
     [ "$AGENT_ID" = "claude-code" ] || return 0
     [ -n "$AICLI_WORKSPACE_PATH" ] || return 0
@@ -2476,13 +2493,10 @@ while true; do
             can_resume=1
         fi
     elif [ "$AGENT_ID" == "codex-cli" ]; then
-        # #610: 'codex resume --last' picks the most recent session of the
-        # CURRENT folder. A store-wide rollout file offers the resume; if this
-        # folder has none, the speculative latest-resume falls through to a
-        # fresh launch (frozen_chat_id is empty here, see below).
-        if [ -d "$HOME_DIR/.codex/sessions" ] && [ -n "$(find "$HOME_DIR/.codex/sessions" -name 'rollout-*.jsonl' -type f 2>/dev/null)" ]; then
-            can_resume=1
-        fi
+        # #610, #1372: only a conversation of this folder is resumed, by its id. frozen_chat_id stays empty, so the next
+        # start looks again and a failed resume still falls through to a fresh launch.
+        _codex_chat_here=$(_aicli_codex_chat_here)
+        [ -n "$_codex_chat_here" ] && can_resume=1
     elif [ "$AGENT_ID" == "kilocode" ]; then
         # #610: Kilo Code keeps every session in one SQLite file (kilo.db).
         # 'kilo --continue' resumes the last session; same fall-through as codex.
@@ -2606,6 +2620,7 @@ while true; do
         fi
     elif [ "$can_resume" == "1" ]; then
         LATEST_CMD=$(_aicli_build_resume_cmd "$launch_resume_latest" "" "$frozen_binary" "$launch_effective_args")
+        [ "$AGENT_ID" = codex-cli ] && LATEST_CMD="${LATEST_CMD/resume --last/resume $_codex_chat_here}"
         [ "$AGENT_ID" = codex-cli ] && LATEST_CMD=$(_aicli_codex_question_filter "$LATEST_CMD")
         log_aicli "INFO" 2 "Attempting Latest Resume: $LATEST_CMD"
         _attempt_started=$(date +%s)
