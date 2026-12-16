@@ -54,13 +54,11 @@
         var on = 0;
         PROTECTION_NAMES.forEach(function (n) { if (guardOn && selectValue(form, n, '1') === '1') on++; });
         var admin = selectValue(form, 'admin_tools_enabled', '0') === '1' ? 'On' : 'Off';
-        var questionValues = { changes: 'For changes only', always: 'Always', never: 'Never' };
-        var codexQuestions = questionValues[selectValue(form, 'codex_tool_questions', 'changes')] || 'For changes only';
         var secretOn = 0;
         SECRET_PROTECTION_NAMES.forEach(function (n) { if (selectValue(form, n, '1') === '1') secretOn++; });
         return 'Share guard: ' + (guardOn ? 'On' : 'Off') + ' · ' + on + ' of ' + PROTECTION_NAMES.length
             + ' share protections on · Secret guard: ' + secretOn + ' of ' + SECRET_PROTECTION_NAMES.length
-            + ' protections on · Agents may manage the plugin: ' + admin + ' · Codex tool questions: ' + codexQuestions;
+            + ' protections on · Agents may manage the plugin: ' + admin;
     }
 
     function refreshStatus(form) {
