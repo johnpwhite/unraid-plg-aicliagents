@@ -1005,12 +1005,22 @@ class TmuxService {
         // sender so the notice re-fires on the next drain instead of auto-answering the
         // prompt. The durable inbox already holds the real message; this is only the nudge.
         if (($res['status'] ?? '') === 'deferred') {
-            self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, (string)($res['reason'] ?? 'not-ready'));
+            $reason = (string)($res['reason'] ?? 'not-ready');
+            if (self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, $reason)) {
+                self::markPendingReason($agentId, $sessionId, $reason, [$sender]);
+            }
         } elseif (($res['status'] ?? '') === 'ok' && ($res['confirmed'] ?? null) === false) {
             // #320: the notice is typed in the input box but no Enter took. Queue the
             // sender so the next drain presses Enter on it (it never pastes a second copy).
-            self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName,
-                self::unsentNoticeStuck($agentId, $sessionId) ? 'own-notice-stuck' : 'own-notice-unsent');
+            $reason = self::unsentNoticeStuck($agentId, $sessionId) ? 'own-notice-stuck' : 'own-notice-unsent';
+            if (self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, $reason)) {
+                self::markPendingReason($agentId, $sessionId, $reason, [$sender]);
+            }
+        } elseif (($res['status'] ?? '') !== 'ok') {
+            $reason = (string)($res['reason'] ?? $res['message'] ?? 'delivery-failed');
+            if (self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, $reason)) {
+                self::markPendingReason($agentId, $sessionId, $reason, [$sender]);
+            }
         }
         return $res;
     }
@@ -1024,7 +1034,7 @@ class TmuxService {
      */
     public static function queueNoticeForStoppedWorkspace(string $agentId, string $sessionId, string $sender, string $senderName = ''): bool {
         if ($agentId === '' || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId) || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sender)) return false;
-        self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, 'recipient-not-running', false);
+        self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, 'recipient-not-running');
         return is_file(self::pendingFile($agentId, $sessionId));
     }
 
@@ -1034,7 +1044,9 @@ class TmuxService {
             || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sender)
             || !preg_match('/^msg_[a-f0-9]{24}$/D', $messageId)
             || !preg_match('/^dm_[a-f0-9]{24}$/D', $threadId)) return false;
-        return self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, 'queued-for-delivery', $announce, $messageId, $threadId, $urgent);
+        // Keep the argument for existing callers. Queue arrival never publishes a tray row.
+        unset($announce);
+        return self::enqueuePendingRelay($agentId, $sessionId, $sender, $senderName, 'queued-for-delivery', $messageId, $threadId, $urgent);
     }
 
     /** Start the existing readiness-gated drain in a detached one-shot PHP process. */
@@ -3361,21 +3373,6 @@ class TmuxService {
     }
 
     /**
-     * Record a sender whose notice could not be safely delivered. Deduped by
-     * sender with a defer count, so repeated failures collapse to one nudge and
-     * a stuck pane is visible in the log rather than spamming. Best-effort atomic
-     * write; the durable inbox is the source of truth, this file is only a hint.
-     *
-     * docs/specs/EVENT_FIRST_RECONCILIATION.md 1b.7: arrival is now a published
-     * fact, not just a projection the next list_activities poll happens to
-     * notice. After the write, this publishes the SAME `relay_waiting` tray
-     * entry ActivityHandler::relayWaitingActivities() builds (via
-     * relayWaitingEntry(), the one shared builder) on `aicli_activity`, and
-     * wakes the supervisor so its drain tick does not wait out its idle
-     * cadence. Both are best-effort: a missed publish/wake still converges on
-     * the tray's own reconcile poll and the supervisor's own tick.
-     */
-    /**
      * #1110: the one notice for a drained queue. A direct message wins: its notice sends the agent to the whole inbox,
      * which holds the topic items too. When only topic-owner notices wait, the topic notice of the first one is typed.
      */
@@ -3404,7 +3401,12 @@ class TmuxService {
         });
     }
 
-    private static function enqueuePendingRelay(string $agentId, string $sessionId, string $sender, string $senderName, string $reason, bool $announce = true, string $messageId = '', string $threadId = '', bool $urgent = false): bool {
+    /**
+     * Record one sender in the durable queue. A tray row is published only after
+     * a delivery attempt fails; this write is only the queued-arrival record.
+     * The supervisor still wakes so its drain does not wait out the idle cadence.
+     */
+    private static function enqueuePendingRelay(string $agentId, string $sessionId, string $sender, string $senderName, string $reason, string $messageId = '', string $threadId = '', bool $urgent = false): bool {
         if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sender)) return false;
         $file = self::pendingFile($agentId, $sessionId);
         @mkdir(dirname($file), 0770, true);
@@ -3432,16 +3434,6 @@ class TmuxService {
         });
         if (!is_array($result) || empty($result['written'])) return false;
         RelayDeliveryJournal::noteQueued($agentId, $sessionId, $reason);   // #1109
-        $cur = ['senders'=>(array)($result['senders'] ?? [])];
-
-        try {
-            if ($announce && file_exists('/var/run/nginx.socket') && class_exists('\AICliAgents\Services\EventBus')) {
-                $senders = self::normalizeSenders($cur['senders']);
-                \AICliAgents\Services\EventBus::publish('activity', [], self::relayWaitingEntry($agentId, $sessionId, $senders));
-            }
-        } catch (\Throwable $e) {
-            // Best-effort — the tray's own reconcile poll still picks this up.
-        }
         try {
             if (class_exists('\AICliAgents\Services\SupervisorService')) {
                 \AICliAgents\Services\SupervisorService::wake();
@@ -3452,17 +3444,6 @@ class TmuxService {
         return true;
     }
 
-    /**
-     * Normalize a pending-queue file's raw `senders` map (keyed by sender id,
-     * as enqueuePendingRelay writes it) into the list shape every reader uses:
-     * listPendingRelayQueues() (the pill), relayWaitingEntry() (the arrival
-     * publish), and drainPendingRelay() (delivery). One normalizer so all three
-     * can never disagree on a well-formed
-     * sender id.
-     *
-     * @param array<string,mixed> $sendersMap
-     * @return list<array{id:string,name:string,count:int,reason:string,at:string,messages:array<string,string>}>
-     */
     /** #1111: save on each waiting message why its notice waits, so the sender can see it (relay_message_status). */
     private static function noteRelayWait(array $sendersMap, string $reason): void {
         if ($reason === '') return;
@@ -3473,6 +3454,13 @@ class TmuxService {
         }
     }
 
+    /**
+     * Normalize a pending-queue file's raw `senders` map (keyed by sender id)
+     * into the list shape used by the list, row builder and delivery drain.
+     *
+     * @param array<string,mixed> $sendersMap
+     * @return list<array{id:string,name:string,count:int,reason:string,at:string,failed_tries:int,failure_reason:string,failure_at:string,messages:array<string,string>,wait_notified:bool,actor:array<string,mixed>|null}>
+     */
     private static function normalizeSenders(array $sendersMap): array {
         $out = [];
         foreach ($sendersMap as $id => $meta) {
@@ -3483,6 +3471,9 @@ class TmuxService {
                 'count'  => (int)(is_array($meta) ? ($meta['count'] ?? 1) : 1),
                 'reason' => (string)(is_array($meta) ? ($meta['reason'] ?? '') : ''),
                 'at'     => (string)(is_array($meta) ? ($meta['at'] ?? '') : ''),
+                'failed_tries' => (int)(is_array($meta) ? ($meta['failed_tries'] ?? 0) : 0),
+                'failure_reason' => (string)(is_array($meta) ? ($meta['failure_reason'] ?? '') : ''),
+                'failure_at' => (string)(is_array($meta) ? ($meta['failure_at'] ?? '') : ''),
                 'wait_notified' => is_array($meta) && !empty($meta['wait_notified']),
                 'messages' => is_array($meta) && is_array($meta['messages'] ?? null) ? $meta['messages'] : [],
                 // #1110: a topic-owner notice waits in the same queue; it carries its topic and item instead of a message.
@@ -3492,28 +3483,51 @@ class TmuxService {
         return $out;
     }
 
+    /** Keep only senders with a recorded failed delivery attempt. */
+    private static function failedRelaySenders(array $senders): array {
+        return array_values(array_filter($senders, static function ($sender): bool {
+            return is_array($sender) && (int)($sender['failed_tries'] ?? 0) > 0;
+        }));
+    }
+
     /**
-     * Build the tray-shaped `relay_waiting` entry for one session's pending
-     * queue — the ONE shared builder for the shape ActivityHandler::
-     * relayWaitingActivities() used to assemble inline (list-time projection)
-     * and enqueuePendingRelay() now also needs (arrival-time publish), so an
-     * operator reading the pill sees the same label/reason/count regardless of
-     * which path produced it.
+     * Publish the row after a failed try. A caller may ask to clear an older row
+     * when queue changes leave no failed sender behind.
+     */
+    private static function publishRelayWaitingState(string $agentId, string $sessionId, array $senders, bool $clearWhenEmpty = false): void {
+        try {
+            $entry = self::relayWaitingEntry($agentId, $sessionId, $senders);
+            if (!file_exists('/var/run/nginx.socket') || !class_exists('\AICliAgents\Services\EventBus')) return;
+            if ($entry !== []) {
+                \AICliAgents\Services\EventBus::publish('activity', [], $entry);
+                return;
+            }
+            if ($clearWhenEmpty) self::publishRelayWaitingCleared($agentId, $sessionId);
+        } catch (\Throwable $e) {
+            // Best-effort; the tray poll still reconciles the queue.
+        }
+    }
+
+    /**
+     * Build the tray-shaped `relay_waiting` entry for failed pending senders.
+     * The same builder serves the list projection and the live publish that
+     * follows a failed delivery attempt.
      *
-     * @param list<array{id:string,name:string,count:int,reason:string,at:string}> $senders
+     * @param list<array{id:string,name:string,count:int,reason:string,at:string,failed_tries?:int,failure_reason?:string,failure_at?:string}> $senders
      * @return array<string,mixed>
      */
     public static function relayWaitingEntry(string $agentId, string $sessionId, array $senders): array {
+        $senders = self::failedRelaySenders($senders);
+        if ($senders === []) return [];
         $count = 0;
         $lastReason = '';
         $lastAt = '';
         foreach ($senders as $s) {
             $count += max(1, (int)($s['count'] ?? 1));
-            // The most RECENT sender's reason is what the pane shows right
-            // now — earlier senders may have been queued under a since-
-            // resolved condition.
-            $at = (string)($s['at'] ?? '');
-            if ($at >= $lastAt) { $lastAt = $at; $lastReason = (string)($s['reason'] ?? ''); }
+            // Show the most recent failed attempt, not the original enqueue reason.
+            $at = (string)($s['failure_at'] ?? '') ?: (string)($s['at'] ?? '');
+            $reason = (string)($s['failure_reason'] ?? '') ?: (string)($s['reason'] ?? '');
+            if ($at >= $lastAt) { $lastAt = $at; $lastReason = $reason; }
         }
         $workspace = ConfigService::workspaceName($sessionId);
         // #1031: a notice held past its maximum wait: say what the person must do (set once by notifyLongWait()).
@@ -3616,6 +3630,7 @@ class TmuxService {
         // #371: our notice already waits in Claude Code's message queue — it covers every
         // queued sender, so submitFixedRelayNotice() finishes this drain without a key.
         if ($gate['ready'] !== true && !in_array($gate['reason'] ?? '', ['own-notice-unsent', 'own-notice-queued'], true)) {
+            self::markPendingReason($agentId, $sessionId, (string)($gate['reason'] ?? 'not-ready'), array_keys($sendersMap));
             self::noteRelayWait($sendersMap, (string)($gate['reason'] ?? ''));
             // #1109: counted once per reason change, not on every tick.
             RelayDeliveryJournal::recordDeferralOnce($sessionId, $agentId, 'drain', (string)($gate['reason'] ?? 'not-ready'), time());
@@ -3638,12 +3653,14 @@ class TmuxService {
             // Enter on it again (Enter only), and say why on the pill.
             // 2026-09-30: once the bounded retry has given up, the pill says so.
             $why = self::unsentNoticeStuck($agentId, $sessionId) ? 'own-notice-stuck' : 'own-notice-unsent';
-            self::markPendingReason($agentId, $sessionId, $why);
+            self::markPendingReason($agentId, $sessionId, $why, array_keys($sendersMap));
             return ['status'=>'unconfirmed', 'reason'=>$why, 'senders'=>count($entries)];
         }
         if (($res['status'] ?? '') === 'deferred') {
-            self::noteRelayWait($sendersMap, (string)($res['reason'] ?? ''));
-            return ['status'=>'deferred', 'reason'=>($res['reason'] ?? ''), 'senders'=>count($entries)];
+            $why = (string)($res['reason'] ?? 'not-ready');
+            self::markPendingReason($agentId, $sessionId, $why, array_keys($sendersMap));
+            self::noteRelayWait($sendersMap, $why);
+            return ['status'=>'deferred', 'reason'=>$why, 'senders'=>count($entries)];
         }
         if (($res['status'] ?? '') === 'ok') {
             foreach (self::normalizeSenders($sendersMap) as $sender) {
@@ -3655,7 +3672,9 @@ class TmuxService {
             LogService::log("Drained ".count($entries)." deferred Relay notice(s) to aicli-agent-$agentId-$sessionId", LogService::LOG_INFO, 'TmuxService');
             return ['status'=>'ok', 'senders'=>count($entries)];
         }
-        return ['status'=>($res['status'] ?? 'error'), 'reason'=>($res['reason'] ?? ''), 'senders'=>count($entries)];
+        $why = (string)($res['reason'] ?? $res['message'] ?? 'delivery-failed');
+        self::markPendingReason($agentId, $sessionId, $why, array_keys($sendersMap));
+        return ['status'=>($res['status'] ?? 'error'), 'reason'=>$why, 'senders'=>count($entries)];
     }
 
     /** #1031: seconds a notice may wait behind menu or overlay text before the bottom of the pane is judged alone. */
@@ -3731,13 +3750,7 @@ class TmuxService {
             return $cur;
         });
         if (!is_array($cur)) return;
-        try {
-            if (file_exists('/var/run/nginx.socket') && class_exists('\AICliAgents\Services\EventBus')) {
-                \AICliAgents\Services\EventBus::publish('activity', [], self::relayWaitingEntry($agentId, $sessionId, self::normalizeSenders($cur['senders'])));
-            }
-        } catch (\Throwable $e) {
-            // The tray's own poll still lists the entry.
-        }
+        self::publishRelayWaitingState($agentId, $sessionId, self::normalizeSenders($cur['senders']));
     }
 
     /** Remove only queue entries covered by a successful drain. New messages stay queued. */
@@ -3766,11 +3779,7 @@ class TmuxService {
                 return ['senders'=>[]];
             }
             if (!\AICliAgents\Services\AtomicWriteService::writeJson($file, $cur)) return null;
-            try {
-                if (file_exists('/var/run/nginx.socket') && class_exists('\\AICliAgents\\Services\\EventBus')) {
-                    \AICliAgents\Services\EventBus::publish('activity', [], self::relayWaitingEntry($agentId, $sessionId, self::normalizeSenders($cur['senders'])));
-                }
-            } catch (\Throwable $e) { /* the tray poll still reconciles */ }
+            self::publishRelayWaitingState($agentId, $sessionId, self::normalizeSenders($cur['senders']), true);
             return $cur;
         });
         if (!is_array($cur) || ($cur['senders'] ?? []) === []) return;
@@ -3850,13 +3859,7 @@ class TmuxService {
                 } elseif ($gone > 0) {
                     $cur['senders'] = $keep;
                     if (!\AICliAgents\Services\AtomicWriteService::writeJson($file, $cur)) return ['removed'=>0,'messages'=>[]];
-                    try {
-                        if (file_exists('/var/run/nginx.socket') && class_exists('\AICliAgents\Services\EventBus')) {
-                            \AICliAgents\Services\EventBus::publish('activity', [], self::relayWaitingEntry($agentId, $sid, self::normalizeSenders($keep)));
-                        }
-                    } catch (\Throwable $e) {
-                        // Best-effort: the tray's own poll still shows the right pill.
-                    }
+                    self::publishRelayWaitingState($agentId, $sid, self::normalizeSenders($keep), true);
                 }
                 return ['removed'=>$gone,'messages'=>$delivered];
             });
@@ -3872,33 +3875,40 @@ class TmuxService {
     }
 
     /**
-     * #320: re-stamp every queued sender with a new held reason, WITHOUT counting a new
-     * message (enqueuePendingRelay() would add one per sender). Used when a drain typed
-     * the notice but no Enter took, so the pill says why and the supervisor retries.
+     * Record a failed delivery try for each affected sender. The reason and count
+     * stay with that sender so a later arrival cannot make an untried sender visible.
+     * The drain tries again every few seconds. The same reason again, with no new message,
+     * writes nothing and announces nothing, so `failed_tries` counts changes, not checks.
+     *
+     * @param list<string>|null $senderIds Null marks every sender in the attempted drain.
      */
-    private static function markPendingReason(string $agentId, string $sessionId, string $reason): void {
+    private static function markPendingReason(string $agentId, string $sessionId, string $reason, ?array $senderIds = null): void {
         $file = self::pendingFile($agentId, $sessionId);
         // #902: under the queue lock, so a read that clears the queue cannot be undone by this write.
-        $cur = self::withPendingLock($file, static function () use ($file, $reason): ?array {
+        $wanted = $senderIds === null ? null : array_fill_keys($senderIds, true);
+        $cur = self::withPendingLock($file, static function () use ($file, $reason, $wanted): ?array {
             $cur = is_file($file) ? json_decode((string)@file_get_contents($file), true) : null;
             if (!is_array($cur) || !is_array($cur['senders'] ?? null) || $cur['senders'] === []) return null;
+            $changed = false;
             foreach ($cur['senders'] as $id => $meta) {
+                if ($wanted !== null && !isset($wanted[(string)$id])) continue;
                 if (!is_array($meta)) $meta = ['count' => 1];
+                // A new message sets `reason` back to its arrival value, so it is marked again.
+                if (($meta['reason'] ?? '') === $reason && ($meta['failure_reason'] ?? '') === $reason) continue;
+                $changed = true;
                 $meta['reason'] = $reason;
                 $meta['at'] = gmdate('c');
+                $meta['failed_tries'] = max(0, (int)($meta['failed_tries'] ?? 0)) + 1;
+                $meta['failure_reason'] = $reason;
+                $meta['failure_at'] = gmdate('c');
                 $cur['senders'][$id] = $meta;
             }
+            if (!$changed) return null;
             \AICliAgents\Services\AtomicWriteService::writeJson($file, $cur);
             return $cur;
         });
         if (!is_array($cur)) return;
-        try {
-            if (file_exists('/var/run/nginx.socket') && class_exists('\AICliAgents\Services\EventBus')) {
-                \AICliAgents\Services\EventBus::publish('activity', [], self::relayWaitingEntry($agentId, $sessionId, self::normalizeSenders($cur['senders'])));
-            }
-        } catch (\Throwable $e) {
-            // Best-effort — the tray's own reconcile poll still picks this up.
-        }
+        self::publishRelayWaitingState($agentId, $sessionId, self::normalizeSenders($cur['senders']));
     }
 
     /**
@@ -3936,6 +3946,10 @@ class TmuxService {
         try {
             if (!file_exists('/var/run/nginx.socket')) return;
             if (!class_exists('\AICliAgents\Services\EventBus')) return;
+            if (is_file(self::stuckContinueFile($agentId, $sessionId) . '-held')) {
+                self::publishStuckContinueRow($agentId, $sessionId);
+                return;
+            }
             \AICliAgents\Services\EventBus::publish('activity', [], [
                 'opId'      => "relay_waiting__{$agentId}__{$sessionId}",
                 'dismissed' => true,
@@ -3988,15 +4002,16 @@ class TmuxService {
     }
 
     /**
-     * RELAY_WAITING_PILL.md (2026-09-09) Part 1: every session with a
-     * non-empty deferred-delivery queue, for the Activity tray's `relay_waiting`
-     * pill. Reads the SAME durable queue enqueuePendingRelay()/drainPendingRelay()
-     * already own — this is a pure projection, never a second copy of the state.
+     * RELAY_WAITING_PILL.md (2026-09-09) Part 1: running sessions with at least
+     * one sender whose delivery try failed, for the Activity tray. Reads the
+     * durable queue that enqueuePendingRelay()/drainPendingRelay() already own.
+     * A queued arrival without a failed try is not a tray row.
+     *
      * Skips a session that is not currently running, same as drainAllPendingRelay()
-     * — a dead session's queue is left for its restart, not shown as a live pill
+     * — a dead session's queue is left for its restart, not shown as a live row
      * (spec Edge Case: "Session ends while a pill is showing — the pill clears").
      *
-     * @return list<array{agentId:string,sessionId:string,senders:list<array{id:string,name:string,count:int,reason:string,at:string}>}>
+     * @return list<array{agentId:string,sessionId:string,senders:list<array{id:string,name:string,count:int,reason:string,at:string,failed_tries:int,failure_reason:string,failure_at:string,wait_notified:bool}>}>
      */
     public static function listPendingRelayQueues(): array {
         $out = [];
@@ -4017,8 +4032,8 @@ class TmuxService {
 
             $data = json_decode((string)@file_get_contents($file), true);
             $sendersMap = is_array($data['senders'] ?? null) ? $data['senders'] : [];
-            $senders = self::normalizeSenders($sendersMap);
-            if ($senders === []) continue; // an empty/corrupt queue file is not a pill
+            $senders = self::failedRelaySenders(self::normalizeSenders($sendersMap));
+            if ($senders === []) continue; // queued arrivals are not tray rows
             $out[] = ['agentId' => $agentId, 'sessionId' => $sessionId, 'senders' => $senders];
         }
         return $out;
@@ -4080,6 +4095,7 @@ class TmuxService {
             'no-session'         => 'the session could not be found',
             'capture-failed'     => "the screen couldn't be read",
             'option-selector'    => 'a menu was open',
+            'menu-nav-hint'      => 'a menu was open',
             'selector-cursor'    => 'a menu was open',
             'task-list-selection' => "Claude's task list is showing and may have the selection — check the workspace, or use Force inject",
             'yes-no'             => 'it was asking a yes/no question',

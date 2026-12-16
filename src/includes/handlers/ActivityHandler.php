@@ -113,10 +113,9 @@ class ActivityHandler
      * Build the tray-shaped `relay_waiting` entries straight from
      * TmuxService::listPendingRelayQueues() — see that method's own doc
      * comment for why this is a projection, not a second store. The entry
-     * shape itself is TmuxService::relayWaitingEntry() — the SAME builder
-     * enqueuePendingRelay() uses for the arrival-time publish
-     * (docs/specs/EVENT_FIRST_RECONCILIATION.md 1b.7), so a pill reads
-     * identically whether it arrived by push or by this list-time projection.
+     * shape itself is TmuxService::relayWaitingEntry() — the same builder used
+     * for the live publish after a failed delivery try. The queue list omits
+     * arrivals with no failed try.
      *
      * @return list<array<string,mixed>>
      */
