@@ -498,7 +498,7 @@ function av2_secrets_schema(array $agent): array {
                                      from the schema fields above only in that the user names them;
                                      same secrets.cfg store. Leave a •••••••• value untouched to keep it. -->
                                 <div class="av2-ff-block">
-                                    <h4>Secrets <span class="av2-ff-hint">masked · stored 0600 on storage · leave •••••••• to keep</span></h4>
+                                    <h4>Secrets <span class="av2-ff-hint">Kept on this server in a file that only the server administrator (root) can open. Leave •••••••• to keep the saved value.</span></h4>
                                     <form class="av2-ff-form" data-agent="<?=htmlspecialchars($id, ENT_QUOTES, 'UTF-8')?>" data-kind="secret" onsubmit="return av2SaveAgentSecrets(this, event)">
                                         <div class="av2-ff-list">
                                             <?php foreach ($agentFfSecrets as $k => $hasVal): ?>

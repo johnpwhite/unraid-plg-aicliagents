@@ -3372,6 +3372,36 @@ class TmuxService {
         return self::relayPendingDir() . "/{$a}__{$s}.json";
     }
 
+    /** #1371: remove the queue files of one removed workspace. Its messages stay in the Relay store. */
+    public static function forgetPendingRelay(string $sessionId): int {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId)) return 0;
+        $removed = 0;
+        foreach (glob(self::relayPendingDir() . "/*__{$sessionId}.*") ?: [] as $file) if (@unlink($file)) $removed++;
+        return $removed;
+    }
+
+    /**
+     * #1371: remove queue files that belong to no saved and no running workspace and that nothing changed
+     * for a week. An empty list of workspaces removes nothing: it can be a list that could not be read.
+     *
+     * @param list<string> $savedIds
+     */
+    public static function sweepPendingRelay(array $savedIds, int $minAgeSeconds = 604800): int {
+        if ($savedIds === []) return 0;
+        $newest = [];
+        foreach (glob(self::relayPendingDir() . '/*__*.*') ?: [] as $file) {
+            if (!preg_match('/__([A-Za-z0-9_-]+)\./', basename($file), $m)) continue;
+            $newest[$m[1]] = max($newest[$m[1]] ?? 0, (int)@filemtime($file));
+        }
+        $removed = 0;
+        foreach ($newest as $sid => $at) {
+            $sid = (string)$sid;
+            if (in_array($sid, $savedIds, true) || time() - $at < $minAgeSeconds || ProcessManager::isRunning($sid)) continue;
+            $removed += self::forgetPendingRelay($sid);
+        }
+        return $removed;
+    }
+
     /**
      * #1110: the one notice for a drained queue. A direct message wins: its notice sends the agent to the whole inbox,
      * which holds the topic items too. When only topic-owner notices wait, the topic notice of the first one is typed.

@@ -2332,6 +2332,7 @@ class AgentRelayService {
         $live=[]; foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) { $id=self::cleanId((string)($w['id'] ?? '')); if ($id!=='') $live[$id]=true; }
         foreach (array_keys(ConfigService::getManagedWorkspaces()) as $mid) { $id=self::cleanId((string)$mid); if ($id!=='') $live[$id]=true; }
         self::sweepDirectIndex();
+        TmuxService::sweepPendingRelay(array_map('strval', array_keys($live)));
         $dmPeers=[];
         foreach (array_keys(self::DIRECT_INDEX_BOXES) as $box) foreach (glob(self::path("direct/$box/*"), GLOB_ONLYDIR) ?: [] as $dir) { $id=self::cleanId(basename($dir)); if ($id!=='') $dmPeers[$id]=true; }
         foreach (glob(self::path('subscriptions/*.json')) ?: [] as $file) {
