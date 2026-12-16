@@ -1119,7 +1119,7 @@
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-uninstaller-2026.12.16.01.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/uninstaller/uninstall-engine.sh</URL>
-<SHA256>d951c2f9d0953f65eca37e6f02b56d5227dfe522a3381f2a9d65e98e5551628e</SHA256>
+<SHA256>cb27a5666c07307a617b3fa16dd1b6cbb3e946ff03011bf9f5504a9d7cace820</SHA256>
 </FILE>
 
 <!-- MAIN INSTALL ENGINE -->

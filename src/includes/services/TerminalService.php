@@ -500,6 +500,36 @@ class TerminalService {
             . ' -G ' . escapeshellarg((string)(int)$account['gid']) . ' -- ' . $inner;
     }
 
+    /**
+     * ttyd copies its whole command into a buffer of 4096 bytes each time a browser connects (the window title). A longer
+     * command overwrites the stack and ttyd dies. The host name goes in the same buffer, so stay well below the limit.
+     */
+    public const TTYD_COMMAND_MAX = 3000;
+
+    /**
+     * The command that ttyd gets. A short one is used as it is. A long one goes to a private file that ttyd runs for each
+     * browser; the command then names only the file and the short values, first the two that other parts read from the
+     * command line of ttyd (AICLI_HOME: this home is in use, AICLI_SESSION_ID: this process belongs to the workspace).
+     * '' = the file could not be written.
+     *
+     * @param array<string,mixed> $env
+     */
+    public static function bridgeCommand(string $inner, array $env, string $file): string
+    {
+        if (strlen($inner) <= self::TTYD_COMMAND_MAX) {
+            @unlink($file);
+            return $inner;
+        }
+        if (!AtomicWriteService::write($file, "#!/bin/bash\nexec " . $inner . "\n", 0600)) return '';
+        $tail = ' /bin/bash ' . escapeshellarg($file);
+        $short = 'env';
+        foreach (array_intersect_key($env, ['AICLI_HOME' => 1, 'AICLI_SESSION_ID' => 1]) + $env as $k => $v) {
+            $word = ' ' . $k . '=' . escapeshellarg((string)$v);
+            if (strlen($short . $word . $tail) <= self::TTYD_COMMAND_MAX) $short .= $word;
+        }
+        return $short . $tail;
+    }
+
     /** The empty environment with the allow list of a restricted run: a fixed PATH, TERM and LANG, nothing else. */
     public static function restrictedEnvPrefix(): string
     {
@@ -1652,12 +1682,12 @@ class TerminalService {
             $account = RunUserService::status();
             $home = RunUserService::sessionHomePath((string)$id);
             $setpriv = RunUserService::runtimeToolPath('setpriv');
-            $env = RunUserService::runtimeToolPath('env');
-            if ($setpriv === '' || $env === '') {
+            $envTool = RunUserService::runtimeToolPath('env');
+            if ($setpriv === '' || $envTool === '') {
                 self::recordStartFailure($actId, $agentName, 'A required isolation tool is missing, so this restricted workspace was not started.', self::START_RECOVERY, $startMeta);
                 return ['ok' => false, 'reason' => 'run_user_tool_missing'];
             }
-            $inner = escapeshellarg($setpriv) . ' --no-new-privs --reset-env -- ' . escapeshellarg($env) . ' -i PATH='
+            $inner = escapeshellarg($setpriv) . ' --no-new-privs --reset-env -- ' . escapeshellarg($envTool) . ' -i PATH='
                 . escapeshellarg(RunUserService::FIXED_PATH) . ' TERM=xterm-256color LANG=C.UTF-8 HOME=' . escapeshellarg($home)
                 . ' AICLI_HOME=' . escapeshellarg($home) . ' USER=' . escapeshellarg(RunUserService::USER) . ' LOGNAME=' . escapeshellarg(RunUserService::USER)
                 . ' AICLI_STATE_ROOT=' . escapeshellarg(SecretPaths::stateRoot()) . ' AICLI_RESTRICTED_RUN=1 '
@@ -1677,7 +1707,13 @@ class TerminalService {
         }
         // #1130: ttyd listens on a socket in the plugin folder (a hidden view covers that folder). The old path is a link to it.
         $ttydListen = isset($testPaths['socket']) ? $sock : ProcessManager::prepareTtydSocket($sock, (string)$id);
-        $cmd = "$ttyd -i " . escapeshellarg($ttydListen) . " -p 0 -W -d0 " . $inner;
+        $bridge = self::bridgeCommand($inner, $env, (string)($testPaths['bridge'] ?? ProcessManager::bridgeFile((string)$id)));
+        if ($bridge === '') {
+            LogService::log("CRITICAL: the start command of $id is too long for ttyd and its file could not be written.", LogService::LOG_ERROR, 'TerminalService');
+            self::recordStartFailure($actId, $agentName, self::startFailureSentence('terminal_no_launch', $agentName), self::START_RECOVERY, $startMeta);
+            return ['ok' => false, 'reason' => 'terminal_no_launch'];
+        }
+        $cmd = "$ttyd -i " . escapeshellarg($ttydListen) . " -p 0 -W -d0 " . $bridge;
 
         LogService::log("Executing: $cmd", LogService::LOG_DEBUG, "TerminalService");
 

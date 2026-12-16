@@ -110,6 +110,7 @@ rm -f "$RUN_DIR"/unraid-aicliagents-*.pid
 rm -f "$RUN_DIR"/unraid-aicliagents-*.lock
 rm -f "$RUN_DIR"/unraid-aicliagents-*.chatid
 rm -f "$RUN_DIR"/unraid-aicliagents-*.agentid
+rm -f "$RUN_DIR"/unraid-aicliagents-*.bridge
 rm -rf "$RUN_DIR/aicli-sessions"
 rm -f "$SUPERVISOR_PIDFILE"
 rm -f "$RUN_DIR/aicli-supervisor.tick" "$RUN_DIR/aicli-supervisor.work.json"

@@ -188,6 +188,7 @@ rm -f "$RUN_DIR"/unraid-aicliagents-*.pid
 rm -f "$RUN_DIR"/unraid-aicliagents-*.lock
 rm -f "$RUN_DIR"/unraid-aicliagents-*.chatid
 rm -f "$RUN_DIR"/unraid-aicliagents-*.agentid
+rm -f "$RUN_DIR"/unraid-aicliagents-*.bridge
 rm -f "$RUN_DIR/aicli-supervisor.pid" "$RUN_DIR/aicli-supervisor.tick" "$RUN_DIR/aicli-supervisor.work.json"
 rm -f "$TMP_DIR"/aicli-*.sh "$TMP_DIR"/aicli-*.page "$TMP_DIR/aicli-src.tar.gz" "$TMP_DIR"/ttyd-aicli-*.log
 # The installer payload is cached on flash so a reboot can install without network

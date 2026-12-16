@@ -187,6 +187,12 @@ class ProcessManager {
         return @symlink($real, $link) ? $real : $link;
     }
 
+    /** The file with the start command of a session whose command is too long for ttyd (TerminalService::bridgeCommand). */
+    public static function bridgeFile(string $id): string
+    {
+        return '/var/run/unraid-aicliagents-' . preg_replace('/[^a-zA-Z0-9_-]/', '', $id) . '.bridge';
+    }
+
     /** Remove the socket of a session: the real file and the link. */
     public static function removeTtydSocket(string $id): void
     {
@@ -204,7 +210,7 @@ class ProcessManager {
         $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
         if ($safe === '') return;
         self::removeTtydSocket($safe);
-        foreach (['pid', 'chatid', 'agentid', 'workdir', 'user'] as $ext) {
+        foreach (['pid', 'chatid', 'agentid', 'workdir', 'user', 'bridge'] as $ext) {
             @unlink("/var/run/unraid-aicliagents-{$safe}.{$ext}");
         }
         @unlink(self::deadSocketSeenFile($safe));
