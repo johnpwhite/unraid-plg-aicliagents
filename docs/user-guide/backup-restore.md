@@ -138,6 +138,15 @@ Open **Advanced: excluded files** in the dialog. One pattern per line. The plugi
 - `.claude/image-cache/**`
 - `**/*.tmp`
 
+It also holds the undo copies of OpenCode, OpenCode 2 and Kilo. These agents keep copies of your project files, so that you can undo a recent edit. The copies are compressed, so the secret check cannot see a password or key inside them.
+
+- `.local/share/opencode/snapshot/**`
+- `.local/share/aicli-opencode/*/opencode/snapshot/**`
+- `.local/share/opencode2-xdg/data/opencode/snapshot/**`
+- `.local/share/kilo/snapshot/**`
+
+After a restore, the undo function of these agents cannot go back to an edit from before the backup. Your conversations, settings and project files are not affected. To put the undo copies back into the backup, remove these four lines.
+
 The plugin saves the list when you leave the field. Patterns may hold letters, digits, spaces and the characters `_ . / * -`. The secrets of the agents are included in a backup on purpose, because a restore must bring back the sign-ins.
 
 ## What a snapshot holds
@@ -258,7 +267,7 @@ All of these are per home. They live in the **Backup** dialog and save at once.
 | **Keep** | How many snapshots to hold (1 to 50). | 5 | Raise it for more history. Lower it to save space. |
 | **Schedule** | **Off**, **Daily** at a time, or **Weekly** on a day and time. | **Off** | Set a daily schedule for a home you use every day. |
 | **Continue on relaunch** | Sends one Continue message to each agent that was working. | Ticked | Untick it to save tokens. |
-| **Advanced: excluded files** | Patterns of files the copy skips. | A list of caches | Add large folders that you can recreate. |
+| **Advanced: excluded files** | Patterns of files the copy skips. | A list of caches and the undo copies of OpenCode and Kilo | Add large folders that you can recreate. |
 
 ## What happens behind the scenes
 
@@ -296,6 +305,7 @@ A backup is a job in the same queue as saves and merges. Only one storage job ru
 <details>
 <summary>Change history</summary>
 
+- **2026-12-16** — A home backup leaves out the undo copies of OpenCode, OpenCode 2 and Kilo, because the secret check cannot read them. A list of excluded files that you changed stays as it is. Spec `docs/specs/BACKUP_WITHOUT_AGENT_UNDO_COPIES.md`, issue #1367.
 - **2026-11-09** — A backup that a plugin update, a restart or an out-of-memory stop interrupts runs once more, about a minute later. A second interruption ends it as failed, with the reason. Spec `docs/specs/HOME_BACKUP.md`, issue #942.
 - **2026-10-23** — The tab **Home Storage** is called **Storage** in this guide. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.
 - **2026-10-22** — A backup place on a network share is checked before each backup and each restore: the share must be mounted, and a backup writes a small test file. A share that is not mounted is refused with one sentence, and no snapshot is deleted. Spec `docs/specs/HOME_BACKUP.md`, issue #749.
