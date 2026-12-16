@@ -3391,6 +3391,9 @@ class ConfigService {
                 // its verified job process groups after the workspace save.
                 try { BackgroundJobService::workspaceDeleted($id); }
                 catch (\Throwable $e) { LogService::log('background job stop after workspace removal failed', LogService::LOG_WARN, 'ConfigService'); }
+                // #1371: its planned Continues go with it (SCHEDULED_CONTINUE.md, Edge Cases).
+                try { self::clearScheduledContinue($id); }
+                catch (\Throwable $e) { LogService::log('planned Continue removal after workspace removal failed', LogService::LOG_WARN, 'ConfigService'); }
                 // #988: the workspace's own record names its conversation. Read it BEFORE it is
                 // removed: an ownerless folder pointer that holds that same id was written by this
                 // workspace (the older run loop saved no owner), so it must go too. Without this,
