@@ -192,6 +192,7 @@ HTML,
     'codex-tool-questions' => <<<'HTML'
 <p>Sets when Codex asks before it uses the plugin's own tools. Codex never asks before a tool that only reads. <strong>For changes only</strong> asks before a tool that changes something, but not when a helper reports that it is done or uses Relay messages. <strong>Always</strong> also asks before Relay requests, answers and events. A helper can still report that it is done and send a direct message. <strong>Never</strong> does not ask. Destructive actions still need your approval in the Activity tray.</p>
 <p>A workspace can choose its own value in its menu, under Rights and protections. Only a person can change this setting. Codex reads it when it starts, so a running workspace uses the old value until it starts again. A per-tool choice saved in Codex stays in effect.</p>
+<p>A Codex that runs without permission questions (for example with <code>--yolo</code> in its start options) asks nothing, also with <strong>Always</strong>.</p>
 HTML,
     'shfs-guard' => <<<'HTML'
 <p>Refuses a command that reads a whole folder tree over the share filesystem (/mnt/user), a network mount or a folder above them. A command like that can freeze the whole server. The agent gets the reason and the pool path to use instead. On by default.</p>
