@@ -26,6 +26,32 @@ Words used on this page:
 - **Colour scheme and Text size**: **Settings, Configuration** tab.
 - **Largest upload**: **Settings, Configuration** tab.
 
+## Common tasks
+
+### Copy text from the terminal
+
+1. Press the **Copy from terminal** icon (two sheets of paper) in the drawer or on the pull tab.
+2. In the **Select text** window, select the text you want.
+3. Press **Copy selection**. Or press **Copy all** to copy everything.
+4. Expect: the window says "Copied" and the number of characters. Press **Done** to close it.
+
+On a desktop you can also hold **Shift** and drag to select text.
+
+### Paste text into the terminal
+
+1. Copy text on your device.
+2. Press the **Paste to terminal** icon (a clipboard) in the drawer or on the pull tab.
+3. Expect: the text goes into the agent input and a small message says "Pasted into terminal".
+
+If the browser blocks clipboard access, a **Paste into Terminal** box opens. Paste the text there and press **Send**.
+
+### Send a file to the agent
+
+1. Drag one or more files onto the terminal page.
+2. In the **Upload to Workspace** window, check the file list.
+3. Press **Confirm Upload**.
+4. Expect: the file path is copied to the clipboard. Paste the path into the agent if you need it.
+
 ## How to use it
 
 ### Open a file from a link in the terminal
@@ -234,6 +260,7 @@ When the plugin types a fixed notice into an agent (for example, a Relay notice)
 <summary>Change history</summary>
 
 - **2026-12-16** — Print in the file window prints every page, and wide tables fit the paper. Spec `docs/specs/FILE_VIEWER_PRINT.md`, issue #1366.
+- **2026-12-14** — Added common tasks for copy, paste and upload. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-12** — A click on a link in a full-screen agent shows a bar with **Open link**, **Copy** and a close button, and no longer fails with "Executable not found: xdg-open". Spec `docs/specs/AGENT_OPEN_LINK.md`, issue #1324.
 - **2026-11-23** — New notices are announced without taking focus from the terminal. Open the Activity tray or another panel to move focus there. Issue #1077.
 - **2026-11-17** — A file that is not a text file and is outside `/mnt` and `/boot` opens read only in the editor window, not on Unraid's file browser page. Issue #1014.

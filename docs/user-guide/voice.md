@@ -15,6 +15,15 @@ Words used on this page:
 - **Voice server address**: the web address of a speech engine, for example http://speech-server:8880.
 - **Voice mail**: the saved text of what the agents said, with a play button for each message. When an agent spoke for another workspace, the message also shows "(said by ...)" with the name of the agent's own workspace.
 
+## Common tasks
+
+1. **Turn voice on or off.** Press the speaker icon in the drawer. Expect: when you turn it on, a short test sentence plays in that tab. The icon changes on every open tab.
+2. **Hear an agent, but not out loud.** Open the workspace **...** menu, then **Voice**, then choose **Voice mail**. Expect: messages are saved in voice mail but no sound plays.
+3. **Read or replay a missed message.** Press the voice mail button at the bottom of the drawer. Press the play button on a message. Expect: the message plays and is marked as heard.
+4. **Dictate into a workspace.** Open a workspace. Press the microphone icon (or Ctrl+Shift+M). Speak, then press the microphone icon again. Expect: your words appear in the agent input. Press Enter when you are ready.
+5. **Set up a natural voice.** Open **Settings**, **Configuration**, **Agent voice**. Press **Set up natural voice** and follow the steps. Expect: the card shows each step and then plays a test sentence.
+6. **Fix "I hear nothing".** Check that the speaker icon is on, the workspace voice mode is **Speak**, and you clicked in the tab. If the engine fails, press **Test** in **Agent voice** and read the result line.
+
 ## Where to find it
 
 - **Speaker icon** (Voice, on or off for all devices): in the drawer. When the drawer is pinned open, it is in the row of icons at the top. When the drawer is not pinned, it is on the pull tab. On a phone, tap the "more" icon on the pull tab first.
@@ -289,6 +298,7 @@ When an agent speaks, the plugin sends the text to your engine and keeps the sou
 <details>
 <summary>Change history</summary>
 
+- **2026-12-14** — Added a Common tasks section with the main voice and dictation tasks. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-10-23** — The guide uses the labels of the page: **Transcription server address** and **Live transcription server (optional)** (they were called the endpoint). Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.
 - **2026-10-22** — The voice input settings (**Voice input**) now have their own card, **Dictation**, on the Configuration tab. The **Voice mail** limits are in the part **Advanced** of the card **Agent voice**. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.
 - **2026-10-22** — The voice settings have new labels: **Voice**, **Voice server address**, **Transcription server address**, **Live transcription server (optional)** and **Test**. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.

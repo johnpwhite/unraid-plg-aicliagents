@@ -16,6 +16,31 @@ Words used on this page:
 - **Projection**: the step that writes the shared copy into the file of one agent. The button for it is **Apply to agents**.
 - **Drift**: a difference between what the Config Hub wrote and what the file holds now, because someone edited the file.
 
+## Common tasks
+
+1. **Add an MCP server and give it to agents**
+   1. Open **Settings, Config Hub**.
+   2. Press **Add Server**, fill in the fields, and tick the agents.
+   3. Press **Save Server**, then press **Apply to agents**.
+   4. Expect: the result box lists the files that were written.
+
+2. **Apply global instructions to agents**
+   1. Open the **Global Instructions** card and press **Edit**.
+   2. Type the text and tick the agents.
+   3. Press **Apply to agents**.
+   4. Expect: the ticked agents get the instructions at their next start.
+
+3. **Fix a drifted file**
+   1. Open the **Config drift detected** card when it appears.
+   2. Press **Compare** to see the difference.
+   3. Press **Adopt**, **Overwrite** or **Release**.
+   4. Expect: the row goes away when the conflict is resolved.
+
+4. **Turn on settings backup**
+   1. Open the **History** card.
+   2. Press **Enable config backup** and confirm.
+   3. Expect: the card shows the backup status and the commit list.
+
 ## Where to find it
 
 1. Open **Settings** in the Unraid WebGUI.
@@ -310,6 +335,30 @@ A commit is one saved version. The Config Hub commits by itself, about 30 second
 - The timeline shows the last 20 commits. Press a commit to open it. It lists the files that changed.
 - **Diff** on a file shows how the file now differs from that commit. This is what **Restore** would change back.
 - **Restore** on a file sets that file back to the content of that commit. The restore is a commit too, so you can undo it. If you changed the file in the last 30 seconds, the Config Hub saves that change as its own commit first, so it is not lost. A second restore of the same version also answers "ok".
+
+### Restore plugin settings
+
+The **Restore settings** button brings back the plugin settings from the last committed backup.
+
+1. Press **Restore settings**.
+2. Read the confirmation. It says this overwrites the live plugin settings on flash (the main settings file, the agent version pins and the free-form key list). Workspaces and the agent home are not changed.
+3. Press **Restore** to continue, or **Cancel** to stop.
+4. Expect: a message shows how many settings files were restored. Reload the page to see them.
+
+If the restore fails, the page shows "Restore failed" with the reason. Nothing is changed in that case.
+
+### Save a remote backup
+
+The **Remote backup** area lets you push the backup to a git server. Push is always manual. Nothing is pushed unless you press **Push**.
+
+1. Type the **Remote URL (https)**.
+2. Type the **Access token** if the server needs one.
+3. Press **Save remote**. Expect: the remote is saved. The token field is cleared after save.
+4. Press **Push** when you want to send the backup. Expect: "Config backup pushed to the remote."
+
+The token is kept in the plugin secrets vault (key `HUB_GIT_TOKEN`). It is passed to git through the environment. It is never put on a command line and never put inside the remote URL.
+
+If the save or push fails, the page shows "Save failed" or "Push failed" with the reason. Check the URL and the token, then try again.
 - **Restore settings** (at the top of the card) copies the plugin settings from the last backup back over the live settings. The box names them: the main settings, the version pins and the list of secret names. Workspaces and the agent home are not touched. Reload the page afterwards.
 
 > [!WARNING]
@@ -377,6 +426,19 @@ The Config Hub keeps its store in the agent home, in a folder that is part of th
 | **Push** is grey. | No remote URL or no token is saved. | Fill in both and press **Save remote**. |
 | "Push failed". | The remote refused the push or cannot be reached. | Check the URL, the token and the network. |
 
+## If something goes wrong
+
+| What you see | What it means | What to do |
+| :-- | :-- | :-- |
+| "The agent home is not mounted..." | The home is not available now. | You can still edit. Start a workspace or wait for the array, then press **Apply to agents**. |
+| "**Apply to agents** is unavailable…" | Same as above. | Bring the home online, then apply again. |
+| "All agent configs already up to date." | Nothing needed a change. | No action needed. |
+| "The hub could not write the file" in drift. | The file could not be rewritten safely. | Read the reason in the row. Fix the file or use **Open the file** in Compare. |
+| "Same name outside the hub's block" in drift. | The file has a duplicate entry outside the managed block. | Press **Compare**, then **Open the file**. Rename or remove your entry, then press **Apply to agents**. |
+| "Linked folder, not written" in drift. | The target is a link to another place. | Replace the link with a real folder, then press **Apply to agents**. |
+| "git is not installed on this server." | Git is missing. | Install git with NerdTools from Community Applications. |
+| "Save failed" / "Push failed" / "Restore failed". | The action did not finish. | Read the reason shown on the screen. Check the URL, token or backup state, then try again. |
+
 ## Related pages
 
 - [User guide](README.md): the index of all guides.
@@ -389,6 +451,7 @@ The Config Hub keeps its store in the agent home, in a folder that is part of th
 <details>
 <summary>Change history</summary>
 
+- **2026-12-14** — Added common tasks, remote backup steps, plugin settings restore steps, and a problem table. Spec `docs/specs/AGENT_CONFIG_HUB.md`, issue #1350.
 - **2026-12-04** — The timed sweep of live homes runs at the lowest CPU and disk priority and reads a limited number of files per run. New settings **Secret sweep speed**, **Secret sweep files per run** and **Secret sweep off-peak hours**. Spec `docs/specs/SECRET_GUARD.md`, issue #1214.
 - **2026-12-02** — A secret is not sent over plain http, a server that changed in the shared files after the plugin wrote the agent file asks for **Apply to agents**, and the plugin removes an old secret from the backup copies of agent settings files. Spec `docs/specs/HUB_SECRET_LAUNCHER.md`, issue #1126.
 - **2026-12-02** — A server that uses a secret from **Secrets** starts through the plugin. The settings file of the agent no longer holds the secret. A restore from the History card no longer puts a secret back into a file. Spec `docs/specs/HUB_SECRET_LAUNCHER.md`, issue #1126.

@@ -6,53 +6,68 @@
 
 ## In plain words
 
-AI CLI Agents lets you run AI coding assistants inside the Unraid web interface. An assistant is called an agent. The plugin supports Claude Code, Gemini CLI, GitHub Copilot, OpenCode, Kilo Code, Codex CLI, Goose, Qwen Code, Pi Coder, Factory CLI, NanoCoder, Antigravity CLI, Grok Build, Kimi Code and Muse Code. Each agent runs on your server, in a workspace of its own, and it keeps working after you close the browser tab. A workspace is one agent, one folder and one terminal, kept together under one name. This page takes you from the installation to your first working agent.
+AI CLI Agents lets you run AI coding assistants inside the Unraid web page. An assistant is called an agent. The plugin supports Claude Code, Gemini CLI, GitHub Copilot, OpenCode, Kilo Code, Codex CLI, Goose, Qwen Code, Pi Coder, Factory CLI, NanoCoder, Antigravity CLI, Grok Build, Kimi Code and Muse Code. Each agent runs on your server in its own workspace. A workspace is one agent, one folder and one terminal, kept together under one name. The agent keeps running after you close the browser tab. This page takes you from installation to your first working agent.
 
 ## Where to find it
 
-The plugin has two places in the Unraid web interface.
+The plugin has two places in the Unraid web page.
 
-- **The AI CLI Agents tab.** It sits in the Unraid top menu. This is the working place. It shows the terminal of your agent. At the left edge it has the drawer (the sliding list of your workspaces). Select **New workspace** in the drawer to start work.
+- **The AI CLI Agents tab.** It sits in the Unraid top menu. This is the working place. It shows the terminal of your agent. At the left edge it has the drawer (the sliding list of your workspaces). Press **New workspace** in the drawer to start work.
 - **The Settings page.** Open the Unraid **Settings** tab and select **AI CLI Agents**. The address is `/Settings/AICliAgentsManager`. You can also press **Settings** at the bottom of the drawer. The page has six tabs:
 
 | Tab | What you do there |
 | :-- | :-- |
 | **Configuration** | Choose the Unraid user, the storage places, the terminal look and the behaviour of the plugin. |
 | **Agent Store** | Install, upgrade and set up each agent. |
-| **Storage** | Look after your home (the folder that holds the agent settings, memory and sign-ins) and its backups. |
-| **Config Hub** | Keep tools, instructions and skills in step across your agents. |
+| **Storage** | Look after your home (the folder that holds agent settings, memory and sign-ins) and its backups. |
+| **Config Hub** | Keep tools, instructions and skills the same across your agents. |
 | **Agent Relay** | Let the workspaces on your server send messages to each other. |
 | **Debug Console** | Read the log and collect information for a bug report. |
 
-A small coloured dot with the word **Health** sits at the right end of the tab row. Green means all is well. Amber is a warning. Red needs your attention. Select the dot to open the Debug Console. Select the (i) next to it to see which checks are not fine.
+A small coloured dot with the word **Health** sits at the right end of the tab row. Green means all is well. Amber is a warning. Red needs your attention. Press the dot to open the Debug Console. Press the (i) next to it to see which checks are not fine.
 
 If you cannot find the AI CLI Agents tab, open **Settings, AI CLI Agents, Configuration**. Check that **Show the AI CLI Agents tab** is **Yes**. The choice **No** hides the tab from the top menu. It does not remove the plugin.
+
+## Common tasks
+
+### Install the plugin and your first agent
+
+1. Open the **Apps** tab of Unraid (Community Applications).
+2. Search for "AI CLI Agents" and press **Install**.
+3. Expect: Unraid shows the install log. The plugin adds the **AI CLI Agents** tab and the Settings page.
+4. Open **Settings, AI CLI Agents, Agent Store**.
+5. On the card of the agent you want, press **Install** (the button shows the version number).
+6. Expect: a progress bar shows on the card. When it ends, the card shows the installed version.
+
+### Start your first workspace
+
+1. Open the **AI CLI Agents** tab.
+2. Open the drawer by pressing the tab at the left edge of the page.
+3. Press **New workspace**.
+4. In **Agent**, press the tile of an installed agent.
+5. In **Folder**, choose the folder where the agent should work.
+6. Press **Start a new conversation**.
+7. Expect: a row appears in the drawer and the terminal of the agent opens.
+
+### Sign in to an agent
+
+1. Start a workspace for that agent.
+2. In the terminal, run the sign-in command for that agent (see the table in "Sign in to your agent").
+3. Expect: the agent confirms the sign-in. The sign-in stays in your home after a reboot.
+
+### Find help again
+
+1. Open the drawer.
+2. Press **Help** at the bottom to open this guide in a new tab.
+3. Press **Show the welcome guide** (the book icon next to it) to see the first-run window again.
 
 ## How to use it
 
 ### Before you start
 
-- Unraid 7.2 or later.
-- An internet connection on the server. The Agent Store downloads each agent when you install it.
-- An account or an API key (a secret text that gives access to a service) for the AI service that each agent uses. Each agent has its own sign-in. See the section "Sign in to your agent" below.
-
-### Install the plugin
-
-1. Open the **Apps** tab of Unraid (Community Applications).
-2. Search for "AI CLI Agents".
-3. Select **Install** and confirm.
-4. Expect: Unraid shows the install log. The plugin adds the **AI CLI Agents** tab and the Settings page.
-
-### Install your first agent
-
-You need at least one installed agent before you can start a workspace. If no agent is installed, the AI CLI Agents tab says **No Agents Installed**. Select **Go to Agent Settings**.
-
-1. Open **Settings, AI CLI Agents, Agent Store**.
-2. Find the card of the agent you want.
-3. Press the install button on the card. It reads **Install** followed by the version number.
-4. Expect: a progress bar shows on the card. The card shows the installed version when the install ends.
-
-Each card has chips: **Version**, **Variables**, **Storage**, **Terminal** and **Start options**. The chips stay grey until the agent is installed. The **Variables** chip holds the environment variables and the secrets that the plugin gives to the agent at launch. The guide [Agent Store](agent-store.md) explains every chip.
+- You need Unraid 7.2 or later.
+- You need an internet connection on the server. The Agent Store downloads each agent when you install it.
+- You need an account or an API key (a secret text that gives access to a service) for the AI service of the agent. Each agent has its own sign-in. See "Sign in to your agent" below.
 
 ### The first-run wizard
 
@@ -60,9 +75,9 @@ The first time you open the AI CLI Agents tab, a window called **Welcome to AI C
 
 | Step | Title | What it tells you |
 | :-- | :-- | :-- |
-| 1 | **Where does your agent data live?** | The plugin keeps the data of the agents and your home on the flash drive by default. A cache drive gives faster disk access and less wear on the flash drive. If the plugin finds a better place, a box shows **Recommended** with the folder and the free space. If it finds none, the step says that the flash drive is the only available target. |
-| 2 | **Copy-Paste in the terminal** | The three ways to copy and paste: the agent copies text for you, the paste icon of the drawer (or the Paste key on a phone) sends your clipboard to the terminal, and Shift plus drag selects text with the browser. |
-| 3 | **First-launch authentication** | A list of the installed agents that need a one-time sign-in, each with its icon and a hint. |
+| 1 | **Where does your agent data live?** | The plugin keeps agent data and your home on the flash drive by default. A cache drive is faster and wears the flash drive less. If the plugin finds a better place, a box shows **Recommended** with the folder and free space. If not, the step says the flash drive is the only available target. |
+| 2 | **Copy-Paste in the terminal** | It shows three ways to copy and paste: the agent can copy for you, the paste icon in the drawer sends your clipboard to the terminal, and Shift plus drag selects text with the browser. |
+| 3 | **First-launch authentication** | It lists installed agents that need a one-time sign-in, with an icon and a hint for each. |
 
 Use the buttons at the bottom of the window.
 
@@ -70,16 +85,14 @@ Use the buttons at the bottom of the window.
 2. On step 3, press **Finish**.
 3. Expect: the window closes. The plugin saves that you finished, and the window does not open again.
 
-To see the window again, open the drawer and press **Show the welcome guide** under **Help** and **Settings**.
+To see the window again, open the drawer and press **Show the welcome guide** (the book icon in the bottom row).
 
-**Don't show again** is a small button at the left of the footer. It is on every step. It closes the window and saves the same choice as **Finish**. Select it if you already know the content.
+**Don't show again** is a small button at the left of the footer on every step. It closes the window and saves the same choice as **Finish**. Use it if you already know the content.
 
-A click outside the window does not close it. You must press **Finish** or **Don't show again**. The window has no button to open it again. All its content is on this page.
-
-On step 1, the link **Agent Settings → Config tab** opens the Settings page on the Configuration tab. The link leaves the wizard unfinished. The wizard opens again the next time you open the AI CLI Agents tab. On a phone the window uses the full width and its buttons are 44 pixels high.
+A click outside the window does not close it. Press **Finish** or **Don't show again**. On step 1, the link **Agent Settings → Config tab** opens the Settings page on the Configuration tab. That link leaves the wizard unfinished. The wizard opens again the next time you open the AI CLI Agents tab. On a phone the window uses the full width and its buttons are easy to tap.
 
 > [!NOTE]
-> Step 2 names the paste controls that exist now. Paste is the clipboard icon on the drawer tab (or in the icon row of a pinned drawer). The page has no Mouse toggle. The mouse behaviour of tmux (the session manager that keeps a terminal alive on the server) is the option **Mouse mode** in the **tmux** tab of **Workspace settings**. The guide [The terminal](terminal.md) explains copy and paste in full.
+> Step 2 names the paste controls that exist now. Paste is the clipboard icon on the drawer tab, or in the icon row of a pinned drawer. The page has no mouse on or off button. The mouse setting for the terminal session (the program that keeps the terminal alive on the server) is **Mouse mode** in the **Terminal** tab of **Workspace settings**. The guide [The terminal](terminal.md) explains copy and paste in full.
 
 ### Start your first workspace
 
@@ -88,28 +101,30 @@ On step 1, the link **Agent Settings → Config tab** opens the Settings page on
 3. Press **New workspace**.
 4. Select an agent by its icon and name.
 5. Type or browse to a folder. The picker starts in the folder set as **Starting folder** (`/mnt/user` by default).
-6. Press **Start a new conversation**. If the agent has a saved conversation for the folder, the button **Resume last conversation** is also there.
+6. Press **Start a new conversation**. If the agent has a saved conversation for this folder, the button **Resume last conversation** also appears.
 7. Expect: a row for the workspace appears in the drawer. The page shows "Starting" and the name of the agent. Then the terminal of the agent opens.
+
+If no agent is installed, the AI CLI Agents tab shows **No Agents Installed**. Press **Go to Agent Settings** to open the Agent Store.
 
 The guide [Workspaces](workspaces.md) explains the picker and the drawer in full.
 
 ### Sign in to your agent
 
-Each agent needs a sign-in the first time you use it. You do it inside the terminal of the workspace. You do it once for each agent. The plugin saves the sign-in in your home. It stays after a reboot and after an upgrade of the plugin or the agent.
+Each agent needs a sign-in the first time you use it. Do it inside the terminal of the workspace. Do it once for each agent. The plugin saves the sign-in in your home. It stays after a reboot and after an upgrade of the plugin or the agent.
 
 | Agent | First sign-in |
 | :-- | :-- |
 | Claude Code | Type `/login` in the terminal on the first launch. |
 | Gemini CLI | Run `gemini auth login`. It signs in with your Google account. |
-| Codex CLI | Run `codex login` (a browser sign-in). Or add your `OPENAI_API_KEY` in the **Variables** chip of the Agent Store card. The key needs no interactive sign-in. On Unraid, Codex runs without an operating-system sandbox, and an approval step gates its commands. |
-| Antigravity CLI | On the first launch the agent prints a Google authorisation link. Open it in a browser, approve the access and paste the code into the terminal. Antigravity keeps its sign-in in its own file in your home. The plugin gives it no keyring and no D-Bus session bus. |
-| Grok Build | Follow the account-linking steps that the agent shows on the first launch. As an option, add `XAI_API_KEY` in the **Variables** chip. |
+| Codex CLI | Run `codex login` (a browser sign-in). Or add your `OPENAI_API_KEY` in the **Variables** chip of the Agent Store card. The key needs no interactive sign-in. On Unraid, Codex runs without a system sandbox (a built-in limit on what a program can touch), and an approval step controls its commands. |
+| Antigravity CLI | On the first launch the agent prints a Google sign-in link. Open it in a browser, approve access and paste the code into the terminal. Antigravity keeps its sign-in in its own file in your home. The plugin gives it no keyring and no background sign-in service. |
+| Grok Build | Follow the account steps that the agent shows on the first launch. As an option, add `XAI_API_KEY` in the **Variables** chip. |
 | Kimi Code | The agent may already know your account. If it asks you to sign in, use the login choice inside the agent. |
-| Muse Code | Type `muse auth set` in the terminal on the first launch (a browser sign-in). Or add your `META_API_KEY` in the **Variables** chip. The key needs no interactive sign-in, and a managed-mapping account must use a key. On Unraid, Muse runs without an operating-system sandbox, and an approval step gates its commands. |
+| Muse Code | Type `muse auth set` in the terminal on the first launch (a browser sign-in). Or add your `META_API_KEY` in the **Variables** chip. The key needs no interactive sign-in, and a managed-mapping account must use a key. On Unraid, Muse runs without a system sandbox, and an approval step controls its commands. |
 
-The other agents show no hint in the wizard. These are OpenCode, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI, NanoCoder, Goose and Qwen Code. Read the documentation of each agent for its sign-in. Most of them read an API key from an environment variable. Add such a key in the **Variables** chip of the agent card. The Secrets section of that chip hides the value and does not show it again after you save it.
+The other agents show no hint in the wizard. These are OpenCode, OpenCode 2, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI, NanoCoder, Goose and Qwen Code. Read the documentation of each agent for its sign-in. Most of them read an API key from an environment variable (a named value that the agent reads when it starts). Add such a key in the **Variables** chip of the agent card. The Secrets section of that chip hides the value and does not show it again after you save it.
 
-To add a key for one workspace only, open the row menu of the workspace and select **Workspace settings**. See [Workspace settings and automation](workspace-settings-and-automation.md).
+To add a key for one workspace only, open the row menu of the workspace and select **Workspace settings…**. See [Workspace settings and automation](workspace-settings-and-automation.md).
 
 ## Choices and settings
 
@@ -133,32 +148,32 @@ A change on the Configuration tab saves at once. Moving **Where homes are stored
 | The plugin settings | On the flash drive, in the folder `/boot/config/plugins/unraid-aicliagents/`. | Yes |
 | Your home: agent settings, memory, sign-ins, the list of workspaces, the saved conversation of each workspace and the settings of each workspace | In the place you chose as **Where homes are stored**. | Yes |
 | The installed agents | In the place you chose as **Where agents are stored**. | Yes |
-| The working copy of your home while you work | In RAM, in the folder `/tmp/unraid-aicliagents/`. | No. The plugin saves it to the place of your homes first. |
-| The log | In RAM, in the same folder. The **Debug Console** tab shows it. | No |
+| The working copy of your home while you work | In memory, in the folder `/tmp/unraid-aicliagents/`. | No. The plugin saves it to the place of your homes first. |
+| The log | In memory, in the same folder. The **Debug Console** tab shows it. | No |
 | Choices that belong to one browser: the pinned drawer, the place of the drawer tab, the folder picker choices (hidden folders, sort order, open Favourites), the device name | In that browser. | Until you clear the data of the browser. |
 
 The plugin saves your home to the place of your homes in the background. **Save unsaved home changes every** on the Configuration tab sets how often (every 2 hours by default). The **Save now** button next to it saves at once. A save is not the same as a backup. For a second copy, see [Home backup and restore](backup-restore.md).
 
 ## What happens behind the scenes
 
-Each workspace runs a tmux session on the server. The browser terminal attaches to that session. When you close the browser tab, the session and the agent keep running. The plugin keeps your home and the agents on compressed read-only layers with a fast write layer on top, so the flash drive does not wear out. See C4 Component: Session Process Management and C4 Component: Storage Management.
+Each workspace runs in a terminal session on the server. The session manager keeps the terminal alive on the server. The browser terminal attaches to that session. When you close the browser tab, the session and the agent keep running. The plugin keeps your home and the agents on compressed read-only layers with a fast write layer on top, so the flash drive does not wear out. See C4 Component: Session Process Management and C4 Component: Storage Management.
 
 ## If something goes wrong
 
 | What you see | What it means | What to do |
 | :-- | :-- | :-- |
-| The wizard did not open | You finished it before, or the page has not loaded its settings. | Nothing is lost. The wizard has no reopen button. Use this page. |
+| The wizard did not open. | You finished it before, or the page has not loaded its settings. | Nothing is lost. Open the drawer and press **Show the welcome guide**. |
 | **No Agents Installed** | No agent is installed. | Press **Go to Agent Settings**. Install an agent in the Agent Store. |
-| The drawer button reads **Emergency Session** | Your home or agent storage is not available. For example, the array is stopped and the storage is on the array. | Read [Home and agent storage](storage.md). |
-| A card **Unraid Starting** after a reboot | Unraid is starting the array, or it is set to start the array automatically and has not mounted it yet. | Wait. The page shows a spinner, retries every 10 seconds, and opens the workspace when its storage mounts. |
-| The agent asks you to sign in again | The sign-in is missing or has expired. | Repeat the sign-in command in the terminal. |
-| A red or amber **Health** dot | The plugin found a problem. | Select the dot. See [Health, Activity and troubleshooting](health-and-troubleshooting.md). |
+| The drawer button reads **Emergency Session**. | Your home or agent storage is not available. For example, the array is stopped and the storage is on the array. | Read [Home and agent storage](storage.md). |
+| A card **Unraid Starting** after a reboot. | Unraid is starting the array, or it is set to start the array automatically and has not mounted it yet. | Wait. The page shows a spinner, retries every 10 seconds, and opens the workspace when its storage mounts. |
+| The agent asks you to sign in again. | The sign-in is missing or has expired. | Repeat the sign-in command in the terminal. |
+| A red or amber **Health** dot. | The plugin found a problem. | Press the dot. See [Health, Activity and troubleshooting](health-and-troubleshooting.md). |
 
 ## Related pages
 
 - [Workspaces](workspaces.md): start, resume, close and manage workspaces.
 - [Workspace settings and automation](workspace-settings-and-automation.md): launch arguments, environment variables, favourites, export and import, and automatic continue.
-- [The terminal](terminal.md): copy and paste, links, uploads and the mouse.
+- [The terminal](terminal.md): copy and paste, links, uploads and the phone keys.
 - [Agent Store](agent-store.md): install, upgrade and set up agents.
 - [Home and agent storage](storage.md): where the data lives and how to move it.
 - [Home backup and restore](backup-restore.md): a second copy of your home.
@@ -173,6 +188,7 @@ Each workspace runs a tmux session on the server. The browser terminal attaches 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-14** — Added common tasks and clearer step-by-step guidance for first install, first workspace and sign-in. Spec `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, issue #1350.
 - **2026-11-25** — New agent **Muse Code**: sign-in note and sandbox note in the table above. Spec `docs/specs/MUSE_CODE_AGENT.md`.
 - **2026-11-17** — A workspace shows **Unraid Starting** only while the array starts during boot or before Unraid mounts an array set to start automatically. Spec `docs/specs/WORKSPACE_PATH_WAIT_RETRY.md`, issue #1016.
 - **2026-11-16** — The drawer has **Show the welcome guide**, and the guide uses the words **Variables**, **Start a new conversation** and **Resume last conversation**. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.

@@ -17,6 +17,40 @@ Words used on this page:
 - **Remote**: a program on another computer that joins the Relay with an access token.
 - **Linked box**: another Unraid server that runs this plugin and that you paired with this server.
 
+## Common tasks
+
+1. **Check that the Relay works**
+   1. Open **Settings**, then the **Agent Relay** tab.
+   2. Read the status line at the top. Expect: "Agent Relay is active" and counts of workspaces, topics, owners and messages.
+   3. Open **Activity**. Type a message and press **Send**. Expect: "Test event published" and the number of inboxes that got it.
+
+2. **Read a workspace inbox**
+   1. Open the "..." menu of the workspace, then **Relay**, then **Inbox**.
+   2. Press a row to read the full message.
+   3. Press **Refresh** to load the list again. Expect: the newest messages appear first.
+
+3. **Choose what a workspace listens to**
+   1. Open the "..." menu of the workspace, then **Relay**, then **Relay settings**.
+   2. Tick or clear topics. Set the two switches if you need them.
+   3. Press **Save subscriptions**. Expect: the message "Relay subscriptions saved".
+
+4. **Make one workspace responsible for a topic**
+   1. Open **Settings**, then **Agent Relay**, then **Topic owners**.
+   2. Choose a workspace in the **Owner workspace** list for that topic.
+   3. Expect: the message "Owner saved". If the workspace was stopped, the message says "Owner saved and started".
+
+5. **Connect an agent on another computer**
+   1. Open **Settings**, then **Agent Relay**, then **Connect another machine**.
+   2. Tick **Allow other machines to connect** and press **Apply**.
+   3. Add a remote, press **Copy setup prompt**, and paste the line into the agent on the other computer.
+   4. Expect: the agent lists the workspaces of this server by name.
+
+6. **Link two Unraid servers**
+   1. On both servers, turn on **Allow other machines to connect** and **Allow linked boxes**.
+   2. On one server, press **Link a box** and copy the code.
+   3. On the other server, press **Enter a pairing code**, paste the code, press **Check code**, then press **Link**.
+   4. Expect: the other box appears in the linked-box list as linked.
+
 ## Where to find it
 
 - **Settings, Agent Relay tab**: the full control page. It is one card. The header of the card shows one line of status, such as "Active · 12 workspaces connected · 4 topics". The (i) button explains what the Relay does. Most sections of the card are closed until you open them.
@@ -119,7 +153,7 @@ The list shows messages sent (an up arrow) and received (a down arrow), and topi
 
 ### Choose what a workspace listens to
 
-1. Open the "..." menu of the workspace, then **Relay**, then **Settings**.
+1. Open the "..." menu of the workspace, then **Relay**, then **Relay settings**.
 2. Tick the topics you want. Built-in topics are marked "Built-in". An archived topic is dimmed.
 3. Choose the two switches (see the table below).
 4. Press **Save subscriptions**. Expect: a message "Relay subscriptions saved". The change applies to this workspace only.
@@ -280,7 +314,7 @@ The table of linked boxes shows each box, its address, its state, the last conta
 
 - **Test** sends a signed test message. Expect: "Connection works".
 - **Rotate key** switches both boxes to a new link key. The old key works for 10 more minutes, so no message is lost.
-- **Permissions** lets you allow private messages to this box's workspaces. It also lets you choose which workspaces the other box can see: **All saved workspaces**, **Only the workspaces I choose**, or **None**.
+- **Permissions** lets you allow private messages to this box's workspaces. **Receive moved workspaces** lets the other box move a workspace, with its sub-agents, to this box. It is off by default, and only you can turn it on. It also lets you choose which workspaces the other box can see: **All saved workspaces**, **Only the workspaces I choose**, or **None**.
 
 > [!WARNING]
 > **Unlink** stops all messages between the two boxes at once. Messages that still wait are not sent. Past conversations stay. To link again you need a new pairing code.
@@ -339,6 +373,7 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
+- **2026-12-14** — Added common tasks for the Relay. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-13** — The workspace Relay switch controls private-message and topic-owner notices; Off leaves both notices in the Relay inbox. Spec `docs/specs/AGENT_RELAY_POC.md`, issue #1278.
 - **2026-12-11** — The button that opens the workspace on a waiting Relay notice says **Open workspace**, not **Go to <workspace>**, and looks like the same button on the card of a script run. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1294.
 - **2026-11-24** — Direct messages use **Act if it fits** by default, with an **Information only** mode for the server or one workspace. The inbox rules and agent guidance follow the receiving workspace's mode. Spec `docs/specs/RELAY_NOTICE_WORDING.md`, issue #1082.

@@ -8,6 +8,15 @@
 
 The plugin keeps two kinds of data on your server. The first is the home: the sign-ins, memory and chat history of each agent. The second is agent storage: the program files of the agents you install. The plugin does not write this data to disk file by file. It keeps it in a few compressed files called layers, and it catches your day-to-day changes in a writable layer on top. This design protects your USB flash drive from constant small writes. On a boot disk that is not a USB flash drive, a home does not need layers: it can be **plain folders**, an ordinary folder with no saves and no tidy-ups. On an internal boot disk, a new agent also installs as plain folders unless **Agent storage** is set to **Compressed layers**. You choose where the layers live, how the writable layer works, and when the plugin saves. This page explains each choice and what to do when the plugin asks for your attention.
 
+## Common tasks
+
+1. **See where your data lives.** Open **Settings**, **AI CLI Agents**, **Storage**. Read the home cards and the **Boot disk space** card.
+2. **Save unsaved changes now.** On a home card, press **Save now**, then press **Persist Now**. Expect: the Activity tray shows the save and then **Done**.
+3. **Merge many layers into one.** On a home card, press **Merge layers**, then press **Consolidate**. Expect: the open workspaces of that home close and open again when the merge ends.
+4. **Move storage to another disk.** On the **Configuration** tab, press **Change…** next to **Where homes are stored** or **Where agents are stored**, choose a place, then press **Move storage here**. Expect: the Activity tray shows the move.
+5. **Free boot disk space.** On the **Storage** tab, open **Boot disk space**. Press **Measure now**. Use **Remove old versions**, **Clear caches**, or **Clean up temporary files** when those buttons are available.
+6. **Fix a home that is not mounted.** On the home card, press **Repair**, then press **Repair** in the dialog. Expect: **Repaired**.
+
 ## The basics
 
 ### Home and agent storage
@@ -315,7 +324,7 @@ All buttons are off while a job runs on that home. The lock comes from the serve
 #### Save now
 
 1. Press **Save now**. Expect: a dialog **Persist Home Changes?**.
-2. Press **Persist Now**. Expect: "Queued — watch the activity tray for progress."
+2. Press **Persist Now**. Expect: a short message says that the job is queued. Its progress shows in the Activity tray.
 3. Watch the Activity tray at the bottom right. A pill shows the job: queued, running, done.
 
 While the save runs, the card shows "Saving 35 %" in orange under the size line. Point at it to read the full line, for example "Saving workspace data (home root), 35 % done (119 MB of 340 MB), 3 min so far, about 6 min left...". The Activity tray shows the same line and a bar that moves. The card reads the status every 5 seconds while a save runs. Expect:
@@ -324,7 +333,7 @@ While the save runs, the card shows "Saving 35 %" in orange under the size line.
 - The size, "119 MB of 340 MB", shows only when the plugin could measure the changes quickly. If it could not, you see the percent only.
 - "about 6 min left" shows only after the plugin has saved this home once before for 15 seconds or more. The estimate is the time of the last save. When this save is slower than the last one, the plugin uses the speed of this save, so the figure grows. A first save shows no estimate.
 
-A save does not close anything. If workspaces are still open, the memory number may stay high after the save. The data is safe on disk. The tray then says "Saved to flash — ~N MB stays in RAM until this home's open sessions close." The plugin frees that memory when the last workspace of the home closes.
+A save does not close anything. If workspaces are still open, the memory number may stay high after the save. The data is safe on disk. The tray then says "Saved — about N MB stays in RAM until the open sessions close." The plugin frees that memory when the last workspace of the home closes.
 
 If the home has no changes since the last save, the message is **Nothing to save**. This is a neutral message, not a success and not an error. The Activity tray says the same for a save that waited in the queue.
 
@@ -339,7 +348,7 @@ The button is on when the home has two or more layers, or one layer and unsaved 
 1. Press **Merge layers**. If workspaces are open on that home, a card lists them with their agent icons and folders. Without open workspaces, a plain dialog appears: **Consolidate home layers?** "Save your unsaved changes and merge all saved layers into one layer. This saves memory."
 2. Read the card. It says that your sessions close briefly and reopen where you left off.
 3. Leave the box **Send Continue to each workspace after it reopens** ticked, or untick it. Unticked, the workspaces reopen with their conversation resumed but get no message. They then use no tokens (the paid units of an AI model) until you tell them to go on. This choice is for this merge only. It changes no setting. Untick the box when you plan to restart the server straight after the merge.
-4. Press **Consolidate**. Expect: "Queued — watch the activity tray for progress."
+4. Press **Consolidate**. Expect: a short message says that the job is queued. Its progress shows in the Activity tray.
 
 > [!WARNING]
 > A merge closes every open workspace of that home. A workspace that was working when it closed receives one Continue message after it reopens, unless you unticked the box. The plugin keeps each conversation and reopens it with Resume. Work that an agent was doing at that moment stops and restarts from the conversation. Save your own unsaved work in the agents first.
@@ -403,13 +412,53 @@ Every save, merge, repair and delete shows a pill in the Activity tray at the bo
 
 The tray text for a put-off save or merge reads: "Your data is already saved to disk. Freeing the RAM used by the previous copy is waiting for every open session on this home to close — it happens automatically the moment they do."
 
+## The Boot disk space card
+
+The **Boot disk space** card on the **Storage** tab shows how the boot disk is used. It shows the disk size, used space and free space. Below that it shows one line for each part that uses space, with the largest first.
+
+Press **Measure now** to measure the sizes again. The card shows when it was last measured. While a measurement runs, the card updates by itself.
+
+The lines can include these actions:
+
+| Action | What it does |
+| :-- | :-- |
+| **Tidy up** / merge action for a home | Starts the same merge as **Merge layers** on the home card. It closes the open workspaces of that home for a short time. |
+| **Remove old versions** | Removes old agent versions that are no longer used. You can remove them for one agent or for all agents. |
+| **Clear caches** | Removes cache files that the plugin can make again. |
+| **Convert to plain folders** | Converts layered agents to plain folders. See "Convert agents to plain folders" above. |
+| **Move old sessions** | Moves old conversation sessions of a home to a folder on a pool. The files are copied, checked, and then removed from the home. Moved sessions cannot be resumed. They are not available while the array is stopped. |
+| **Bring back** | Copies moved sessions back from a pool. |
+| **Remove** (left-over items) | Removes left-over copies that the plugin no longer needs. |
+| **Clean up temporary files** | Removes temporary files of agent sessions that no longer run. It frees RAM. It does not remove files from a session that changed in the last 24 hours. |
+| **Archive…** | Copies selected boot-disk data to a folder on a pool. Each file is copied, checked, listed in a record file, and then removed from the boot disk. |
+| **Remove** (archive lines) | Removes selected boot-disk data for good. Use **Archive…** first when you want to keep a copy. |
+| **Restore from an archive…** | Finds archives in a pool folder, checks one archive against the home, and shows what would change. A different file in the home stays unless you choose to replace it. |
+
+Some buttons are greyed out when they cannot run. Read the tooltip for the reason. During a storage migration, storage actions are paused.
+
+## Boot disk space settings
+
+These settings are in **Settings, AI CLI Agents, Configuration**, card **Storage**.
+
+| Setting | What it does | Default |
+| :-- | :-- | :-- |
+| **Keep the previous agent version** | Keeps the previous agent version after an update. | Yes |
+| **Warn when the boot drive is full within** | Warns when the boot drive is likely to be full within this many hours. Set 0 to turn this warning off. | 12 hours |
+| **Boot drive early warning at** | Shows an early warning when the boot disk is this full. | 80 percent |
+| **Boot drive warning with a notice at** | Shows a warning with a notice when the boot disk is this full. | 85 percent |
+| **Boot drive critical at** | Marks the boot disk as critical when it is this full. | 95 percent |
+| **Boot disk write limit** | Stops more plugin writes to the boot disk when it is this full. | 95 percent |
+| **Caches of plain-folder homes** | Chooses where caches of plain-folder homes live: **Memory (default)** or **A folder on a pool**. | Memory (default) |
+| **Cache folder on a pool** | The folder used when caches are stored on a pool. | Empty |
+| **Memory for caches, per home** | The memory limit for each home cache when caches are in memory (256 to 8192 MB). | 1024 MB |
+
 ## Automatic saves
 
 You do not need to press **Persist** often. The plugin saves by itself when one of these happens:
 
 - **On a schedule.** The schedule is the **Save unsaved home changes every** field, described below.
 - **When the last workspace of a home closes.** The save runs when the home is idle.
-- **When much unsaved data builds up in RAM.** With the default settings, about 1 GB starts an immediate save of every home that has changes. At about 2 GB, Unraid shows a warning, "AICliAgents: High storage pressure". At a critical level (about 4 GB), Unraid shows "AICliAgents: Critical storage pressure" and the plugin does not start new workspaces until the data is saved. Workspaces that are open keep working. These limits are lower on a small RAM area, and they apply to a RAM writable layer only.
+- **When much unsaved data builds up in RAM.** With the default settings, about 1 GB starts an immediate save of every home that has changes. At about 2 GB, Unraid shows a warning, "AICliAgents: High storage pressure". At a critical level (about 4 GB), Unraid shows "AICliAgents: too many unsaved changes in memory" and the plugin does not start new workspaces until the data is saved. Workspaces that are open keep working. These limits are lower on a small RAM area, and they apply to a RAM writable layer only.
 - **When you install or upgrade an agent.** The plugin saves the agent's files at once.
 - **When the server stops.** See the section on array stop and shutdown.
 
@@ -604,7 +653,7 @@ An agent upgrade needs free space on the boot disk. The plugin does not start an
 Press **Remove old versions** in the storage line of an installed agent card in the **Agent Store** tab. The card **Boot disk space** shows the same action for all agents, on the line **Agents: old versions**. See "Boot disk space".
 
 1. Press **Remove old versions**. Expect: a dialog lists the old versions of the agent, the space the removal frees, and the versions that stay because a workspace uses them. The dialog names the workspace. It shows when the list was measured; press **Measure now** when the list is old.
-2. Press **Remove** to continue, or **Cancel** to stop. Expect: after **Remove**, the dialog says "Removal queued". The Activity tray shows the steps ("Checking the old versions", "Removing old versions") and ends with how much space you got back. The card measures again by itself.
+2. Press **Remove** to continue, or **Cancel** to stop. Expect: after **Remove**, a short message says that the job is queued. The Activity tray shows the steps ("Checking the old versions", "Removing old versions") and ends with how much space you got back. The card measures again by itself.
 
 When a workspace still uses an old version, that version stays. The Activity tray then names the workspaces and the space they hold, for example: "Codex CLI (241 MB) is used by Build box. Restart those workspaces, then remove old versions again." Restart those workspaces, then run the action again.
 
@@ -781,6 +830,8 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
+- **2026-12-14** — Added the Boot disk space card actions and the boot disk space settings, including the boot disk write limit and cache settings for plain-folder homes. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1350.
 - **2026-12-05** — The move dialog names the open workspaces and has the button **Close workspaces and move**. During a move no workspace starts. A failed move removes its copies and opens the workspaces again. Spec `docs/specs/STORAGE_TARGET_PICKER.md`, issue #1213.
 - **2026-12-03** — A failed agent upgrade card says why it failed and offers **Remove old versions** when the boot disk is too full. **Remove old versions** names the workspaces that keep old versions. The boot disk write limit is a setting, default 95 %. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1203.
 - **2026-12-02** — The plugin removes old unpacked agent versions (GitHub Copilot first) from the memory cache after an install and when a home starts. It shows one notice when the memory cache is over 90% full (docs/specs/BOOT_DISK_SPACE.md, #1188).

@@ -8,6 +8,13 @@
 
 You can let a script start an agent while you choose what it can do; the plugin checks the calling script against **Authorised scripts**. Read-only runs start at once, while runs that may change files wait for approval in the Activity tray. The agent adds its result to the Notebook and Activity tray, and the workspace stays open after a report so you can review it. A report that arrives after the time limit is still saved. If a run reaches its time limit, the agent gets a request to stop and write a handover note; the plugin retries when the terminal is busy and never answers a permission prompt. You can extend it for one more equal period or close it.
 
+## Common tasks
+
+1. **Turn script runs on.** Open **Settings**, **AI CLI Agents**, **Configuration**, card **Script runs**. Set **Let scripts start agent runs** to **On**.
+2. **Add a script.** In **Authorised scripts**, press **Add a script**, choose the script, choose the agents and folders, then press **Save**. Expect: the script appears in the list.
+3. **Approve a waiting run.** Open the **Activity tray**. Read the **Approve run** card, then press **Approve**. Expect: the run starts.
+4. **Handle a time limit.** On a time-limit notice, press **Open workspace** to read the handover, **Give more time** to extend the run, or **Close** to close the run.
+
 ## Where to find it
 
 - **Settings, Configuration** tab, card **Script runs**: the switch, the **Restricted run user** part, the list of Authorised scripts and, in the part **Advanced**, the limits.
@@ -153,13 +160,13 @@ A read-only call starts at once. It needs no approval, and it still counts again
 
 When the agent reports, the plugin saves the whole report in one Notebook card. The card has the run title as its name, and the key as a tag. Its first lines say where the result file is, and when the plugin removes the folder of a temporary run. For a run as the restricted user, the card says that the result file is in the private folder of the plugin, which only root can read: the task folder of that run is removed when the run closes, so the card is the place to read the report. A key reuses the same card on later runs. A run in a project folder that has a Notebook writes its card to the Notebook of that project. Every other run writes its card to the Global Notebook. In the Notebook, switch to **Global** to see those cards.
 
-The Activity tray keeps a result notice for each report. Press **Open note** on the notice to open the card. A card in the Global Notebook opens in a new tab, also when the workspace of the run is gone. The plugin cuts a report that is longer than 200 000 characters, and the card says so. By default, the run workspace stays open for review. Press **Open workspace** to return to it, **Close** to close it, or **Always close for this script** to close it and save that choice for later runs of the script. The setting **Close a run after its report or time limit** closes a retained workspace after its report or time limit; set it to 0 to keep the workspace open until a person closes it. **Time limit for an unreported run** asks the agent to stop and write a handover note when it has not reported. The plugin removes the private launch data when it reports. The result copy, Notebook card and `RESULT.json` stay available.
+The Activity tray keeps a result notice for each report. Press **Open note** on the notice to open the card. A card in the Global Notebook opens in a new tab, also when the workspace of the run is gone. The plugin cuts a report that is longer than 200 000 characters, and the card says so. By default, the run workspace stays open for review. Press **Open workspace** to return to it, or use the **⋯** menu: **Close the run** closes it, and **Always close runs of this script…** closes it and save that choice for later runs of the script. The setting **Close a run after its report or time limit** closes a retained workspace after its report or time limit; set it to 0 to keep the workspace open until a person closes it. **Time limit for an unreported run** asks the agent to stop and write a handover note when it has not reported. The plugin removes the private launch data when it reports. The result copy, Notebook card and `RESULT.json` stay available.
 
 ### Watch a run
 
 Press **Open workspace** on the **Script run started** notice to open the run terminal. The same workspace appears in the drawer section **Script-initiated sessions**. Its row shows the run title, the name of the script and its current state. A run at its time limit shows **time limit reached**. A helper started by the run, and a helper started by that helper, stay under the run in the drawer. The filter and row menu also work for script-run rows. The menu hides **Move up** and **Move down** because these rows are not in the normal session list.
 
-**Open workspace** attaches to the current agent session while it is running, including after the run reports. After a report, **Restart** and **Restart fresh** are refused because the plugin removed the run's private launch files. The current agent session stays open. Close the workspace from its row or notice.
+**Open workspace** attaches to the current agent session while it is running, including after the run reports. After a report, **Restart and resume** and **Restart with a new conversation** are refused because the plugin removed the run's private launch files. The current agent session stays open. Close the workspace from its row or notice.
 
 After a report, the workspace stays open by default. Change **After a script run reports** in the Advanced part of **Script runs** to set the server default. Each entry can inherit this setting, keep the workspace open or close it after the report. The plugin saves the choice when the run starts. A later settings change does not affect that run.
 
@@ -169,9 +176,9 @@ A new call with the same key starts a new run after **Wait before the same probl
 
 The setting **Time limit for an unreported run** applies while the agent has not reported. An entry can set a different number in **Time limit in minutes**. An empty entry value uses the server setting.
 
-When the time limit passes, the agent gets one request to stop, write or update a handover note in the task folder, and wait. If the terminal is busy, the plugin retries the request until it is delivered. The plugin does not answer permission prompts. The Activity tray shows a time-limit notice. Press **Open workspace** to read the handover note, **Extend** to give the run one more period equal to its time limit, or **Close** to close the workspace. Extend also types this line into the agent's terminal: `A person gave you more time; continue.` The plugin retries this line if the terminal is busy. Each extension starts a new period. The plugin sends the stop-and-handover request again when that period ends.
+When the time limit passes, the agent gets one request to stop, write or update a handover note in the task folder, and wait. If the terminal is busy, the plugin retries the request until it is delivered. The plugin does not answer permission prompts. The Activity tray shows a time-limit notice. Press **Open workspace** to read the handover note, **Give more time** to give the run one more period equal to its time limit, or **Close** to close the workspace. Extend also types this line into the agent's terminal: `A person gave you more time; continue.` The plugin retries this line if the terminal is busy. Each extension starts a new period. The plugin sends the stop-and-handover request again when that period ends.
 
-If the agent reports after the time limit, the plugin saves the report and its Notebook card, changes the notice to show that the run reported, and removes the old **Extend** and **Close** actions. The setting **Close a run after its report or time limit** controls how long a retained workspace stays open. Set it to 0 to keep the workspace open until a person closes it. An entry that closes a run after its report does not close an unreported run at its time limit.
+If the agent reports after the time limit, the plugin saves the report and its Notebook card, changes the notice to show that the run reported, and removes the old **Give more time** and **Close** actions. The setting **Close a run after its report or time limit** controls how long a retained workspace stays open. Set it to 0 to keep the workspace open until a person closes it. An entry that closes a run after its report does not close an unreported run at its time limit.
 
 ## Choices and settings
 
@@ -187,7 +194,7 @@ If the agent reports after the time limit, the plugin saves the report and its N
 | **Runs each day** (all scripts) | The most runs that start in 24 hours. | 6 | Raise it for a busy server. |
 | **Wait before the same problem runs again** | Hours before a call with the same key starts a new run. | 24 | Lower it for a problem that needs a quick second look. |
 | **Time to approve a run** | Hours that you have to approve a run that may change files. | 24 | Raise it if you check the tray rarely. |
-| **Time limit for an unreported run** | Minutes before the plugin asks an unreported run to stop. The Activity tray then offers **Open workspace**, **Extend** and **Close**. | 60 | Raise it for a long check. |
+| **Time limit for an unreported run** | Minutes before the plugin asks an unreported run to stop. The Activity tray then offers **Open workspace**, **Give more time** and **Close**. | 60 | Raise it for a long check. |
 | **After a script run reports** | The server default for whether a reported run workspace stays open. An entry can override it. | Keep the session open (default) | Choose **Close the session** when runs do not need review. |
 | **Close a run after its report or time limit** | Hours from the report or time limit until a retained workspace closes. The report and Notebook card stay. 0 keeps the workspace open until a person closes it. | 24 | Set 0 for manual cleanup, or lower it to close workspaces sooner. |
 | **Notify me when a run starts and ends** | An Unraid notice when a run starts or reports done. Warnings always show. | Yes (default) | Turn it off for a script that runs often. |
@@ -236,6 +243,8 @@ A run as `aicli-run` cannot write outside its disk view, but the user is still a
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
+- **2026-12-14** — Added common tasks and checked the page against the current script-run screens and controls. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #1350.
 - **2026-12-11** — **Dismiss** on the card of a script run is a visible button next to **Open workspace**. It is no longer in the **⋯** menu. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1294.
 - **2026-12-03** — A run at its time limit shows that state in the drawer. Extend safely tells the agent to continue, and deferred messages retry without answering permission prompts. Script-run rows keep nested helpers and hide move actions. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #1182.
 - **2026-12-03** — A report that arrives after the time limit is saved. **Restart** and **Restart fresh** stay refused after a report, and each change to **Time limit in minutes** appears in the Activity tray. Spec `docs/specs/AGENT_RUN_ENTRY_POINT.md`, issue #1182.

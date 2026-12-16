@@ -8,6 +8,32 @@
 
 You can direct Codex on your Unraid server from the ChatGPT mobile app (tested on iPhone; Android not tested yet). The plugin runs the Codex service that the app talks to. It gives each phone its own key, so you can remove one phone without the others. A phone key can run only the Codex commands that the app needs. It cannot open a shell on your server. The feature is off until you turn it on.
 
+## Common tasks
+
+1. **Connect an iPhone**
+   1. Open **Settings, Configuration**, card **ChatGPT Remote**.
+   2. Set **ChatGPT Remote for Codex** to **On**.
+   3. Type a device name and select **Add device**.
+   4. Copy the private key and paste it into the ChatGPT app on the phone.
+   5. Expect: the app lists your Codex workspaces.
+
+2. **Turn the feature off**
+   1. Open the **ChatGPT Remote** card.
+   2. Set **ChatGPT Remote for Codex** to **Off**.
+   3. Expect: the phone can no longer connect. Your saved keys stay.
+
+3. **Remove a phone**
+   1. Open the **ChatGPT Remote** card.
+   2. Find the device in the device list.
+   3. Remove that device.
+   4. Expect: that phone key stops working. Other devices still work.
+
+4. **Fix a phone that cannot see conversations**
+   1. Check **Conversations shown in ChatGPT Remote**.
+   2. Check that the workspace is running and that sharing is on for it.
+   3. Check that file protection and credential protection are off for that workspace.
+   4. Expect: the workspace appears in the app after the next request.
+
 ## Where to find it
 
 - **Settings, Configuration** tab, card **ChatGPT Remote**: the switch, the device list, the server defaults and the choice for each Codex workspace. When you open the card it takes the full width of the page, so every field is in view. Every control saves when you change it, and a small **Saved** mark confirms it. There is no **Save defaults** button.
@@ -90,9 +116,22 @@ Set **ChatGPT Remote for Codex** to **Off**. The plugin stops the Codex service 
 
 The plugin stops the Codex service for the phone before it closes your sessions. A plugin update keeps the shared service of each workspace whose terminal runs, so the terminal stays connected. It stops that service only when the update changes Codex itself, or when you turn on **Upgrade stops Codex workspace servers**. For one workspace you can choose **Use server default**, **On** or **Off** next to its name. The update also stops new service starts for a short time; **Block new Codex server starts after an upgrade** sets this time (300 seconds by default). If a terminal still lost its connection, the plugin finds it within a minute and restarts it with the same conversation. When the upgrade ends, the plugin restores each shared server and resumes its terminal when the screen is idle. The terminal keeps the same conversation, and the plugin does not send automatic **Continue**. A busy terminal stays open. Its row says **Sharing needs a restart**; restart it when safe. The phone reconnects after the terminal joins the shared service.
 
+## If something goes wrong
+
+| What you see | What it means | What to do |
+| :-- | :-- | :-- |
+| The phone cannot connect. | The feature is off, the key is wrong, or the key was removed. | Turn **ChatGPT Remote for Codex** on. If needed, remove the device and add it again. |
+| The app shows no conversations. | No running shared Codex workspace matches the current filter. | Start a Codex workspace with sharing on, or change **Conversations shown in ChatGPT Remote**. |
+| **Phone not connected; restart this workspace to share.** | The terminal started without its phone connection. | Restart the workspace. |
+| **Sharing needs a restart.** | The shared service needs a safe restart. | Restart the workspace when the terminal is idle. |
+| **Not shared: file or credential protection is on for this workspace.** | A protected workspace cannot use the shared service. | Turn off the named protection for that workspace if you want to share it. |
+| **Key removed: options were lost** | The server key list lost the key restrictions. | Select **Dismiss**. Remove the device and add it again. |
+| **Another process holds the Codex history socket and it is not the plugin's server. It was not stopped.** | Another process uses the socket. | Stop that process yourself, then try again. |
+
 <details>
 <summary>Change history</summary>
 
+- **2026-12-14** — Added common tasks and a problem table with the main error messages and fixes. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1350.
 - **2026-12-05** — The card is a full-width band with the parts **Devices**, **Server defaults** and **Codex workspaces**. Every control saves when you change it. Numbers show units and defaults. A device has its own limit for connections at one time, and a workspace has its own upgrade block. Turning **Block extra SSH channels** or **Restrict Remote keys to an address** Off asks first. Spec `docs/specs/CHATGPT_REMOTE_CARD_REDESIGN.md`, issue #1212.
 - **2026-12-03** — A plugin update no longer cuts a running Codex terminal off its shared service. Two new settings control it. Spec `docs/specs/CODEX_REMOTE_APP.md`, issues #1201 and #1197.
 - **2026-11-29** — The phone opens and drives a conversation of a shared Codex workspace, it may echo but never change the mode of a conversation, and a start that meets a foreign process on the Codex history socket gives a clear message. Spec `docs/specs/CODEX_REMOTE_APP.md`, issues #1105, #1108, #1080.

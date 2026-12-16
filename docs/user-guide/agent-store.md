@@ -18,6 +18,37 @@ Expect: a page called **AI Agent Marketplace** with a search box, the filters **
 
 At the top right of the page you see the button **Check for updates** and a status line next to it. The status line is described in "Check for updates" below.
 
+## Common tasks
+
+### Install an agent
+
+1. Find the card of the agent you want.
+2. If you need a specific version, press **Version** and choose it.
+3. Press **Install**.
+4. Expect: a progress bar shows. When it ends, the card shows the installed version.
+
+### Check for updates and update
+
+1. Press **Check for updates**.
+2. Read the status line until it says the check is done.
+3. If an update is available, press the new version number (or **Update**).
+4. In the dialog, read what will happen and press **Update now**.
+5. Expect: the card shows progress and then reloads with the new version.
+
+### Add an API key for an agent
+
+1. On the installed agent card, press **Variables**.
+2. Type the key in the key field, or add a secret row.
+3. Press **Save**.
+4. Expect: "Saved" appears. Running workspaces use the new value after they restart.
+
+### Remove an agent you no longer use
+
+1. On the agent card, press **Uninstall** in the foot of the card.
+2. Read the warning.
+3. Press **Uninstall** to confirm.
+4. Expect: the agent is removed. Your home data stays.
+
 ## The agents
 
 The plugin offers 16 agents. Each card has a header row with the agent icon, the agent name and one line of status, such as "v2.1.307 · update 2.1.307 available" or "Not installed". The (i) button in the header opens the short description, the **Release notes** link when the vendor publishes release notes, the install method and the package name.
@@ -55,7 +86,7 @@ OpenCode 2 is the new version of OpenCode. It is a second agent, not an update o
 
 OpenCode 2 is not in the version list of the **OpenCode** card. It has its own card, **OpenCode 2**, below it. The **Version** panel of the **OpenCode** card has a link to that card.
 
-- OpenCode 2 keeps its own data. Its sessions, its login, its settings and its MCP servers are separate from OpenCode. OpenCode 2 never reads or changes the data of OpenCode.
+- OpenCode 2 keeps its own data. Its sessions, its login, its settings and its MCP servers (tool connections) are separate from OpenCode. OpenCode 2 never reads or changes the data of OpenCode.
 - Each workspace of OpenCode 2 starts its own private server. The plugin adds this for you.
 - The Config Hub can project your instructions, skills, commands and MCP servers to OpenCode 2. See [Config Hub](config-hub.md).
 
@@ -204,18 +235,18 @@ An old version that no workspace uses does not stop an upgrade. When two version
 
 Sometimes the new version cannot go beside the old one. Examples are two versions that open workspaces still use, a storage method without versioned activation, or an earlier upgrade that waits to go live. Then the box shows:
 
-- **Why this upgrade must wait:** and the reason.
-- "N active sessions will remain running" and the list of the workspaces (folder and short id).
-- "The upgrade will queue safely and start after all sessions close naturally."
+- **Why this update must wait:** and the reason.
+- "N open workspaces will remain running:" and the list of the workspaces (folder and short id).
+- "The update queues and starts after these sessions close."
 - A check box: "Force now: terminate these sessions; background subagents, monitors, and shell tasks will stop."
 
-The confirm button says **Queue upgrade safely**. If you tick the check box, it says **Force upgrade now**.
+The confirm button says **Queue update**. If you tick the check box, it says **Force update now**.
 
-- **Queue upgrade safely** starts nothing yet. Your workspaces keep running. The upgrade starts when the last workspace of that agent closes.
-- **Force upgrade now** saves the place of each workspace, closes them, installs, and starts the same workspaces again. Each one resumes where it left off. An agent that cannot resume starts fresh. If a workspace does not come back, open it from **+ New Workspace** and press **Resume**.
+- **Queue update** starts nothing yet. Your workspaces keep running. The upgrade starts when the last workspace of that agent closes.
+- **Force update now** saves the place of each workspace, closes them, installs, and starts the same workspaces again. Each one resumes where it left off. An agent that cannot resume starts fresh. If a workspace does not come back, open it with **New workspace** and press **Resume last conversation**.
 
 > [!WARNING]
-> **Force upgrade now** ends background helpers, monitors and shell tasks that run inside those workspaces. Save your work first. The plugin keeps each workspace and its saved place.
+> **Force update now** ends background helpers, monitors and shell tasks that run inside those workspaces. Save your work first. The plugin keeps each workspace and its saved place.
 
 ### Update all agents
 
@@ -242,7 +273,7 @@ If the upgrade has already started, the plugin shows "Could not cancel". An upgr
 
 ### Keep a copy before an upgrade
 
-The dialog for an update has a check box: "Keep a copy of the current version so you can roll back if the upgrade goes wrong." The box is not ticked by default.
+The dialog for an update has a check box: "Keep a copy of v1.4.4 so you can roll back", with the version that you run. The box is not ticked by default.
 
 1. Tick the check box.
 2. Open **Where the copy goes**. Read the line under it. It shows a folder. You can change it. The path must start with `/`.
@@ -506,6 +537,9 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 
 <details>
 <summary>Change history</summary>
+
+- **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
+- **2026-12-14** — Added common tasks and clarified install, update and key controls in plain language. Spec `docs/specs/AGENT_STORE_CARD_HEADER.md`, issue #1350.
 
 - **2026-12-11** — Muse Code shows the same version name as its list of versions, so the picker offers **Reinstall** and not **Downgrade** for the installed release. Spec `docs/specs/AGENT_VERSION_PROBE.md`, issue #1282.
 - **2026-12-10** — The card of an agent that is not installed lists the variables and secrets it still keeps, and **Remove** deletes one. Spec `docs/specs/ENV_AND_SECRETS_TIERS.md`, issue #1230.

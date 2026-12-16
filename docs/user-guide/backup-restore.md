@@ -8,6 +8,13 @@
 
 A home backup is a second, plain copy of a user's home. The home holds the agent sign-ins, memory and chat history of that user. The plugin puts the copy in a folder that you choose, preferably on another drive. If the layers of the home are damaged, or the flash drive fails, you still have the copy. You can run a backup by hand or on a schedule. Each copy is a snapshot. You can restore any snapshot to bring the home back. A restore takes a safety snapshot first, so you can undo it. This page explains each step and each choice.
 
+## Common tasks
+
+1. **Set up a backup.** On a home card, press **Backup…**, press **Choose folder…**, select a folder, then press **Back up now**. Expect: the Activity tray shows the backup steps and the card shows the last backup time.
+2. **Run a backup now.** Press **Backup…**, then press **Back up now**, then confirm with **Back up now**. Expect: "Queued. Its progress shows in the Activity tray."
+3. **Restore a snapshot.** Press **Backup…**, find the snapshot, press **Restore…**, choose **Replace** or **Merge**, then press **Restore**. Expect: the workspaces close, the home is restored, and the workspaces open again.
+4. **Delete one old snapshot.** Press **Backup…**, press **Delete…** on the snapshot, then confirm. Expect: only that snapshot is removed.
+
 ## Why a backup is not the same as the layers
 
 The plugin already keeps your home on layers. See [Home and agent storage](storage.md). The layers are one copy that the plugin updates all day. They are not a backup, for these reasons:
@@ -29,7 +36,7 @@ Use both. The layers keep your work safe from a power cut. A backup keeps your h
 Open the **AI CLI Agents** page under Unraid's Settings menu, and open the **Storage** tab. Each home has its own card. At the bottom of the card is the backup strip:
 
 - A line of status text.
-- A button. It reads **Set up config backup…** when no folder is chosen. Otherwise it reads **Config backup…**. The backup copies the home folder: the settings, sign-ins and history of the agents. It does not copy the server.
+- A button. It reads **Backup…**. The backup copies the home folder: the settings, sign-ins and history of the agents. It does not copy the server.
 
 Press the button to open the dialog **Config backup — name** (the name is the Unraid user). Every home has its own settings: its own folder, mode, schedule and snapshots. Two homes can use two folders.
 
@@ -39,12 +46,12 @@ The text under the cards says: "Each home has its own backup: a second, plain co
 
 | Text | Meaning |
 | :-- | :-- |
-| **Config backup is not set up.** | No folder is chosen. |
-| **No folder chosen — earlier config backups found in** a path | Snapshots from an earlier setup exist in that path. The dialog offers that folder. |
-| **Config not backed up yet · to** a path | A folder is set, but no backup has run. |
-| **Backing up config —** a step | A backup is queued, waiting or running. The step changes as the job moves. |
-| **Last config backup** time **·** size **(cold)** or **(warm)** | The last backup worked. The line adds the schedule, for example "daily at 02:00". |
-| **Last config backup failed:** a reason | The last run did not finish. No snapshot was kept for it. The earlier snapshot is still good. |
+| **Backup: not set up.** | No folder is chosen. |
+| **Backup: no folder chosen — earlier backups found in** a path | Snapshots from an earlier setup exist in that path. The dialog offers that folder. |
+| **Backup: not yet · to** a path | A folder is set, but no backup has run. |
+| **Backup: running —** a step | A backup is queued, waiting or running. The step changes as the job moves. |
+| **Backup: last** time **·** size **(cold)** or **(warm)** | The last backup worked. The line adds the schedule, for example "daily at 02:00". |
+| **Backup: last run failed:** a reason | The last run did not finish. No snapshot was kept for it. The earlier snapshot is still good. |
 
 A warm backup can add "· N files changed during the backup". This is not an error. See "Cold and warm" below.
 
@@ -53,7 +60,7 @@ A warm backup can add "· N files changed during the backup". This is not an err
 ### Set up a backup
 
 1. Open the **Storage** tab.
-2. Press **Set up config backup…** on the card of the home.
+2. Press **Backup…** on the card of the home.
 3. Press **Choose folder…** under **Destination folder**. Expect: the plugin's folder browser opens.
 4. Go to the folder that should hold the snapshots. The browser has a **New folder** button. It makes a folder for you. Press **Select**.
 5. Read the result line under the folder. Expect: a check mark, the real path, the file system, and the free space, for example "/mnt/cache/backups (xfs) — 812.4 GB free". If you see a cross and a reason, choose another folder.
@@ -108,7 +115,7 @@ The checkbox **Tell an agent to continue if it was working when the backup start
 
 The plugin owns one scheduled job for each home that has a schedule. A home with **Off** has none. The schedule runs the same backup as **Back up now**, with the mode you chose. The scheduled job waits until the backup ends, and then reports the real result: it shows as failed when the backup fails. A backup of a very large home can take hours. The job gives up and reports a failure after 6 hours. If a scheduled backup fails, the plugin writes the reason to the log.
 
-A plugin update, a restart or an out-of-memory stop can interrupt a backup that runs. Then the plugin runs the same backup once more, about a minute later. The scheduled job waits for that second run and reports its result. If the second run is interrupted too, the backup ends as failed, and **Last config backup failed** says that the plugin restarted while the backup ran. Press **Back up now** when the server is quiet.
+A plugin update, a restart or an out-of-memory stop can interrupt a backup that runs. Then the plugin runs the same backup once more, about a minute later. The scheduled job waits for that second run and reports its result. If the second run is interrupted too, the backup ends as failed, and **Backup: last run failed** says that the plugin restarted while the backup ran. Press **Back up now** when the server is quiet.
 
 The Health check for backups warns when the last snapshot of a home is older than twice the schedule interval. Without a schedule, it warns after 7 days. The text reads, for example, "root's last home backup was 3.2 day(s) ago". See [Health, Activity and troubleshooting](health-and-troubleshooting.md).
 
@@ -122,7 +129,7 @@ A snapshot you delete by hand lowers the count. The next backup does not refill 
 
 1. Press **Back up now** in the footer of the dialog. The button is dimmed while no folder is set, and while a backup or restore of this home runs. Hover to read why.
 2. Read the confirmation **Back up name’s home now?** It says whether sessions close (cold) or keep running (warm).
-3. Press **Back up now**. Expect: "Queued — Watch the activity tray for progress."
+3. Press **Back up now**. Expect: "Queued. Its progress shows in the Activity tray."
 
 The Activity tray shows the steps: pre-flight (the checks), closing, baking (saving the home to a layer), copying, verifying and relaunching. The card shows "Backing up —" and the current step. A backup waits if a save or merge of the same home is already running. The tray then shows "waiting". A backup does not start while a merge runs; the page tells you so.
 
@@ -188,12 +195,12 @@ A restore puts a snapshot back into the home. It always runs as a cold job. It c
 
 ### Restore a snapshot
 
-1. Press **Config backup…** on the card of the home.
+1. Press **Backup…** on the card of the home.
 2. In the list, find the snapshot and press **Restore…**. Expect: a dialog **Restore name’s home?**
 3. Read the facts: the time, warm or cold, the number of files and the size. A warm snapshot shows a yellow line: it may not be perfectly consistent.
 4. Choose **Replace** or **Merge** (see the table).
 5. Keep the box **Take a safety snapshot of the current home first (labelled "pre-restore")** ticked, unless you have a good reason.
-6. Press **Restore**. Expect: "Queued — Watch the activity tray for progress."
+6. Press **Restore**. Expect: "Queued. Its progress shows in the Activity tray."
 
 > [!WARNING]
 > A restore closes every workspace of that user. In **Replace** mode, it also removes everything in the home that the snapshot does not hold. That includes work done after the snapshot was taken. The safety snapshot keeps that work. Do not untick it unless you are sure. One exception: a folder that the backup left out on purpose (the list in **Advanced: excluded files**, for example a cache folder) is not removed. The restore leaves it in the home as it is.
@@ -277,8 +284,8 @@ A backup is a job in the same queue as saves and merges. Only one storage job ru
 
 | What you see | What it means | What to do |
 | :-- | :-- | :-- |
-| **Config backup is not set up.** | No folder is chosen. | Press **Set up config backup…** and choose a folder. |
-| **Last config backup failed:** a reason | The job stopped. The plugin removed the partial snapshot. | Read the reason. Common causes: the drive is gone, there is no room, or a file differed from the home. Fix the cause and press **Back up now**. |
+| **Backup: not set up.** | No folder is chosen. | Press **Backup…** and choose a folder. |
+| **Backup: last run failed:** a reason | The job stopped. The plugin removed the partial snapshot. | Read the reason. Common causes: the drive is gone, there is no room, or a file differed from the home. Fix the cause and press **Back up now**. |
 | The result line shows a cross | The plugin refuses the folder. | Read the reason. Choose a folder on a pool, a disk or an Unassigned Devices drive. |
 | **Not saved:** a reason | A value was refused. | The field shows the last saved value. Enter an allowed value. **Keep** must be from 1 to 50. |
 | "Could not load the backup settings." | The dialog could not read the settings. | Press **Try again**. |
@@ -305,7 +312,9 @@ A backup is a job in the same queue as saves and merges. Only one storage job ru
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-16** — A home backup leaves out the undo copies of OpenCode, OpenCode 2 and Kilo, because the secret check cannot read them. A list of excluded files that you changed stays as it is. Spec `docs/specs/BACKUP_WITHOUT_AGENT_UNDO_COPIES.md`, issue #1367.
+- **2026-12-14** — Added common tasks and checked the page against the current backup and restore screens. Spec `docs/specs/HOME_BACKUP.md`, issue #1350.
 - **2026-11-09** — A backup that a plugin update, a restart or an out-of-memory stop interrupts runs once more, about a minute later. A second interruption ends it as failed, with the reason. Spec `docs/specs/HOME_BACKUP.md`, issue #942.
 - **2026-10-23** — The tab **Home Storage** is called **Storage** in this guide. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.
 - **2026-10-22** — A backup place on a network share is checked before each backup and each restore: the share must be mounted, and a backup writes a small test file. A share that is not mounted is refused with one sentence, and no snapshot is deleted. Spec `docs/specs/HOME_BACKUP.md`, issue #749.

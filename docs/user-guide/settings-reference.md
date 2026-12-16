@@ -18,6 +18,14 @@ To move a card, open its three-dot menu and select **Move up**, **Move down** or
 
 Most controls save at once, with no Save button. The note **Changes save as you make them.** at the top of the Configuration tab says so. After a save, a short **Saved** mark appears next to the control for two seconds, and the status line of the card follows the new value. A screen reader says "Saved". A dialog appears only when a change is refused, or when a change needs your confirm first, because it moves data or closes workspaces. Each table says what happens at once when a control changes. The last column says whether an agent may change the setting through the Plugin management tools. An agent can only do that when you turn on **Let agents manage the plugin** on the Configuration tab.
 
+## Common tasks
+
+1. **Find a setting.** Open **Settings**, **AI CLI Agents**, **Configuration**. Type a word in **Search settings**. Expect: only matching settings and cards show. Press Escape to clear the search.
+2. **Change a setting.** Open the card. Change the control. Expect: a short **Saved** mark appears and the card status line updates.
+3. **Turn a feature off.** Find the switch on its card (or in [Feature switches](feature-switches.md)). Set it to **Off**. Expect: the control saves at once. Reload an open terminal page to hide that feature's controls.
+4. **Check a default before you change it.** Find the row in this page. Read the **Default** and **Allowed values** columns. Compare with the value on your server.
+5. **Fix a setting that was refused.** Read the message shown by the page. Put the value back in the allowed range or format. Expect: the page saves the valid value and shows **Saved**.
+
 ## How to read the tables
 
 | Column | Meaning |
@@ -364,7 +372,7 @@ The **Advanced** part of the card is closed at first. Its **(i)** button says wh
 | **Runs each day** | The most runs that start in 24 hours, for all scripts. | 6 | 1 to 500 | Raise it for a busy server. | Saves, nothing else. | No |
 | **Wait before the same problem runs again** | A script can name a problem with a key. The same key starts no new run for this many hours. | 24 hours | 0 to 720 | Lower it when a problem needs a quick second look. | Saves, nothing else. | No |
 | **Time to approve a run** | A run that may change files waits for your approval. With no answer in this time, it ends and starts nothing. | 24 hours | 1 to 168 | Raise it when you look at the Activity tray rarely. | Saves, nothing else. | No |
-| **Time limit for a run** | The plugin closes a run that has not reported when this time passes. It keeps the result and the Notebook card. | 60 minutes | 1 to 1440 | Raise it for a long check. | Saves, nothing else. | No |
+| **Time limit for an unreported run** | When a run has not reported in this time, the plugin asks the agent to stop and to write a handover note. The workspace stays open. | 60 minutes | 1 to 1440 | Raise it for a long check. | Saves, nothing else. | No |
 | **Notify me when a run starts and ends** | Raises an Unraid notice when a run starts or reports done. Warnings, for example a refused script, always show. | Yes (default) | Yes (default); No | Turn it off for a script that runs often. | Saves, nothing else. | No |
 | **Stop run-user processes outside a view** | Every half minute the plugin looks for a process of the restricted run user that runs outside every view. It asks the process to stop. It ends the process by force after a few seconds. Each stop shows in the Activity tray. Only you change this setting. | Yes (default) | Yes (default); No | Turn it off only when you test by hand as the restricted user. | Applies at the next half-minute check. |
 | **Folder for temporary run folders** | The folder that holds the temporary folders of runs that a script starts with `--temp`. Empty means the appdata folder of Unraid on its pool, plus `_tmp/aicliagents-runs`. | Empty (default) | A full path inside a share of a pool. A path under `/mnt/user`, or a new top-level folder on a pool, is not stored | Change it only when you want these folders on another pool. | Saves. The next run that asks for a temporary folder uses it. | No |
@@ -446,27 +454,42 @@ Let the ChatGPT mobile app (tested on iPhone; Android not tested yet) direct Cod
 The card has no **Advanced** part.
 ### Feature switches (Configuration tab)
 
-Each feature that is not core has one switch on the Configuration tab. A switch is **On** or **Off** for the whole server. Off hides the control of the feature, makes its tools and requests answer that the feature is turned off, and stops its background work. Off never deletes what you saved. Only a person changes a switch, on this page. An agent cannot. Each change shows in the Activity tray. The full list and the cards are in [Feature switches](feature-switches.md).
+Each feature that is not core has one switch on the Configuration tab. A switch is **On** or **Off** for the whole server. **Off** hides the control, makes its tools and requests answer that the feature is turned off, and stops its background work. **Off** never deletes what you saved. Only a person changes a switch. An agent cannot. Each change shows in the Activity tray. The full list with what **Off** does is in [Feature switches](feature-switches.md).
 
-| Setting | Card | Default |
-| --- | --- | --- |
-| **Let workspaces use the Relay** | Agent Relay | On |
-| **Share servers, rules and skills with agents** | Config Hub | On |
-| **Speak to type into a workspace** | Dictation | On |
-| **Keep spoken messages as voice mail** | Agent voice | On |
-| **Use my own continue patterns** | Automatic continue | On |
-| **Allow scheduled continues** | Automatic continue | On |
-| **Watch for usage limit messages** | Automatic continue | On |
-| **Allow ssh launch links** | SSH keys | On |
-| **Open and edit files** | Workspace tools | On |
-| **Upload files and paste images** | Workspace tools | On |
-| **Keep favourite workspaces** | Workspace tools | On |
-| **Export and import workspaces** | Workspace tools | On |
-| **Back up homes** | Backups and clean-up | On |
-| **Clean up the boot disk** | Backups and clean-up | On |
-| **Run health checks** | Checks and guide | On |
-| **Allow agent version checks** | Checks and guide | On |
-| **Show the welcome guide** | Checks and guide | On |
+| Setting | Card | Default | Agent may change it |
+| --- | --- | --- | --- |
+| **Let workspaces use the Relay** | Agent Relay | On | No |
+| **Share servers, rules and skills with agents** | Config Hub | On | No |
+| **Enable config backup** | Config Hub (tab) | Off | No |
+| **Let agents manage the plugin** | Protections | Off | No |
+| **Agents may ask for secrets** | Protections | On | No |
+| **Guard the share filesystem (recommended)** | Protections | On | No |
+| **Let agents start sub-agent workspaces** | Sub-agent workspaces | Off | No |
+| **Let scripts start agent runs** | Script runs | Off | No |
+| **Notebook** | Notebook | On | No |
+| **Show the Wiki page** | Notebook | Off | No |
+| **Draft expiry** | Notebook | On | No |
+| **Saved searches** | Notebook | On | No |
+| **Share pages between workspaces** | Notebook | On | No |
+| **Compare two versions of a page** | Notebook | On | No |
+| **Agents may speak** | Agent voice | Off | No |
+| **Keep spoken messages as voice mail** | Agent voice | On | No |
+| **Speak to type into a workspace** | Dictation | On | No |
+| **Use my own continue patterns** | Automatic continue | On | No |
+| **Allow scheduled continues** | Automatic continue | On | No |
+| **Watch for usage limit messages** | Automatic continue | On | No |
+| **Allow ssh launch links** | SSH keys | On | No |
+| **Open and edit files** | Workspace tools | On | No |
+| **Upload files and paste images** | Workspace tools | On | No |
+| **Keep favourite workspaces** | Workspace tools | On | No |
+| **Export and import workspaces** | Workspace tools | On | No |
+| **Back up homes** | Backups and clean-up | On | No |
+| **Clean up the boot disk** | Backups and clean-up | On | No |
+| **Run health checks** | Checks and guide | On | No |
+| **Allow agent version checks** | Checks and guide | On | No |
+| **Show the welcome guide** | Checks and guide | On | No |
+| **Allow moving workspaces to another server** | Move workspaces | On | No |
+| **ChatGPT Remote for Codex** | ChatGPT Remote | Off | No |
 
 ### Notices and Activity tray card
 
@@ -781,10 +804,8 @@ For a Codex workspace, choose **Rights and protections**, then open **Agent righ
 | **Voice**: **Spoken name…** | Sets the name each spoken message starts with ("<name> says:"). Empty uses the workspace name. **Use the workspace name** clears it. | The workspace name | Saves when you press the confirm button. Up to 40 characters. | Yes |
 | **Voice**: **Voice and speed…** (**Voice**, **Speed**, **Test**) | Chooses a voice and a speed for this workspace. They win over the Settings voice. Speed is available only when a natural voice engine is set. | Default (the Settings voice and speed) | **Save** applies at once. **Test** plays a sample in this browser only. Speed range: 0.5 to 2.0. | Yes |
 | **Continue later…** (**When**, **Repeat**) | Continues this workspace by itself at a time you choose, for example when its usage quota resets. It fires only when the agent is ready for input. | No schedule | **Save** sets the schedule. **Cancel schedule** removes it. Repeat: Once; Every day; Every week. | Yes |
-| **Agent rights and limits…** | One list of choices for this workspace. Each choice is **Use the server default** or its own value. **Allow moving this workspace**: On or Off. Off removes **Move to another server…** from the menu and refuses an agent proposal. The server switch must be on for On to work. **Plugin management tools**: Read and change, Read only, or Off. **Other agents may read this workspace screen** and **Other agents may type into this workspace**: On, Only the workspace that started it, or Off. **Ask the person for secrets**: On or Off. Off makes the agent in this workspace get a refusal when it asks for a secret. **Start sub-agent workspaces** and **Sub-agents this workspace may run at once**. **Continue after a restart** and **Continue after a model error**: Never. Only a person sets these. An agent cannot. | Use the server default | Saves when you select **Save**. | No |
-| **Agent rights and limits…** | One list of choices for this workspace. Each choice is **Use the server default** or its own value. **Allow moving this workspace**: On or Off. Off removes **Move to another server…** from the menu and refuses an agent proposal. The server switch must be on for On to work. **Plugin management tools**: Read and change, Read only, or Off. **Other agents may read this workspace screen** and **Other agents may type into this workspace**: On, Only the workspace that started it, or Off. **Start sub-agent workspaces** and **Sub-agents this workspace may run at once**. **Continue after a restart** and **Continue after a model error**: Never. **Open approval requests**: 0 to 50 (No limit turns it off). **Days before a request expires**: 0 to 365 (0 means never). Only a person sets these. An agent cannot. | Use the server default | Saves when you select **Save**. | No |
 | **Relay**: **Settings** (**Allow this agent to manage only its own subscriptions**, **Trust private Relay messages as terminal notifications**) | Sets this workspace's Relay subscriptions and controls which notices the plugin types. When the second switch is Off, private-message and topic-owner notices wait in the Relay inbox. | Both on | **Save subscriptions** saves. | No |
-| **Agent rights and limits…** | One list of choices for this workspace. Each choice is **Use the server default** or its own value. **Allow moving this workspace**: On or Off. Off removes **Move to another server…** from the menu and refuses an agent proposal. The server switch must be on for On to work. **Plugin management tools**: Read and change, Read only, or Off. **Other agents may read this workspace screen** and **Other agents may type into this workspace**: On, Only the workspace that started it, or Off. **Start sub-agent workspaces** and **Sub-agents this workspace may run at once**. **Continue after a restart** and **Continue after a model error**: Never. Only a person sets these. An agent cannot. | Use the server default | Saves when you select **Save**. | No |
+| **Agent rights and limits…** | One list of choices for this workspace. Each choice is **Use the server default** or its own value. **Allow moving this workspace**: On or Off. Off removes **Move to another server…** from the menu and refuses an agent proposal. The server switch must be on for On to work. **Plugin management tools**: Read and change, Read only, or Off. **Other agents may read this workspace screen** and **Other agents may type into this workspace**: On, Only the workspace that started it, or Off. **Ask the person for secrets**: On or Off. Off makes the agent in this workspace get a refusal when it asks for a secret. **Start sub-agent workspaces** and **Sub-agents this workspace may run at once**. **Continue after a restart** and **Continue after a model error**: Never. **Open approval requests**: 0 to 50 (No limit turns it off). **Days before a request expires**: 0 to 365 (0 means never). Only a person sets these. An agent cannot. | Use the server default | Saves when you select **Save**. | No |
 | **Agent rights and limits…**: section **Activity tray** | Chooses which lines of the Activity tray this workspace causes: **Changes made by agents**, **Notebook updates by agents**, **Background jobs**, **Continues and schedules**, **Usage-limit holds**, **Relay messages waiting**, **Helper workspaces** and **Routine protection records**. Each choice is **Use the server default** or one of the values of the Settings row. A helper follows the workspace that started it unless it has its own choice. | Use the server default | Saves when you press **Save**. The next line follows it. | No. Only a person changes it. |
 
 ## If something goes wrong
@@ -821,6 +842,7 @@ For a Codex workspace, choose **Rights and protections**, then open **Agent righ
 - **2026-12-16** — The Protections card sets when Codex asks before plugin tools. A Codex workspace can use the server choice or set its own. The choice applies when Codex starts. Spec `docs/specs/CODEX_TOOL_QUESTIONS.md`, issue #1343.
 - **2026-12-16** — Health notices use the same plain-language title and message as their Activity cards. A failed backup has one card for its home, not another storage job card. Spec `docs/specs/HEALTH_AND_BACKUP_CARDS.md`, issue #1364.
 - **2026-12-15** — A reset check that does not run for 15 minutes no longer holds other workspaces. The workspace with the check stays held, and one Activity tray notice names it. Spec `docs/specs/QUOTA_INJECTION_HOLD.md`, issue #1355.
+- **2026-12-14** — Added Common tasks, removed a duplicate workspace-rights row, and completed the feature-switch table with the missing switches and defaults. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-13** — **Trust private Relay messages as terminal notifications** also controls topic-owner notices. When Off, private-message and topic-owner notices wait in the Relay inbox. Spec `docs/specs/AGENT_RELAY_POC.md`, issue #1278.
 - **2026-12-13** — The **Relay messages waiting** row appears only after a delivery try fails; first-try delivery has no row. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1347.
 - **2026-12-13** — The default **Secret sweep interval** is 60 minutes. A server that still had the old default of 15 minutes moves to 60 once; a value you chose stays. (#1346, `docs/specs/SECRET_GUARD.md`)

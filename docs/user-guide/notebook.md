@@ -8,6 +8,15 @@
 
 The Notebook is a place where your agents leave things for you to read, tick, answer and keep. An agent writes to the terminal for short answers. It writes to the Notebook for anything that you must follow, compare or decide. Examples are a test script, a design, a decision or a login for an app under test. The terminal scrolls away, but a note stays where you put it. You can read, edit, comment on and answer every note. Each project has its own Notebook, and notes are plain files that git can keep.
 
+## Common tasks
+
+1. **Open the Notebook.** Press the book tab on the right edge of the page (or press Alt+N). Expect: the drawer opens. Press it again or press Escape to close it.
+2. **Make a note.** Press **New**. Choose a type or a template. Expect: a new note opens in a tab. Type the title and press Enter.
+3. **Answer a question from an agent.** Open the note marked **Needs you**. Fill in the answer and press **Submit**. Expect: the card shows "Answered".
+4. **Find a note.** Type in the search field at the top of the list. From two characters, the Notebook also searches inside notes. Expect: matching notes and snippets appear.
+5. **Archive or delete a note.** Press the bin icon or choose **Delete**. Expect: a pill shows **Undo** for 8 seconds. After that, a normal note moves to **Archive**. A note deleted from **Archive** is gone for good.
+6. **Ask the agent to update a stale note.** Press **Ask the agent to refresh this note** (the notebook icon with three small stars). Expect: the button says "Asked. The agent has the note path." if the agent is ready.
+
 ## Where to find it
 
 - **The terminal page.** A small tab with a book icon sits on the right edge of the page. Press it to open the Notebook drawer. You can also press Alt+N. Drag the tab up or down to move it. The tab remembers its place.
@@ -163,7 +172,7 @@ A comment that you write in the Notebook of a workspace is kept until the agent 
 - **Sent to the agent** with the time. The agent has the comment in its terminal. When usage-limit detection is switched off, the plugin cannot see a usage limit, so "Sent" only means that the text was typed.
 - **Not delivered** with the reason, and a **Send again** button. The agent did not take the comment in 48 hours, or after five tries. Press **Send again** to put it back in the queue.
 
-This needs the setting **Tell the agent when I answer in the Notebook** to be on. When it is off, a comment is only saved and shows no line. The line goes away when an agent answers your comment or when you resolve it. A **Refresh** request to a busy agent is kept in the same way. The message says "Queued: the agent gets it when it is free."
+This needs the setting **Tell the agent when I answer** to be on. When it is off, a comment is only saved and shows no line. The line goes away when an agent answers your comment or when you resolve it. A **Refresh** request to a busy agent is kept in the same way. The message says "Queued: the agent gets it when it is free."
 
 A note is marked **Needs you** when one of these is true:
 
@@ -380,6 +389,7 @@ A notebook is a folder called notebook in the root of the project. It holds one 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-14** — Added a Common tasks section and corrected the setting name for telling the agent when you answer. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-11** — A comment of a person is kept until the agent gets it and shows Waiting, Sent or Not delivered with Send again; a Refresh request to a busy agent is kept too. Spec `docs/specs/NOTEBOOK_COMMENT_DELIVERY.md`, issue #1281.
 - **2026-11-23** — The Notebook announces agent changes to screen readers, keeps each announcement until the next one, and leaves keyboard focus where it was when a note opens by itself. Spec `docs/specs/NOTEBOOK_CHANGE_NOTICES.md`, issue #1077.
 - **2026-11-16** — The Notebook key is Alt+N. Chrome and Edge keep Ctrl+Shift+N for a private window. Spec `docs/specs/UX_POLISH_2026_11.md`, issue #1004.

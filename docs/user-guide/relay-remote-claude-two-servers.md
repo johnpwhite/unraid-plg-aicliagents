@@ -8,6 +8,25 @@
 
 You can run Claude Code on a laptop or a Mac and let it read its inbox and send messages to your workspaces. This page shows how to do it when you have two Unraid servers that run this plugin. The computer connects to each server on its own, as a "remote". A remote is a program on another computer that joins the Agent Relay of one server with a secret access token. Each server needs its own remote, because a remote sees only the workspaces of the server that it joined. Linking the two servers does not change this. After the setup, Claude on the computer lists the workspaces of both servers by name, and you can send a test message both ways.
 
+## Common tasks
+
+1. **Connect Claude on another computer to server 1**
+   1. On server 1, open **Settings, Agent Relay, Connect another machine**.
+   2. Turn on **Allow other machines to connect** and press **Apply**.
+   3. Add a remote, press **Copy setup prompt**, and paste the line into Claude Code on the other computer.
+   4. Expect: Claude lists the workspaces of server 1.
+
+2. **Add server 2 on the same computer**
+   1. On server 2, make a remote and copy its setup prompt.
+   2. Paste the line into the same Claude Code on the other computer.
+   3. Start Claude Code again.
+   4. Expect: Claude can list workspaces from both servers.
+
+3. **Check both directions**
+   1. In Claude Code, call `relay_list_contacts` on both Relay servers.
+   2. Send a test message to one workspace on each server.
+   3. Expect: each workspace inbox shows the message, and the reply comes back to the right server.
+
 ## What you need
 
 - Two Unraid servers with this plugin. This page calls them server 1 and server 2.
@@ -102,6 +121,7 @@ On the Agent Relay tab of each server, a green dot on the row of your remote mea
 <details>
 <summary>Change history</summary>
 
+- **2026-12-14** — Added a common tasks section and clearer step results for the two-server setup. Spec `docs/specs/RELAY_REMOTE_SETUP_LINK.md`, issue #1350.
 - **2026-12-11** — Each server now gets its own connection on the computer, named after the server, so the rename steps and the warning are gone (issue #1289). Spec `docs/specs/RELAY_REMOTE_SETUP_LINK.md`.
 - **2026-12-11** — New page, written at John's request: how to let Claude on another computer use the Relay with the workspaces of two servers. Issue #1289 records the fault that makes the rename step necessary. Specs `docs/specs/RELAY_REMOTE_CLIENTS.md` and `docs/specs/RELAY_REMOTE_SETUP_LINK.md`.
 

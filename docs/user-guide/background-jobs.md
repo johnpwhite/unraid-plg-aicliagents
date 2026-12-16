@@ -6,52 +6,124 @@
 
 ## In plain words
 
-An agent can start a command that keeps running after the request returns. The plugin keeps a record and a limited log for each job. The drawer counts active jobs and shows the newest jobs for each workspace. You can read a log a page at a time, stop an active job, or clear finished jobs after confirmation. The Activity tray shows job changes and plain reasons when a job stops.
+An agent can start a command that keeps running after the request returns. The plugin keeps a record and a limited log for each job. The drawer counts active jobs and shows the newest jobs for each workspace. You can read a log a page at a time, stop an active job, or clear finished jobs after confirmation. The Activity tray shows job changes and plain reasons when a job stops. The plugin can also send a short notice to the agent when the job meets a notice condition.
 
-## Start a job
+## Common tasks
 
-Ask the agent to start a background job when the work needs to continue after the request returns. The agent can choose a folder inside its own workspace, a time limit and a lower log limit. It can also ask for a notice when a line matches a pattern, when the command has been quiet, or when it exits.
+1. **See jobs for a workspace.** Open the drawer, press **…** on the workspace row, then press **Background jobs…**. Expect: the job list dialog opens.
+2. **Read a job log.** In the job list, press **Log**. Press **Load more** if you need more lines. Expect: the log shows the redacted output.
+3. **Stop a running job.** In the job list or in the Activity tray, press **Stop**. Expect: the job stops and the workspace keeps running.
+4. **Clear finished jobs.** In the job list, press **Clear finished jobs**, then confirm. Expect: a message says how many jobs were cleared.
+5. **Change job limits.** Open **Settings**, **AI CLI Agents**, **Configuration**, card **Background jobs**. Change a value. Expect: the setting saves at once.
 
-The plugin checks the command with the share guard. It starts the job in the workspace folder, or in the folder that the agent chose, without a terminal and without input. If that folder no longer exists, the command does not start and the log says so. It keeps standard output and errors in a bounded log. The agent can list its jobs, read the log in small parts, and stop a running job. A parent can use these controls for a helper that it started, subject to that workspace's access settings.
+## Where to find it
 
-## Find jobs in the drawer
+- **Settings, AI CLI Agents, Configuration** tab, card **Background jobs**: the server defaults and limits.
+- **The row menu of a workspace** (the three-dot icon in the drawer): **Background jobs…**. The menu shows a count only when jobs are queued, starting or running. The count covers all active jobs of that workspace.
+- **The row menu of a workspace**: **Agent rights and limits…** for workspace-level choices.
+- **Activity tray**: job state changes, and **Stop** for an active job.
 
-Open the drawer, select **…** on a workspace row, then select **Background jobs…**. The menu shows a count only when jobs are queued, starting or running. The count covers all of that workspace's active jobs. A dialog opens with the newest 100 jobs, grouped under **Running** and **Finished**. Each row shows the job name, state in words, duration and end time. Older jobs without a name use their redacted command summary. The job id is available in the row's title when you point to it.
+## How to use it
 
-In **Finished**, select **Clear finished jobs** to remove every finished job for that workspace, including jobs older than the 100 shown. The dialog asks you to confirm. It removes the job records, logs, launch data and CI proof. It leaves running jobs alone. Select **Keep** or press Escape to cancel. A message confirms how many jobs the server cleared. A group with no recent job does not appear. When there are no recent jobs, the dialog says **No recent background jobs.**
+### Start a job
 
-The row menu groups actions under **Agent**, **Workspace**, **Messages**, **Files** and **Settings**, with the red actions last. An item with an arrow opens a side menu, an item with "…" opens a dialog, and an item with no mark acts at once. On a wide screen, a side menu opens beside the menu. It opens to the right when there is room, or to the left when there is not. Below 480 px, the side menu slides into a full-screen page with **Back**. Use **Right** or **Enter** to open it. Use **Left** or **Escape** to close it and return to its heading. Each menu item has a 44 px touch target on a phone.
+1. Ask the agent to start a background job when the work needs to continue after the request returns.
+2. The agent can choose a folder inside its own workspace, a time limit and a lower log limit.
+3. The agent can also ask for a notice when a line matches a pattern, when the command has been quiet, or when it exits.
+4. Expect: the plugin checks the command with the share guard. It starts the job in the workspace folder, or in the folder that the agent chose, without a terminal and without input. If that folder no longer exists, the command does not start and the log says so. Standard output and errors go to a bounded log.
 
-Select **Log** to open **Background job log**. The log is redacted before it reaches the page. Each request reads at most 8 KiB. Select **Load more** to read the next part. One open view stops after 64 KiB. Select **Close** to leave the log view.
+The agent can list its jobs, read the log in small parts, and stop a running job. A parent can use these controls for a helper that it started, subject to that workspace's access settings.
 
-Select **Stop** for a queued, starting or running job. The Activity tray also shows **Stop** for an active job. The plugin stops only that job's process group. It does not stop the workspace.
+### Watch jobs in the drawer
 
-## Notices and limits
+1. Open the drawer.
+2. Select **…** on a workspace row.
+3. Select **Background jobs…**. For a stopped workspace, the item is in the **Workspace** group. For a running workspace, it is in the **Agent** group.
+4. Expect: a dialog opens with the newest 100 jobs, grouped under **Running** and **Finished**. Each row shows the job name, the state in words, the duration and the end time. An older job without a name shows its redacted command summary. The job id shows when you point to the title of the row.
+5. Press **Log** to read a job log.
+6. Press **Stop** to stop an active job.
+7. Press **Close** or press Escape to close the dialog.
 
-The Activity tray records job state changes. The plugin sends a notice to the job's agent only when its pane is ready. If the pane is busy, it keeps the notice and tries again later. A line-match notice can include one masked line of output, up to 200 characters. The notice marks the line as data. Exit and quiet-period notices include no output.
+A group with no recent job does not appear. When there are no recent jobs, the dialog says **No recent background jobs.**
 
-The Settings page has a **Background jobs** card. It sets the server defaults and limits. The workspace row menu item **Agent rights and limits…** opens the person-only override controls. Boolean rows offer **Use the server default**, **On** and **Off**. Numeric rows offer **Use the server default** or **Enter a number** within the range shown by the plugin. A workspace cannot raise the server-wide job limit.
+### Clear finished jobs
 
-The server defaults are 16 total jobs, four jobs per workspace, a 30-minute default timeout, a 20 MiB log and seven days of history. A helper can request an allow-listed CI check only after a person enables **Helpers can run CI through their parent**. The plugin supervisor runs CI in the host context. It uses the helper's worktree as the CI target. The helper does not receive the parent's home, SSH key or tokens.
+1. In the **Background jobs** dialog, find the group **Finished**.
+2. Press **Clear finished jobs**.
+3. Confirm, or press **Keep** or Escape to cancel.
+4. Expect: a message says how many jobs the server cleared. This removes the job records, logs, launch data and CI proof of every finished job of that workspace, also the jobs older than the 100 shown. Running jobs stay.
 
-The **Stop jobs when a workspace closes** setting applies when its workspace closes but stays in the list. Removing a workspace always stops its jobs. The plugin keeps the final job record and log until their retention period ends.
+### Read a job log
 
-When a helper has a running job, the default is to refuse its completion report. It must stop the job or wait for it to finish first.
+1. In the **Background jobs** dialog, press **Log**.
+2. Expect: the **Background job log** dialog opens. The log is redacted before it reaches the page.
+3. Press **Load more** to read the next part. Each request reads at most 8 KiB. One open view stops after 64 KiB.
+4. Press **Close** to leave the log view.
 
-The **Activity** tray shows the workspace and job names. A failed card shows a plain reason for the job state. Choose **Open log** for details.
+### Stop a job
 
-## If a job stops unexpectedly
+1. Press **Stop** in the job dialog, or press **Stop** on the job card in the Activity tray.
+2. Expect: the plugin stops that job's process group. It does not stop the workspace.
 
-The plugin records whether the job completed, failed, timed out, stopped, or was interrupted. A host reboot or a lost process identity marks the job interrupted. The plugin does not run an interrupted command again. Read the job log for the last saved output.
+## Choices and settings
+
+These settings are in **Settings, AI CLI Agents, Configuration**, card **Background jobs**.
+
+| Setting | What it does | Default | When to change it |
+| :-- | :-- | :-- | :-- |
+| **Enable background jobs** | Turns background jobs on or off for the server. | On (default) | Turn Off when you do not want agents to start background jobs. |
+| **Maximum total jobs** | The most jobs that can exist at one time on the server (1 to 64). | 16 | Lower it on a small server. Raise it when many jobs must run at once. |
+| **Maximum jobs per workspace** | The most jobs one workspace can have at one time (1 to 16). | 4 | Lower it to keep one workspace from starting too many jobs. |
+| **Default job timeout (minutes)** | The time limit used when a job does not set its own limit (1 to 1440). | 30 | Raise it for long jobs. Lower it for short checks. |
+| **Maximum job timeout (minutes)** | The longest time limit a job may request (0 to 1440). | 120 | Set 0 for no maximum. Lower it to cap long jobs. |
+| **Maximum job log size (bytes)** | The most log data the plugin keeps for one job (0 to 104857600). | 20971520 | Set 0 to keep no output. Raise it when you need more log history. |
+| **Job retention (days)** | How long the plugin keeps finished job records and logs (0 to 365). | 7 | Set 0 to keep them until you remove them. Lower it to save space. |
+| **Minimum notice interval (seconds)** | The shortest time between repeated notices for the same job (0 to 3600). | 30 | Set 0 for no rate limit. Raise it to reduce repeated notices. |
+| **Maximum line pattern length (chars)** | The longest line-match pattern an agent may use (1 to 256). | 256 | Lower it if you want stricter limits. |
+| **Line pattern time budget (ms)** | The time the plugin may spend matching one line (1 to 50). | 10 | Lower it for less work per line. Raise it only if a safe pattern needs more time. |
+| **Stop job at log cap** | Stops the job when its log reaches the size limit. | Off (default) | Turn On when a job must not run after its log is full. |
+| **Stop jobs when workspace closes** | Stops jobs when the workspace closes but stays in the list. | On (default) | Turn Off when a job should keep running after you close the workspace. |
+| **Block helper completion while jobs run** | Refuses a helper's completion report while that helper still has a running job. | On (default) | Turn Off only when a helper may report done while its jobs still run. |
+| **Allow background job notices to parent workspace** | Lets background job notices go to the parent workspace. | Off (default) | Turn On when the parent workspace should receive those notices. |
+| **Speak background job notices** | Reads background job notices aloud when voice is available. | Off (default) | Turn On when you want spoken job notices. |
+| **Quote matched output in notices** | Includes one matched output line in a line-match notice. | On (default) | Turn Off when you do not want output lines in notices. |
+| **Helpers can run CI through their parent workspace** | Lets a helper run an allowed CI check through its parent workspace. | Off (default) | Turn On only when you want helpers to use that CI path. |
+| **CI lock deadline (minutes)** | How long the CI lock may be held (1 to 120). | 30 | Raise it for long CI runs. Lower it to free the lock sooner. |
+
+A workspace cannot raise the server-wide job limit. The workspace row menu item **Agent rights and limits…** opens the workspace override controls.
+
+## What happens behind the scenes
+
+The plugin keeps each job's record and bounded log on the server. It sends a notice to the job's agent only when its pane is ready. If the pane is busy, it keeps the notice and tries again later. A line-match notice can include one masked line of output, up to 200 characters. Exit and quiet-period notices include no output.
+
+Removing a workspace always stops its jobs. The plugin keeps the final job record and log until the retention period ends.
+
+When a helper has a running job, the default is to refuse its completion report. The helper must stop the job or wait for it to finish first.
+
+## If something goes wrong
+
+| What you see | What it means | What to do |
+| :-- | :-- | :-- |
+| **No recent background jobs.** | The workspace has no recent job record. | Start a job from the agent, then open **Background jobs…** again. |
+| A job shows that it was interrupted. | The server restarted, or the plugin lost track of the command. The plugin does not run the command again. | Read the job log for the last saved output. Start the job again if you need it. |
+| A job stops at the log limit. | **Stop job at log cap** is On and the log reached its limit. | Raise **Maximum job log size (bytes)** or turn **Stop job at log cap** Off. |
+| A helper cannot finish. | **Block helper completion while jobs run** is On and the helper still has a running job. | Stop the job, or wait for it to finish. |
+| An Activity card says that a job failed. | The card gives the reason. | Open the row menu of the workspace, press **Background jobs…**, then press **Log** to read the last saved output. |
+
+## Related pages
+
+- [Health, Activity and troubleshooting](health-and-troubleshooting.md) — the Activity tray and the Debug Console.
+- [Workspaces](workspaces.md) — the workspace row menu.
+- [The share guard](share-guard.md) — the guard that checks job commands.
+- [Settings reference](settings-reference.md) — every setting on every tab.
 
 <details>
 <summary>Change history</summary>
 
 - **2026-12-16** — A job starts in its own folder, and a running job of a helper no longer shows as interrupted. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issues #1362 and #1363.
 - **2026-12-16** — The drawer counts active jobs, groups recent jobs by state and lets a person clear finished jobs for one workspace. Spec `docs/specs/DRAWER_JOBS_AND_PLANNED_CONTINUES.md`, issues #1360 and #1361.
-
+- **2026-12-14** — Added the full Background jobs settings list and clearer steps for the drawer, log view and stop actions. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1350.
 - **2026-12-08** — Failed background jobs name the work and give the reason. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1225.
-
 - **2026-12-03** — **Background jobs…** opens a dialog with the job list. Nothing expands inside the drawer row. The row menu has new groups. Spec `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, issue #1207.
 - **2026-11-24** — The Settings card is named **Background jobs**, and the phone submenu fills the screen. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1076.
 - **2026-11-23** — The row menu groups its actions under **Session**, **Workspace**, **Background jobs**, **Storage**, **Advanced** and **Danger**. The **Background jobs** entry opens the workspace job list and shows a count only when jobs exist. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1076.

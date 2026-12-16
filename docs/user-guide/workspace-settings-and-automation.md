@@ -19,14 +19,50 @@ Words used on this page:
 
 ## Where to find it
 
-- **The "..." button on a workspace row** (or a right-click on the row): **Workspace settings**, **Config and files…**, **Add to favourites**, **Export bundle…** and **Continue now**. Some items show only for a running workspace.
-- **the New workspace window** (**New workspace** in the drawer): the **Favourites** section, the **Secrets** button in the path bar, and **Import bundle…** in the footer.
+- **The "..." button on a workspace row** (or a right-click on the row): **Workspace settings…**, **Config and files…**, **Add to favourites** or **Update favourite**, **Export bundle…**, **Continue now** and **Continue later…**. Some items show only for a running workspace.
+- **The New workspace window** (**New workspace** in the drawer): the **Favourites** section, the **Secrets** button in the path bar, and **Import bundle…** in the footer.
 - **The key icon**: in the icon row of a pinned drawer, or on the tab of an unpinned drawer.
 - **Settings, Agent Store tab**: the chips **Variables**, **Terminal** and **Start options** on each agent card.
 - **Settings, Configuration tab**: the cards **SSH keys**, **Automatic continue**, **Terminal** and **General** (its part **Advanced**).
 - **The Activity tray**: it records each scheduled and automatic continue. See [Health, Activity and troubleshooting](health-and-troubleshooting.md).
 
 On a phone, the menu items, the buttons of the dialogs and the rows of the tree are large touch targets.
+
+## Common tasks
+
+### Change a variable for one workspace
+
+1. Open the row menu of the workspace and press **Workspace settings…**.
+2. On the **Variables** tab, change a value or press **Add Variable**.
+3. Press **Apply Now**.
+4. Expect: the workspace restarts and the agent resumes with the new value.
+
+### Save a secret for one workspace
+
+1. Open **Workspace settings…** and go to the **Variables** tab.
+2. In "Secrets for this workspace", press **Add Secret**.
+3. Type the name and value, then press **Save Secrets**.
+4. Expect: the dialog shows "Saved". A running agent restarts when it is safe to do so.
+
+### Save a workspace as a favourite
+
+1. Open the row menu of the workspace.
+2. Press **Add to favourites** (or **Update favourite**).
+3. Expect: the message "Saved to favourites".
+
+### Schedule an automatic continue
+
+1. Open the row menu of a running workspace.
+2. Press **Continue later…**.
+3. Set **When** and **Repeat**, then press **Schedule**.
+4. Expect: "Scheduled Continue updated." A clock mark shows on the row.
+
+### Export workspace settings
+
+1. Open the row menu of the workspace and press **Export bundle…**.
+2. Choose whether to include secrets.
+3. Press **Export**, then press **Download**.
+4. Expect: a `.tar.gz` file downloads. Press **Close** when done.
 
 ## How to use it
 
@@ -46,7 +82,7 @@ Workspace settings hold four things: launch arguments, environment variables, se
 2. Choose **Workspace settings**.
 3. Expect: the dialog **Workspace settings** opens. A bar shows the agent and the folder. The tabs are **Variables**, **Terminal** and **Start options**.
 
-The footer has **Cancel** and **Apply Now**. The mark "● unsaved" shows when you changed a value. **Apply Now** stays grey until you change something. **Cancel** asks "Discard changes?" when you have unsaved edits.
+The footer has **Cancel** and **Apply Now**. The mark "● unsaved" shows when you changed a value. **Apply Now** stays grey until you change something. Press **Cancel** to close. If you have unsaved edits, the dialog asks "Discard changes?" before it closes. The **X** button at the top right also closes the dialog.
 
 #### Set a variable for one workspace
 
@@ -76,7 +112,7 @@ A field that hides its value has an eye button. **Show value** shows the text th
 
 #### Set launch arguments for one workspace
 
-1. Open the **Args** tab.
+1. Open the **Start options** tab.
 2. Type the flags, for example `--max-turns 5 --output-format json`. A blank field means "use the agent default".
 3. Press **Apply Now**.
 4. Expect, when you changed only the arguments: the dialog **Args saved — apply now?** with three buttons.
@@ -91,7 +127,7 @@ The plugin refuses `;`, `|`, `&`, the backtick, `$` and a line break, also insid
 
 #### Set the tmux profile
 
-Open the **tmux** tab. It has ten fields, each with an info icon (i): **Status bar**, **Mouse mode**, **History limit**, **Prefix key**, **Base window index**, **Bell action**, **Default terminal**, **Focus events**, **Allow passthrough** and **Size when shared**. The choice **(default)** means "use the layer below". When **Mouse mode** is on, hold Shift and drag to select text. **Size when shared** sets the size of the terminal when the same workspace is open on more than one device. **latest** follows the device that you used last.
+Open the **Terminal** tab. It has ten fields, each with an info icon (i): **Status bar**, **Mouse mode**, **History limit**, **Prefix key**, **Base window index**, **Bell action**, **Default terminal**, **Focus events**, **Allow passthrough** and **Size when shared**. The choice **(default)** means "use the layer below". When **Mouse mode** is on, hold Shift and drag to select text. **Size when shared** sets the size of the terminal when the same workspace is open on more than one device. **latest** follows the device that you used last.
 
 A row that differs from the agent default shows **● ws**. At the bottom, the tab shows the path of a config file: the folder `.aicli/tmux` in the workspace, and a file named after the agent, ending in `.conf`. Put tmux commands in this file when ten fields are not enough. The plugin reads it last, so it wins.
 
@@ -108,7 +144,7 @@ Use the Agent Store when many workspaces share a value.
 3. **Variables**: the fields that the agent declares are at the top, for example an API key. Below them are **Variables** and **Secrets**. Use **Add variable** or **Add secret**, then **Save**.
 4. **Start options**: type the flags and press **Save**.
 5. Expect after **Save** in **Variables**: "Saved. N running sessions use the old values until they restart." and the button **Restart them now**. The button opens "Restart sessions?" with each session marked busy or idle. **Restart idle sessions** restarts only the idle ones. A busy session is never restarted from here.
-6. Expect after **Save** in **Start options**: "CLI args updated". No session restarts. A running agent uses the arguments when it starts again.
+6. Expect after **Save** in **Start options**: "Saved. The command-line options are updated." No session restarts. A running agent uses the arguments when it starts again.
 
 See [Agent Store](agent-store.md) for the rest of the card.
 
@@ -137,7 +173,7 @@ Check it: open a terminal in a workspace and type `date`. The time must match th
 The tree has three levels.
 
 1. **Scope**: **Global (home)** holds the files in the home of the agent. **Project (workspace)** holds the files in the workspace folder. A folder above the workspace that holds an instruction file has its own scope, named with its path. The plugin looks up to 8 levels up and never reaches the root of the disk.
-2. **Type**: **Instructions**, **Skills**, **Commands**, **Hooks**, **MCP Servers**, **Settings**, **State** and **Logs**, with the number of files. A **+ Add** row is not counted. Claude Code shows all eight. Other agents show **Instructions**, **Skills**, **Commands** and **MCP Servers**.
+2. **Type**: **Instructions**, **Skills**, **Commands**, **Hooks**, **MCP Servers** (tool connections), **Settings**, **State** and **Logs**, with the number of files. A **+ Add** row is not counted. Claude Code shows all eight. Other agents show **Instructions**, **Skills**, **Commands** and **MCP Servers**.
 3. **Files and folders**: a folder shows its number of items and opens when you press it. A folder with more than 50 entries shows the first 50 ("50 of N shown").
 
 Scopes and types start open. Folders start closed. Marks on a row:
@@ -304,7 +340,7 @@ Use a schedule when you know the time, for example when a usage quota resets.
 1. Open the "..." menu of a running workspace. Choose **Continue later**. The row names its next planned time. When that time has passed, the label reads **Continue later (overdue)**. Its tooltip gives the planned time and says whether the plan waits for a usage limit, waits for the agent to become ready, or starts within a minute.
 2. In the dialog **Schedule continue**, set **When**. The start value is 5 hours from now.
 3. Set **Repeat** to **Once**, **Every day** or **Every week**. Press **Schedule**.
-4. Expect: "Scheduled Continue updated. See the Activity tray." The dialog closes after about two seconds. A clock tag shows on the row.
+4. Expect: "Scheduled Continue updated." The dialog closes after about two seconds. A clock tag shows on the row.
 
 A time in the past is refused ("Pick a future time"). A workspace can hold up to 20 schedules that you add. A new schedule never replaces an old one. Point at the tag to read the next time and why it waits. Press the tag to open the dialog. It lists every pending schedule with its time, repeat, source and wait reason. Press **Remove** to delete one schedule. Press **Edit** on a schedule that you added, change the time or the repeat, and press **Update schedule**. Press **Cancel schedule** (**Cancel all schedules** when there are several) to delete all of them. An agent can add schedules for its own workspace and for the sub-agents it started, but not for any other workspace. The dialog identifies the source in plain words. When an agent's schedule fires, the text starts with a tag that names the agent. When it gives a reason, the tag is followed by that reason.
 
@@ -450,8 +486,9 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-16** — Continue now asks whether to clear overdue or near-term plans. A plan held by a usage limit stays due until the limit clears; stale plans use a cause-neutral message. Spec `docs/specs/DRAWER_JOBS_AND_PLANNED_CONTINUES.md`, issue #1361.
-
+- **2026-12-14** — Added common tasks and clarified dialog controls, and corrected the tab names in Workspace settings to Variables, Terminal and Start options. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #1350.
 - **2026-12-11** — A workspace that reaches the OpenCode Go weekly limit now shows a notice and holds automatic messages; a question that OpenCode 2 asks is never answered by a plugin notice. Spec `docs/specs/QUOTA_INJECTION_HOLD.md`, issue #1290.
 - **2026-12-08** — A Claude Code workspace that shows its limit message ("resets 5am") now gets a continue at the reset time; only Claude's own automatic wait still gets none. Spec `docs/specs/SCHEDULED_CONTINUE.md`, issue #1241.
 - **2026-12-01** — New row **Time zone for agents** in the card **General**: every agent and every command of an agent gets the time zone of Unraid or the zone you choose. A `TZ` variable of a workspace wins. Spec `docs/specs/AGENT_TIMEZONE.md`.

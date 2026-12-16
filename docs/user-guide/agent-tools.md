@@ -15,6 +15,30 @@ Words used on this page:
 - **Shell command**: a plain command that the agent runs in its terminal. It does the same jobs as the tools. It serves agents that have no MCP support.
 - **Activity tray**: the pill at the bottom right of the page that lists what the plugin is doing.
 
+## Common tasks
+
+1. **Turn the tools on**
+   1. Open **Settings, Configuration, Protections**.
+   2. Set **Let agents manage the plugin** to **On** and confirm.
+   3. Restart workspaces that were already running.
+   4. Expect: the agent can use the tools after restart.
+
+2. **Ask an agent to do a safe read**
+   1. Open a workspace.
+   2. Ask in plain words, for example "List my workspaces".
+   3. Expect: the agent answers with the information. No approval is needed.
+
+3. **Approve or reject a proposal**
+   1. Open the Activity tray when it shows "needs approval".
+   2. Read the row.
+   3. Press **Approve** or **Reject**.
+   4. Expect: the job runs after **Approve**, or is discarded after **Reject**.
+
+4. **Find what an agent changed**
+   1. Open the Activity tray.
+   2. Read the lines for the agent and workspace.
+   3. Expect: each change shows who did it and what changed.
+
 ## Where to find it
 
 - **Settings, Configuration, Protections** card: the switch **Let agents manage the plugin**.
@@ -94,12 +118,18 @@ These tools answer a question and change nothing.
 | One workspace: path, agent, arguments, names of environment variables, auto-launch, spoken name and voice. Without an id it means the calling workspace. | `aicli_get_workspace` | `workspace [id]` |
 | The installed agents, versions, channels and update notices | `aicli_list_agents` | `agents` |
 | Storage state, supervisor state and layer counts | `aicli_get_storage_status` | `storage` |
+| Storage settings, including paths and limits | `aicli_get_storage_settings` | `storage-settings` |
+| Storage use by agent and by home | `aicli_get_storage_usage` | `storage-usage` |
 | Recent activity, including anything that waits | `aicli_list_activities` | `activities [limit]` |
 | The settings in groups | `aicli_get_settings` | `settings` |
 | A tail of the plugin log, with an optional filter | `aicli_get_logs` | `logs [context] [lines]` |
 | The voices that the voice engine offers | `aicli_list_voices` | `voices` |
 | Saved favourites | `aicli_list_favourites` | `favourites` |
 | The Boot disk space lines that can be archived or removed (from the last measure) | `aicli_get_boot_space` | `boot-space` |
+| Measure Boot disk space now and return the result | `aicli_measure_boot_space` | `measure-boot-space` |
+| Background jobs and their state | `aicli_list_background_jobs` | `background-job list` |
+| The jobs that the plugin schedules itself (version check, health check, home backups) and the result of the last run of each | `aicli_get_jobs_status` | `jobs-status` |
+| The masked log of a background job | `aicli_read_background_job_log` | `background-job read-log` |
 | Voice mail (see [Voice](voice.md)) | `aicli_list_voicemail` | `voicemail` |
 | The saved copies of a home | `aicli_list_backups` | `list-backups` |
 | The current screen of one running workspace, as plain text with secrets masked. Every call writes a line in the log. | `aicli_read_workspace_screen` | `read-screen` |
@@ -114,6 +144,10 @@ These tools run at once and leave a line in the Activity tray. The line reads li
 | :-- | :-- | :-- |
 | Create a workspace. The folder must exist already. The tool never makes a folder. | `aicli_create_workspace` | `create-workspace` |
 | Create a workspace and start it in one call, with an optional first task. It is a normal workspace, not a sub-agent. The tray says who made it. | `aicli_create_and_start_workspace` | `create-and-start` |
+| Start a closed workspace that this workspace created, or any workspace when a person runs the command. It does not create a workspace. | `aicli_start_workspace` | `start-workspace` |
+| Close a workspace that this workspace created. A person may close any workspace. A sub-agent is closed for good: it leaves the list, and its worktree is removed when the work is merged. | `aicli_stop_workspace` | `stop-workspace` |
+| Start a sub-agent workspace in one call, with a task, folder or worktree, and limits. | `aicli_spawn_workspace` | `spawn` |
+| Report that a sub-agent or script-run task is done, failed or blocked. | `aicli_finish_task` | `finish-task` |
 | Change one field of a workspace: name, path, agent, position in the drawer, mute voice, spoken name, voice or speed | `aicli_update_workspace` | `update-workspace` |
 | Set direct-message handling to Information only for its own workspace or a sub-agent it started. Only a person can choose Act if it fits or use the server default. | `aicli_set_workspace_relay_dm_mode` | `set-relay-dm-mode` |
 | Set the launch arguments of a workspace. No arguments clears them. These replace the arguments of the agent for that workspace. The agent changes only its own workspace and the sub-agents it started. For any other workspace you get a proposal to approve. | `aicli_set_workspace_args` | `set-args` |
@@ -128,6 +162,9 @@ These tools run at once and leave a line in the Activity tray. The line reads li
 | Mark voice mail as heard | `aicli_mark_voicemail_heard` | `voicemail-heard` |
 | Type text into a running workspace and press Enter. The agent types only into its own workspace and the sub-agents it started. The text always starts with a tag that names the agent, for example "[from Builder (s1a2b3)]", so you can see who typed it. To reach any other workspace, the agent sends a Relay message. | `aicli_send_input` | `send-input` |
 | Add or remove a favourite | `aicli_add_favourite`, `aicli_remove_favourite` | `favourite-add`, `favourite-remove` |
+| Start a background job for a command or CI work, with a masked log and optional notify rules. | `aicli_start_background_job` | `background-job start` |
+| Stop a running background job. | `aicli_stop_background_job` | `background-job stop` |
+| Turn **Hide credentials from sub-agents** on for this workspace or for a sub-agent that it started. An agent cannot turn it off. | `aicli_set_workspace_credentials_protection` | `set-credentials` |
 | Save the unsaved changes of a home to a new layer. It closes no session. | `aicli_persist_home` | `persist-home` |
 | Add a Continue nudge to a workspace (it can hold up to 20), or clear one or all of them. An agent adds one only for its own workspace and the sub-agents it started; its text starts with the tag that names the agent. | `aicli_set_scheduled_continue`, `aicli_clear_scheduled_continue` | `schedule-continue`, `clear-scheduled-continue` |
 | List the scheduled Continue nudges of a workspace, with their ids | `aicli_list_scheduled_continues` | `list-scheduled-continues` |
@@ -150,6 +187,12 @@ The workspace tools, the schedule tools and `aicli_add_favourite` accept an empt
 | Remove that data for good | `aicli_remove_boot_data` | `remove-boot-data` | A background job removes the items from the boot disk. Nothing is copied first. |
 | Remove a Notebook file for good | `aicli_purge_artefact` | `artefact-purge` | The file is removed. An agent should archive a page instead, unless you asked for the file to be gone. |
 | Propose moving a workspace to another server | `aicli_propose_workspace_move` | `propose-move` | Nothing moves. A line appears in the Activity tray. When you open it, the move dialog opens with the workspace and the server filled in. Only you start the move. |
+| Ask the person for a secret (token or password). The tool never saves a value. | `aicli_request_secret` | `request-secret` | The person sees the request and can save the value in the safe place. The agent gets a notice when the person answers. |
+| Propose moving old session files for one agent or all agents to another folder. | `aicli_move_sessions` | `move-sessions` | After approval, the plugin moves the old session files. |
+| Propose bringing moved session files back. | `aicli_bring_back_sessions` | `bring-back-sessions` | After approval, the plugin brings the files back. Existing files are not overwritten. |
+| Propose another place for the caches of plain-folder homes or for agent temporary files. | `aicli_propose_storage_setting` | `propose-storage-setting` | After approval, the setting is changed. |
+| Propose moving a storage path. | `aicli_propose_storage_path_move` | No command | After approval, the path move starts. |
+| Propose a storage conversion. | `aicli_propose_storage_conversion` | `propose-storage-conversion` | After approval, the conversion starts. |
 
 See [Home backup and restore](backup-restore.md) and [Home and agent storage](storage.md) for what these jobs do.
 
@@ -210,7 +253,7 @@ The rules:
 - The sub-agent reports with one tool call when its task is over, with the result **done**, **failed** or **blocked** and a short summary. The parent gets a Relay message. The Activity tray shows one notice that names the parent. By default the plugin then closes the sub-agent when it is idle again.
 - A sub-agent may stop and ask for permission, for example to read a folder outside its own. The parent can answer for you, but only with a short "allow once" answer such as **1** or **yes**. The plugin refuses to let a parent answer a question about a push, a delete, the boot disk, the plugin's own state, another workspace or a remote shell. Those wait for you. Each answer is recorded with the question.
 - OpenCode shows its permission question as a box with three choices: **Allow once**, **Allow always** and **Reject**. A parent can answer **yes** (allow once) or **reject**. A parent can never choose **Allow always**. A reject is one Escape key press. The plugin never presses Enter for a reject, because Enter would choose the marked choice, and that choice is **Allow once**. The answer tells the parent whether the box went away. A spinning line above the box does not stop the answer.
-- You can change the parent of a workspace from its **...** menu. On a sub-agent, **Move**, then **Make top-level workspace…** cuts every tie to the workspace that started it. The sub-agent keeps running. These end for the old parent: the parent tag on its text, direct commands with saved rules, closing it without asking you, the time limit, auto-close and the report. From then on the old parent is like any other agent toward a top-level workspace. The saved command rules are removed, and its saved launch arguments lose the unattended flags, so it asks for permission at its next start. Its git worktree and branch stay, and the plugin never removes them. On a top-level workspace, **Make a sub-agent of…** opens a list of the other top-level workspaces. After you confirm, the workspace shows as a sub-agent of the one you chose, and that parent has all the powers of a parent, including the close without asking you. The moved workspace has no task title, no time limit and no auto-close. Both items are grey, with the reason, when they do not apply: a workspace that has sub-agents of its own cannot move, and a sub-agent that a script run started, and the sign-in workspace of the run user, cannot be promoted or moved. A workspace that is being closed cannot be changed. Each dialog names the workspaces and what changes. Afterwards the plugin sends a Relay note to the old parent, the new parent and the workspace, and the Activity tray shows one notice. Only you can do this, in the Manager: no agent tool or command line reaches it.
+- You can change the parent of a workspace from its **...** menu. On a sub-agent, **Move**, then **Make top-level workspace…** cuts every tie to the workspace that started it. The sub-agent keeps running. These end for the old parent: the parent tag on its text, direct commands with saved rules, closing it without asking you, the time limit, auto-close and the report. From then on the old parent is like any other agent toward a top-level workspace. The saved command rules are removed, and its saved launch arguments lose the unattended flags, so it asks for permission at its next start. Its git worktree and branch stay, and the plugin never removes them. On a top-level workspace, **Move**, then **Move under a workspace…** opens a list of the other top-level workspaces. After you confirm, the workspace shows as a sub-agent of the one you chose, and that parent has all the powers of a parent, including the close without asking you. The moved workspace has no task title, no time limit and no auto-close. Both items are grey, with the reason, when they do not apply: a workspace that has sub-agents of its own cannot move, and a sub-agent that a script run started, and the sign-in workspace of the run user, cannot be promoted or moved. A workspace that is being closed cannot be changed. Each dialog names the workspaces and what changes. Afterwards the plugin sends a Relay note to the old parent, the new parent and the workspace, and the Activity tray shows one notice. Only you can do this, in the Manager: no agent tool or command line reaches it.
 - Text that a parent types into its sub-agent starts with a tag, for example `[from parent main]`. The plugin writes the tag, so the sub-agent knows the words come from its parent, and you see who typed them in the terminal.
 - A parent can also send its sub-agent one **direct command**, for example `/models` in OpenCode 2. The plugin types the line as it is, with no `[from parent ...]` tag, so the agent reads it as its own command. A parent can do this only for a sub-agent that it started. Nothing is typed until you answer. The Activity tray shows the question "Run ... in ...?", with the parent, the sub-agent and the exact line, and you get an Unraid notification. Choose **Allow once** to type the line now. Choose **Always allow** to type it now and to let that parent send the same command to that sub-agent without asking again (a command that starts with `/` is the same command when only its words after the first word change). Choose **Block** to type nothing. A question that you do not answer in 30 minutes ends as **Expired**, and nothing is typed. To see or remove the saved rules, open the menu of the sub-agent in the drawer and choose **Commands other workspaces may send**.
 - When you close a sub-agent yourself, in the drawer, a question opens first if the close may lose work. It says which agent started the sub-agent and for what task, and it lists the reasons: the task is not reported as done, files are not committed, or commits are not merged. Choose **Close anyway** or **Cancel**. A workspace that you made never shows this question. A sub-agent that reported done, with all its work merged, closes with no question.
@@ -271,6 +314,7 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 <summary>Change history</summary>
 
 - **2026-12-16** — The Settings page sets when Codex asks before plugin tools. A Codex workspace can use the server choice or set its own. Completion and Relay message tools do not ask, and the choice applies when Codex starts. Spec `docs/specs/CODEX_TOOL_QUESTIONS.md`, issue #1343.
+- **2026-12-14** — Added common tasks and documented missing tools: start and stop workspace, sub-agent start and task report, background jobs, secret request, and storage/session move proposals. Spec `docs/specs/ADMIN_AGENT.md`, issue #1350.
 - **2026-12-12** — A workspace may leave at most 5 requests waiting, an identical request joins the open one, and an unanswered request expires after 7 days. Both numbers can be changed for the server and for each workspace. Spec `docs/specs/APPROVAL_LIMITS.md`, issue #1321.
 - **2026-12-11** — A parent keeps a list of its sub-agents, and each sub-agent commits under its own git name. Spec `docs/specs/HELPER_LOG.md`, issue #1279.
 - **2026-12-11** — A tool call with an unknown or missing argument is refused in plain words, so an agent never sends half a message. Spec `docs/specs/MCP_ARGUMENT_GUARD.md`, issue #1283.

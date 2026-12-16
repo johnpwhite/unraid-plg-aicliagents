@@ -8,6 +8,15 @@
 
 The wiki is the living documentation of a project. People and agents keep it up to date as the project changes. A note in the Notebook is short-lived. You read it, answer it and archive it. A wiki page stays and grows. The wiki shows its pages as a tree, and the links between the pages draw the tree. You open the wiki from the Notebook drawer, or from its own page in the Unraid Tasks menu. This plugin keeps its own architecture pages and these user guides in a wiki.
 
+## Common tasks
+
+1. **Open the wiki.** Press **Wiki** in the Notebook drawer header. Expect: the wiki view opens. Press **Wiki** again to go back to your notes.
+2. **Read a page.** Press a page in the tree or in **Recent**. Expect: the page opens. Press **Back** or **Close** to return.
+3. **Make a new wiki page.** Press **New wiki page** under **Contents**. Pick a page type. Expect: the page is made. Link it from a parent page by writing its title in double square brackets.
+4. **Mark pages as read.** Press **Read all**. Expect: the button shows progress and then "All read". Pages that need you stay marked.
+5. **Find a page that is not in the tree.** Open **Not linked yet (N)**. Expect: you see wiki pages that no other wiki page links to. Add a link to place the page in the tree.
+6. **Open the wiki from the Unraid menu.** Turn on **Show the Wiki page** in the **Notebook** settings card, then reload the Unraid page. Expect: **Wiki** appears in the **Tasks** menu.
+
 ## Where to find it
 
 - **In the Notebook drawer.** Press the **Wiki** button in the drawer header. The button has a network icon. A number on the button counts the wiki pages that need your attention. Press the button again to return to your notes. A pinned drawer has the button in its row of icons at the top. In that row the button reads **Back to your notes** while the wiki view shows.
@@ -198,6 +207,7 @@ The wiki is not a separate store. A wiki page is an ordinary Notebook file with 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-14** — Added a Common tasks section with the main wiki tasks. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-10-28** — In the wiki view, the icons and **Close** stay at the right end of the first header line, the toolbar stays on screen while a page is open (also in a narrow drawer), and a page no longer shows its title twice. Spec `docs/specs/NOTEBOOK_WIKI_COMPACT_HEADER.md`, issue #836.
 - **2026-10-22** — The setting **Show the Wiki as its own page** is now called **Show the Wiki page**. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #750.
 - **2026-10-22** — The wiki strip has a **Forward** button. Alt+Left and Alt+Right move through the wiki history. Spec `docs/specs/NOTEBOOK_WIKI_NAVIGATION.md`, issue #734.

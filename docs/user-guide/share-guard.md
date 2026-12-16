@@ -6,12 +6,19 @@
 
 ## In plain words
 
-Some commands read a whole folder tree. If such a command runs over your Unraid shares or over a network mount, it can make the whole server stop answering. The share guard stops these commands before they start. The agent gets a short reason and the path to use instead, and it normally tries again at once on the right path. The share guard has six protections. Each protection is a separate setting. A separate setting hides common home credentials from helpers, even when the hidden share view is off. You set server defaults and can choose a different value for one workspace. You see refusals and protection changes in the Activity tray.
+Some commands read a whole folder tree. If such a command runs over your Unraid shares or over a network mount, it can make the whole server stop answering. The share guard stops these commands before they start. The agent gets a short reason and the path to use instead, and it normally tries again at once on the right path. The same card also holds the secret guard. The secret guard keeps vault secrets out of agent shells, removes secrets from saved agent files, and sweeps live homes for secrets on a schedule. You set server defaults on the **Configuration** tab, and you can choose a different value for one workspace. The Activity tray shows refusals and protection changes.
+
+## Common tasks
+
+1. **Check the guard is on.** Open **Settings**, **AI CLI Agents**, **Configuration**, card **Protections**. Make sure **Guard the share filesystem (recommended)** is **On (recommended)**.
+2. **Change protection for one workspace.** In the drawer, open the workspace menu and choose **Share protections…**. Change a row, then press **Save**. Expect: the change applies when the workspace starts again.
+3. **Change the secret sweep.** In the **Protections** card, set **Sweep live homes for secrets**, then set the interval, time limit, speed and file count. Expect: each value saves when you change it.
+4. **Find why a command was refused.** Open the **Activity tray** and read the refusal row. The row names the workspace and the command.
 
 ## Where to find it
 
-- **Settings, Configuration** tab, card **Protections**: the master setting **Guard the share filesystem (recommended)**, and below it one setting for each protection.
-- **The row menu of a workspace** (the three-dot icon on a row in the drawer): the item **Share protections…**.
+- **Settings, AI CLI Agents, Configuration** tab, card **Protections**: the master setting **Guard the share filesystem (recommended)**, the share protections, the credential and secret protections, and the secret sweep settings.
+- **The row menu of a workspace** (the three-dot icon on a row in the drawer): the item **Share protections…**. It opens a dialog with one row for each protection and a choice for direct messages.
 - **Activity tray**: shows each refused command, each protection change and each successful credential mask.
 
 Words used on this page:
@@ -23,24 +30,31 @@ Words used on this page:
 - **Helper workspace**: a workspace that an agent started. **Top-level workspace**: a workspace that you started.
 - **Hidden share view**: a private view of the disk in which the shares and the network mounts are empty. Only the folder of the workspace and the paths that its task names are put back.
 
-## The protections
+## The share protections
 
 | Protection | What it does when it is On | Server default |
 | :-- | :-- | :-- |
 | **Shell guard** | The shell of the workspace refuses recursive reads over shares and network mounts. | On |
 | **Agent tool guard** | The tools of the agent refuse the same reads. Claude Code, OpenCode and OpenCode 2 have this protection. | On |
 | **Hidden share view** | The workspace sees no shares and no network mounts, except the paths that it needs. | On for helper workspaces, Off for top-level workspaces |
-| **Hide ssh keys** | The hidden view has no ssh keys, so the agent cannot ssh to this server or to another host. Applies only when the hidden view is On. | On |
+| **Hide ssh keys** | The hidden view has no SSH keys, so the agent cannot use SSH to reach this server or another host. Applies only when the hidden view is On. | On |
 | **Docker mount check** | The `docker` command refuses a mount of a share, `/` or `/mnt`. It also refuses the Docker socket and the options that give a container the server's programs or more power. A program that talks to the Docker socket directly goes around this check. Applies only when the hidden view is On. | On |
 | **Drop admin powers** | The hidden view drops the admin powers that could undo it or reach past it: mounts, other processes, direct disk reads, new devices, restart, the clock and the network set-up. It blocks new privileges. It keeps the boot disk (`/boot`), the cron folders and the web folder of the server (`/usr/local/emhttp`) read-only. The plugin's own folder on the boot disk is read-only in every hidden view, with this setting On or Off, except its data folders. Applies only when the hidden view is On. | On |
 | **Separate process list** | The hidden view has its own list of running programs. The agent sees and stops only the programs of its own workspace. It cannot read the secrets in the environment of a program in another workspace, and it cannot stop a program of the server. It also cannot reach the terminal sessions of other workspaces. This stops a careless or honest agent. It is not a wall against a determined agent that is root in the view: older ways to reach the server as root stay open for now (the web server sockets, the disk device files, the Docker server), tracked in issue 1146 in the plugin tracker. Only a restricted run is a real boundary. The Docker mount check is not a boundary. Applies only when the hidden view is On. A change applies when the workspace starts again. | On |
 | **Keep the parent checkout read-only** | A helper that works in a git worktree cannot write to the checkout of its parent project. It can write to its own worktree folder and to the repository's `.git` folder, so it can still commit and push. Applies only when the hidden view is On. | On |
-| **Hide credentials from sub-agents** | The helper view hides existing Git, GitHub, Git-server, SSH, Docker and cloud credential paths in the shared home. This still works when the hidden share view is Off. If the plugin cannot hide a path, the helper does not start. | On for helpers |
-| **Keep shared secrets from helpers** | A helper that an agent starts gets no shared secret from the vault, and no general variable that looks like a secret. The agent that starts it may name secrets that it has itself, and only those pass. A workspace that an agent makes keeps this protection too. The dialog shows the field **Secrets this helper may get** under this row. | On |
+| **Allow git index reads** | Lets `git ls-files` and `git grep` run on a project folder on a share, because they read only the list of tracked files. Off makes the guard refuse them. `git ls-files --others` and `git grep --no-index` stay refused. A helper can only switch this Off, never On. | On |
 
-The master setting **Guard the share filesystem (recommended)** comes first. When it is Off, the six share protections are off for every workspace. It does not turn off secret protections or **Hide credentials from sub-agents**.
+The master setting **Guard the share filesystem (recommended)** comes first. When it is Off, the share protections are off for every workspace. It does not turn off the secret protections, **Hide credentials from sub-agents**, or **Keep shared secrets from helpers**.
 
-The protection **Keep shared secrets from helpers** protects secrets, not shares. Its server default (Settings, Configuration, Protections) applies to helpers that were made after the protection came in. Turn it On for one older helper in **Share protections…** to filter that helper too.
+## The secret and credential protections
+
+| Protection | What it does when it is On | Server default |
+| :-- | :-- | :-- |
+| **Keep vault secrets out of agent shells** | Sends each vault value only to the Config Hub MCP server that uses it. An agent without a supported MCP environment shows a warning and keeps the old shell access. | On |
+| **Remove secrets from saved agent files** | Replaces token patterns and exact vault values before a home save or backup. It checks a detached copy of a chat database while the agent runs. A failed check stops the save or backup. | On |
+| **Sweep live homes for secrets** | Checks agent files in live homes on a schedule. It skips open files and files whose owner agent runs. A later sweep checks them after the file closes or the agent stops. | On |
+| **Hide credentials from sub-agents** | Hides existing credential files in the shared home from helpers. This works even when the hidden share view is Off. If a path cannot be hidden, the helper does not start. | On for helpers |
+| **Keep shared secrets from helpers** | A helper that an agent starts gets no shared secret from the vault, and no general variable that looks like a secret. The agent that starts it may name secrets that it has itself, and only those pass. A workspace that an agent makes keeps this protection too. The dialog shows the field **Secrets this helper may get** under this row. A helper that runs the same agent and provider as the agent that started it is not filtered, because it sees what that agent sees. | On |
 
 The value of a protection for one workspace is its own choice, or else the server default. The plugin fixes the value when the workspace starts.
 
@@ -73,23 +87,37 @@ They allow a command that reads one named file, a command that goes only one lev
 1. Open **Settings**, then the **Configuration** tab, then the card **Protections**.
 2. Find **Guard the share filesystem (recommended)**. Choose **On (recommended)** or **Off**.
 3. Below it, find the setting of each protection and choose **On** or **Off**. The two rows **Hidden share view for helper workspaces** and **Hidden share view for top-level workspaces** set the default of the hidden view for each kind of workspace.
-4. Expect: a change that turns a protection Off asks **Turn off "{name}" for every workspace?** first. Press **Turn off** to go on, or **Cancel** to keep it. Each change saves at once. A workspace that is already running keeps its old protections until you start it again.
+4. Expect: a change that turns a protection Off asks for confirmation first. Press **Turn off** to go on, or **Cancel** to keep it. Each change saves at once. A workspace that is already running keeps its old protections until you start it again.
 
 An agent cannot change these settings.
+
+### Set the secret sweep
+
+The sweep checks live home files for secrets on a schedule. These settings are in the **Protections** card on the **Configuration** tab.
+
+1. Set **Sweep live homes for secrets** to **On (recommended)** or **Off**.
+2. Set **Secret sweep interval** (minutes, 1 to 1440). This is how often the sweep runs.
+3. Set **Secret sweep time limit** (seconds, 60 to 3600). This is the longest time one sweep run may take.
+4. Set **Secret sweep speed**. **Low priority, any hour (default)** runs the sweep at low priority at any time. **Off-peak hours only** runs it only in the hours you set.
+5. Set **Secret sweep files per run** (50 to 10000).
+6. Set **Secret sweep off-peak hours** with **From hour** and **To hour** (0 to 23). Use this when **Secret sweep speed** is **Off-peak hours only**.
+7. Set **Secret check time limit for saves and backups** (seconds, 60 to 7200). This is the longest time the secret check may take before a save or a backup.
+
+The sweep skips open files and files whose owner agent runs. A later sweep checks them after the file closes or the agent stops.
 
 ### Set the protections of one workspace
 
 1. In the drawer, open the three-dot menu of the workspace.
 2. Choose **Share protections…**. A dialog opens with one row for each protection.
-3. For each row, choose **Use the server default (On)** or **Use the server default (Off)**, **On** or **Off**. The first choice shows the value that the server default has now.
-4. Choose **Save**. When you turn a protection **Off**, the plugin asks first. It explains the effect. Turning credential hiding off lets a helper read credentials in the shared home.
-5. Expect: a short message says that the change applies from the next start of the workspace. The Activity tray shows one record for each protection that you changed. Close and start the workspace again to use it.
+3. For each row, choose **Use the server default (On)** or **Use the server default (Off)**, **On**, or **Off**. The first choice shows the value that the server default has now.
+4. Under **Keep shared secrets from helpers**, type the names of vault secrets in **Secrets this helper may get**, separated by commas. Only those names pass to the helper. Leave the field empty for none. Only a person changes this list after the helper starts.
+5. Under **Direct messages from colleagues**, choose **Use server default**, **Act if it fits**, or **Information only**. This choice controls how the workspace handles a direct Relay message.
+6. Choose **Save**. When you turn a protection **Off**, the plugin asks first. It explains the effect.
+7. Expect: a short message says that the change applies from the next start of the workspace. The Activity tray shows one record for each protection that you changed. Close and start the workspace again to use it.
 
-The dialog says when the master setting is Off. Then the six share protections are off, whatever you choose in the dialog. Credential hiding follows its own setting.
+The dialog says when the master setting is Off. Then the share protections are off, whatever you choose in the dialog. The secret and credential protections follow their own settings.
 
-Under **Keep shared secrets from helpers**, type the names of vault secrets in **Secrets this helper may get**, separated by commas. Only those names pass to the helper. An empty field means none. Only you change this list after the helper starts. A bad name refuses the whole save.
-
-Only you can turn a protection Off or return a workspace to the server default. An agent can turn **Hide credentials from sub-agents** On for its own workspace or a child workspace. An agent cannot turn it Off or remove that choice.
+Only a person can turn a protection Off or return a workspace to the server default. An agent can turn **Hide credentials from sub-agents** On for its own workspace or a child workspace. An agent cannot turn it Off or remove that choice.
 
 ### Examples
 
@@ -106,18 +134,27 @@ Open the **Activity tray**. Each refusal shows the workspace, the agent and the 
 
 | Setting | Where | Default | Effect |
 | :-- | :-- | :-- | :-- |
-| **Guard the share filesystem (recommended)** | Settings, Configuration, Protections | On (recommended) | Off turns off all six share protections for every workspace. It does not turn off secret protections or **Hide credentials from sub-agents**. |
+| **Guard the share filesystem (recommended)** | Settings, Configuration, Protections | On (recommended) | Off turns off the share protections for every workspace. It does not turn off secret protections or **Hide credentials from sub-agents**. |
 | **Shell guard** | The same part | On | Off turns off the shell wrapper for workspaces that have no own choice. |
 | **Agent tool guard** | The same part | On | Off turns off the agent hooks for workspaces that have no own choice. |
 | **Keep the parent checkout read-only** | The same part | On | Off lets a helper write to the whole checkout of its parent project. |
-| **Hide credentials from sub-agents** | The same part | On for helpers | Off lets helpers read existing credentials in the shared home. It works when the hidden share view is off. The git login moves into the hidden folder `~/.aicli-credentials` when such a helper starts; the old path becomes a link, so git still finds it, and a new git login stays hidden from running helpers. A program that rewrites another masked credential file, such as `.netrc` or the Docker login, removes its mask for helpers that are already running; restart the helper after such a login. |
+| **Hide credentials from sub-agents** | The same part | On for helpers | Off lets helpers read existing credentials in the shared home. It works when the share view is off. The git login moves into the hidden folder `~/.aicli-credentials` when such a helper starts; the old path becomes a link, so git still finds it, and a new git login stays hidden from running helpers. A program that rewrites another masked credential file, such as `.netrc` or the Docker login, removes its mask for helpers that are already running; restart the helper after such a login. |
 | **Hidden share view for helper workspaces** | The same part | On | Off lets helpers see the shares. |
 | **Hidden share view for top-level workspaces** | The same part | Off | On hides the shares from top-level workspaces. |
-| **Hide ssh keys** | The same part | On | Off keeps the ssh keys visible in the hidden view. |
+| **Hide ssh keys** | The same part | On | Off keeps the SSH keys visible in the hidden view. |
 | **Docker mount check** | The same part | On | Off lets `docker` mount any path in the hidden view. |
 | **Drop admin powers** | The same part | On | Off keeps the admin powers in the hidden view. |
 | **Separate process list** | The same part | On | Off lets the hidden view see and stop every program of the server. |
 | **Allow git index reads** | The same part | On | Lets `git ls-files` and `git grep` run on a project folder on a share, because they read only the list of tracked files. Off makes the guard refuse them. `git ls-files --others` and `git grep --no-index` stay refused. Each workspace can have its own choice. An agent or a helper can only switch it Off, never On. |
+| **Keep vault secrets out of agent shells** | The same part | On | Off sends permitted vault values to the agent shell. An agent may save them in command history or logs. |
+| **Remove secrets from saved agent files** | The same part | On | Off means a home save or backup can keep token values and exact vault values in saved agent files. |
+| **Sweep live homes for secrets** | The same part | On | Off stops the timed check of agent files in live homes. |
+| **Secret sweep interval** | The same part | 60 minutes | How often the sweep runs (1 to 1440 minutes). |
+| **Secret sweep time limit** | The same part | 300 seconds | The longest time one sweep run may take (60 to 3600 seconds). |
+| **Secret sweep speed** | The same part | Low priority, any hour | **Low priority, any hour** runs at low priority at any time. **Off-peak hours only** runs only in the off-peak hours. |
+| **Secret sweep files per run** | The same part | 500 | The most files one sweep run checks (50 to 10000). |
+| **Secret sweep off-peak hours** | The same part | From 1 to 5 | The hours used when **Secret sweep speed** is **Off-peak hours only**. |
+| **Secret check time limit for saves and backups** | The same part | 1,800 seconds | The longest time the secret check may take before a save or backup (60 to 7200 seconds). |
 | **Share protections…** | The row menu of a workspace | Each row: use the server default | Each row can be On or Off for that workspace, from its next start. |
 
 ### Give helpers a key to read
@@ -135,10 +172,19 @@ A helper cannot read `~/.claude/secrets`. To give helpers one key (for example t
 | A helper cannot change a server setting or a backup schedule, or cannot write in the boot disk or the web folder. | **Drop admin powers** is On, so these folders and the settings file are read-only in the hidden view. | Change the setting yourself on the Settings page. Or set **Drop admin powers** to Off for that workspace, if you accept the risk. |
 | A helper cannot find a folder that its parent can see. | The hidden share view is On, and the task did not name the folder. | Name the folder in the task, or set **Hidden share view** to Off for that workspace. |
 | A helper did not start and the reply says a credential path could not be masked. | The path changed, is a link or the mount check failed. | Keep the path safe and existing, then start the helper again. The plugin does not start it with an incomplete mask. |
+| A save or backup failed because a secret check failed. | **Remove secrets from saved agent files** found a problem or could not finish the check. | Read the message and the Debug Console log. Check the **Secret check time limit for saves and backups** setting if the check ran out of time. |
+
+## Related pages
+
+- [Health, Activity and troubleshooting](health-and-troubleshooting.md) — the Activity tray and the Debug Console.
+- [Home backup and restore](backup-restore.md) — backups and restores.
+- [Run an agent from a script](script-runs.md) — the restricted run, the one real boundary.
+- [Settings reference](settings-reference.md) — every setting on every tab.
 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-14** — Added the secret guard settings and the secret protections in the workspace dialog, including sweep, snapshot redaction, sweep speed and sweep interval. Spec `docs/specs/SECRET_GUARD.md`, issue #1350.
 - **2026-12-09** — The git login moves into a hidden folder when a protected helper starts, so a new git login no longer uncovers it for running helpers (docs/specs/HELPER_SECRET_GUARD.md, #1248, #1149).
 - **2026-12-03** — The row menu item **Protection settings…** is now **Share protections…** in the fly-out **Rights and protections**. Spec `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, issue #1207.
 - **2026-11-30** — **Separate process list** also hides the terminal sessions of other workspaces and always drops the powers to mount and to trace programs. **Docker mount check** also refuses the Docker socket and the options that give a container the server's programs or more power. Spec `docs/specs/HELPER_SECRET_GUARD.md`, issue #1130.

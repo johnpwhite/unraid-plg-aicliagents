@@ -8,6 +8,14 @@
 
 The plugin watches itself and tells you when something needs a look. The **Health** dot at the top of the Settings page shows if the plugin is well. The **Activity tray** at the bottom right of the page lists what the plugin is doing now: installs, storage jobs, workspace starts and jobs that wait for you. It also groups repeated refused agent actions into a short-lived record. The **Debug Console** holds the plugin log and the tools that help you report a problem. When you install a new plugin version, a banner offers to reload your open pages and reconnect your terminals. Your agents and their conversations keep running through all of this.
 
+## Common tasks
+
+1. **Check plugin health.** Press the **(i)** next to **Health** on the **AI CLI Agents** page. Expect: a panel shows "All checks are OK." or lists the checks that need attention.
+2. **See what the plugin is doing.** Press the **Activity** pill at the bottom right. Expect: the panel shows running, waiting, failed and finished jobs.
+3. **Read the plugin log.** Open the **Debug Console** tab. Choose **Debug**, **Migration**, **Install** or **Uninstall**. Expect: the log shows the newest lines.
+4. **Make a support bundle.** In the **Debug Console**, press **Support**, then press **Download support bundle**. Expect: the browser downloads a zip file.
+5. **Reconnect after an update.** When the update banner appears, press **Reconnect now**. Expect: terminals reconnect and the page reloads.
+
 ## Where to find it
 
 - **Health**: the dot and the word "Health" at the right end of the tab bar on **Settings**, **AI CLI Agents**.
@@ -177,7 +185,7 @@ Open pages follow the switch when you reload them. Untick the switch when you ha
 
 Press **Support** to open a menu with four actions and two tick boxes. The second tick box, **Performance trace**, is described in the section above.
 
-1. **Download support bundle**. Expect: a message "Building bundle…", then "Bundle ready" with the file name and size, and the browser downloads a zip file.
+1. **Download support bundle**. Expect: a message "Building bundle…", then "The log bundle is ready" with the size, and the browser downloads a zip file.
 2. **Copy forum post**. Expect: a message "Copied!" that reminds you to attach the support bundle yourself. Paste the text into your post on the Unraid forum. Attach the support bundle yourself. The plugin never posts anything.
 3. **Create GitHub issue**. Expect: a new browser tab with a prefilled issue on the plugin's GitHub page. Read it. It is only sent when you press submit on GitHub.
 4. **Check known issues**. Expect: a panel under the toolbar. It lists matches or says "No known issues matched recent logs" with your version.
@@ -239,6 +247,7 @@ A workspace that still shows an older version has a small orange dot on its agen
 | **Copy of the system log** (Settings, Configuration, General, Advanced) | Where the plugin keeps its copy of the system log: automatic, the boot disk, a folder on a pool, or no copy. | Automatic | On an old USB stick, or when you keep the log elsewhere. See **The copy of the system log** above. |
 | **Folder for the system log copy** (same place) | The folder on a pool for the copy, for example `/mnt/cache/system/aicli-logs`. It must exist. A user share, an array disk, and an unassigned or remote disk are refused. | Empty | When you choose a folder on a pool. |
 | **Copy the system log every** (same place) | Seconds between two copies, from 60 to 86400. | 300 | To write the copy less often. |
+| **Boot disk write limit** (Settings, Configuration, Storage) | The boot disk use (percent full) at which the plugin stops writing more data to the boot disk. | 95 | Lower it to stop writes sooner. Raise it only when you understand the risk of a full boot disk. |
 
 The background health check runs every 30 minutes. There is no setting for it on the page.
 
@@ -255,6 +264,7 @@ The Health check reads cheap information: files, the mount list and free space. 
 | A row says "Gave up after 60 minutes". | A storage job ran past its limit. | Read the step in the row. Try the job again after you free room. |
 | A merge shows **waiting** with a reason such as "no room". | The merge cannot run until there is enough space. | Free space on the target, or move storage. See [Home and agent storage](storage.md). |
 | The boot drive is nearly full. | Old layers, a writable layer on the boot drive, or logs fill it. | Read the **pinned_layers**, **home_upper** and **disk_space** checks. Restart the named workspaces or merge the home. |
+| The plugin refuses to write to the boot disk. | The boot disk reached the **Boot disk write limit**. | Free space on the boot disk. Check **Boot disk space** on the **Storage** tab. Lower-risk cleanup: remove old versions, clear caches, or move sessions. Then check **Boot disk write limit** in **Settings, Configuration, Storage**. |
 | A workspace does not start and the drawer button reads **Emergency Session**. | Home storage is not available. | Check **Settings, Storage** and the drive behind your storage path. An emergency session gives you a temporary home in RAM, and the page shows "Emergency Mode — Temporary home. Work done here is not saved and is lost when storage returns." When storage returns, the session closes and your saved state returns. |
 | The Unraid array is stopped. | A workspace whose storage is on flash keeps running. A workspace whose storage is on the array offers Emergency Mode. | Start the array. |
 | A home looks damaged. | The layers are broken or lost. | Restore it from a saved copy. See [Home backup and restore](backup-restore.md). |
@@ -286,7 +296,9 @@ If the problem is not here, build a support bundle and ask on the forum thread f
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-16** — Each health problem has a plain-language Activity card. A backup problem has one card per home, and the storage improvement has its own suggestion. The health panel uses the same titles and messages. Spec `docs/specs/HEALTH_AND_BACKUP_CARDS.md`, issue #1364.
+- **2026-12-14** — Added the boot disk write limit setting and a troubleshooting row for when the plugin refuses to write to a full boot disk. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1350.
 - **2026-12-11** — All Activity cards use one button style and one button size. **Dismiss** is a visible button on every card that you can dismiss, also on the card of a script run. Every button that opens a workspace says **Open workspace** (the old **Go to <workspace>** is gone). Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1294.
 - **2026-12-03** — A long text in an Activity card is cut after a few lines, with a button **Show more**. A card about files has a closed list **Show files**, grouped by agent and folder. The secret check no longer fills the tray with file names: a check that finds nothing shows nothing, and a check that removed a secret shows one short sentence. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1184.
 - **2026-12-03** — A failed card in the Activity tray that points to the Debug Console has a button **Open Debug Console**. It opens the Debug Console in a new tab. The open Activity list also keeps its order: a row stays where it is while you read it, a new row goes to the top, and the list sorts again the next time you open it. Spec `docs/specs/ACTIVITY_TRAY.md`, issues #1199 and #1200.

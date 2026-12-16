@@ -6,18 +6,38 @@
 
 ## In plain words
 
-Each part of the plugin that is not core has one switch. The switch is **On** or **Off** for the whole server. Core parts have no switch: workspaces and terminals, install and upgrade of agents, storage, the Settings page, the logs and the Activity tray. When you turn a switch **Off**, the plugin hides the control of that feature. It also makes the tools and requests of that feature answer that the feature is turned off. It stops the background work of the feature too. The plugin keeps everything that you saved, so you lose nothing. Only a person can change a switch, on the Configuration tab. An agent cannot. Each change shows in the Activity tray, with the old and the new value.
+Each part of the plugin that is not core has one switch. The switch is **On** or **Off** for the whole server. Core parts have no switch: workspaces and terminals, install and upgrade of agents, storage, the Settings page, the logs and the Activity tray. When you turn a switch **Off**, the plugin hides the control for that feature. It also makes the tools and requests for that feature answer that the feature is turned off. It stops the background work of the feature. The plugin keeps everything that you saved, so you lose nothing. Only a person can change a switch, on the **Configuration** tab. An agent cannot. Each change shows in the Activity tray, with the old and the new value.
 
-## Where the switches are
+## Common tasks
+
+1. **Turn a feature off.** Open **Settings**, then **AI CLI Agents**, then the **Configuration** tab. Find the card for the feature. Change the row to **Off**. Expect: the row saves at once and the card header follows the new value.
+2. **Turn a feature back on.** Change the same row to **On**. Expect: the row saves at once. Everything that you saved comes back.
+3. **Hide the controls in an open terminal page.** After you change a switch, reload the terminal page. Expect: the controls for that feature are hidden when the switch is **Off**, and shown when the switch is **On**.
+4. **Find which switch blocks a tool.** When a button or a tool answers "is turned off", read the name in that message. Open the card that the message names. Set the switch to **On**.
+
+## Where to find the switches
 
 Open **Settings**, then **AI CLI Agents**, then the **Configuration** tab. Each switch is a row with an **On** or **Off** choice. The header of the card shows the current state.
 
-| Card | Switch | What Off does |
+| Card | Switch (label on the page) | What **Off** does |
 | --- | --- | --- |
 | Agent Relay | **Let workspaces use the Relay** | The Relay tools show nothing and refuse. No new message or request is sent. The plugin stops its Relay background work. The Relay is removed from the agent files. The switches for remote access and linked boxes stay on the **Agent Relay** tab. |
-| Config Hub | **Share servers, rules and skills with agents** | The plugin removes your own servers, instructions, skills and commands from the agent files. What you saved in the Config Hub stays. The Relay and plugin management servers keep their own switches. The git backup has its own switch on the **Config Hub** tab. |
-| Dictation | **Speak to type into a workspace** | The microphone is hidden and the transcription requests are refused. |
+| Config Hub | **Share servers, rules and skills with agents** | The plugin removes your servers, instructions, skills and commands from the agent files. What you saved in the Config Hub stays. The Relay and plugin management servers keep their own switches. The git backup has its own switch on the **Config Hub** tab. |
+| Config Hub tab | **Enable config backup** | The plugin stops making git history commits for the Config Hub. The history that already exists stays. |
+| Protections | **Let agents manage the plugin** | The tools that let agents read and change the plugin are removed. |
+| Protections | **Agents may ask for secrets** | An agent cannot ask you for a secret. A request that is already open stays open. |
+| Protections | **Guard the share filesystem (recommended)** | The share guard stops for every workspace. The secret protections keep their own settings. |
+| Sub-agent workspaces | **Let agents start sub-agent workspaces** | An agent cannot start a new sub-agent workspace. |
+| Script runs | **Let scripts start agent runs** | A script cannot start an agent run. |
+| Notebook | **Notebook** | The Notebook drawer is hidden and the Notebook tools are refused. Nothing is deleted. |
+| Notebook | **Show the Wiki page** | The **Wiki** item is removed from the Tasks menu. |
+| Notebook | **Draft expiry** | Idle draft pages in the **Working** area do not move to the **Archive** by themselves. |
+| Notebook | **Saved searches** | Saved searches are hidden. The saved searches stay. |
+| Notebook | **Share pages between workspaces** | You cannot copy a page to another workspace. |
+| Notebook | **Compare two versions of a page** | The page history shows versions but not the difference between two versions. |
+| Agent voice | **Agents may speak** | Agents do not speak. |
 | Agent voice | **Keep spoken messages as voice mail** | No new voice mail is kept. A workspace that sent its speech to voice mail speaks it again. |
+| Dictation | **Speak to type into a workspace** | The microphone is hidden and the transcription requests are refused. |
 | Automatic continue | **Use my own continue patterns** | Only the built-in patterns count. The list of your patterns is hidden. |
 | Automatic continue | **Allow scheduled continues** | No scheduled Continue is typed. The **Schedule** item is hidden. Saved schedules stay. |
 | Automatic continue | **Watch for usage limit messages** | The plugin stops reading the terminals for a usage limit message. |
@@ -31,24 +51,21 @@ Open **Settings**, then **AI CLI Agents**, then the **Configuration** tab. Each 
 | Checks and guide | **Run health checks** | The health schedule and the health chip are removed. |
 | Checks and guide | **Allow agent version checks** | The version schedule is removed and **Check for updates** is hidden. |
 | Checks and guide | **Show the welcome guide** | The welcome guide never shows. |
+| Move workspaces | **Allow moving workspaces to another server** | This server cannot send or receive a workspace move. |
+| ChatGPT Remote | **ChatGPT Remote for Codex** | The phone app cannot connect to Codex on this server. |
 
-The features that had a switch before keep it: **Notebook** and **Show the Wiki page** (Notebook card), **Agents may speak** (Agent voice card), **Let agents manage the plugin** and **Guard the share filesystem** (Protections card), **Let agents start sub-agent workspaces** (Sub-agent workspaces card) and **Let scripts start agent runs** (Script runs card).
+## If something goes wrong
 
-## What to do
-
-1. Open the card of the feature.
-2. Change the row to **Off**. The change saves at once.
-3. Reload an open terminal page, so that it hides the controls of the feature.
-
-To turn the feature back on, change the row to **On**. Everything that you saved comes back.
-
-## If something looks wrong
-
-A tool or button that answers "is turned off" belongs to a feature that you switched off. Open the card that the message names and turn the switch **On**.
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| A button or tool says the feature "is turned off". | The switch for that feature is **Off**. | Open the card named in the message and turn the switch **On**. |
+| You turned a switch **Off** but the control still shows in the terminal. | The open terminal page has not reloaded. | Reload the terminal page. |
+| You turned a switch **On** but an agent still cannot use the tool. | A running agent reads its tool list when it starts. | Start the workspace again. |
 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-14** — Added the missing feature switches and a Common tasks section. The page now lists the switch for secret requests, workspace moves, ChatGPT Remote, Config Hub backup, and the four Notebook sub-switches. Spec `docs/specs/FEATURE_SWITCHES.md`, issue #1350.
 - **2026-11-16** — The page now hides or stops the ssh link, the file editor, upload (drag, drop, paste) and export and import when the switch is Off. Switching the Relay Off also stops its HTTPS listener. A change of a Relay tab switch shows in the Activity tray. Spec `docs/specs/FEATURE_SWITCHES.md`, issue #1010.
 - **2026-11-16** — New page. One On or Off switch for each feature that is not core. Spec `docs/specs/FEATURE_SWITCHES.md`, issue #1010.
 
