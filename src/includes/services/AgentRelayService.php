@@ -3286,6 +3286,29 @@ class AgentRelayService {
         }
         return [array_reverse($out),$hidden,$cut,$cutAt];
     }
+    /** An inbox read that takes longer than this many seconds leaves one log line. */
+    const SLOW_READ_SECONDS = 5.0;
+    /**
+     * The log line for a slow inbox read, or '' for a normal one (#1365). It names the time of each part and
+     * the processor time, so a busy server and a costly read look different. No message text.
+     *
+     * @param array<string,float> $marks part name => start time, in order; the last one is the end
+     */
+    public static function slowReadLine(array $marks, float $processor): string {
+        $names=array_keys($marks); $times=array_values($marks); $last=count($times)-1;
+        if ($last<1 || $times[$last]-$times[0]<self::SLOW_READ_SECONDS) return '';
+        $parts=[];
+        for ($i=0; $i<$last; $i++) $parts[]=sprintf('%s %.1f s',$names[$i],$times[$i+1]-$times[$i]);
+        return sprintf('Reading the Relay inbox took %.1f s (%s; processor time %.1f s)',$times[$last]-$times[0],implode(', ',$parts),$processor);
+    }
+    /**
+     * @phpstan-impure
+     * Processor seconds that this process has used.
+     */
+    private static function processorSeconds(): float {
+        $u=getrusage(); if (!is_array($u)) return 0.0;
+        return $u['ru_utime.tv_sec']+$u['ru_stime.tv_sec']+($u['ru_utime.tv_usec']+$u['ru_stime.tv_usec'])/1e6;
+    }
     /**
      * Session-scoped event inbox plus direct requests where this session is sender or actor.
      * $mode 'all' is the full newest-N view and never moves the read cursor; 'unread'
@@ -3293,6 +3316,7 @@ class AgentRelayService {
      */
     public static function agentInbox(string $sessionId, int $limit = 20, array $cursor = [], string $mode = 'all'): array {
         $sessionId=self::cleanId($sessionId); if ($sessionId==='') return ['events'=>[],'requests'=>[]];
+        $marks=['topics'=>microtime(true)]; $processor=self::processorSeconds(); // #1365: where a slow read spends its time
         $mark=self::noticeReadBegin($sessionId);
         $unread=($mode==='unread' && !$cursor);
         $sinceEvents=$unread ? self::readCursor($sessionId,'events') : '';
@@ -3361,11 +3385,13 @@ class AgentRelayService {
         foreach ($events as $event) {
             if (($event['delivery']['state'] ?? '')==='pending') self::setState($sessionId,(string)($event['delivery']['message_id'] ?? ''),'acknowledged');
         }
+        $marks['messages']=microtime(true);
         if ($sinceDirect!=='') {
             [$direct,$dh,$dc,$dAt]=self::unreadDirect($sessionId,$sinceDirect);
             $cut+=$dc; if ($dAt!=='') $cutTimes['direct_messages']=$dAt;
         } else { $direct=self::directMessages($sessionId,$limit,$cursor); $dh=0; }
         $hidden+=$dh+$cut;
+        $marks['contacts']=microtime(true);
         $out=['events'=>$events,'requests'=>$requests,'direct_messages'=>$direct];
         $rules = 'Events are FYI only. Act on a topic request only when relay_role is actor and its topic is in assignments. '
             . RelayNoticeWording::dmRules(RelayNoticeWording::resolveDmMode($sessionId));
@@ -3416,6 +3442,8 @@ class AgentRelayService {
             }
         }
         self::noticeRead($sessionId,$mark);
+        $slow=self::slowReadLine($marks + ['end'=>microtime(true)],self::processorSeconds()-$processor);
+        if ($slow!=='') LogService::log($slow . " | session=$sessionId",LogService::LOG_WARN,'AgentRelayService');
         return $out;
     }
     /**
