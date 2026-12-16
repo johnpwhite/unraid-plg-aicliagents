@@ -57,8 +57,12 @@ class AgentRelayService {
     const DIRECT_INDEX_MARKER = 'direct/_index.json';
     const DIRECT_PENDING_LIMIT = 20;
     const DIRECT_PENDING_MAX_AGE = 600;
+    /** Longest wait in seconds for another process that builds or changes the index. */
+    const DIRECT_INDEX_WAIT = 5.0;
     /** @var callable|null test seam for full direct-store list and open operations */
     public static $onDirectIndexStoreAccessForTests = null;
+    /** @var array<string,float> store folder => time until which a read does not wait again for a busy index builder */
+    private static $directIndexBusyUntil = [];
 
     /**
      * How each agent learns that Relay mail has arrived. EVERY registered agent
@@ -1996,17 +2000,12 @@ class AgentRelayService {
      * contact still works and its messages stay readable in history.
      */
     public static function agentContacts(string $sessionId, bool $forListing = true): array {
-        return self::agentContactsInternal($sessionId,$forListing,true);
-    }
-
-    /** Build contacts with an optional direct-index check. */
-    private static function agentContactsInternal(string $sessionId, bool $forListing, bool $ensureDirectIndex): array {
         // #1096: one process snapshot and one answer per id for the whole pass, so the cost grows with the
         // number of tmux sockets, not with contacts x sockets. A caller's own snapshot is kept.
         $ownSnapshot=!ProcessManager::snapshotActive();
         $prevMemo=self::$runMemo; self::$runMemo=[]; self::$contactsPartial=false;
         if ($ownSnapshot) ProcessManager::beginSnapshot();
-        try { return self::buildContacts($sessionId,$forListing,$ensureDirectIndex); }
+        try { return self::buildContacts($sessionId,$forListing); }
         finally { if ($ownSnapshot) ProcessManager::endSnapshot(); self::$runMemo=$prevMemo; }
     }
 
@@ -2028,7 +2027,7 @@ class AgentRelayService {
         return self::$runMemo[$id] ??= ProcessManager::isRunning($id);
     }
 
-    private static function buildContacts(string $sessionId, bool $forListing, bool $ensureDirectIndex = true): array {
+    private static function buildContacts(string $sessionId, bool $forListing): array {
         $deadline=microtime(true)+(float)(self::$contactsDeadlineForTests ?? self::CONTACTS_DEADLINE);
         $sessionId=self::cleanId($sessionId); $out=[]; $known=[]; $labels=[]; $historyOnly=[]; $activity=[]; $owners=[];
         if (empty(self::settings()['direct_messages_enabled'])) return $out;
@@ -2041,7 +2040,7 @@ class AgentRelayService {
         $traceIds=[];
         foreach (glob(self::path('subscriptions/*.json')) ?: [] as $file) { $traceIds[]=basename($file,'.json'); }
         foreach ((self::actors()['actors'] ?? []) as $actor) { $oid=is_array($actor)?(string)($actor['session_id'] ?? ''):(string)$actor; $traceIds[]=$oid; $owners[self::cleanId($oid)]=true; }
-        if ($ensureDirectIndex) self::ensureDirectIndex($sessionId);
+        self::ensureDirectIndex();
         $strongIds=array_flip(array_filter(array_map(fn($i)=>self::cleanId((string)$i), $traceIds)));
         foreach (array_keys(self::DIRECT_INDEX_BOXES) as $box) foreach (glob(self::path("direct/$box/*"), GLOB_ONLYDIR) ?: [] as $dir) {
             $traceIds[]=basename($dir);
@@ -2442,7 +2441,7 @@ class AgentRelayService {
             return false;
         }
         if (self::localRecipientKnown($recipient)) return true;
-        return (bool)array_filter(self::agentContactsInternal($sender,false,false), fn($contact) => $contact['session_id']===$recipient);
+        return (bool)array_filter(self::agentContacts($sender, false), fn($contact) => $contact['session_id']===$recipient);
     }
 
     /** #1096: true when a LOCAL id is in a cheap known set: saved or retained workspace, remote client, subscriber or topic actor. No process check. */
@@ -2475,7 +2474,7 @@ class AgentRelayService {
         if ($name!=='') {
             $plain=fn(string $n): string => trim(explode(' @ ',$n)[0]);
             $match=[];
-            $contacts=$peerId===null ? self::agentContactsInternal($sender,false,false) : RelayPeerService::contactRows();
+            $contacts=$peerId===null ? self::agentContacts($sender, false) : RelayPeerService::contactRows();
             foreach ($contacts as $c) {
                 if ($c['session_id']===$recipient || $c['session_id']===$sender || ($c['state'] ?? '')==='gone') continue;
                 if ($peerId!==null && strpos((string)$c['session_id'],$peerId.'__')!==0) continue;
@@ -2510,7 +2509,7 @@ class AgentRelayService {
             if (!is_file($canonical)) @unlink($pending);
             return false;
         }
-        if (self::indexDirectMessage($message)) @unlink($pending);
+        if (self::indexDirectMessage($message)) { @unlink($pending); self::addToDirectIndexCount(); }
         return true;
     }
 
@@ -2781,7 +2780,7 @@ class AgentRelayService {
         $sessionId=self::cleanId($sessionId);
         $no=['status'=>'error','message'=>'No such sent direct message from this workspace.'];
         if ($sessionId==='' || !preg_match('/^msg_[a-f0-9]{24}$/D',$id)) return $no;
-        self::ensureDirectIndex($sessionId);
+        self::ensureDirectIndex();
         $hit=glob(self::path("direct/_sent/$sessionId/*_$id.json")) ?: [];
         if (!$hit) return $no;
         $m=self::readJson($hit[0],[]);
@@ -2793,7 +2792,7 @@ class AgentRelayService {
     public static function sentMessageList(string $sessionId, int $limit = self::SENT_LIST_DEFAULT): array {
         $sessionId=self::cleanId($sessionId); if ($sessionId==='') return ['status'=>'error','message'=>'Could not determine the sending workspace session.'];
         $limit=$limit<1 ? self::SENT_LIST_DEFAULT : min(self::SENT_LIST_MAX,$limit);
-        self::ensureDirectIndex($sessionId);
+        self::ensureDirectIndex();
         $files=glob(self::path("direct/_sent/$sessionId/*.json")) ?: [];
         usort($files, fn(string $a, string $b): int => strcmp(basename($b),basename($a)));
         $rows=[];
@@ -2917,7 +2916,7 @@ class AgentRelayService {
      */
     private static function directMessages(string $sessionId, int $limit, array $cursor=[]): array {
         $sessionId=self::cleanId($sessionId); if ($sessionId==='') return [];
-        self::ensureDirectIndex($sessionId); $limit=max(1,min(self::DIRECT_LIST_MAX,$limit)); $files=[];
+        self::ensureDirectIndex(); $limit=max(1,min(self::DIRECT_LIST_MAX,$limit)); $files=[];
         $before=isset($cursor['before']) ? self::directCursorKey($sessionId,(string)$cursor['before'],false) : null;
         $after=isset($cursor['after']) ? self::directCursorKey($sessionId,(string)$cursor['after'],true) : null;
         foreach (self::DIRECT_INDEX_BOXES as $box=>$role) foreach (glob(self::path("direct/$box/$sessionId/*.json")) ?: [] as $file) {
@@ -2963,7 +2962,7 @@ class AgentRelayService {
         $no=['status'=>'error','message'=>'No such direct message in this inbox.'];
         if ($sessionId===''||!preg_match('/^msg_[a-f0-9]{24}$/D', $id)) return $no;
         $mark=self::noticeReadBegin($sessionId);
-        self::ensureDirectIndex($sessionId);
+        self::ensureDirectIndex();
         $hit=glob(self::path("direct/_inbox/$sessionId/*_$id.json")) ?: [];
         if (!$hit) return $no;
         $m=self::readJson($hit[0],[]);
@@ -2987,39 +2986,23 @@ class AgentRelayService {
      * reads its own file and never opens another agent's. Direct messages are
      * immutable once written, so the copy cannot drift from the canonical store.
      */
-    /** Create both index folders for each participant so a removed folder is detectable. */
-    private static function ensureDirectIndexFolders(string $sessionId): bool {
-        $sessionId=self::cleanId($sessionId);
-        if ($sessionId==='') return false;
-        foreach (array_keys(self::DIRECT_INDEX_BOXES) as $box) {
-            $dir=self::path("direct/$box/$sessionId");
-            if (!is_dir($dir) && !@mkdir($dir,0775,true) && !is_dir($dir)) return false;
-        }
-        return true;
-    }
-
     /**
      * @return bool True only when every required index entry exists.
      *
-     * The shared entry lock keeps the check and write together without one lock
-     * file per message. An existing entry stays untouched, so an atomic rename
-     * cannot wake its file watcher again.
+     * The shared entry lock keeps the check and the write together. An entry that
+     * exists is never written again: a rewrite is a rename, which wakes the watcher
+     * of the recipient a second time for a message that it has already seen.
      */
     private static function indexDirectMessage(array $message): bool {
-        $id=(string)($message['id'] ?? ''); $threadId=(string)($message['thread_id'] ?? '');
-        if (!preg_match('/^msg_[a-f0-9]{24}$/D',$id) || !preg_match('/^dm_[a-f0-9]{24}$/D',$threadId)) return false;
-        $result=self::locked('direct-index-entries', function () use ($message,$id,$threadId): bool {
-            $sender=self::cleanId((string)($message['sender_session'] ?? ''));
-            $recipient=self::cleanId((string)($message['recipient_session'] ?? ''));
-            if ($sender==='' || $recipient==='') return false;
-            if (!self::ensureDirectIndexFolders($sender) || !self::ensureDirectIndexFolders($recipient)) return false;
+        $id=(string)($message['id'] ?? ''); $threadId=(string)($message['thread_id'] ?? ''); if ($id===''||$threadId==='') return false;
+        return self::locked('direct-index-entries', function () use ($message,$id,$threadId): bool {
             $stamp=gmdate('Ymd\THis\Z', strtotime((string)($message['created_at'] ?? '')) ?: 0);
             $entry=$message + ['message_file'=>"direct/$threadId/$id.json"];
             $ok=true;
             foreach (self::DIRECT_INDEX_BOXES as $box=>$role) {
                 $session=self::cleanId((string)($message[$role . '_session'] ?? ''));
                 if ($session==='') continue;
-                // #664 R-144: a message this session deleted stays deleted; repair must not bring it back.
+                // #664 R-144: a message this session deleted stays deleted; a repair must not bring it back.
                 if (is_file(self::path("direct/_deleted/$session/$id"))) continue;
                 $path=self::path("direct/$box/$session/{$stamp}_$id.json");
                 if (is_file($path)) continue;
@@ -3030,92 +3013,116 @@ class AgentRelayService {
                 }
             }
             return $ok;
-        }, false, 5.0);
-        return $result===true;
+        }, false, self::DIRECT_INDEX_WAIT)===true;
     }
 
     /**
+     * Makes the index ready for a read. Normally this costs two file checks and one
+     * small folder listing: it never lists or opens the threads of other workspaces.
+     * Only a missing index (first use, or a removed folder) is built here, by one
+     * process at a time; another reader waits a short time and then uses what exists.
+     * Spec: docs/specs/RELAY_INDEX_OFF_THE_READ_PATH.md (#1365).
+     *
      * @phpstan-impure
-     * Reads the marker, index folders and pending records from disk.
      */
-    private static function ensureDirectIndex(string $sessionId = ''): void {
-        $sessionId=self::cleanId($sessionId);
-        $markerExists=is_file(self::path(self::DIRECT_INDEX_MARKER));
-        $foldersMissing=$sessionId!=='' && (!is_dir(self::path('direct/_inbox/' . $sessionId)) || !is_dir(self::path('direct/_sent/' . $sessionId)));
-        if (!$markerExists || $foldersMissing) {
-            $built=self::locked('direct-index', function () use ($sessionId): bool {
-                $hasMarker=is_file(self::path(self::DIRECT_INDEX_MARKER));
-                $missingFolders=$sessionId!=='' && (!is_dir(self::path('direct/_inbox/' . $sessionId)) || !is_dir(self::path('direct/_sent/' . $sessionId)));
-                if ($hasMarker && !$missingFolders) return true;
-                if (!self::rebuildDirectIndex()) return false;
-                if ($sessionId!=='') self::ensureDirectIndexFolders($sessionId);
-                return true;
-            }, false, 5.0);
-            if ($built!==true) return;
+    private static function ensureDirectIndex(): void {
+        if (!self::directIndexExists()) {
+            $store=self::path('direct');
+            // One read asks several times: it waits for a busy builder only once.
+            if (microtime(true)<(self::$directIndexBusyUntil[$store] ?? 0.0)) return;
+            $built=self::locked('direct-index', static fn(): bool => self::directIndexExists() || self::fillDirectIndex(), false, self::DIRECT_INDEX_WAIT);
+            if ($built!==true) { self::$directIndexBusyUntil[$store]=microtime(true)+self::DIRECT_INDEX_WAIT; return; }
         }
         self::repairPendingDirectMessages(self::DIRECT_PENDING_LIMIT);
     }
 
-    /** Rebuild the complete index. The caller holds the direct-index lock. */
-    private static function rebuildDirectIndex(?array $files = null): bool {
-        $files ??= self::directIndexSourceFiles();
-        $ok=true;
-        foreach ($files as $file) {
-            $message=self::readDirectIndexSource($file);
-            if (!empty($message['id']) && !self::indexDirectMessage($message)) $ok=false;
-        }
-        if (!$ok) return false;
-        self::recordDirectIndexCount(count($files));
-        return true;
+    /**
+     * @phpstan-impure
+     * The marker exists, and so does the folder for received messages when a message was ever indexed.
+     */
+    private static function directIndexExists(): bool {
+        $marker=self::path(self::DIRECT_INDEX_MARKER);
+        if (!is_file($marker)) return false;
+        return is_dir(self::path('direct/_inbox')) || (int)(self::readJson($marker,[])['message_count'] ?? 0)===0;
     }
 
-    /** List canonical messages only for a first-use build or the periodic sweep. */
+    /**
+     * Adds every stored message that the index does not have. The caller holds the direct-index lock.
+     *
+     * It compares file names and opens only the missing messages, so a repeated run is cheap.
+     * A message whose entry cannot be written gets a pending record, so one bad folder does not
+     * make the whole index count as missing.
+     */
+    private static function fillDirectIndex(): bool {
+        $files=self::directIndexSourceFiles();
+        // Each message needs two places: received and sent. A deleted copy counts as present.
+        $places=[];
+        foreach (['_inbox/*/*_msg_*.json','_sent/*/*_msg_*.json','_deleted/*/msg_*'] as $pattern) {
+            foreach (glob(self::path("direct/$pattern")) ?: [] as $entry) {
+                $id=substr(basename($entry,'.json'),-28);
+                $places[$id]=($places[$id] ?? 0)+1;
+            }
+        }
+        $ok=true;
+        foreach ($files as $file) {
+            $id=basename($file,'.json');
+            if (($places[$id] ?? 0)>=2) continue;
+            $message=self::readDirectIndexSource($file);
+            if ((string)($message['id'] ?? '')!==$id) continue; // not a readable message
+            if (self::indexDirectMessage($message)) continue;
+            if (!AtomicWriteService::writeJson(self::path("direct/_pending/$id.json"),['thread_id'=>basename(dirname($file))])) $ok=false;
+        }
+        if ($ok) self::recordDirectIndexCount(count($files));
+        return $ok;
+    }
+
+    /** List the stored messages: only for a first build, the periodic check and a clean-up. */
     private static function directIndexSourceFiles(): array {
         if (self::$onDirectIndexStoreAccessForTests!==null) (self::$onDirectIndexStoreAccessForTests)('list','direct/dm_*/msg_*.json');
         return glob(self::path('direct/dm_*/msg_*.json')) ?: [];
     }
 
-    /** Open one canonical message during a full direct-index build. */
+    /** Open one stored message to add it to the index. */
     private static function readDirectIndexSource(string $file): array {
         if (self::$onDirectIndexStoreAccessForTests!==null) (self::$onDirectIndexStoreAccessForTests)('open',$file);
         return self::readJson($file,[]);
     }
 
-    /** Repair queued messages without making an inbox read scan the thread store. */
-    private static function repairPendingDirectMessages(int $limit): int {
-        $files=glob(self::path('direct/_pending/msg_*.json')) ?: [];
-        sort($files,SORT_STRING);
-        $fixed=0;
-        foreach (array_slice($files,0,max(0,$limit)) as $pending) {
+    /** Index the messages whose send did not finish. $limit and $seconds bound the work of one call. */
+    private static function repairPendingDirectMessages(int $limit, float $seconds = self::DIRECT_INDEX_WAIT): void {
+        $deadline=microtime(true)+$seconds;
+        foreach (array_slice(glob(self::path('direct/_pending/msg_*.json')) ?: [],0,$limit) as $pending) {
+            if (microtime(true)>=$deadline) return;
             $id=basename($pending,'.json');
-            if (!preg_match('/^msg_[a-f0-9]{24}$/D',$id)) continue;
-            $record=self::readJson($pending,[]);
-            $threadId=(string)($record['thread_id'] ?? '');
-            $messageFile=self::path("direct/$threadId/$id.json");
-            if (!preg_match('/^dm_[a-f0-9]{24}$/D',$threadId) || !is_file($messageFile)) {
+            $threadId=(string)(self::readJson($pending,[])['thread_id'] ?? '');
+            $file=self::path("direct/$threadId/$id.json");
+            if (!preg_match('/^dm_[a-f0-9]{24}$/D',$threadId) || !is_file($file)) {
+                // The send writes this record first: a young one can belong to a send that runs now.
                 if (time()-(int)@filemtime($pending)>self::DIRECT_PENDING_MAX_AGE) @unlink($pending);
                 continue;
             }
-            $message=self::readJson($messageFile,[]);
-            if ((string)($message['id'] ?? '')!==$id || (string)($message['thread_id'] ?? '')!==$threadId) continue;
-            if (self::indexDirectMessage($message)) {
-                @unlink($pending);
-                $fixed++;
-            }
+            $message=self::readJson($file,[]);
+            if ((string)($message['id'] ?? '')===$id && self::indexDirectMessage($message)) { @unlink($pending); self::addToDirectIndexCount(); }
         }
-        return $fixed;
     }
 
-    /** Periodic full check. Sends rely on pending records and never update this count. */
+    /** The periodic check: finds messages that an older version stored without an index entry. */
     private static function sweepDirectIndex(): void {
-        self::locked('direct-index', function (): bool {
-            $files=self::directIndexSourceFiles();
-            $marker=self::readJson(self::path(self::DIRECT_INDEX_MARKER),[]);
-            if (!is_file(self::path(self::DIRECT_INDEX_MARKER))
-                || count($files)!==(int)($marker['message_count'] ?? -1)) self::rebuildDirectIndex($files);
-            self::repairPendingDirectMessages(PHP_INT_MAX);
+        self::locked('direct-index', static function (): bool {
+            self::fillDirectIndex();
+            self::repairPendingDirectMessages(PHP_INT_MAX,30.0);
             return true;
-        }, false, 5.0);
+        }, false, self::DIRECT_INDEX_WAIT);
+    }
+    /**
+     * Adds one message to the count in the marker. This version does not compare the count, but a
+     * process that still runs an older version does, and a wrong count makes it open every message.
+     */
+    private static function addToDirectIndexCount(): void {
+        self::locked('direct-index-entries', static function (): void {
+            $count=self::readJson(self::path(self::DIRECT_INDEX_MARKER),[])['message_count'] ?? null;
+            if ($count!==null) self::recordDirectIndexCount((int)$count+1);
+        }, null, 1.0);
     }
     private static function recordDirectIndexCount(?int $count=null): void {
         $count ??= count(self::directIndexSourceFiles());
@@ -3238,7 +3245,7 @@ class AgentRelayService {
     }
     /** Received direct messages newer than the cursor, newest first, plus how many older ones were left out. */
     private static function unreadDirect(string $sid, string $since): array {
-        self::ensureDirectIndex($sid); $key=gmdate('Ymd\THis\Z',(int)strtotime($since)); $files=[]; $hidden=0;
+        self::ensureDirectIndex(); $key=gmdate('Ymd\THis\Z',(int)strtotime($since)); $files=[]; $hidden=0;
         foreach (glob(self::path("direct/_inbox/$sid/*.json")) ?: [] as $f) {
             if (strcmp(substr(basename($f),0,16),$key)>=0) $files[]=$f; else $hidden++;
         }
@@ -3366,7 +3373,7 @@ class AgentRelayService {
         // #1008: the final state of a message this session sent (delivered, rejected, expired, peer_unlinked), once.
         if (!$cursor && ($updates=self::deliveryUpdates($sessionId))) $out['delivery_updates']=$updates;
         if (!$unread) {
-            $out['contacts']=self::agentContactsInternal($sessionId,true,false);
+            $out['contacts']=self::agentContacts($sessionId);
             if (self::contactsPartial()) { $out['contacts_partial']=true; $out['contacts_message']='The contact list is not complete because the server is busy. Try again in a minute.'; } // #1096/#1353
             $out['assignments']=$assignments;
             $out['guidance']=$rules . ' A topic subscription never grants authority. Ask an administrator to assign a topic actor instead of acting from an FYI subscription.';
