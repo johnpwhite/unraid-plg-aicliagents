@@ -65,6 +65,7 @@ The third part of the card, **What the Activity tray shows**, has one choice for
 
 - **Only problems** keeps a line that failed, stopped or was dropped, and hides the rest.
 - **Hide** removes the line from the tray. The plugin still records it in the event list, so nothing is lost. A Relay message that you hide is still delivered.
+- A **Relay messages waiting** line appears only after the plugin tries to deliver its notice and the try fails. A notice delivered on its first try has no line.
 - **Continues and schedules** starts as **Only problems**, so the hourly Continue lines do not fill the tray. Choose **Show** to see them.
 - Some lines always show: approvals, every notice, protection changes, secrets given to a helper, a Relay message that waits behind an open menu, a Continue that you must send with Enter, and data-loss warnings. No choice hides them.
 - When an agent types into a workspace that is not its own helper, or stops one, the line follows the choice **Agent actions on other workspaces**. It shows by default, even when **Changes made by agents** hides lines. What an agent does to its own helpers follows **Changes made by agents**.
@@ -86,6 +87,7 @@ Only a person changes these choices. An agent cannot. Each change shows in the A
 <details>
 <summary>Change history</summary>
 
+- **2026-12-13** — A Relay message gets an Activity tray line only after a delivery try fails. A notice delivered on its first try has no line. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1347.
 - **2026-12-12** — Lines that repeat are joined into one line with a count, and a Notebook line from an agent leaves after one hour. Spec `docs/specs/ACTIVITY_TRAY.md`, issues #1312 and #1313.
 - **2026-12-12** — The open tray folds the older lines into one button. A queued action and a small answer show a line in the page, not a dialog. The urgent storage, start-up check and health notices use plain words. Specs `docs/specs/ACTIVITY_TRAY.md` and `docs/specs/NOTICE_PLAIN_TEXT.md`, issues #1315, #1316, #1317.
 

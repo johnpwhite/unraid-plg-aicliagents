@@ -36,6 +36,12 @@ When the switch is off, every tool answers with one sentence that names the sett
 > [!WARNING]
 > The agents in your workspaces run as the root user on your server. The switch does not change what an agent can do by other means. It gives the agent a described and safe way to do these jobs, and it records the changes in the Activity tray. Turn the switch on only if you trust the agents you run.
 
+### Set when Codex asks
+
+On **Settings**, **Configuration**, **Protections**, set **Codex asks before the plugin's own tools**. Codex never asks before a tool that only reads. **For changes only** is the default: Codex asks before a tool that changes something, but not when a helper reports that it is done or uses Relay messages. **Always** also asks before Relay requests, answers and events. **Never** does not ask. An answer that you saved in Codex for one tool stays in effect. A Codex that runs without permission questions (for example with `--yolo` in its start options) asks nothing, also with **Always**. Destructive actions still need your approval in the Activity tray.
+
+In a Codex workspace, open **Rights and protections** in its menu to set the same choice for that workspace. Choose **Use the server default** to follow the Settings page. Only a person can change either choice. The new value applies when Codex starts again. A choice you saved for one tool in Codex stays in effect.
+
 ### Ask an agent to do something
 
 1. Open a workspace.
@@ -228,6 +234,7 @@ The Notebook tools need both switches: **Let agents manage the plugin** and the 
 | Setting | What it does | Default | When to change it |
 | :-- | :-- | :-- | :-- |
 | **Let agents manage the plugin** (Settings, Configuration, Protections) | Turns all the tools, the skill and the MCP server on or off. | Off | Turn on when you want agents to manage the plugin for you. Turn off to remove the tools from every agent. |
+| **Codex asks before the plugin's own tools** (Settings, Configuration, Protections) | Sets when Codex asks before plugin management and Relay tools. | For changes only | Choose **Always** to ask before other tools that can change or send something. Choose **Never** to skip those questions. A workspace can choose its own value in **Rights and protections**. |
 | **Notebook** (Settings, Configuration, Notebook) | Turns the Notebook drawer and the Notebook tools on or off. | On | Turn off if you do not want agents to make pages. |
 
 An agent can turn voice off, but it cannot turn voice on or unmute a workspace. It must ask you to change the switch. You can turn on voice with the speaker icon or in **Settings, Configuration, Agent voice**. You can unmute one workspace from its **...** menu.
@@ -263,6 +270,7 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 <details>
 <summary>Change history</summary>
 
+- **2026-12-16** — The Settings page sets when Codex asks before plugin tools. A Codex workspace can use the server choice or set its own. Completion and Relay message tools do not ask, and the choice applies when Codex starts. Spec `docs/specs/CODEX_TOOL_QUESTIONS.md`, issue #1343.
 - **2026-12-12** — A workspace may leave at most 5 requests waiting, an identical request joins the open one, and an unanswered request expires after 7 days. Both numbers can be changed for the server and for each workspace. Spec `docs/specs/APPROVAL_LIMITS.md`, issue #1321.
 - **2026-12-11** — A parent keeps a list of its sub-agents, and each sub-agent commits under its own git name. Spec `docs/specs/HELPER_LOG.md`, issue #1279.
 - **2026-12-11** — A tool call with an unknown or missing argument is refused in plain words, so an agent never sends half a message. Spec `docs/specs/MCP_ARGUMENT_GUARD.md`, issue #1283.
