@@ -1376,10 +1376,19 @@ class TmuxService {
 
     const CONTINUE_PROMPT = 'Please pick up the work in progress and continue from where you left off. If everything is already complete, briefly say so and stop.';
 
+    /**
+     * #1268: an automatic Continue skips a sub-agent that reported done. A person's Continue always goes. #1359: the usage-limit
+     * Continue ('probe') goes too. Its send check showed that the limit stopped the agent in the middle of work, so the agent got
+     * new work after its report.
+     */
+    public static function continueSkipsFinishedHelper(string $sessionId, string $origin, ?array $sessions = null): bool {
+        return !in_array($origin, ['person', 'probe'], true) && self::isFinishedSubAgent($sessionId, $sessions);
+    }
+
     public static function submitContinueNudge(string $agentId, string $sessionId): array {
         // #1268: a sub-agent that reported its task as done has no work in progress. An automatic Continue (after a
-        // restart, a relaunch or a reboot) only made it say "complete" again, many times. A person's Continue still goes.
-        if (self::$injectionOrigin !== 'person' && self::isFinishedSubAgent($sessionId)) {
+        // restart, a relaunch or a reboot) only made it say "complete" again, many times.
+        if (self::continueSkipsFinishedHelper($sessionId, self::$injectionOrigin)) {
             return ['status' => 'skipped', 'reason' => 'sub-agent-done',
                 'message' => 'This sub-agent has reported its task as done, so nothing was typed.'];
         }

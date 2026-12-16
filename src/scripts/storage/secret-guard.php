@@ -53,7 +53,7 @@ switch ($command) {
         // Backups need a safe failure code. Do not print the result's file names.
         $root = (string)($argv[2] ?? '');
         $user = (string)($argv[3] ?? '');
-        $result = SecretGuardService::scrubSnapshot($root, $user, array_slice($argv, 4));
+        $result = SecretGuardService::scrubSnapshot($root, $user, array_slice($argv, 4), 'backup');
         if (!empty($result['ok'])) {
             echo "ok\n";
             exit(0);

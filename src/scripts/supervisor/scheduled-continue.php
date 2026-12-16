@@ -91,18 +91,31 @@ try {
             if ($at > $now) continue;                 // not due yet
             if ($lastFired >= $at) continue;          // already fired this occurrence
 
+            $agentIdForHold = (string)($byId[$sid]['agentId'] ?? '');
+            $quotaHoldActive = \AICliAgents\Services\QuotaHoldService::holdsNow($sid, $agentIdForHold);
+            $heldSince = (int)($entry['held_since'] ?? 0);
+            if ($quotaHoldActive && $heldSince <= 0) {
+                $heldSince = $now;
+                if (!ConfigService::markScheduledContinueHeld($sid, $entryId, $at, $heldSince)) continue;
+                $entry['held_since'] = $heldSince;
+            }
+
             // Stale (missed while down): drop/advance without firing.
             // QUOTA_INJECTION_HOLD.md: an occurrence that waits behind a usage limit is not stale; it fires after the limit clears.
-            if ($now - $at > STALE_S && !\AICliAgents\Services\QuotaHoldService::holdsNow($sid, (string)($byId[$sid]['agentId'] ?? ''))) {
+            if ($now - $at > STALE_S && $heldSince <= 0 && !$quotaHoldActive) {
                 $next = scr_advance($at, $repeat, $now);
                 if ($next === null) ConfigService::clearScheduledContinue($sid, $entryId);
-                else ConfigService::replaceScheduledContinue($sid, $entryId, array_merge($entry, ['at' => $next]));
+                else {
+                    $nextEntry = array_merge($entry, ['at' => $next]);
+                    unset($nextEntry['held_since']);
+                    ConfigService::replaceScheduledContinue($sid, $entryId, $nextEntry);
+                }
                 // ACTIVITY_TRAY_PLAIN_NOTICES.md row 42: the title says what happened, the
                 // grey line names the workspace (by name, never the id when a name exists)
                 // and why. A finished record, not a job.
                 $staleName = trim((string)($byId[$sid]['name'] ?? '')) !== '' ? (string)$byId[$sid]['name'] : $sid;
                 @ActivityService::register("sched_cont_stale_$sid", 'system', 'Scheduled continue skipped', ['meta' => ['kind' => 'record', 'workspaceId' => $sid, 'problem' => true]]);
-                @ActivityService::finish("sched_cont_stale_$sid", "$staleName · missed by more than 6 hours while the plugin was off");
+                @ActivityService::finish("sched_cont_stale_$sid", "$staleName · missed by more than 6 hours, so it was not sent");
                 continue;
             }
 
@@ -235,7 +248,9 @@ try {
                 if ($next === null) {
                     ConfigService::clearScheduledContinue($sid, $entryId);
                 } else {
-                    ConfigService::replaceScheduledContinue($sid, $entryId, array_merge($entry, ['at' => $next, 'last_fired_at' => $now]));
+                    $nextEntry = array_merge($entry, ['at' => $next, 'last_fired_at' => $now]);
+                    unset($nextEntry['held_since']);
+                    ConfigService::replaceScheduledContinue($sid, $entryId, $nextEntry);
                 }
                 $why = trim((string)($entry['reason'] ?? ''));
                 @ActivityService::register("sched_cont_$sid", 'system', 'Scheduled continue sent', ['meta' => ['kind' => 'record', 'workspaceId' => $sid]]);

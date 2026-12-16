@@ -469,7 +469,7 @@ Each feature that is not core has one switch on the Configuration tab. A switch 
 
 ### Notices and Activity tray card
 
-The card sits after **General** and before **Background jobs**. It has three parts. It decides which items become an Unraid notification, how many approval requests an agent may leave open, and which lines the Activity tray shows. Every notice is in the Activity tray whatever the first part says. A line that you hide is still recorded in the event list. Approvals, security records and data-loss notices always show. See [Notices and Unraid notifications](notices.md).
+The card sits after **General** and before **Background jobs**. It has three parts. It decides which items become an Unraid notification, how many approval requests an agent may leave open, and which lines the Activity tray shows. Every notice is in the Activity tray whatever the first part says. A line that you hide is still recorded in the event list. Approvals, security records and data-loss notices always show. Health notices use the same title and message as their **Needs attention** or **Suggestion** card. Each backup problem has one card for its home. A failed backup job does not add a second storage job card. See [Notices and Unraid notifications](notices.md) and [Health, Activity and troubleshooting](health-and-troubleshooting.md).
 
 The status line shows the level of Unraid notifications and how many kinds of line the tray hides, for example **Unraid notifications: Urgent and items that need me · the tray hides nothing**.
 
@@ -814,6 +814,7 @@ Open the "..." menu of a workspace row to reach these. On a phone, the menu rows
 <details>
 <summary>Change history</summary>
 
+- **2026-12-16** — Health notices use the same plain-language title and message as their Activity cards. A failed backup has one card for its home, not another storage job card. Spec `docs/specs/HEALTH_AND_BACKUP_CARDS.md`, issue #1364.
 - **2026-12-15** — A reset check that does not run for 15 minutes no longer holds other workspaces. The workspace with the check stays held, and one Activity tray notice names it. Spec `docs/specs/QUOTA_INJECTION_HOLD.md`, issue #1355.
 - **2026-12-13** — **Trust private Relay messages as terminal notifications** also controls topic-owner notices. When Off, private-message and topic-owner notices wait in the Relay inbox. Spec `docs/specs/AGENT_RELAY_POC.md`, issue #1278.
 - **2026-12-13** — The default **Secret sweep interval** is 60 minutes. A server that still had the old default of 15 minutes moves to 60 once; a value you chose stays. (#1346, `docs/specs/SECRET_GUARD.md`)

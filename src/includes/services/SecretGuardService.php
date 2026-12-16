@@ -47,6 +47,27 @@ final class SecretGuardService
     private static int $scrubFilesRead = 0;
     private static ?int $scrubFileBudget = null;
     private const SNAPSHOT_LIMIT_KEY = 'secret_snapshot_limit_seconds';
+    /** Increment when the secret matching or redaction rules change. */
+    private const REDACTION_RULE_VERSION = 1;
+    private const REDACTION_PATTERNS = [
+        'private_key' => '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\\z)/s',
+        'github_pat' => '/\\bgithub_pat_[A-Za-z0-9_]{8,}\\b/',
+        'ghp' => '/\\bghp_[A-Za-z0-9_]{8,}\\b/',
+        'gho' => '/\\bgho_[A-Za-z0-9_]{8,}\\b/',
+        'ghu' => '/\\bghu_[A-Za-z0-9_]{8,}\\b/',
+        'ghs' => '/\\bghs_[A-Za-z0-9_]{8,}\\b/',
+        'ghr' => '/\\bghr_[A-Za-z0-9_]{8,}\\b/',
+        'sk_ant' => '/\\bsk-ant-[A-Za-z0-9_-]{8,}\\b/',
+        'sk' => '/\\bsk-[A-Za-z0-9_-]{8,}\\b/',
+        'slack' => '/\\bxox[abpr]-[A-Za-z0-9-]{8,}\\b/',
+        'aws' => '/\\bAKIA[0-9A-Z]{16}\\b/',
+        'glpat' => '/\\bglpat-[A-Za-z0-9_-]{8,}\\b/',
+    ];
+    private const REDACTION_PATTERN_MARKERS = [
+        'private_key' => '-----BEGIN ', 'github_pat' => 'github_pat_', 'ghp' => 'ghp_', 'gho' => 'gho_',
+        'ghu' => 'ghu_', 'ghs' => 'ghs_', 'ghr' => 'ghr_', 'sk_ant' => 'sk-ant-', 'sk' => 'sk-',
+        'slack' => 'xox', 'aws' => 'AKIA', 'glpat' => 'glpat-',
+    ];
     private static ?int $scrubStartedAt = null;
     private static ?int $scrubLimitSeconds = null;
     private static ?int $sweepRunStartedAt = null;
@@ -416,34 +437,41 @@ final class SecretGuardService
      */
     public static function redactText(string $text, ?array $knownSecrets = null, bool $fields = false): array
     {
+        $knownSecrets = $knownSecrets ?? self::knownSecrets();
+        return self::redactTextWithValues($text, self::knownSecretValues($knownSecrets), $fields);
+    }
+
+    /** @param array<string,true> $values @return array{text:string,counts:array<string,int>} */
+    private static function redactTextWithValues(string $text, array $values, bool $fields = false): array
+    {
         /** @var array<string,int> $counts */
         $counts = [];
-        $patterns = [
-            'private_key' => '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\\z)/s',
-            'github_pat' => '/\\bgithub_pat_[A-Za-z0-9_]{8,}\\b/',
-            'ghp' => '/\\bghp_[A-Za-z0-9_]{8,}\\b/',
-            'gho' => '/\\bgho_[A-Za-z0-9_]{8,}\\b/',
-            'ghu' => '/\\bghu_[A-Za-z0-9_]{8,}\\b/',
-            'ghs' => '/\\bghs_[A-Za-z0-9_]{8,}\\b/',
-            'ghr' => '/\\bghr_[A-Za-z0-9_]{8,}\\b/',
-            'sk_ant' => '/\\bsk-ant-[A-Za-z0-9_-]{8,}\\b/',
-            'sk' => '/\\bsk-[A-Za-z0-9_-]{8,}\\b/',
-            'slack' => '/\\bxox[abpr]-[A-Za-z0-9-]{8,}\\b/',
-            'aws' => '/\\bAKIA[0-9A-Z]{16}\\b/',
-            'glpat' => '/\\bglpat-[A-Za-z0-9_-]{8,}\\b/',
-        ];
-        foreach ($patterns as $type => $pattern) {
+        foreach (self::REDACTION_PATTERNS as $type => $pattern) {
+            if (strpos($text, self::REDACTION_PATTERN_MARKERS[$type]) === false) continue;
             $n = 0;
             $text = (string)preg_replace($pattern, '[REDACTED:' . $type . ']', $text, -1, $n);
             if ($n > 0) $counts[$type] = ($counts[$type] ?? 0) + $n;
         }
         // #1133: the value of a key such as password, api_key or refresh_token in a pasted config (its own marker type).
-        if ($fields) {
+        if ($fields && self::mayContainSecretField($text)) {
             [$text, $fieldCount] = self::redactSecretFields($text);
             if ($fieldCount > 0) $counts['secret_field'] = ($counts['secret_field'] ?? 0) + $fieldCount;
         }
 
-        $knownSecrets = $knownSecrets ?? self::knownSecrets();
+        foreach (array_keys($values) as $value) {
+            // A clean line needs no replacement allocation. This keeps each known value from
+            // copying a long session line when its marker does not occur in that line.
+            if (strpos($text, $value) === false) continue;
+            $n = 0;
+            $text = str_replace($value, '[REDACTED:vault]', $text, $n);
+            if ($n > 0) $counts['vault'] = ($counts['vault'] ?? 0) + $n;
+        }
+        return ['text' => $text, 'counts' => $counts];
+    }
+
+    /** @param array<string,string> $knownSecrets @return array<string,true> */
+    private static function knownSecretValues(array $knownSecrets): array
+    {
         $values = [];
         foreach ($knownSecrets as $value) {
             $value = (string)$value;
@@ -457,26 +485,28 @@ final class SecretGuardService
             if ($escaped !== $value) $values[$escaped] = true;
         }
         uksort($values, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
-        foreach (array_keys($values) as $value) {
-            $n = 0;
-            $text = str_replace($value, '[REDACTED:vault]', $text, $n);
-            if ($n > 0) $counts['vault'] = ($counts['vault'] ?? 0) + $n;
-        }
-        return ['text' => $text, 'counts' => $counts];
+        return $values;
+    }
+
+    private static function mayContainSecretField(string $text): bool
+    {
+        $keys = implode('|', array_map(static fn(string $key): string => preg_quote($key, '~'), self::SECRET_FIELD_KEYS));
+        return preg_match('~(?:' . $keys . ')~i', $text) === 1;
     }
 
     /** Scrub a detached snapshot tree. A failure means its caller must not persist it. */
-    public static function scrubSnapshot(string $root, string $user = '', array $initialSkipped = []): array
+    public static function scrubSnapshot(string $root, string $user = '', array $initialSkipped = [], string $scope = 'snapshot'): array
     {
         if (!self::enabledForHome('secretSnapshot', $user)) {
             return ['ok' => true, 'changed' => [], 'counts' => [], 'skipped' => []];
         }
-        $result = self::scrubTree($root, true, 'snapshot', $user);
+        if (!in_array($scope, ['snapshot', 'backup'], true)) $scope = 'snapshot';
+        $result = self::scrubTree($root, true, $scope, $user);
         foreach ($initialSkipped as $file) {
             $file = (string)$file;
             if ($file !== '' && !in_array($file, $result['skipped'], true)) $result['skipped'][] = $file;
         }
-        if ($initialSkipped !== []) self::recordSummary('snapshot', ['ok' => (bool)$result['ok'], 'changed' => $result['changed'], 'counts' => $result['counts'], 'skipped' => $result['skipped']], $user);
+        if ($initialSkipped !== []) self::recordSummary($scope, ['ok' => (bool)$result['ok'], 'changed' => $result['changed'], 'counts' => $result['counts'], 'skipped' => $result['skipped']], $user);
         return $result;
     }
 
@@ -535,6 +565,7 @@ final class SecretGuardService
         }
         self::beginScrub('snapshot');
         $known = self::knownSecrets();
+        $knownValues = self::knownSecretValues($known);
         $files = [];
         $counts = [];
         foreach (self::candidateFiles($realRoot) as $file) {
@@ -559,7 +590,7 @@ final class SecretGuardService
             }
             $tmp = @tempnam(dirname($dest), '.secret-guard-');
             if ($tmp === false) return self::textStageFailure($user, $rel, 'stage_write_failed');
-            $result = self::redactTextFileToPath($file, $tmp, $known, $stat, self::fieldRedactionApplies($rel));
+            $result = self::redactTextFileToPath($file, $tmp, $known, $stat, self::fieldRedactionApplies($rel), $knownValues);
             if (empty($result['ok'])) {
                 @unlink($tmp);
                 return self::textStageFailure($user, $rel, self::deadlineExceeded() ? 'scrub_deadline_exceeded' : 'text_read_failed');
@@ -619,6 +650,7 @@ final class SecretGuardService
             return $failure;
         }
         $known = self::knownSecrets();
+        $knownValues = self::knownSecretValues($known);
         self::beginScrub($detached ? 'snapshot' : 'sweep');
         // One /proc snapshot per live sweep. Detached save copies do not need it.
         $openInodes = $detached ? [] : self::openFileInodes();
@@ -626,12 +658,17 @@ final class SecretGuardService
         $skipped = [];
         $total = [];
         $failure = null;
-        // #1067: skip a file found clean before with the same size, mtime and
-        // fingerprint (secret values and pattern code). The cache is saved even
-        // when the deadline stops this run, so the next run continues from there.
-        $cacheFp = $user !== '' ? self::cleanCacheFingerprint($known) : null;
-        $cache = $cacheFp !== null ? self::loadCleanCache($user, $cacheFp) : [];
+        // The cache keeps completed files, verified file prefixes, and partial scan progress.
+        $cacheKey = null;
+        $cacheFp = $user !== '' ? self::cleanCacheFingerprint($known, $cacheKey) : null;
+        $cacheData = $cacheFp !== null ? self::loadCleanCache($user, $cacheFp) : ['files' => [], 'append' => [], 'progress' => []];
+        $cache = $cacheData['files'];
+        $appendCache = $cacheData['append'];
+        $progressCache = $cacheData['progress'];
         $clean = [];
+        $cleanAppend = [];
+        $cleanProgress = [];
+        $visited = [];
         $candidates = self::candidateFiles($realRoot);
         // #1070: a detached copy (backup) can name the live home it was copied from,
         // so a hit also proves the live file was not changed since the live scan.
@@ -647,6 +684,7 @@ final class SecretGuardService
             if ($stat === false || (($stat['mode'] & 0170000) !== 0100000)) continue;
             if (isset($cache[$rel]) && self::cleanCacheHit($cache[$rel], $file, $rel, $detached, $liveRoot)) {
                 $clean[$rel] = $cache[$rel];
+                if (isset($appendCache[$rel])) $cleanAppend[$rel] = $appendCache[$rel];
                 continue;
             }
             if (self::deadlineExceeded()) {
@@ -654,13 +692,6 @@ final class SecretGuardService
                 $skipped[] = $rel;
                 break;
             }
-            // #1214: one run reads a set number of files, then yields. The clean cache keeps the files that finished,
-            // so the next run continues after them. The stop point is saved, never dropped.
-            if (self::$scrubFileBudget !== null && self::$scrubFilesRead >= self::$scrubFileBudget) {
-                $partialStop = ['rel' => $rel, 'remaining' => count($candidates) - (int)$index];
-                break;
-            }
-            self::$scrubFilesRead++;
             if (!$detached) {
                 if ($openInodes === false) {
                     $failure = 'open_file_scan_failed';
@@ -673,19 +704,52 @@ final class SecretGuardService
                     continue;
                 }
             }
+            // #1214: one run reads a set number of files, then yields. A file that the run skips above is not read and
+            // does not count (#1368): else the files of one running agent use up every run. The clean cache keeps the files that finished,
+            // so the next run continues after them. The stop point is saved, never dropped.
+            if (self::$scrubFileBudget !== null && self::$scrubFilesRead >= self::$scrubFileBudget) {
+                $partialStop = ['rel' => $rel, 'remaining' => count($candidates) - (int)$index];
+                break;
+            }
+            self::$scrubFilesRead++;
+            $visited[$rel] = true;
             $sqliteCandidate = false;
-            if (self::isTextArtifact($rel)) {
-                $result = self::scrubTextFile($file, $known, $stat, self::fieldRedactionApplies($rel));
-            } elseif (($sqliteCandidate = self::isSqliteCandidate($rel, $file))) {
+            if (($sqliteCandidate = self::isSqliteCandidate($rel, $file))) {
                 $result = self::isSqlite($file)
                     ? self::scrubSqlite($file, $known)
                     : ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'sqlite_invalid'];
             } else {
-                $result = self::scrubTextFile($file, $known, $stat, self::fieldRedactionApplies($rel));
+                $fields = self::fieldRedactionApplies($rel);
+                $resume = $progressCache[$rel] ?? null;
+                $tail = null;
+                if ($detached && $cacheKey !== null && isset($appendCache[$rel])
+                    && self::isAppendOnlyTextArtifact($rel)
+                    && (int)$stat['size'] > (int)$appendCache[$rel]['size']) {
+                    $tail = self::scanAppendedTextFile($file, $knownValues, $stat, $fields, $appendCache[$rel], $cacheKey);
+                }
+                if (is_array($tail) && !empty($tail['ok']) && empty($tail['changed'])) {
+                    $result = $tail;
+                    $resume = null;
+                } elseif (is_array($tail) && !empty($tail['ok']) && !empty($tail['changed'])) {
+                    // The prefix remains clean, but a new secret needs the normal full-file rewrite.
+                    $result = self::scrubTextFile($file, $known, $stat, $fields, $knownValues, (string)$cacheKey);
+                    $resume = null;
+                } elseif (is_array($tail) && ($tail['error'] ?? '') === 'scrub_deadline_exceeded') {
+                    $result = $tail;
+                } else {
+                    $result = self::scrubTextFile($file, $known, $stat, $fields, $knownValues, (string)($cacheKey ?? ''), $resume);
+                    if (($result['error'] ?? '') === 'progress_invalid') {
+                        $result = self::scrubTextFile($file, $known, $stat, $fields, $knownValues, (string)($cacheKey ?? ''));
+                    }
+                }
             }
             if (!$result['ok']) {
                 $failure = (string)($result['error'] ?? ($sqliteCandidate ? 'sqlite_redaction_failed' : 'text_redaction_failed'));
                 $skipped[] = $rel;
+                if ($failure === 'scrub_deadline_exceeded' && is_array($result['progress'] ?? null)) {
+                    $cleanProgress[$rel] = $result['progress'];
+                }
+                if ($failure === 'scrub_deadline_exceeded' && isset($appendCache[$rel])) $cleanAppend[$rel] = $appendCache[$rel];
                 break;
             }
             if (!empty($result['changed'])) $changed[] = $rel;
@@ -696,7 +760,14 @@ final class SecretGuardService
             // mode new rows go to the -wal file while the main file keeps its size and mtime.
             if ($cacheFp !== null && (!$detached || empty($result['changed']))) {
                 $entry = self::cleanCacheEntry($file, $rel, $detached, $liveRoot);
-                if ($entry !== null) $clean[$rel] = $entry;
+                if ($entry !== null) {
+                    $clean[$rel] = $entry;
+                    $sourceHmac = $result['source_hmac'] ?? null;
+                    if (self::isAppendOnlyTextArtifact($rel) && empty($result['changed'])
+                        && is_string($sourceHmac) && preg_match('/^[a-f0-9]{64}$/D', $sourceHmac) === 1) {
+                        $cleanAppend[$rel] = ['size' => (int)$stat['size'], 'hmac' => $sourceHmac];
+                    }
+                }
             }
         }
         } finally {
@@ -706,9 +777,12 @@ final class SecretGuardService
                 // Keep earlier entries for candidates this run did not reach.
                 foreach ($candidates as $file) {
                     $rel = substr($file, strlen($realRoot) + 1);
+                    if (isset($visited[$rel])) continue;
                     if (!isset($clean[$rel]) && isset($cache[$rel])) $clean[$rel] = $cache[$rel];
+                    if (!isset($cleanAppend[$rel]) && isset($appendCache[$rel])) $cleanAppend[$rel] = $appendCache[$rel];
+                    if (!isset($cleanProgress[$rel]) && isset($progressCache[$rel])) $cleanProgress[$rel] = $progressCache[$rel];
                 }
-                self::saveCleanCache($user, $cacheFp, $clean);
+                self::saveCleanCache($user, $cacheFp, $clean, $cleanAppend, $cleanProgress);
             }
         }
         $summary = ['ok' => $failure === null, 'changed' => $changed, 'counts' => $total, 'skipped' => $skipped];
@@ -1037,6 +1111,11 @@ final class SecretGuardService
             && preg_match('#/(?:sessions|chats|conversations)/#', '/' . $relative) === 1;
     }
 
+    private static function isAppendOnlyTextArtifact(string $relative): bool
+    {
+        return self::isTextArtifact($relative) && preg_match('/\.(?:jsonl|log|out)$/iD', $relative) === 1;
+    }
+
     private static function isPotentialSqlitePath(string $relative): bool
     {
         $base = basename($relative);
@@ -1076,19 +1155,32 @@ final class SecretGuardService
         return $header === "SQLite format 3\0";
     }
 
-    /** @param array<string,string> $known @param array<string,int> $stat */
-    private static function scrubTextFile(string $file, array $known, array $stat, bool $fields = false): array
-    {
+    /** @param array<string,string> $known @param array<string,int> $stat @param array<string,true>|null $knownValues */
+    private static function scrubTextFile(
+        string $file,
+        array $known,
+        array $stat,
+        bool $fields = false,
+        ?array $knownValues = null,
+        string $hmacKey = '',
+        ?array $resume = null
+    ): array {
         $tmp = @tempnam(dirname($file), '.secret-guard-');
         if ($tmp === false) return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'stage_write_failed'];
-        $result = self::redactTextFileToPath($file, $tmp, $known, $stat, $fields);
+        $result = self::redactTextFileToPath($file, $tmp, $known, $stat, $fields, $knownValues, $hmacKey, $resume);
         if (empty($result['ok'])) {
             @unlink($tmp);
-            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => self::deadlineExceeded() ? 'scrub_deadline_exceeded' : 'text_read_failed'];
+            return [
+                'ok' => false,
+                'changed' => false,
+                'counts' => [],
+                'error' => (string)($result['error'] ?? (self::deadlineExceeded() ? 'scrub_deadline_exceeded' : 'text_read_failed')),
+                'progress' => $result['progress'] ?? null,
+            ];
         }
         if (empty($result['changed'])) {
             @unlink($tmp);
-            return ['ok' => true, 'changed' => false, 'counts' => []];
+            return ['ok' => true, 'changed' => false, 'counts' => [], 'source_hmac' => $result['source_hmac'] ?? null];
         }
         $current = self::fileStat($file);
         if ($current === false || $current['ino'] !== $stat['ino'] || $current['size'] !== $stat['size'] || $current['mtime'] !== $stat['mtime']) {
@@ -1097,65 +1189,149 @@ final class SecretGuardService
         }
         $ok = self::restoreFileMetadata($tmp, $stat) && @rename($tmp, $file);
         if (!$ok) @unlink($tmp);
-        return ['ok' => $ok, 'changed' => $ok, 'counts' => $ok ? $result['counts'] : [], 'error' => $ok ? '' : 'stage_write_failed'];
+        return [
+            'ok' => $ok,
+            'changed' => $ok,
+            'counts' => $ok ? $result['counts'] : [],
+            'error' => $ok ? '' : 'stage_write_failed',
+            'source_hmac' => $result['source_hmac'] ?? null,
+        ];
     }
 
     /** Stream one line at a time. A PEM block is held only until its end marker. */
-    private static function redactTextFileToPath(string $file, string $output, array $known, array $stat, bool $fields = false): array
-    {
+    private static function redactTextFileToPath(
+        string $file,
+        string $output,
+        array $known,
+        array $stat,
+        bool $fields = false,
+        ?array $knownValues = null,
+        string $hmacKey = '',
+        ?array $resume = null
+    ): array {
         $in = @fopen($file, 'rb');
         $out = @fopen($output, 'wb');
         if (!$in || !$out) {
             if (is_resource($in)) fclose($in);
             if (is_resource($out)) fclose($out);
-            return ['ok' => false, 'changed' => false, 'counts' => []];
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'text_read_failed'];
         }
+        $values = $knownValues ?? self::knownSecretValues($known);
+        $hash = $hmacKey !== '' ? hash_init('sha256', HASH_HMAC, $hmacKey) : null;
+        $processedOffset = 0;
+        if (is_array($resume) && $hash !== null) {
+            $resumeOffset = max(0, (int)($resume['offset'] ?? 0));
+            $remaining = $resumeOffset;
+            if ($resumeOffset < 1 || $resumeOffset >= (int)$stat['size'] || strlen((string)($resume['hmac'] ?? '')) !== 64) {
+                fclose($in);
+                fclose($out);
+                return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'progress_invalid'];
+            }
+            while ($remaining > 0) {
+                $chunk = fread($in, min(65536, $remaining));
+                if (!is_string($chunk) || $chunk === '') {
+                    fclose($in);
+                    fclose($out);
+                    return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'progress_invalid'];
+                }
+                hash_update($hash, $chunk);
+                $written = 0;
+                while ($written < strlen($chunk)) {
+                    $n = @fwrite($out, substr($chunk, $written, 65536));
+                    if (!is_int($n) || $n < 1) {
+                        fclose($in);
+                        fclose($out);
+                        return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'text_read_failed'];
+                    }
+                    $written += $n;
+                }
+                $remaining -= strlen($chunk);
+            }
+            $prefixHmac = hash_final(hash_copy($hash));
+            if (!hash_equals((string)$resume['hmac'], $prefixHmac)) {
+                fclose($in);
+                fclose($out);
+                return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'progress_invalid'];
+            }
+            $processedOffset = $resumeOffset;
+        } elseif ($resume !== null) {
+            fclose($in);
+            fclose($out);
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'progress_invalid'];
+        }
+
         $counts = [];
         $changed = false;
         $pem = '';
         $inPem = false;
         $ok = true;
+        $expired = false;
         while (!feof($in)) {
-            if (self::deadlineExceeded()) { $ok = false; break; }
+            if (self::deadlineExceeded()) { $ok = false; $expired = true; break; }
             $line = fgets($in);
             if ($line === false) {
                 if (!feof($in)) $ok = false;
                 break;
             }
-            if (self::deadlineExceeded()) { $ok = false; break; }
+            if (self::deadlineExceeded()) { $ok = false; $expired = true; break; }
+            $lineEnd = ftell($in);
             if ($inPem) {
                 $pem .= $line;
-                if (preg_match('/-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/', $line) === 1) {
-                    $ok = self::writeRedactedChunk($out, $pem, $known, $counts, $changed, $fields);
+                if (strpos($line, '-----END ') !== false && preg_match('/-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/', $line) === 1) {
+                    $ok = self::writeRedactedChunk($out, $pem, $values, $counts, $changed, $fields);
+                    if ($ok && $hash !== null) hash_update($hash, $pem);
                     $pem = '';
                     $inPem = false;
+                    if ($ok) $processedOffset = is_int($lineEnd) ? $lineEnd : $processedOffset;
                     if (!$ok) break;
                 }
                 continue;
             }
-            if (preg_match('/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/', $line) === 1
-                && preg_match('/-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/', $line) !== 1) {
+            if (strpos($line, '-----BEGIN ') !== false && preg_match('/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/', $line) === 1
+                && (strpos($line, '-----END ') === false || preg_match('/-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/', $line) !== 1)) {
                 $pem = $line;
                 $inPem = true;
                 continue;
             }
-            $ok = self::writeRedactedChunk($out, $line, $known, $counts, $changed, $fields);
+            $ok = self::writeRedactedChunk($out, $line, $values, $counts, $changed, $fields);
+            if ($ok && $hash !== null) hash_update($hash, $line);
+            if ($ok) $processedOffset = is_int($lineEnd) ? $lineEnd : $processedOffset;
             if (!$ok) break;
         }
-        if ($ok && $inPem) $ok = self::writeRedactedChunk($out, $pem, $known, $counts, $changed, $fields);
-        if (self::deadlineExceeded()) $ok = false;
+        if ($ok && $inPem) {
+            $ok = self::writeRedactedChunk($out, $pem, $values, $counts, $changed, $fields);
+            if ($ok && $hash !== null) hash_update($hash, $pem);
+            if ($ok) $processedOffset = is_int(ftell($in)) ? (int)ftell($in) : $processedOffset;
+        }
+        if (!$expired && self::deadlineExceeded()) { $ok = false; $expired = true; }
         if (!fflush($out)) $ok = false;
         fclose($in);
         fclose($out);
         $after = self::fileStat($file);
-        if ($after === false || $after['ino'] !== $stat['ino'] || $after['size'] !== $stat['size'] || $after['mtime'] !== $stat['mtime']) $ok = false;
-        return ['ok' => $ok, 'changed' => $changed, 'counts' => $counts];
+        if ($after === false || $after['ino'] !== $stat['ino'] || $after['size'] !== $stat['size'] || $after['mtime'] !== $stat['mtime']) {
+            $ok = false;
+            $error = 'text_changed_during_scan';
+        } else {
+            $error = $expired ? 'scrub_deadline_exceeded' : 'text_read_failed';
+        }
+        $progress = null;
+        if (!$ok && $expired && !$changed && !$inPem && $hash !== null && $processedOffset > 0) {
+            $progress = ['offset' => $processedOffset, 'hmac' => hash_final(hash_copy($hash))];
+        }
+        return [
+            'ok' => $ok,
+            'changed' => $changed,
+            'counts' => $counts,
+            'error' => $ok ? '' : $error,
+            'progress' => $progress,
+            'source_hmac' => ($ok && $hash !== null) ? hash_final($hash) : null,
+        ];
     }
 
-    /** @param array<string,int> $counts */
-    private static function writeRedactedChunk($out, string $chunk, array $known, array &$counts, bool &$changed, bool $fields = false): bool
+    /** @param array<string,true> $values @param array<string,int> $counts */
+    private static function writeRedactedChunk($out, string $chunk, array $values, array &$counts, bool &$changed, bool $fields = false): bool
     {
-        $redacted = self::redactText($chunk, $known, $fields);
+        $redacted = self::redactTextWithValues($chunk, $values, $fields);
         if ($redacted['text'] !== $chunk) $changed = true;
         foreach ($redacted['counts'] as $type => $count) $counts[$type] = ($counts[$type] ?? 0) + $count;
         $length = strlen($redacted['text']);
@@ -1512,14 +1688,8 @@ final class SecretGuardService
         return self::$scrubStartedAt !== null && self::now() - self::$scrubStartedAt >= $limit;
     }
 
-    /**
-     * #1067: the fingerprint of everything a clean scan depends on: this file and
-     * RedactionService (the patterns), and the known secret values. It is a keyed
-     * hash (HMAC-SHA256 with a random per-server key, mode 600), so the cache file
-     * never holds a value or a plain hash of one. Null when no key can be made:
-     * then nothing is cached and every file is scanned.
-     */
-    private static function cleanCacheFingerprint(array $known): ?string
+    /** The random, private key for cache fingerprints and file-prefix proofs. */
+    private static function cleanCacheKey(): ?string
     {
         $dir = rtrim(SecretPaths::stateRoot(), '/');
         $keyFile = $dir . '/secret-guard-cache.key';
@@ -1533,13 +1703,30 @@ final class SecretGuardService
                 fclose($fp);
             }
             $key = @file_get_contents($keyFile);
-            if (!is_string($key) || strlen($key) !== 64) return null;
+            if (!is_string($key) || preg_match('/^[a-f0-9]{64}$/D', $key) !== 1) return null;
         }
+        return $key;
+    }
+
+    /**
+     * HMAC only the rules that affect the result. Unrelated service edits do
+     * not force another scan. Known values and file-prefix proofs stay keyed.
+     */
+    private static function cleanCacheFingerprint(array $known, ?string &$cacheKey = null): ?string
+    {
+        $cacheKey = self::cleanCacheKey();
+        if ($cacheKey === null) return null;
         $values = array_map('strval', array_values($known));
         sort($values, SORT_STRING);
-        $code = (string)@hash_file('sha256', __FILE__);
-        $patterns = (string)@hash_file('sha256', (string)(new \ReflectionClass(RedactionService::class))->getFileName());
-        return hash_hmac('sha256', 'v1' . "\0" . $code . "\0" . $patterns . "\0" . implode("\0", $values), $key);
+        $rules = json_encode([
+            self::REDACTION_RULE_VERSION,
+            self::REDACTION_PATTERNS,
+            self::REDACTION_PATTERN_MARKERS,
+            self::SECRET_FIELD_KEYS,
+            RedactionService::MIN_VALUE_LEN,
+        ], JSON_UNESCAPED_SLASHES);
+        if (!is_string($rules)) return null;
+        return hash_hmac('sha256', 'v2' . "\0" . $rules . "\0" . implode("\0", $values), $cacheKey);
     }
 
     /**
@@ -1563,15 +1750,31 @@ final class SecretGuardService
         return rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-clean-' . $safe . '.json';
     }
 
-    /** @return array<string,string> relative path => "size:mtime" of a file found clean */
+    /** @return array{files:array<string,string>,append:array<string,array{size:int,hmac:string}>,progress:array<string,array{offset:int,hmac:string}>} */
     private static function loadCleanCache(string $user, string $fingerprint): array
     {
         $raw = @file_get_contents(self::cleanCachePath($user));
         $data = is_string($raw) ? json_decode($raw, true) : null;
-        if (!is_array($data) || ($data['fp'] ?? '') !== $fingerprint || !is_array($data['files'] ?? null)) return [];
-        $out = [];
+        if (!is_array($data) || ($data['v'] ?? 0) !== 2 || ($data['fp'] ?? '') !== $fingerprint || !is_array($data['files'] ?? null)) {
+            return ['files' => [], 'append' => [], 'progress' => []];
+        }
+        $out = ['files' => [], 'append' => [], 'progress' => []];
         foreach ($data['files'] as $rel => $sig) {
-            if (is_string($rel) && is_string($sig) && preg_match('/^\d+:\d+(?:;(?:\d+:\d+|-)){0,2}\|(?:\d+:\d+(?:;(?:\d+:\d+|-)){0,2})?$/D', $sig) === 1) $out[$rel] = $sig;
+            if (is_string($rel) && is_string($sig) && preg_match('/^\d+:\d+(?:;(?:\d+:\d+|-)){0,2}\|(?:\d+:\d+(?:;(?:\d+:\d+|-)){0,2})?$/D', $sig) === 1) {
+                $out['files'][$rel] = $sig;
+            }
+        }
+        foreach (($data['append'] ?? []) as $rel => $proof) {
+            if (is_string($rel) && is_array($proof) && (int)($proof['size'] ?? 0) > 0
+                && preg_match('/^[a-f0-9]{64}$/D', (string)($proof['hmac'] ?? '')) === 1) {
+                $out['append'][$rel] = ['size' => (int)$proof['size'], 'hmac' => (string)$proof['hmac']];
+            }
+        }
+        foreach (($data['progress'] ?? []) as $rel => $progress) {
+            if (is_string($rel) && is_array($progress) && (int)($progress['offset'] ?? 0) > 0
+                && preg_match('/^[a-f0-9]{64}$/D', (string)($progress['hmac'] ?? '')) === 1) {
+                $out['progress'][$rel] = ['offset' => (int)$progress['offset'], 'hmac' => (string)$progress['hmac']];
+            }
         }
         return $out;
     }
@@ -1598,12 +1801,12 @@ final class SecretGuardService
         @unlink(self::sweepProgressPath($user));
     }
 
-    /** @param array<string,string> $files */
-    private static function saveCleanCache(string $user, string $fingerprint, array $files): void
+    /** @param array<string,string> $files @param array<string,array{size:int,hmac:string}> $append @param array<string,array{offset:int,hmac:string}> $progress */
+    private static function saveCleanCache(string $user, string $fingerprint, array $files, array $append, array $progress): void
     {
         $path = self::cleanCachePath($user);
         $tmp = $path . '.tmp-' . getmypid();
-        $json = json_encode(['v' => 1, 'fp' => $fingerprint, 'files' => $files], JSON_UNESCAPED_SLASHES);
+        $json = json_encode(['v' => 2, 'fp' => $fingerprint, 'files' => $files, 'append' => $append, 'progress' => $progress], JSON_UNESCAPED_SLASHES);
         if (!is_string($json) || @file_put_contents($tmp, $json, LOCK_EX) === false) { @unlink($tmp); return; }
         @chmod($tmp, 0600);
         if (!@rename($tmp, $path)) @unlink($tmp);
@@ -1691,6 +1894,126 @@ final class SecretGuardService
         return $live === null ? null : $portable . '|' . $live;
     }
 
+    /** Scan an appended tail after a keyed proof confirms that its old prefix is unchanged. */
+    private static function scanAppendedTextFile(
+        string $file,
+        array $knownValues,
+        array $stat,
+        bool $fields,
+        array $proof,
+        string $hmacKey
+    ): array {
+        $oldSize = (int)($proof['size'] ?? 0);
+        if ($oldSize < 1 || $oldSize >= (int)$stat['size'] || strlen((string)($proof['hmac'] ?? '')) !== 64) {
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'append_untrusted'];
+        }
+        $in = @fopen($file, 'rb');
+        if (!$in) return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'text_read_failed'];
+        $hash = hash_init('sha256', HASH_HMAC, $hmacKey);
+        $remaining = $oldSize;
+        while ($remaining > 0) {
+            if (self::deadlineExceeded()) {
+                fclose($in);
+                return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'scrub_deadline_exceeded'];
+            }
+            $chunk = fread($in, min(1048576, $remaining));
+            if (!is_string($chunk) || $chunk === '') {
+                fclose($in);
+                return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'append_untrusted'];
+            }
+            hash_update($hash, $chunk);
+            $remaining -= strlen($chunk);
+        }
+        if (!hash_equals((string)$proof['hmac'], hash_final(hash_copy($hash)))) {
+            fclose($in);
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'append_untrusted'];
+        }
+        if ($fields && self::lastLineMayHoldSecretField($in, $oldSize)) {
+            fclose($in);
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'append_untrusted'];
+        }
+
+        $overlap = 64;
+        foreach (array_keys($knownValues) as $value) $overlap = max($overlap, strlen($value));
+        $scanStart = max(0, $oldSize - $overlap);
+        if (fseek($in, $scanStart) !== 0) {
+            fclose($in);
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'append_untrusted'];
+        }
+        while (!feof($in)) {
+            if (self::deadlineExceeded()) {
+                fclose($in);
+                return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'scrub_deadline_exceeded'];
+            }
+            $lineStart = ftell($in);
+            $line = fgets($in);
+            if ($line === false) {
+                if (!feof($in)) {
+                    fclose($in);
+                    return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'text_read_failed'];
+                }
+                break;
+            }
+            if (self::deadlineExceeded()) {
+                fclose($in);
+                return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'scrub_deadline_exceeded'];
+            }
+            $checked = self::redactTextWithValues($line, $knownValues, $fields);
+            if ($checked['text'] !== $line) {
+                fclose($in);
+                return ['ok' => true, 'changed' => true, 'counts' => $checked['counts']];
+            }
+            $lineEnd = ftell($in);
+            if ($hash !== null && is_int($lineStart) && is_int($lineEnd) && $lineEnd > $oldSize) {
+                $skip = max(0, $oldSize - $lineStart);
+                hash_update($hash, substr($line, $skip));
+            }
+        }
+        if (self::deadlineExceeded()) {
+            fclose($in);
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'scrub_deadline_exceeded'];
+        }
+        fclose($in);
+        $after = self::fileStat($file);
+        if ($after === false || $after['ino'] !== $stat['ino'] || $after['size'] !== $stat['size'] || $after['mtime'] !== $stat['mtime']) {
+            return ['ok' => false, 'changed' => false, 'counts' => [], 'error' => 'text_changed_during_scan'];
+        }
+        return ['ok' => true, 'changed' => false, 'counts' => [], 'source_hmac' => hash_final($hash)];
+    }
+
+    /** A field key in the unfinished last line can become a match after append. */
+    private static function lastLineMayHoldSecretField($in, int $end): bool
+    {
+        if ($end < 1 || fseek($in, 0) !== 0) return true;
+        $position = $end;
+        $lineStart = 0;
+        while ($position > 0) {
+            $chunkStart = max(0, $position - 65536);
+            if (fseek($in, $chunkStart) !== 0) return true;
+            $chunk = fread($in, $position - $chunkStart);
+            if (!is_string($chunk)) return true;
+            $newline = strrpos($chunk, "\n");
+            if ($newline !== false) {
+                $lineStart = $chunkStart + $newline + 1;
+                break;
+            }
+            $position = $chunkStart;
+        }
+        $keys = implode('|', array_map(static fn(string $key): string => preg_quote($key, '~'), self::SECRET_FIELD_KEYS));
+        if (fseek($in, $lineStart) !== 0) return true;
+        $carry = '';
+        $remaining = $end - $lineStart;
+        while ($remaining > 0) {
+            $chunk = fread($in, min(65536, $remaining));
+            if (!is_string($chunk) || $chunk === '') return true;
+            $probe = $carry . $chunk;
+            if (preg_match('~(?:' . $keys . ')~i', $probe) === 1) return true;
+            $carry = substr($probe, -32);
+            $remaining -= strlen($chunk);
+        }
+        return false;
+    }
+
     private static function cleanSignature(string $file, bool $database, bool $forRecord): ?string
     {
         $parts = [];
@@ -1735,6 +2058,18 @@ final class SecretGuardService
         @unlink(self::saveFailureMarker($user));
     }
 
+    /**
+     * #1364: remove a save card that an older version made with its old text. Its marker goes too, so a fault that is
+     * still there makes a card with the new text. The caller passes only a card without the healthCard mark.
+     */
+    public static function dropOldSaveCard(string $opId): bool
+    {
+        if (preg_match('/^secret_guard_save_([0-9a-f]{24})$/D', $opId, $m) !== 1) return false;
+        ActivityService::dismiss($opId);
+        @unlink(rtrim(SecretPaths::stateRoot(), '/') . '/secret-guard-save-failure-' . $m[1] . '.json');
+        return true;
+    }
+
     private static function saveFailureActivityId(string $user): string
     {
         return 'secret_guard_save_' . substr(hash('sha256', $user !== '' ? $user : 'root'), 0, 24);
@@ -1752,19 +2087,42 @@ final class SecretGuardService
         $root = dirname($marker);
         if (!is_dir($root) && !@mkdir($root, 0700, true)) return;
         $safeName = self::redactText($relative, self::knownSecrets())['text'];
-        $message = 'Secret check failed for ' . $safeName . ': ' . self::failureReason($reason) . '. The next scheduled save will try again.';
+        $scheduled = false;
+        try {
+            // Only a home on a flash drive is saved on a timer; a home in plain folders has no scheduled save.
+            $scheduled = FileStorage::backendForPath((string)StoragePathResolver::homePersistPath($user))['supportsBake'];
+        } catch (\Throwable $e) {
+            $scheduled = false;
+        }
+        $title = $scheduled ? 'Changes in your home are not saved yet' : 'The secret check needs attention';
+        $message = self::failureNoticeText($reason) . ($scheduled
+            ? ' The plugin tries again at the next save.'
+            : ' Review the details, then try again.');
         try {
             if (class_exists(ActivityService::class)) {
-                ActivityService::fail(self::saveFailureActivityId($user), $message, 'Fix the file or storage issue, then wait for the next scheduled save.', [
+                ActivityService::fail(self::saveFailureActivityId($user), $message, 'Review the details and try again.', [
                     'type' => 'storage',
-                    'label' => 'Home save needs attention',
-                    'meta' => ['tool' => 'secret_guard', 'kind' => 'notice', 'user' => $user],
+                    'label' => $title,
+                    'meta' => [
+                        'tool' => 'secret_guard', 'kind' => 'notice', 'user' => $user,
+                        'healthCard' => true, 'tone' => 'attention', 'text' => $message, 'action' => '',
+                        'details' => [
+                            ['label' => 'File', 'value' => $safeName, 'mono' => true],
+                            ['label' => 'Cause', 'value' => $reason],
+                        ],
+                    ],
                 ]);
             }
             @file_put_contents($marker, json_encode(['file' => $safeName, 'reason' => $reason, 'at' => self::now()], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
         } catch (\Throwable $e) {
             if (class_exists(LogService::class)) LogService::log('secret guard failure notice could not be recorded', LogService::LOG_WARN, 'SecretGuardService');
         }
+    }
+
+    private static function failureNoticeText(string $reason): string
+    {
+        if ($reason === 'scrub_deadline_exceeded') return 'The check for saved secrets took too long.';
+        return 'The check for saved secrets did not finish. ' . ucfirst(self::failureReason($reason)) . '.';
     }
 
     private static function failureReason(string $reason): string
@@ -1864,12 +2222,14 @@ final class SecretGuardService
         $summaryText = 'Secret guard ' . $scope . ': ' . $matches . ' match(es) in ' . count($changedAll) . ' file(s)';
         if ($skippedAll !== []) $summaryText .= '; ' . count($skippedAll) . ' skipped';
         $error = (string)($summary['error'] ?? '');
-        if (!$ok) $summaryText .= '; save refused' . ($error !== '' ? ': ' . $error : '');
-        $data = ['scope' => $scope, 'counts' => $counts, 'changed' => $changed, 'skipped' => $skipped, 'ok' => $ok];
+        if (!$ok) $summaryText .= ($scope === 'backup' ? '; backup check stopped' : '; save refused') . ($error !== '' ? ': ' . $error : '');
+        $data = ['scope' => $scope, 'user' => $user, 'counts' => $counts, 'changed' => $changed, 'skipped' => $skipped, 'ok' => $ok];
         if ($error !== '') $data['error'] = $error;
         try {
             if (class_exists(EventLedger::class)) EventLedger::append('secret_guard.scrubbed', [], $summaryText, $data, ['type' => 'system', 'user' => 'secret-guard']);
-            if (!$ok && $scope === 'snapshot') {
+            if (!$ok && $scope === 'backup') {
+                // The backup's own health card reads this event. A backup scrub must not create a save card.
+            } elseif (!$ok && $scope === 'snapshot') {
                 $relative = (string)($skipped[0] ?? 'home');
                 self::raiseSaveFailure($user, $relative, $error !== '' ? $error : 'text_redaction_failed');
             } elseif (!$ok) {

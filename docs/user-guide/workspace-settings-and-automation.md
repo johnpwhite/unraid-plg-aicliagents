@@ -301,16 +301,18 @@ When a new version of the plugin is installed, the page shows "A new version was
 
 Use a schedule when you know the time, for example when a usage quota resets.
 
-1. Open the "..." menu of a running workspace. Choose **Continue later…**.
+1. Open the "..." menu of a running workspace. Choose **Continue later**. The row names its next planned time. When that time has passed, the label reads **Continue later (overdue)**. Its tooltip gives the planned time and says whether the plan waits for a usage limit, waits for the agent to become ready, or starts within a minute.
 2. In the dialog **Schedule continue**, set **When**. The start value is 5 hours from now.
 3. Set **Repeat** to **Once**, **Every day** or **Every week**. Press **Schedule**.
 4. Expect: "Scheduled Continue updated. See the Activity tray." The dialog closes after about two seconds. A clock tag shows on the row.
 
-A time in the past is refused ("Pick a future time"). A workspace can hold up to 20 schedules that you add. A new schedule never replaces an old one. Point at the tag to read the next time, the repeat and how many schedules there are. Press the tag to open the dialog. It lists every schedule with its time, its repeat and its reason, if it has one. Press **Remove** to delete one schedule. Press **Edit** on a schedule that you added, change the time or the repeat, and press **Update schedule**. Press **Cancel schedule** (**Cancel all schedules** when there are several) to delete all of them. An agent can add schedules for its own workspace and for the sub-agents it started, but not for any other workspace. The dialog marks a schedule from an agent with "set by an agent", and you can remove it like your own. When an agent's schedule fires, the text starts with a tag that names the agent, for example "[from Builder (s1a2b3)]". When it gives a reason, the tag is followed by "[Scheduled: reason]".
+A time in the past is refused ("Pick a future time"). A workspace can hold up to 20 schedules that you add. A new schedule never replaces an old one. Point at the tag to read the next time and why it waits. Press the tag to open the dialog. It lists every pending schedule with its time, repeat, source and wait reason. Press **Remove** to delete one schedule. Press **Edit** on a schedule that you added, change the time or the repeat, and press **Update schedule**. Press **Cancel schedule** (**Cancel all schedules** when there are several) to delete all of them. An agent can add schedules for its own workspace and for the sub-agents it started, but not for any other workspace. The dialog identifies the source in plain words. When an agent's schedule fires, the text starts with a tag that names the agent. When it gives a reason, the tag is followed by that reason.
 
 When several schedules are due at the same time, the plugin types one for each workspace in each check, the oldest first. The others follow in the next check.
 
-At the set time, the plugin types the message as carefully as **Continue now**. It never types into a question or a busy agent. If the agent is not ready, it tries again every minute for up to 15 minutes. Then it gives up, and the Activity tray says so. A one-time schedule ends after it fires. A daily or weekly schedule moves to the next time. If the workspace is closed, the plugin starts and resumes it, but only when **Restart all saved workspaces** is on for that agent. A run that is more than 6 hours late is dropped, with a note in the Activity tray. Schedules survive a server restart and a plugin upgrade.
+At the set time, the plugin types the message as carefully as **Continue now**. It never types into a question or a busy agent. If a plan waits behind a usage limit, it stays due and fires after the limit clears, even when more than six hours pass. A one-time schedule ends after it fires. A daily or weekly schedule moves to the next time. If the workspace is closed, the plugin starts and resumes it, but only when **Restart all saved workspaces** is on for that agent. A plan missed for more than six hours for another reason is skipped. The Activity tray says it was missed by more than 6 hours, so it was not sent. Schedules survive a server restart and a plugin upgrade.
+
+After **Continue now** succeeds, the page asks which overdue or near-term plans to clear. It lists plans that are overdue or due within 24 hours. It checks overdue one-time plans by default. It leaves future plans and repeating plans unchecked. Select **Clear selected** to remove checked plans, or **Keep all** to leave every plan in place. Escape or a click outside keeps all plans. A plan that fires before you clear it is already gone and does not cause an error.
 
 #### The usage limit
 
@@ -426,7 +428,7 @@ The plugin saves the values of a workspace in files that belong to the pair of a
 | The key icon is a clipboard. | SSH is off in Unraid, or no key is registered. | Turn SSH on and add a key. |
 | A workspace did not return after a restart. | You closed it with **Close**. Or **Restart all saved workspaces** is off. Or no conversation exists and **Start fresh if no resume** is off. Or an upgrade of the agent waits. | Use a favourite, or check the switches on the **Terminal** chip. |
 | No continue message came after a restart. | **Continue after a restart** is off, the agent was not idle, or the page was only loaded. | Choose **Continue now** in the row menu. |
-| A schedule did not fire. | The agent was busy for 15 minutes, or the time was more than 6 hours past. | Read the Activity tray. Set a new time. |
+| A schedule did not fire. | The agent was busy, or the plan was more than six hours late for a reason other than a usage limit. | Read the Activity tray. Set a new time if you still need it. |
 | **Check screen now** says "Would hold". | A block rule matches, or the screen is not an idle prompt. | Read the reason. Turn off a rule if the prompt is safe. |
 | An agent says its input was deferred. | The target terminal was not idle. | Try again when the target waits at its prompt. |
 
@@ -447,6 +449,8 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 
 <details>
 <summary>Change history</summary>
+
+- **2026-12-16** — Continue now asks whether to clear overdue or near-term plans. A plan held by a usage limit stays due until the limit clears; stale plans use a cause-neutral message. Spec `docs/specs/DRAWER_JOBS_AND_PLANNED_CONTINUES.md`, issue #1361.
 
 - **2026-12-11** — A workspace that reaches the OpenCode Go weekly limit now shows a notice and holds automatic messages; a question that OpenCode 2 asks is never answered by a plugin notice. Spec `docs/specs/QUOTA_INJECTION_HOLD.md`, issue #1290.
 - **2026-12-08** — A Claude Code workspace that shows its limit message ("resets 5am") now gets a continue at the reset time; only Claude's own automatic wait still gets none. Spec `docs/specs/SCHEDULED_CONTINUE.md`, issue #1241.

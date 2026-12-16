@@ -66,12 +66,18 @@ class HealthService {
             if ($age >= 0 && $age < self::ttl()) {
                 $cached = json_decode((string)@file_get_contents($cachePath), true);
                 if (is_array($cached) && isset($cached['overall'], $cached['checks'])) {
+                    if (!isset($cached['cards']) || !is_array($cached['cards'])) {
+                        $cached['cards'] = self::cardsForResult($cached);
+                        AtomicWriteService::writeJson($cachePath, $cached);
+                    }
+                    if (FeatureSwitches::enabled('health')) self::syncCardLifecycle($cached['cards']);
                     return $cached;
                 }
             }
         }
         $result = self::compute();
         AtomicWriteService::writeJson($cachePath, $result);
+        if (FeatureSwitches::enabled('health')) self::syncCardLifecycle($result['cards'] ?? []);
         return $result;
     }
 
@@ -169,13 +175,21 @@ class HealthService {
         } catch (\Throwable $e) {
             $checks['home_cache_ram'] = self::result(self::STATUS_WARN, 'check errored: ' . $e->getMessage());
         }
-        return [
+        foreach ($checks as $name => &$check) {
+            if (!is_array($check)) continue;
+            if (empty($check['code'])) $check['code'] = (string)$name . '_' . (string)($check['status'] ?? self::STATUS_WARN);
+            if (!isset($check['data']) || !is_array($check['data'])) $check['data'] = [];
+        }
+        unset($check);
+        $result = [
             'schema'             => self::SCHEMA_VERSION,
             'overall'            => self::aggregate($checks),
             'checks'             => $checks,
             'generated_at'       => gmdate('Y-m-d\TH:i:s\Z'),
             'generated_at_epoch' => time(),
         ];
+        $result['cards'] = self::cardsForResult($result);
+        return $result;
     }
 
     /** Worst-of aggregation: any fail -> fail, else any warn -> warn, else ok. Pure. */
@@ -229,8 +243,11 @@ class HealthService {
         if ($existing === $fingerprint) {
             return false; // this exact degradation was already notified
         }
-        $severity = ($overall === self::STATUS_FAIL) ? 'alert' : 'warning';
-        self::notify(self::noticeSubject($overall), self::noticeText($result), $severity);
+        $cards = self::cardsForResult($result);
+        foreach ($cards as $card) {
+            $cardSeverity = ($card['risk'] ?? 1) >= 2 ? 'alert' : ((($card['tone'] ?? '') === 'suggestion') ? 'normal' : 'warning');
+            self::notify((string)$card['title'], (string)$card['text'], $cardSeverity, (string)$card['id']);
+        }
         AtomicWriteService::write($path, $fingerprint);
         return true;
     }
@@ -508,15 +525,15 @@ class HealthService {
      */
     public static function evalBackup(bool $anyBackup, int $worstAgeS, int $intervalS, string $worstUser): array {
         if (!$anyBackup) {
-            return self::result(self::STATUS_OK, 'a backup target is set but no backup has run yet');
+            return self::result(self::STATUS_WARN, 'no good backup has finished yet', 'backup_never_completed');
         }
         $thresholdS = $intervalS > 0 ? ($intervalS * 2) : (7 * 86400);
         if ($worstAgeS > $thresholdS) {
             $days = round($worstAgeS / 86400, 1);
             $who  = $worstUser !== '' ? "$worstUser's" : 'the';
-            return self::result(self::STATUS_WARN, "$who last home backup was $days day(s) ago");
+            return self::result(self::STATUS_WARN, "$who last home backup was $days day(s) ago", 'backup_stale');
         }
-        return self::result(self::STATUS_OK, 'the newest home backup is within the expected window');
+        return self::result(self::STATUS_OK, 'the newest home backup is within the expected window', 'backup_recent');
     }
 
     /**
@@ -537,13 +554,27 @@ class HealthService {
         return '';
     }
 
-    /** Storage job ledger: any failed job -> warn. @param string[] $states ledger job states */
+    /** Failed non-backup jobs need attention. Backup failures belong on their home card. */
     public static function evalStorageJobs(array $states): array {
-        $failed = count(array_keys($states, 'failed', true));
-        if ($failed > 0) {
-            return self::result(self::STATUS_WARN, "$failed failed storage job(s) in the ledger");
+        $failedJobs = [];
+        $total = 0;
+        foreach ($states as $job) {
+            if (is_array($job)) {
+                if (($job['op'] ?? '') === 'backup') continue;
+                $total++;
+                if (($job['state'] ?? '') === 'failed') $failedJobs[] = $job;
+                continue;
+            }
+            $total++;
+            if ($job === 'failed') $failedJobs[] = ['state' => 'failed'];
         }
-        return self::result(self::STATUS_OK, count($states) . ' ledger job(s), none failed');
+        $failed = count($failedJobs);
+        if ($failed > 0) {
+            return array_merge(self::result(self::STATUS_WARN, "$failed storage job(s) did not finish", 'storage_jobs_failed'), [
+                'data' => ['failed_count' => $failed, 'failed_jobs' => $failedJobs],
+            ]);
+        }
+        return self::result(self::STATUS_OK, "$total storage job(s), none failed", 'storage_jobs_ok', ['failed_count' => 0]);
     }
 
     /**
@@ -919,11 +950,7 @@ class HealthService {
     }
 
     private static function collectStorageJobs(): array {
-        $states = [];
-        foreach (SupervisorService::listJobs(false) as $job) {
-            $states[] = (string)($job['state'] ?? '');
-        }
-        return self::evalStorageJobs($states);
+        return self::evalStorageJobs(SupervisorService::listJobs(false));
     }
 
     /** Reads NchanService's shared push.status.json (its own path/socket test hooks apply here too). */
@@ -1011,6 +1038,9 @@ class HealthService {
 
         $perHome = [];
         $lastRestoreByUser = [];
+        $failedBackupJobs = self::failedBackupJobsByHome();
+        $secretChecks = self::backupSecretFailuresByHome();
+        $backupFailures = self::backupFailureEventsByHome();
         foreach ($users as $u) {
             $u = (string)$u;
             if (!HomeBackupSettingsService::validUser($u)) continue;
@@ -1019,11 +1049,52 @@ class HealthService {
             $status = \AICliAgents\Handlers\StorageHandler::backupStatusFor($u);
             $last = $status['last_backup'] ?? null;
             $ageS = -1;
+            $lastAt = null;
             if (is_array($last)) {
                 $at = strtotime((string)($last['at'] ?? ''));
-                if ($at !== false) $ageS = time() - $at;
+                if ($at !== false) {
+                    $ageS = max(0, time() - $at);
+                    $lastAt = (string)($last['at'] ?? '');
+                }
             }
-            $perHome[$u] = ['ageS' => $ageS, 'intervalS' => self::backupScheduleIntervalSeconds((string)$settings['schedule'])];
+            $schedule = (string)($settings['schedule'] ?? 'off');
+            $lastRun = is_array($status['last_run'] ?? null) ? $status['last_run'] : null;
+            $failedJob = $failedBackupJobs[$u] ?? null;
+            $failureEvent = $backupFailures[$u] ?? null;
+            if ($failedJob === null) {
+                $failedJob = $failureEvent;
+            } elseif (is_array($failedJob) && is_array($failureEvent)) {
+                if (trim((string)($failedJob['reason'] ?? '')) === '' && trim((string)($failureEvent['reason'] ?? '')) !== '') {
+                    $failedJob['reason'] = $failureEvent['reason'];
+                }
+                if (empty($failedJob['at'])) $failedJob['at'] = $failureEvent['at'] ?? '';
+            }
+            if (is_array($failedJob) && $lastAt !== null) {
+                $lastGoodEpoch = strtotime($lastAt);
+                $failedEpoch = self::timestampEpoch($failedJob['at'] ?? null);
+                if ($lastGoodEpoch !== false && $failedEpoch > 0 && $failedEpoch <= $lastGoodEpoch) $failedJob = null;
+            }
+            if ($failedJob === null && is_array($lastRun) && empty($lastRun['ok'])) {
+                $failedJob = ['reason' => (string)($lastRun['cause'] ?? 'unknown'), 'at' => (string)($lastRun['at'] ?? '')];
+            }
+            $secretCheck = $secretChecks[$u] ?? null;
+            if (is_array($secretCheck) && $lastAt !== null) {
+                $lastGoodEpoch = strtotime($lastAt);
+                $secretEpoch = self::timestampEpoch($secretCheck['at'] ?? null);
+                if ($lastGoodEpoch !== false && $secretEpoch > 0 && $secretEpoch <= $lastGoodEpoch) $secretCheck = null;
+            }
+            $perHome[$u] = [
+                'ageS' => $ageS,
+                'intervalS' => self::backupScheduleIntervalSeconds($schedule),
+                'lastBackupAt' => $lastAt,
+                'schedule' => $schedule,
+                'nextTry' => self::nextBackupTry($schedule),
+                'lastRun' => $lastRun,
+                'running' => is_array($status['running'] ?? null),
+                'failedJob' => $failedJob,
+                'secretCheck' => $secretCheck,
+                'backupPath' => (string)($last['path'] ?? ''),
+            ];
             $restoreStatus = \AICliAgents\Handlers\StorageHandler::restoreStatusFor($u);
             $lastRestoreByUser[$u] = $restoreStatus['last_restore'] ?? null;
         }
@@ -1035,29 +1106,55 @@ class HealthService {
         // independent of the backup-age check below.
         $restoreFailedUser = self::firstFailedRestoreUser($lastRestoreByUser);
         if ($restoreFailedUser !== '') {
-            return self::result(self::STATUS_WARN, "$restoreFailedUser's last restore failed");
+            $backupCheck = self::evalBackupPerHome($perHome);
+            $backupCheck['data']['restore_failed_user'] = $restoreFailedUser;
+            if (($backupCheck['status'] ?? '') === self::STATUS_OK) {
+                $backupCheck['status'] = self::STATUS_WARN;
+                $backupCheck['code'] = 'restore_failed';
+                $backupCheck['message'] = 'a home restore did not finish';
+            }
+            return $backupCheck;
         }
         return self::evalBackupPerHome($perHome);
     }
 
     /**
      * #287: pure — each home judged by evalBackup() against its own schedule
-     * interval; the first warn wins, else the newest-backup ok message (or the
-     * "no backup has run yet" ok when no home with a folder has a snapshot).
+     * interval. Each stale home stays in the returned data for its own card.
      *
      * @param array<string,array{ageS:int,intervalS:int}> $perHome ageS -1 = never backed up
      */
     public static function evalBackupPerHome(array $perHome): array {
-        $anyBackup = false;
+        $homes = [];
         foreach ($perHome as $user => $h) {
-            if ($h['ageS'] < 0) continue;
-            $anyBackup = true;
-            $verdict = self::evalBackup(true, $h['ageS'], $h['intervalS'], (string)$user);
-            if (($verdict['status'] ?? '') === self::STATUS_WARN) return $verdict;
+            $ageS = (int)($h['ageS'] ?? -1);
+            $intervalS = (int)($h['intervalS'] ?? 0);
+            $thresholdS = $intervalS > 0 ? $intervalS * 2 : 7 * 86400;
+            $never = $ageS < 0;
+            // A home with no schedule and no backup is the person's choice: no card.
+            $stale = $never ? (string)($h['schedule'] ?? '') !== 'off' : $ageS > $thresholdS;
+            $homes[(string)$user] = array_merge($h, [
+                'ageS' => $ageS,
+                'intervalS' => $intervalS,
+                'stale' => $stale,
+                'code' => $never ? 'backup_never_completed' : ($stale ? 'backup_stale' : 'backup_recent'),
+            ]);
         }
-        return $anyBackup
-            ? self::result(self::STATUS_OK, 'the newest home backup is within the expected window')
-            : self::evalBackup(false, -1, 0, '');
+        $staleHomes = array_filter($homes, static function ($home) { return !empty($home['stale']); });
+        $firstStaleUser = $staleHomes === [] ? '' : (string)array_key_first($staleHomes);
+        $code = $staleHomes === [] ? 'backup_recent' : (($staleHomes[$firstStaleUser]['ageS'] ?? -1) < 0
+            ? 'backup_never_completed' : 'backup_stale');
+        if ($staleHomes === []) {
+            $message = 'the newest home backup is within the expected window';
+        } elseif (($staleHomes[$firstStaleUser]['ageS'] ?? -1) < 0) {
+            $message = 'backup for ' . $firstStaleUser . ' needs attention';
+        } else {
+            $days = round((int)$staleHomes[$firstStaleUser]['ageS'] / 86400, 1);
+            $message = $firstStaleUser !== '' ? "$firstStaleUser's last home backup was $days day(s) ago" : "the last home backup was $days day(s) ago";
+        }
+        return array_merge(self::result($staleHomes === [] ? self::STATUS_OK : self::STATUS_WARN,
+            $message, $code),
+            ['data' => ['homes' => $homes]]);
     }
 
     /**
@@ -1075,9 +1172,12 @@ class HealthService {
         if (SecretPaths::isUnderBootConfig($homePath)) $kinds[] = 'homes';
         if (SecretPaths::isUnderBootConfig($agentPath)) $kinds[] = 'agents';
         if ($kinds === []) return null;
-        return self::result(self::STATUS_WARN, 'Plugin storage (' . implode(' and ', $kinds) . ') is in '
+        return array_merge(self::result(self::STATUS_WARN, 'Plugin storage (' . implode(' and ', $kinds) . ') is in '
             . SecretPaths::bootConfigRoot() . '. After a reboot the Unraid API can take very long to start, and the array waits for it. '
-            . 'Move it to ' . SecretPaths::bootStorageRoot() . ' on the Storage tab.');
+            . 'Move it to ' . SecretPaths::bootStorageRoot() . ' on the Storage tab.', 'storage_location'), [
+            'data' => ['home_path' => $homePath, 'agent_path' => $agentPath, 'kinds' => $kinds,
+                'recommended_path' => SecretPaths::bootStorageRoot()],
+        ]);
     }
 
     private static function collectFavourites(): ?array {
@@ -1092,6 +1192,367 @@ class HealthService {
         if (strncmp($schedule, 'daily:', 6) === 0) return 86400;
         if (strncmp($schedule, 'weekly:', 7) === 0) return 7 * 86400;
         return 0;
+    }
+
+    /** The next local scheduled backup, or an empty string when the schedule is off or invalid. */
+    public static function nextBackupTry(string $schedule, ?int $now = null): string {
+        $now ??= time();
+        $zone = new \DateTimeZone(date_default_timezone_get());
+        $current = (new \DateTimeImmutable('@' . $now))->setTimezone($zone);
+        if (preg_match('/^daily:([01]\d|2[0-3]):([0-5]\d)$/D', $schedule, $m) === 1) {
+            $next = $current->setTime((int)$m[1], (int)$m[2]);
+            if ($next <= $current) $next = $next->modify('+1 day');
+            if ($next->format('Y-m-d') === $current->format('Y-m-d')) $when = 'today';
+            elseif ($next->format('Y-m-d') === $current->modify('+1 day')->format('Y-m-d')) $when = 'tomorrow';
+            else $when = $next->format('l');
+            return $when . ' at ' . $next->format('H:i');
+        }
+        if (preg_match('/^weekly:([0-6]):([01]\d|2[0-3]):([0-5]\d)$/D', $schedule, $m) === 1) {
+            $targetDay = (int)$m[1];
+            $days = ($targetDay - (int)$current->format('w') + 7) % 7;
+            $next = $current->setTime((int)$m[2], (int)$m[3])->modify('+' . $days . ' days');
+            if ($next <= $current) $next = $next->modify('+7 days');
+            if ($next->format('Y-m-d') === $current->format('Y-m-d')) $when = 'today';
+            elseif ($next->format('Y-m-d') === $current->modify('+1 day')->format('Y-m-d')) $when = 'tomorrow';
+            else $when = $next->format('l');
+            return $when . ' at ' . $next->format('H:i');
+        }
+        return '';
+    }
+
+    /** Build the plain-language cards for the health report and Activity tray. Pure. */
+    public static function cardsForResult(array $result): array {
+        $cards = [];
+        $checks = is_array($result['checks'] ?? null) ? $result['checks'] : [];
+        foreach ($checks as $name => $check) {
+            if (!is_array($check) || ($check['status'] ?? self::STATUS_WARN) === self::STATUS_OK || !empty($check['test_run'])) continue;
+            $data = is_array($check['data'] ?? null) ? $check['data'] : [];
+            if ($name === 'backup' && is_array($data['homes'] ?? null)) {
+                $multiHome = count($data['homes']) > 1;
+                foreach ($data['homes'] as $user => $home) {
+                    if (!is_array($home) || empty($home['stale'])) continue;
+                    $cards[] = self::backupCard((string)$user, $home, $multiHome);
+                }
+                if (!empty($data['restore_failed_user'])) {
+                    $user = (string)$data['restore_failed_user'];
+                    $cards[] = [
+                        'id' => 'health_restore_' . self::safeCardPart($user), 'tone' => 'attention',
+                        'title' => 'The restore of ' . ($user === 'root' ? 'your home' : 'the home of ' . $user) . ' did not finish',
+                        'text' => 'The home could not be restored. Check the restore details before you try again.',
+                        'details' => [['label' => 'Home', 'value' => $user]], 'action' => '', 'user' => $user,
+                        'status' => self::STATUS_WARN, 'risk' => 1, 'code' => 'restore_failed',
+                    ];
+                }
+                continue;
+            }
+            if ($name === 'backup') continue; // an older cache has no per-home evidence; do not invent a card
+            $cards[] = self::checkCard((string)$name, $check);
+        }
+        return $cards;
+    }
+
+    /** Dismissal policy is pure so the seven-day and risk-growth rules stay explicit. */
+    public static function cardMayReappear(array $card, array $state, int $now): bool {
+        $dismissedAt = (int)($state['dismissed_at'] ?? 0);
+        if ($dismissedAt <= 0) return true;
+        if (strpos((string)($card['id'] ?? ''), 'health_backup_') === 0) {
+            return $now - $dismissedAt >= 7 * 86400;
+        }
+        return (int)($card['risk'] ?? 1) > (int)($state['dismissed_risk'] ?? 0);
+    }
+
+    public static function toneLabel(string $tone): string {
+        return $tone === 'suggestion' ? 'Suggestion' : ($tone === 'attention' ? 'Needs attention' : '');
+    }
+
+    private static function backupCard(string $user, array $home, bool $multiHome): array {
+        $ageS = (int)($home['ageS'] ?? -1);
+        $never = $ageS < 0;
+        $days = max(1, (int)floor(max(0, $ageS) / 86400));
+        $homeName = (!$multiHome && $user === 'root') ? 'your home' : 'the home of ' . $user;
+        $title = $never
+            ? ((!$multiHome && $user === 'root') ? 'Your home has no backup yet' : 'The home of ' . $user . ' has no backup yet')
+            : 'No backup of ' . $homeName . ' for ' . $days . ' day' . ($days === 1 ? '' : 's');
+        $sentences = [];
+        if ($never) {
+            $sentences[] = 'If the disk fails, you lose your chats and settings.';
+        } else {
+            $at = strtotime((string)($home['lastBackupAt'] ?? ''));
+            if ($at !== false) {
+                $last = self::localTimeText($at);
+                $sentences[] = 'The last good backup is from ' . $last . '.';
+            }
+            $sentences[] = 'If the disk fails, you lose the changes since then.';
+        }
+        $failedJob = is_array($home['failedJob'] ?? null) ? $home['failedJob'] : null;
+        $secretCheck = is_array($home['secretCheck'] ?? null) ? $home['secretCheck'] : null;
+        // One cause in the text: the secret check when it stopped this try, else the failed job. Both are in the details.
+        if ($failedJob !== null || $secretCheck !== null) {
+            $checkAt = self::timestampEpoch($secretCheck['at'] ?? null);
+            $jobAt = self::timestampEpoch($failedJob['at'] ?? null);
+            $useCheck = $secretCheck !== null && ($failedJob === null || $checkAt <= 0 || $jobAt <= 0 || $jobAt - $checkAt < 6 * 3600);
+            $cause = $useCheck ? self::causeText((string)($secretCheck['error'] ?? ''))
+                : self::causeText((string)($failedJob['reason'] ?? $failedJob['cause'] ?? ''));
+            $sentences[] = $cause === self::causeText('') ? 'The last try did not finish. ' . $cause
+                : 'The last try did not finish: ' . lcfirst($cause);
+        }
+        if (!empty($home['running'])) {
+            $sentences[] = 'A backup is running now.';
+        } elseif (($nextTry = trim((string)($home['nextTry'] ?? ''))) !== '') {
+            $sentences[] = 'The next try is ' . $nextTry . '.';
+        }
+        $details = [
+            ['label' => 'Home', 'value' => $user],
+            ['label' => 'Last good backup', 'value' => $never ? 'None' : (self::localTimeText($home['lastBackupAt'] ?? null) ?: 'Time not recorded')],
+        ];
+        if ($failedJob !== null) {
+            $details[] = ['label' => 'Last try', 'value' => self::localTimeText($failedJob['at'] ?? null) ?: 'Time not recorded'];
+            $details[] = ['label' => 'Result', 'value' => 'The backup did not finish'];
+            $causeCode = (string)($failedJob['reason'] ?? $failedJob['cause'] ?? '');
+            $details[] = ['label' => 'Cause', 'value' => self::causeText($causeCode)];
+            $details[] = ['label' => 'Cause code', 'value' => $causeCode !== '' ? $causeCode : 'unknown'];
+        }
+        if ($secretCheck !== null) {
+            $secretCode = (string)($secretCheck['error'] ?? '');
+            $details[] = ['label' => 'Secret check time', 'value' => self::localTimeText($secretCheck['at'] ?? null) ?: 'Time not recorded'];
+            $details[] = ['label' => 'Secret check result', 'value' => 'The check did not finish'];
+            $details[] = ['label' => 'Secret check cause', 'value' => self::causeText($secretCode)];
+            $details[] = ['label' => 'Secret check code', 'value' => $secretCode !== '' ? $secretCode : 'unknown'];
+            if (!empty($secretCheck['file'])) $details[] = ['label' => 'File', 'value' => (string)$secretCheck['file'], 'mono' => true];
+        }
+        if (!empty($home['backupPath'])) $details[] = ['label' => 'Backup folder', 'value' => (string)$home['backupPath'], 'mono' => true];
+        return [
+            'id' => 'health_backup_' . self::safeCardPart($user), 'tone' => 'attention', 'title' => $title,
+            'text' => implode(' ', array_slice($sentences, 0, 4)), 'details' => $details,
+            'action' => !empty($home['running']) ? '' : 'backup_now', 'user' => $user,
+            'status' => self::STATUS_WARN, 'risk' => 1, 'code' => (string)($home['code'] ?? ($never ? 'backup_never_completed' : 'backup_stale')),
+        ];
+    }
+
+    public static function causeText(string $cause): string {
+        return [
+            'supervisor_restart' => 'The plugin restarted before the backup finished.',
+            'scrub_deadline_exceeded' => 'The check for saved secrets took too long.',
+            'secret_guard_failed' => 'The check for saved secrets did not finish.',
+            'secret_guard_sqlite_copy_failed' => 'A saved database could not be checked.',
+            'target_not_ready' => 'The backup drive was not ready.',
+            'target_unavailable' => 'The backup drive was not available.',
+            'rsync_failed' => 'The home could not be copied to the backup drive.',
+            'verify_failed' => 'The copied files did not pass the check.',
+            'bake_failed' => 'The home could not be prepared for backup.',
+            'secret_found' => 'The check found saved secrets in the home.',
+            'unknown' => 'The cause is not known.',
+            '' => 'The cause is not known.',
+        ][$cause] ?? 'The cause is not known.';
+    }
+
+    private static function checkCard(string $name, array $check): array {
+        $status = (string)($check['status'] ?? self::STATUS_WARN);
+        $data = is_array($check['data'] ?? null) ? $check['data'] : [];
+        $labels = [
+            'supervisor' => ['The background service needs attention', 'The service that runs background work may have stopped. Check the Debug Console.'],
+            'manifest' => ['The workspace list needs attention', 'The plugin could not confirm the saved workspace list. Check the Debug Console.'],
+            'mounts' => ['Workspace storage needs attention', 'The plugin found a difference between saved and mounted workspace storage. Review the Storage page.'],
+            'defer_markers' => ['A storage task is waiting', 'A storage task has waited longer than expected. Read its Activity card.'],
+            'disk_space' => ['Server storage is running low', 'The boot drive or temporary storage has little free space. Free space before you start more work.'],
+            'boot_integrity' => ['Saved workspace data needs attention', 'A check found a problem with saved workspace data. Review the health details before you start it.'],
+            'debug_log' => ['The plugin log needs attention', 'The plugin log has grown beyond its normal size. Open the Debug Console and review it.'],
+            'client_errors' => ['The page has reported errors', 'Reload the page. If the errors return, open the Debug Console.'],
+            'storage_jobs' => ['A storage task did not finish', 'Read the failed task in the Activity tray before you try it again.'],
+            'push' => ['Live updates are not reaching this page', 'Reload the page and check the connection to the server.'],
+            'pinned_layers' => ['Old workspace files use boot drive space', 'Review Boot disk space and remove old versions that no workspace uses.'],
+            'home_upper' => ['Home storage uses boot drive space', 'Review the Storage page and move the home storage if needed.'],
+            'agent_versions' => ['An agent update is available', 'Open the Agent Store and update the agent.'],
+            'voice' => ['Speech is not available', 'Check the speech settings and the service connection.'],
+            'voice_input' => ['Voice input is not available', 'Check the voice input settings and the service connection.'],
+            'favourites' => ['Workspace favourites need attention', 'The plugin set aside a damaged favourites file. Review the workspace list.'],
+            'home_cache_ram' => ['A home cache uses server memory', 'Review the Storage settings and free memory if workspaces slow down.'],
+        ];
+        [$title, $text] = $labels[$name] ?? ['A health check needs attention', 'The check found something that needs attention. Open the Debug Console and review its details.'];
+        if ($name === 'storage_location') {
+            $title = 'Your server can start slowly after a reboot';
+            $text = 'The plugin keeps its files in a folder that Unraid reads at each start. Move them to the recommended folder on the same drive.';
+        }
+        $details = [['label' => 'Check', 'value' => $name], ['label' => 'Result', 'value' => (string)($check['message'] ?? '')]];
+        if (isset($check['code']) && (string)$check['code'] !== '') $details[] = ['label' => 'Cause code', 'value' => (string)$check['code']];
+        foreach ($data as $key => $value) {
+            if (is_scalar($value) || $value === null) $shown = (string)($value ?? '');
+            elseif (is_array($value) && array_filter($value, 'is_scalar') === $value && array_is_list($value)) $shown = implode(', ', $value);
+            else $shown = (string)json_encode($value, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            $label = ['home_path' => 'Homes folder', 'agent_path' => 'Agents folder', 'recommended_path' => 'Recommended folder', 'kinds' => 'Files to move'][$key]
+                ?? ucfirst(str_replace('_', ' ', (string)$key));
+            if ($shown !== '') $details[] = ['label' => $label, 'value' => $shown, 'mono' => strpos($shown, '/') !== false];
+        }
+        return [
+            'id' => 'health_' . self::safeCardPart($name), 'tone' => $name === 'storage_location' ? 'suggestion' : 'attention',
+            'title' => $title, 'text' => $text, 'details' => $details,
+            'action' => $name === 'storage_location' ? 'open_storage' : '', 'status' => $status,
+            'risk' => $status === self::STATUS_FAIL ? 2 : ($name === 'storage_location' ? 0 : 1),
+            'code' => (string)($check['code'] ?? $name),
+        ];
+    }
+
+    private static function safeCardPart(string $value): string {
+        $safe = preg_replace('/[^A-Za-z0-9_-]/', '_', $value) ?? '';
+        return trim(substr($safe, 0, 64), '_') ?: 'unknown';
+    }
+
+    private static function timestampEpoch($value): int {
+        if (is_numeric($value)) {
+            $number = (int)$value;
+            return $number > 20000000000 ? (int)floor($number / 1000) : $number;
+        }
+        $parsed = strtotime((string)$value);
+        return $parsed === false ? 0 : $parsed;
+    }
+
+    private static function localTimeText($value): string {
+        $epoch = self::timestampEpoch($value);
+        if ($epoch <= 0) return '';
+        return (new \DateTimeImmutable('@' . $epoch))->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('D j M, H:i');
+    }
+
+    /** Failed supervisor backup jobs, newest per home. */
+    private static function failedBackupJobsByHome(): array {
+        $out = [];
+        foreach (SupervisorService::listJobs(false) as $job) {
+            if (!is_array($job) || ($job['op'] ?? '') !== 'backup' || ($job['state'] ?? '') !== 'failed') continue;
+            $user = '';
+            if (preg_match('#^home/([^/]+)$#D', (string)($job['entity'] ?? ''), $m) === 1) $user = $m[1];
+            if ($user === '') $user = (string)($job['id'] ?? '');
+            if ($user === '') continue;
+            if (!isset($out[$user])) {
+                $out[$user] = [
+                    'reason' => (string)($job['reason'] ?? ''),
+                    'at' => (string)($job['finished_at'] ?? $job['updated_at'] ?? $job['queued_at'] ?? ''),
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /** How many events back the cause of a failed backup is looked for (a busy server writes hundreds a day). */
+    private const CAUSE_EVENTS = 5000;
+
+    /** Latest failed backup event per home; its data holds the recorded cause. */
+    private static function backupFailureEventsByHome(): array {
+        if (!class_exists(EventLedger::class)) return [];
+        try {
+            $head = EventLedger::committedHeadSeq();
+            $read = EventLedger::read(max(0, $head - self::CAUSE_EVENTS), 500, static function ($event) {
+                return is_array($event) && ($event['kind'] ?? '') === 'storage.backup.failed';
+            });
+            $out = [];
+            foreach (($read['events'] ?? []) as $event) {
+                $subject = is_array($event['subject'] ?? null) ? $event['subject'] : [];
+                $user = (string)($subject['user'] ?? '');
+                if ($user === '' && ($subject['type'] ?? '') === 'home') $user = (string)($subject['id'] ?? '');
+                if ($user === '') continue;
+                $data = is_array($event['data'] ?? null) ? $event['data'] : [];
+                $out[$user] = ['reason' => (string)($data['cause'] ?? ''), 'at' => (string)($event['ts'] ?? '')];
+            }
+            return $out;
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    /** Latest failed backup secret check per home. It creates no Activity row of its own. */
+    private static function backupSecretFailuresByHome(): array {
+        if (!class_exists(EventLedger::class)) return [];
+        try {
+            $head = EventLedger::committedHeadSeq();
+            $read = EventLedger::read(max(0, $head - self::CAUSE_EVENTS), 500, static function ($event) {
+                if (!is_array($event) || ($event['kind'] ?? '') !== 'secret_guard.scrubbed') return false;
+                $data = is_array($event['data'] ?? null) ? $event['data'] : [];
+                return ($data['scope'] ?? '') === 'backup' && empty($data['ok']);
+            });
+            $out = [];
+            foreach (($read['events'] ?? []) as $event) {
+                $data = is_array($event['data'] ?? null) ? $event['data'] : [];
+                $user = (string)($data['user'] ?? '');
+                if ($user === '') continue;
+                $skipped = is_array($data['skipped'] ?? null) ? $data['skipped'] : [];
+                $out[$user] = ['error' => (string)($data['error'] ?? ''), 'file' => (string)($skipped[0] ?? ''), 'at' => (string)($event['ts'] ?? '')];
+            }
+            return $out;
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    /** Reconcile sticky Activity rows with the current health conditions and dismissals. */
+    private static function syncCardLifecycle(array $cards): void {
+        if (!class_exists(ActivityService::class)) return;
+        $dir = self::runtimeDir();
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true)) return;
+        $lock = @fopen($dir . '/health.cards.lock', 'c');
+        if ($lock === false) return;
+        $deadline = microtime(true) + 0.5;
+        while (!@flock($lock, LOCK_EX | LOCK_NB)) {
+            if (microtime(true) >= $deadline) { fclose($lock); return; }
+            usleep(10000);
+        }
+        try {
+            $statePath = $dir . '/health.cards.json';
+            $decoded = json_decode((string)@file_get_contents($statePath), true);
+            $state = is_array($decoded) ? $decoded : [];
+            $byId = [];
+            foreach ($cards as $card) {
+                if (!is_array($card) || empty($card['id'])) continue;
+                $byId[(string)$card['id']] = $card;
+            }
+            // Remove the former single, generic health notice after the first new health check.
+            foreach (ActivityService::listAll() as $entry) {
+                $meta = is_array($entry['meta'] ?? null) ? $entry['meta'] : [];
+                if (!empty($meta['healthCard'])) continue;
+                if (SecretGuardService::dropOldSaveCard((string)($entry['opId'] ?? ''))) continue;
+                if (!in_array((string)($meta['noticeKey'] ?? ''), ['health_warning', 'health_fail'], true)) continue;
+                ActivityService::dismiss((string)($entry['opId'] ?? ''));
+            }
+            $now = time();
+            foreach ($state as $id => &$saved) {
+                if (!is_array($saved)) { unset($state[$id]); continue; }
+                $entry = ActivityService::get((string)$id);
+                if (isset($byId[$id])) continue;
+                if ($entry !== null) ActivityService::dismiss((string)$id);
+                unset($state[$id]);
+            }
+            unset($saved);
+            foreach ($byId as $id => $card) {
+                $saved = is_array($state[$id] ?? null) ? $state[$id] : [];
+                $entry = ActivityService::get($id);
+                if ($entry === null && !empty($saved['active'])) {
+                    $saved = ['dismissed_at' => $now, 'dismissed_risk' => (int)($saved['risk'] ?? 0)];
+                }
+                if (isset($saved['dismissed_at']) && !self::cardMayReappear($card, $saved, $now)) {
+                    $state[$id] = $saved;
+                    continue;
+                }
+                $meta = [
+                    'kind' => 'notice', 'healthCard' => true, 'tone' => (string)($card['tone'] ?? 'attention'),
+                    'text' => (string)($card['text'] ?? ''), 'details' => is_array($card['details'] ?? null) ? $card['details'] : [],
+                    'action' => in_array((string)($card['action'] ?? ''), ['backup_now', 'open_storage'], true) ? (string)$card['action'] : '',
+                    'user' => (string)($card['user'] ?? ''), 'healthSig' => hash('sha256', (string)json_encode($card)),
+                ];
+                if ($entry === null || isset($saved['dismissed_at'])) {
+                    ActivityService::register($id, 'system', (string)$card['title'], [
+                        'status' => 'failed', 'progress' => 100, 'step' => '', 'error' => null, 'recovery' => null, 'meta' => $meta,
+                    ]);
+                } elseif (($entry['meta']['healthSig'] ?? '') !== $meta['healthSig']) {
+                    ActivityService::register($id, 'system', (string)$card['title'], [
+                        'status' => 'failed', 'progress' => 100, 'step' => '', 'error' => null, 'recovery' => null, 'meta' => $meta,
+                    ]);
+                }
+                $state[$id] = ['active' => true, 'risk' => (int)($card['risk'] ?? 1)];
+            }
+            AtomicWriteService::writeJson($statePath, $state);
+        } catch (\Throwable $e) {
+            // A tray or state-file fault must not break the health report.
+        } finally {
+            @flock($lock, LOCK_UN);
+            @fclose($lock);
+        }
     }
 
     // ==================================================================
@@ -1117,41 +1578,17 @@ class HealthService {
         return ($e !== false && is_numeric($e) && (int)$e >= 0) ? (int)$e : self::CACHE_TTL_S;
     }
 
-    /** @return string[] "name: status (message)" for every non-ok check */
-    private static function nonOkSummaries(array $result): array {
-        $out = [];
-        foreach (($result['checks'] ?? []) as $name => $c) {
-            if (!is_array($c) || ($c['status'] ?? '') === self::STATUS_OK) continue;
-            $label = ucfirst(str_replace('_', ' ', (string)$name));
-            // The check name is a code word: make it words. The message is kept as it is: it may hold a path or an id.
-            $word = (($c['status'] ?? '') === self::STATUS_FAIL) ? 'failed' : 'needs a look';
-            $msg = trim((string)($c['message'] ?? ''));
-            $out[] = $label . ' ' . $word . ($msg !== '' ? ': ' . $msg : '');
-        }
-        return $out;
-    }
-
-    /** #1315: the subject of the health notice, in plain words. Pure. */
-    public static function noticeSubject(string $overall): string {
-        return $overall === self::STATUS_FAIL
-            ? 'AI CLI Agents: the plugin health check found a problem'
-            : 'AI CLI Agents: the plugin health check found something to look at';
-    }
-
-    /** #1315: the text of the health notice: each check in words, then the next step. Pure. */
-    public static function noticeText(array $result): string {
-        $bad = self::nonOkSummaries($result);
-        return ($bad === [] ? 'Something in the plugin is not working as it should' : implode('; ', $bad))
-            . '. Open the plugin Settings page and read the health report for details.';
-    }
-
     /** #1310: the notice goes through the router. A failed check is urgent (health_fail); a warning is routine (health_warning). */
-    private static function notify(string $subject, string $description, string $severity): void {
-        NoticeRouter::send($severity === 'alert' ? 'health_fail' : 'health_warning', $subject, $description, ['severity' => $severity]);
+    private static function notify(string $subject, string $description, string $severity, string $identity = ''): void {
+        NoticeRouter::send($severity === 'alert' ? 'health_fail' : 'health_warning', $subject, $description,
+            ['severity' => $severity, 'tray' => false, 'identity' => $identity]);
     }
 
-    private static function result(string $status, string $message): array {
-        return ['status' => $status, 'message' => $message];
+    private static function result(string $status, string $message, string $code = '', array $data = []): array {
+        $result = ['status' => $status, 'message' => $message];
+        if ($code !== '') $result['code'] = $code;
+        if ($data !== []) $result['data'] = $data;
+        return $result;
     }
 
     private static function rank(string $status): int {

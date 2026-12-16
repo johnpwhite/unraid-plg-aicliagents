@@ -37,6 +37,8 @@ On a phone, tap the path to open the file.
 2. Expect: a text file opens in an editor window on top of the terminal. The window has a **Save** button, a button that copies the file contents, and a button that copies a bookmark link to the file. A Markdown file also has **Edit**, **Split** and **Preview** buttons.
 3. Press the close button (**X**) to go back to the terminal. If you changed the file, the plugin asks you before it closes the window.
 
+To print the file, press **Print** in the window. The browser's print dialog opens. The whole document prints, over as many pages as it needs, and a wide table fits the paper. Choose "Save as PDF" in the dialog to keep it as a PDF. A long HTML file prints only its first screen.
+
 A file that is not a text file opens in the file browser of Unraid, in a new tab, when it is under `/mnt` or `/boot`. Unraid's file browser opens no other place. Any other file that is not a text file (for example `~/.ssh/known_hosts`) opens in the same editor window, read only: the window shows "Read only: this kind of file can be viewed here but not changed" and has no **Save** button.
 
 A path becomes a link only when the file exists. The terminal asks the server when you point at a line, and it underlines only the paths that are real files. The underline can show a fraction of a second after the pointer arrives. A path with a typo, a file that is gone, a folder, and a place that the plugin does not open (for example, under `/etc`) get no underline. The plugin remembers each answer for a few seconds, so a file that an agent creates becomes a link soon after.
@@ -231,6 +233,7 @@ When the plugin types a fixed notice into an agent (for example, a Relay notice)
 <details>
 <summary>Change history</summary>
 
+- **2026-12-16** — Print in the file window prints every page, and wide tables fit the paper. Spec `docs/specs/FILE_VIEWER_PRINT.md`, issue #1366.
 - **2026-12-12** — A click on a link in a full-screen agent shows a bar with **Open link**, **Copy** and a close button, and no longer fails with "Executable not found: xdg-open". Spec `docs/specs/AGENT_OPEN_LINK.md`, issue #1324.
 - **2026-11-23** — New notices are announced without taking focus from the terminal. Open the Activity tray or another panel to move focus there. Issue #1077.
 - **2026-11-17** — A file that is not a text file and is outside `/mnt` and `/boot` opens read only in the editor window, not on Unraid's file browser page. Issue #1014.

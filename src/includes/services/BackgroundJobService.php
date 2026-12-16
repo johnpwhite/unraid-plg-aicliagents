@@ -155,6 +155,7 @@ final class BackgroundJobService
             $normalCwd = ShfsGuard::normalizePath($cwd, $workspacePath);
             if ($workspacePath === '' || ($normalCwd !== $workspacePath && strpos($normalCwd, $workspacePath . '/') !== 0)) return ['error' => 'cwd must be inside this workspace.'];
             if (!is_dir($normalCwd) || !is_readable($normalCwd)) return ['error' => 'cwd must be an existing, readable folder in this workspace.'];
+            $cwd = $normalCwd; // #1363: the worker gets the checked absolute folder, never "."
             $refusal = ShfsGuard::checkCommand($command, $normalCwd, ShfsGuard::hostContext());
             if ($refusal !== null) {
                 ShfsGuard::onRefusal($refusal, 'background-job', (string)($owner['agentId'] ?? ''), $command);
@@ -224,7 +225,7 @@ final class BackgroundJobService
             'lineMatches' => 0, 'lastOutputAt' => $created, 'lastQuietNoticeAt' => 0, 'noticeState' => 'none',
             'ciStages' => $kind === 'ci' ? $input['ciStages'] : [], 'phpFilter' => $kind === 'ci' ? (string)$input['phpFilter'] : '',
             'ciHostNamespaces' => [], 'ciHostCgroup' => '', 'ciHostHome' => '', 'ciDispatchAt' => 0, 'ciProofNonce' => '',
-            'reason' => '', 'runnerPid' => 0, 'runnerStartTime' => 0, 'notifyParent' => ($input['notifyParent'] ?? false) === true || ($input['notifyParent'] ?? null) === 1 || ($input['notifyParent'] ?? null) === '1',
+            'reason' => '', 'runnerPid' => 0, 'runnerPidSpace' => 0, 'runnerStartTime' => 0, 'notifyParent' => ($input['notifyParent'] ?? false) === true || ($input['notifyParent'] ?? null) === 1 || ($input['notifyParent'] ?? null) === '1',
             'parentWorkspaceId' => $parentWorkspaceId, 'parentNoticeAllowed' => $settings['background_jobs_allow_parent_notices'] === '1',
             'settings' => [
                 'logLimit' => $logLimit,
@@ -247,7 +248,7 @@ final class BackgroundJobService
             if (!BackgroundJobStore::writeLaunch($id, ['command' => $command, 'cwd' => $cwd, 'kind' => $kind, 'ciStages' => $record['ciStages'], 'phpFilter' => $record['phpFilter']])) {
                 BackgroundJobStore::removeLaunch($id);
                 $record['state'] = 'failed'; $record['reason'] = 'launch_data_write_failed'; $record['endedAt'] = time();
-                if (BackgroundJobStore::write($record)) {
+                if (BackgroundJobStore::update($record)) {
                     self::activity($record); self::recordLifecycle($record, 'background_job.failed'); self::parentNotice($record);
                 }
                 return ['error' => 'The private job launch data could not be saved.'];
@@ -265,7 +266,7 @@ final class BackgroundJobService
         if ($pid <= 0) {
             $failed = BackgroundJobStore::read($id) ?? $record;
             $failed['state'] = 'failed'; $failed['reason'] = 'worker_start_failed'; $failed['endedAt'] = time();
-            BackgroundJobStore::write($failed);
+            BackgroundJobStore::update($failed);
             BackgroundJobStore::removeLaunch($id);
             self::recordLifecycle($failed, 'background_job.failed');
             return ['error' => 'The background worker did not start.'];
@@ -279,8 +280,38 @@ final class BackgroundJobService
     /** @param array<string,mixed> $record @return array<string,mixed> */
     private static function publicRecord(array $record): array
     {
-        unset($record['notify'], $record['phpFilter'], $record['settings'], $record['runnerStartTime'], $record['cwd'], $record['cgroup'], $record['bootId'], $record['processStartTime'], $record['runnerPid'], $record['pid'], $record['processGroup'], $record['notifyParent'], $record['parentWorkspaceId'], $record['parentNoticeAllowed'], $record['ciHostNamespaces'], $record['ciHostCgroup'], $record['ciHostHome'], $record['ciDispatchAt'], $record['ciProofNonce']);
+        $reasonText = self::reasonText($record);
+        if ($reasonText !== '') $record['reasonText'] = $reasonText;
+        unset($record['reason']);
+        unset($record['notify'], $record['phpFilter'], $record['settings'], $record['runnerStartTime'], $record['runnerPidSpace'], $record['cwd'], $record['cgroup'], $record['bootId'], $record['processStartTime'], $record['runnerPid'], $record['pid'], $record['processGroup'], $record['notifyParent'], $record['parentWorkspaceId'], $record['parentNoticeAllowed'], $record['ciHostNamespaces'], $record['ciHostCgroup'], $record['ciHostHome'], $record['ciDispatchAt'], $record['ciProofNonce']);
         return $record;
+    }
+
+    /** Words for a stored job reason. The drawer and Activity card use this same map. */
+    private static function reasonText(array $job): string
+    {
+        $reason = (string)($job['reason'] ?? '');
+        $seconds = max(0, (int)($job['durationSeconds'] ?? 0));
+        $duration = $seconds >= 60 && $seconds % 60 === 0 ? intdiv($seconds, 60) . ' min' : self::duration($seconds);
+        if ($reason === '' && !in_array((string)($job['state'] ?? ''), ['failed', 'timed_out', 'interrupted'], true)) return '';
+        return match ($reason) {
+            'timeout' => 'Timed out after ' . $duration . ' (limit ' . self::duration((int)($job['timeoutSeconds'] ?? 0)) . ').',
+            'host_reboot' => 'The server restarted while the job was running.',
+            'runner_lost' => 'The background job worker stopped before the job finished.',
+            'working_folder_unavailable' => 'The working folder is unavailable.',
+            'launch_data_missing' => 'The saved job command is missing.',
+            'command_start_failed', 'command_pid_unavailable', 'worker_start_failed' => 'The job command could not start.',
+            'ci_lock_deadline' => 'The job timed out while waiting for the CI runner.',
+            'ci_not_allowed_at_dispatch', 'ci_target_or_runner_untrusted', 'ci_host_context_lost' => 'The CI runner could not verify permission to run the job.',
+            'job_record_write_failed', 'launch_data_write_failed', 'ci_host_proof_write_failed' => 'The plugin could not save data needed to run the job.',
+            'runner_context_unavailable', 'ci_worker_start_failed' => 'The plugin could not start a job worker.',
+            'stopped_by_user' => 'Stopped by you.',
+            'workspace_closed' => 'Stopped when the workspace closed.',
+            'workspace_deleted' => 'Stopped when the workspace was removed.',
+            default => isset($job['exitCode'])
+                ? 'Exited with code ' . (int)$job['exitCode'] . ' after ' . $duration . '.'
+                : 'The job ended before it could report an exit code.',
+        };
     }
 
     private static function safeText(string $value, int $limit): string
@@ -351,15 +382,103 @@ final class BackgroundJobService
     {
         try { $callerId = SpawnService::callerId(); } catch (\Throwable $e) { if (!$manager) return []; $callerId = ''; }
         $status = (string)($filter['status'] ?? '');
+        $workspaceId = trim((string)($filter['workspaceId'] ?? ''));
         $limit = max(1, min(100, (int)($filter['limit'] ?? 30)));
         $out = [];
         foreach (BackgroundJobStore::all() as $job) {
             if (!self::canAccess($job, $callerId, 'screenRead', $manager)) continue;
+            if ($workspaceId !== '' && (string)($job['ownerWorkspaceId'] ?? '') !== $workspaceId) continue;
             if ($status !== '' && (string)($job['state'] ?? '') !== $status) continue;
             $out[] = self::publicRecord($job);
             if (count($out) >= $limit) break;
         }
         return $out;
+    }
+
+    /** @return array{jobs:list<array<string,mixed>>,totals:array<string,array{active:int,finished:int}>} */
+    public static function listForManager(array $filter = []): array
+    {
+        try { $callerId = SpawnService::callerId(); } catch (\Throwable $e) { $callerId = ''; }
+        $status = (string)($filter['status'] ?? '');
+        $workspaceId = trim((string)($filter['workspaceId'] ?? ''));
+        $limit = max(1, min(100, (int)($filter['limit'] ?? 30)));
+        $jobs = [];
+        $totals = [];
+        foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $workspace) {
+            if (!is_array($workspace)) continue;
+            $savedId = (string)($workspace['id'] ?? '');
+            if ($savedId !== '') $totals[$savedId] = ['active' => 0, 'finished' => 0];
+        }
+        foreach (BackgroundJobStore::all() as $job) {
+            if (!self::canAccess($job, $callerId, 'screenRead', true)) continue;
+            $ownerId = (string)($job['ownerWorkspaceId'] ?? '');
+            if ($ownerId !== '') {
+                if (!isset($totals[$ownerId])) $totals[$ownerId] = ['active' => 0, 'finished' => 0];
+                $group = in_array((string)($job['state'] ?? ''), self::ACTIVE, true) ? 'active' : 'finished';
+                $totals[$ownerId][$group]++;
+            }
+            if ($workspaceId !== '' && $ownerId !== $workspaceId) continue;
+            if ($status !== '' && (string)($job['state'] ?? '') !== $status) continue;
+            if (count($jobs) < $limit) $jobs[] = self::publicRecord($job);
+        }
+        return ['jobs' => $jobs, 'totals' => $totals];
+    }
+
+    /** Clear ended jobs for one Manager workspace. Agent tools have no matching action. */
+    public static function clearFinishedForWorkspace(string $workspaceId): array
+    {
+        if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $workspaceId) !== 1) return ['error' => 'Choose a workspace with a valid name.'];
+        $storeLock = BackgroundJobStore::lock('store');
+        if (!is_resource($storeLock)) return ['error' => 'The background job list could not be locked. Try again.'];
+        $cleared = 0;
+        $kept = 0;
+        $workspaceName = '';
+        try {
+            foreach (BackgroundJobStore::all() as $job) {
+                if ((string)($job['ownerWorkspaceId'] ?? '') !== $workspaceId) continue;
+                if ($workspaceName === '') $workspaceName = trim((string)($job['ownerName'] ?? ''));
+                $result = self::removeFinishedJobFiles((string)($job['id'] ?? ''), $workspaceId);
+                if ($result === 'cleared') $cleared++;
+                elseif ($result === 'active' || $result === 'kept') $kept++;
+            }
+        } finally {
+            BackgroundJobStore::unlock($storeLock);
+        }
+        if ($workspaceName === '') {
+            $workspace = SpawnService::findRecord($workspaceId);
+            $workspaceName = trim((string)($workspace['name'] ?? ''));
+        }
+        if ($workspaceName === '') $workspaceName = 'The workspace';
+        $activityId = 'bg_clear_' . substr(hash('sha256', $workspaceId), 0, 20) . '_' . bin2hex(random_bytes(4));
+        ActivityService::register($activityId, 'admin', 'Finished background jobs cleared', [
+            'meta' => ['kind' => 'record', 'workspaceId' => $workspaceId],
+        ]);
+        ActivityService::finish($activityId, $cleared > 0
+            ? $workspaceName . ' · ' . $cleared . ($cleared === 1 ? ' finished job cleared.' : ' finished jobs cleared.')
+            : $workspaceName . ' · no finished jobs to clear.');
+        return ['status' => 'ok', 'cleared' => $cleared, 'kept' => $kept];
+    }
+
+    /** @return 'cleared'|'active'|'kept'|'missing' */
+    private static function removeFinishedJobFiles(string $id, ?string $workspaceId = null, ?int $endedBefore = null): string
+    {
+        if (preg_match('/^bj_[0-9]{8}_[a-f0-9]{16}$/D', $id) !== 1) return 'missing';
+        $jobLock = BackgroundJobStore::lock('job-' . substr($id, -16));
+        if (!is_resource($jobLock)) return 'kept';
+        try {
+            $job = BackgroundJobStore::read($id);
+            if ($job === null) return 'missing';
+            if ($workspaceId !== null && (string)($job['ownerWorkspaceId'] ?? '') !== $workspaceId) return 'missing';
+            if (in_array((string)($job['state'] ?? ''), self::ACTIVE, true)) return 'active';
+            if ($endedBefore !== null && (int)($job['endedAt'] ?? 0) >= $endedBefore) return 'kept';
+
+            $logPath = BackgroundJobStore::logPath($id);
+            if ((is_file($logPath) || is_link($logPath)) && !@unlink($logPath)) return 'kept';
+            if (!BackgroundJobStore::removeLaunch($id) || !self::removeCiProof($id)) return 'kept';
+            return BackgroundJobStore::removeRecord($id) ? 'cleared' : 'kept';
+        } finally {
+            BackgroundJobStore::unlock($jobLock);
+        }
     }
 
     /** @return array<string,mixed> */
@@ -411,7 +530,7 @@ final class BackgroundJobService
         self::stopProcessGroup($job);
         $job['state'] = 'stopped'; $job['reason'] = 'stopped_by_user'; $job['endedAt'] = time();
         $job['durationSeconds'] = max(0, $job['endedAt'] - (int)($job['startedAt'] ?: $job['createdAt']));
-        if (!BackgroundJobStore::write($job)) return ['error' => 'The job changed state before it could be stopped. Read it again and retry if it is still active.'];
+        if (!BackgroundJobStore::update($job)) return ['error' => 'The job changed state before it could be stopped. Read it again and retry if it is still active.'];
         BackgroundJobStore::removeLaunch($jobId);
         self::removeCiProof($jobId);
         self::activity($job); self::recordLifecycle($job, 'background_job.stopped');
@@ -422,14 +541,45 @@ final class BackgroundJobService
 
     private static function signalJob(array $job, int $signal): void
     {
-        $pgid = (int)($job['processGroup'] ?? 0);
-        if ($pgid <= 1 || $pgid === getmypid()) return;
-        if (self::bootId() !== (string)($job['bootId'] ?? '') || self::procStartTime($pgid) === 0) return;
+        $pgid = self::verifiedJobProcess($job);
+        if ($pgid > 1 && function_exists('posix_kill')) @posix_kill(-$pgid, $signal);
+    }
+
+    /** The process group of the job as THIS caller sees it, after the boot, start time and cgroup checks. 0: do not signal. */
+    private static function verifiedJobProcess(array $job): int
+    {
+        if ((int)($job['processGroup'] ?? 0) <= 1 || self::bootId() !== (string)($job['bootId'] ?? '')) return 0;
+        $pgid = self::localProcess($job, (int)$job['processGroup']);
+        if ($pgid === null || $pgid <= 1 || $pgid === getmypid() || self::procStartTime($pgid) === 0) return 0;
         $saved = (int)($job['processStartTime'] ?? 0);
-        if ($saved > 0 && self::procStartTime($pgid) !== $saved) return;
+        if ($saved > 0 && self::procStartTime($pgid) !== $saved) return 0;
         $savedCgroup = (string)($job['cgroup'] ?? '');
-        if ($savedCgroup === '' || self::procCgroup($pgid) !== $savedCgroup) return;
-        if (function_exists('posix_kill')) @posix_kill(-$pgid, $signal);
+        return $savedCgroup === '' || self::procCgroup($pgid) !== $savedCgroup ? 0 : $pgid;
+    }
+
+    /** The inode of the process space (PID namespace) of this process; 0 when it cannot be read. */
+    private static function ownPidSpace(): int
+    {
+        $st = @stat(RunUserService::procRoot() . '/self/ns/pid');
+        return is_array($st) ? (int)$st['ino'] : 0;
+    }
+
+    /**
+     * #1362: a process number from a job record, as this caller sees it. A protected helper runs in its own process space, so the
+     * number that its worker saved means another process (or none) on the host. The worker saves its space in `runnerPidSpace`.
+     * 0: the process is gone. Null: this caller cannot know (its own space is unreadable, or it runs inside a helper's view and
+     * the job is from another space); never call a job lost on a null. A record with no space (an older plugin) keeps the number.
+     */
+    private static function localProcess(array $job, int $pid): ?int
+    {
+        $space = (int)($job['runnerPidSpace'] ?? 0);
+        if ($space <= 0) return $pid;
+        $own = self::ownPidSpace();
+        if ($own === 0) return null;
+        if ($own === $space) return $pid;
+        $proc = RunUserService::procRoot();
+        if (ProcessManager::runsInsideView($proc)) return null;
+        return ProcessManager::hostPidInNamespaceInode($space, $pid, null, $proc) ?? 0;
     }
 
     /** Stop only the verified job process group. Never kill the workspace cgroup. */
@@ -449,7 +599,7 @@ final class BackgroundJobService
     private static function procStartTime(int $pid): int
     {
         if ($pid <= 0) return 0;
-        $stat = @file_get_contents('/proc/' . $pid . '/stat');
+        $stat = @file_get_contents(RunUserService::procRoot() . '/' . $pid . '/stat');
         if (!is_string($stat)) return 0;
         $close = strrpos($stat, ')');
         if ($close === false) return 0;
@@ -459,7 +609,7 @@ final class BackgroundJobService
 
     private static function procCgroup(int $pid): string
     {
-        $raw = @file_get_contents('/proc/' . $pid . '/cgroup');
+        $raw = @file_get_contents(RunUserService::procRoot() . '/' . $pid . '/cgroup');
         return is_string($raw) ? substr(str_replace("\n", ';', trim($raw)), 0, 1024) : '';
     }
 
@@ -584,10 +734,11 @@ final class BackgroundJobService
         return is_array($proof) ? $proof : null;
     }
 
-    private static function removeCiProof(string $jobId): void
+    private static function removeCiProof(string $jobId): bool
     {
         $path = self::ciProofPath($jobId);
-        if ($path !== null && (is_file($path) || is_link($path))) @unlink($path);
+        if ($path === null || (!is_file($path) && !is_link($path))) return true;
+        return @unlink($path);
     }
 
     /**
@@ -683,12 +834,13 @@ final class BackgroundJobService
         if ($launch === null) return self::finishFailed($job, 'launch_data_missing');
         $job['state'] = ($job['kind'] ?? '') === 'ci' ? 'queued' : 'starting';
         $job['runnerPid'] = getmypid();
+        $job['runnerPidSpace'] = self::ownPidSpace();
         $job['runnerStartTime'] = self::procStartTime(getmypid());
         $job['bootId'] = self::bootId();
         $job['startedAt'] = time();
         $job['cgroup'] = self::procCgroup(getmypid());
-        if ($job['runnerStartTime'] <= 0 || $job['bootId'] === '' || $job['cgroup'] === '') return self::finishFailed($job, 'runner_context_unavailable');
-        if (!BackgroundJobStore::write($job)) return self::finishFailed($job, 'job_record_write_failed');
+        if ($job['runnerStartTime'] <= 0 || $job['runnerPidSpace'] <= 0 || $job['bootId'] === '' || $job['cgroup'] === '') return self::finishFailed($job, 'runner_context_unavailable');
+        if (!BackgroundJobStore::update($job)) return self::finishFailed($job, 'job_record_write_failed');
 
         $ciLock = null;
         if (($job['kind'] ?? '') === 'ci') {
@@ -704,7 +856,7 @@ final class BackgroundJobService
         }
 
         $job['state'] = 'starting';
-        if (!BackgroundJobStore::write($job)) return self::finishFailed($job, 'job_record_write_failed');
+        if (!BackgroundJobStore::update($job)) return self::finishFailed($job, 'job_record_write_failed');
 
         $argv = self::workerArgv($job, $launch);
         if ($argv === null || !is_executable('/usr/bin/setsid')) {
@@ -752,7 +904,7 @@ final class BackgroundJobService
         $job['state'] = 'running'; $job['pid'] = $pid; $job['processGroup'] = $pid;
         $job['processStartTime'] = self::procStartTime($pid); $job['cgroup'] = $processCgroup;
         $job['startedAt'] = time(); $job['lastOutputAt'] = time();
-        if (!BackgroundJobStore::write($job)) {
+        if (!BackgroundJobStore::update($job)) {
             @posix_kill(-$pid, self::SIG_TERM); usleep(250000); @posix_kill(-$pid, self::SIG_KILL);
             foreach ([1, 2] as $fd) if (isset($pipes[$fd]) && is_resource($pipes[$fd])) fclose($pipes[$fd]);
             @proc_close($proc);
@@ -794,7 +946,7 @@ final class BackgroundJobService
                 $job['lastQuietNoticeAt'] = $now; self::queueNotice($job, 'quiet', null, '');
                 $job['state'] === 'running' ? self::recordLifecycle($job, 'background_job.condition') : null;
             }
-            if ($now - $lastHeartbeat >= 5) { BackgroundJobStore::write($job); ActivityService::heartbeat(self::activityId($jobId)); $lastHeartbeat = $now; }
+            if ($now - $lastHeartbeat >= 5) { BackgroundJobStore::update($job); ActivityService::heartbeat(self::activityId($jobId)); $lastHeartbeat = $now; }
             $status = proc_get_status($proc);
             if (empty($status['running']) && $read === []) { $exitCode = (int)$status['exitcode']; break; }
             if (empty($status['running']) && $read !== []) {
@@ -818,7 +970,7 @@ final class BackgroundJobService
             $job['exitCode'] = $exitCode; $job['endedAt'] = time();
             $job['durationSeconds'] = max(0, (int)$job['endedAt'] - (int)$job['startedAt']);
             if ($timedOut) $job['reason'] = 'timeout';
-            if (BackgroundJobStore::write($job)) {
+            if (BackgroundJobStore::update($job)) {
                 $saved = BackgroundJobStore::read($jobId) ?? $job;
                 self::activity($saved); self::recordLifecycle($saved, $timedOut ? 'background_job.timed_out' : 'background_job.finished');
                 if (!empty($saved['notify']['onExit'])) self::queueNotice($saved, 'finished', $exitCode, '');
@@ -869,7 +1021,7 @@ final class BackgroundJobService
                 $job['ciHostHome'] = $home;
                 $job['ciDispatchAt'] = time();
                 $job['ciProofNonce'] = bin2hex(random_bytes(16));
-                if (!BackgroundJobStore::write($job)) continue;
+                if (!BackgroundJobStore::update($job)) continue;
                 if (!self::writeCiProof($job)) {
                     self::finishFailed($job, 'ci_host_proof_write_failed');
                     continue;
@@ -939,7 +1091,12 @@ final class BackgroundJobService
             return $argv;
         }
         $command = (string)($launch['command'] ?? '');
-        return $command === '' ? null : ['/usr/bin/setsid', '/bin/bash', '-lc', $command];
+        // #1363: a login shell reads /etc/profile first, and the one of Unraid has `cd $HOME`. So the shell goes to the job folder
+        // after the profile, and the command does not start when that fails. (No escapeshellarg: it drops UTF-8 in the C locale.)
+        $cwd = (string)($launch['cwd'] ?? '');
+        if ($command === '' || $cwd === '' || $cwd[0] !== '/' || str_contains($cwd, "\0")) return null;
+        $enter = "cd -- '" . str_replace("'", "'\\''", $cwd) . "' || { echo 'The job folder could not be opened, so the command did not start.' >&2; exit 126; }";
+        return ['/usr/bin/setsid', '/bin/bash', '-lc', $enter . "\n" . $command];
     }
 
     private static function consumeBytes(array &$job, int $fd, string $chunk, string &$buffer, bool $skipLongLine, int $logLimit): bool
@@ -1011,7 +1168,7 @@ final class BackgroundJobService
         if ($current !== null) $job = $current;
         $job['state'] = 'failed'; $job['reason'] = $reason; $job['endedAt'] = time();
         $job['durationSeconds'] = max(0, (int)$job['endedAt'] - (int)($job['startedAt'] ?: $job['createdAt']));
-        if (!BackgroundJobStore::write($job)) return 1;
+        if (!BackgroundJobStore::update($job)) return 1;
         BackgroundJobStore::removeLaunch((string)$job['id']);
         self::removeCiProof((string)$job['id']);
         self::activity($job); self::recordLifecycle($job, 'background_job.failed');
@@ -1035,7 +1192,7 @@ final class BackgroundJobService
             'logPath' => (string)$job['logPath'], 'outputLine' => $event === 'line' ? $outputLine : '',
         ];
         if (BackgroundJobStore::queueNotice((string)$job['ownerWorkspaceId'], $record)) {
-            $job['lastNoticeAt'] = time(); $job['noticeState'] = 'queued'; BackgroundJobStore::write($job);
+            $job['lastNoticeAt'] = time(); $job['noticeState'] = 'queued'; BackgroundJobStore::update($job);
         }
     }
 
@@ -1065,21 +1222,7 @@ final class BackgroundJobService
         };
         ActivityService::update($op, ['step' => $step]);
         if (in_array((string)$job['state'], ['failed', 'timed_out', 'interrupted'], true)) {
-            $seconds = (int)($job['durationSeconds'] ?? 0);
-            $duration = $seconds >= 60 && $seconds % 60 === 0 ? intdiv($seconds, 60) . ' min' : self::duration($seconds);
-            $error = match ((string)($job['reason'] ?? '')) {
-                'timeout' => 'Timed out after ' . $duration . ' (limit ' . self::duration((int)($job['timeoutSeconds'] ?? 0)) . ').',
-                'host_reboot' => 'The server restarted while the job was running.',
-                'runner_lost' => 'The background job worker stopped before the job finished.',
-                'working_folder_unavailable' => 'The working folder is unavailable.',
-                'launch_data_missing' => 'The saved job command is missing.',
-                'command_start_failed', 'command_pid_unavailable', 'worker_start_failed' => 'The job command could not start.',
-                'ci_lock_deadline' => 'The job timed out while waiting for the CI runner.',
-                'ci_not_allowed_at_dispatch', 'ci_target_or_runner_untrusted', 'ci_host_context_lost' => 'The CI runner could not verify permission to run the job.',
-                'job_record_write_failed', 'launch_data_write_failed', 'ci_host_proof_write_failed' => 'The plugin could not save data needed to run the job.',
-                'runner_context_unavailable', 'ci_worker_start_failed' => 'The plugin could not start a job worker.',
-                default => isset($job['exitCode']) ? 'Exited with code ' . (int)$job['exitCode'] . ' after ' . $duration . '.' : 'The job ended before it could report an exit code.',
-            };
+            $error = self::reasonText($job);
             $lastLine = self::lastSafeLogLine((string)$job['id']);
             if ($lastLine !== '') $error .= ' Last line: ' . $lastLine;
             ActivityService::fail($op, $error, 'Open the job log for details.');
@@ -1144,15 +1287,16 @@ final class BackgroundJobService
                 $runnerStart = (int)($job['runnerStartTime'] ?? 0);
                 $missingSince = (int)($job['ciDispatchAt'] ?? 0);
                 if ($missingSince <= 0) $missingSince = (int)($job['createdAt'] ?? time());
-                if ($runner > 1 && ($runnerStart === 0 || self::procStartTime($runner) !== $runnerStart)) $reason = 'runner_lost';
-                elseif ($runner > 1 && ($job['kind'] ?? '') === 'ci' && !self::ciRunnerContextMatches($job, $runner)) $reason = 'ci_host_context_lost';
+                $seen = $runner > 1 ? self::localProcess($job, $runner) : 0; // #1362: the worker of a protected helper has its own process space
+                if ($runner > 1 && $seen !== null && ($runnerStart === 0 || self::procStartTime($seen) !== $runnerStart)) $reason = 'runner_lost';
+                elseif ($runner > 1 && $seen !== null && ($job['kind'] ?? '') === 'ci' && !self::ciRunnerContextMatches($job, $seen)) $reason = 'ci_host_context_lost';
                 elseif ($runner <= 1 && time() - $missingSince > 60) $reason = 'runner_lost';
             }
             if ($reason !== '') {
                 self::stopProcessGroup($job);
                 $job['state'] = 'interrupted'; $job['reason'] = $reason; $job['endedAt'] = time();
                 $job['durationSeconds'] = max(0, $job['endedAt'] - (int)($job['startedAt'] ?: $job['createdAt']));
-                if (BackgroundJobStore::write($job)) {
+                if (BackgroundJobStore::update($job)) {
                     BackgroundJobStore::removeLaunch((string)$job['id']);
                     self::removeCiProof((string)$job['id']);
                     self::activity($job); self::recordLifecycle($job, 'background_job.interrupted');
@@ -1218,7 +1362,7 @@ final class BackgroundJobService
             // #1259: the notice of these jobs is delivered; before, their record said "queued" for ever.
             foreach ($ids === [] ? [$lastId] : $ids as $jid) {
                 $j = $jid !== '' ? BackgroundJobStore::read($jid) : null;
-                if (is_array($j) && ($j['noticeState'] ?? '') === 'queued') { $j['noticeState'] = 'delivered'; BackgroundJobStore::write($j); }
+                if (is_array($j) && ($j['noticeState'] ?? '') === 'queued') { $j['noticeState'] = 'delivered'; BackgroundJobStore::update($j); }
             }
             if (is_array($last)) self::recordLifecycle($last, 'background_job.notice_delivered');
             if (in_array((string)($notice['event'] ?? ''), ['finished', 'stopped'], true)
@@ -1244,18 +1388,12 @@ final class BackgroundJobService
 
     private static function pruneExpired(): void
     {
+        BackgroundJobStore::pruneLocks();
         $retention = (int)self::settings()['background_jobs_retention_days'];
         if ($retention === 0) return;
         $before = time() - $retention * 86400;
         foreach (BackgroundJobStore::all() as $job) {
-            if (in_array((string)($job['state'] ?? ''), self::ACTIVE, true) || (int)($job['endedAt'] ?? 0) >= $before) continue;
-            $id = (string)$job['id'];
-            self::removeCiProof($id);
-            $path = BackgroundJobStore::logPath($id);
-            if (!is_link($path)) @unlink($path);
-            BackgroundJobStore::removeLaunch($id);
-            $path = SecretPaths::flashData('background-jobs') . '/jobs/' . $id . '.json';
-            if (!is_link($path)) @unlink($path);
+            self::removeFinishedJobFiles((string)($job['id'] ?? ''), null, $before);
         }
     }
 
@@ -1291,7 +1429,7 @@ final class BackgroundJobService
             self::stopProcessGroup($job);
             $job['state'] = 'stopped'; $job['reason'] = $reason; $job['endedAt'] = time();
             $job['durationSeconds'] = max(0, $job['endedAt'] - (int)($job['startedAt'] ?: $job['createdAt']));
-            if (BackgroundJobStore::write($job)) {
+            if (BackgroundJobStore::update($job)) {
                 BackgroundJobStore::removeLaunch((string)$job['id']);
                 self::removeCiProof((string)$job['id']);
                 self::activity($job); self::recordLifecycle($job, 'background_job.stopped');

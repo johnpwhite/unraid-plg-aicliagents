@@ -44,17 +44,63 @@ final class BackgroundJobStore
         if (!self::ensureDir($base)) return false;
         $safe = preg_match('/^[a-z0-9_-]{1,48}$/D', $name) === 1 ? $name : 'store';
         // #1009: the folder is in the flash data folder, which a helper can write: never open a lock through a link there.
-        if (SecretPaths::linkInFlashDataPath($base . '/' . $safe . '.lock')) return false;
-        $handle = @fopen($base . '/' . $safe . '.lock', 'c');
+        $path = $base . '/' . $safe . '.lock';
+        $handle = self::openLock($path);
         if (!is_resource($handle)) return false;
         $deadline = microtime(true) + max(0.1, min(10.0, $deadlineSeconds));
         do {
-            if (@flock($handle, LOCK_EX | LOCK_NB)) return $handle;
+            if (@flock($handle, LOCK_EX | LOCK_NB)) {
+                if (self::isCurrentLock($handle, $path)) return $handle;
+                // #1370: pruneLocks() removed this file while we waited. Take the file that has the name now.
+                fclose($handle);
+                $handle = self::openLock($path);
+                if (!is_resource($handle)) return false;
+                if (microtime(true) < $deadline) continue;
+            }
             if (microtime(true) >= $deadline) break;
             usleep(50000);
         } while (true);
         fclose($handle);
         return false;
+    }
+
+    /** Open a lock file, never through a link. The folder can change between two calls. @phpstan-impure @return resource|false */
+    private static function openLock(string $path)
+    {
+        return SecretPaths::linkInFlashDataPath($path) ? false : @fopen($path, 'c');
+    }
+
+    /** #1370: is the open lock file still the one in the folder? @param resource $handle */
+    public static function isCurrentLock($handle, string $path): bool
+    {
+        clearstatcache(true, $path);
+        $open = @fstat($handle);
+        $named = @stat($path);
+        return is_array($open) && is_array($named) && $open['ino'] === $named['ino'] && $open['dev'] === $named['dev'];
+    }
+
+    /**
+     * #1370: remove the lock files that nothing needs: older than one day, held by nobody, and their job record or waiting
+     * notice is gone. Returns the number removed (at most $limit in one pass).
+     */
+    public static function pruneLocks(int $limit = 500): int
+    {
+        $base = self::dir();
+        if (!is_dir($base) || is_link($base)) return 0;
+        $keep = [];
+        foreach (glob($base . '/jobs/bj_*.json') ?: [] as $path) $keep[substr(basename($path, '.json'), -16)] = true;
+        foreach (glob($base . '/pending/*.json') ?: [] as $path) $keep[substr(hash('sha256', basename($path, '.json')), 0, 20)] = true;
+        $removed = 0;
+        foreach (glob($base . '/*.lock') ?: [] as $path) {
+            if ($removed >= $limit) break;
+            if (preg_match('/^(?:(?:job|launch|log|dispatch)-([a-f0-9]{16})|pending-([a-f0-9]{20}))\.lock$/D', basename($path), $m) !== 1) continue;
+            if (isset($keep[$m[2] ?? $m[1]]) || is_link($path) || (int)@filemtime($path) > time() - 86400) continue;
+            $handle = @fopen($path, 'c');
+            if (!is_resource($handle)) continue;
+            if (@flock($handle, LOCK_EX | LOCK_NB) && self::isCurrentLock($handle, $path) && @unlink($path)) $removed++;
+            fclose($handle);
+        }
+        return $removed;
     }
 
     /** @param resource $handle */
@@ -74,8 +120,27 @@ final class BackgroundJobStore
         return is_array($row) && (string)($row['id'] ?? '') === $id ? $row : null;
     }
 
+    /** Remove one durable record. The caller holds the per-job lock and checks the latest state first. */
+    public static function removeRecord(string $id): bool
+    {
+        if (!self::validId($id)) return false;
+        $path = self::recordPath($id);
+        if (is_link($path)) return false;
+        if (!is_file($path)) return true;
+        return @unlink($path);
+    }
+
+    /**
+     * Change a record that exists. A record that a person cleared stays gone: a writer that read it earlier gets false.
+     * @param array<string,mixed> $record
+     */
+    public static function update(array $record): bool
+    {
+        return self::write($record, true);
+    }
+
     /** @param array<string,mixed> $record */
-    public static function write(array $record): bool
+    public static function write(array $record, bool $mustExist = false): bool
     {
         $id = (string)($record['id'] ?? '');
         if (!self::validId($id)) return false;
@@ -84,6 +149,7 @@ final class BackgroundJobStore
         $lock = self::lock('job-' . substr($id, -16));
         if (!is_resource($lock)) return false;
         try {
+            if ($mustExist && !is_file(self::recordPath($id))) return false;
             $current = self::read($id);
             $currentState = (string)($current['state'] ?? '');
             $nextState = (string)($record['state'] ?? '');
@@ -258,6 +324,7 @@ final class BackgroundJobStore
     {
         if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $workspaceId) !== 1) return false;
         $path = self::dir() . '/pending/' . $workspaceId . '.json';
+        if (!is_file($path) && !is_link($path)) return true; // #1370: nothing waits, so make no lock file
         $lock = self::lock('pending-' . substr(hash('sha256', $workspaceId), 0, 20));
         if (!is_resource($lock)) return false;
         try {

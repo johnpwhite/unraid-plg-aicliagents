@@ -84,6 +84,10 @@
 
     // The word the pill shows for an entry (same rule _row() draws).
     function pillWord(a) {
+        if (a && a.meta && a.meta.healthCard === true) {
+            if (a.meta.tone === 'attention') return 'Needs attention';
+            if (a.meta.tone === 'suggestion') return 'Suggestion';
+        }
         if (a.status === 'pending_approval') return 'needs approval';
         if (a.status === 'relay_waiting') return 'waiting';
         return (a.meta && a.meta.chip) ? a.meta.chip : String(a.status || '');
@@ -195,6 +199,7 @@
         var label = String(a.label || 'An activity');
         // #1284: a secret request has its own sentence, with the workspace and the secret name.
         if (a.status === 'pending_approval' && isSecretRequest(a)) return secretAnnouncement(a);
+        if (isHealthCard(a)) return pillWord(a) + ': ' + label + '.';
         if (a.status === 'failed') return 'Failed: ' + label + '.';
         if (a.status === 'pending_approval') return 'Needs approval: ' + label + '.';
         if (a.status === 'relay_waiting') return 'A message is waiting: ' + label + '.';
@@ -272,6 +277,42 @@
         if (Array.isArray(c.technical) && c.technical.length) {
             h += '<details class="c-tech" data-card-opid="' + esc(opId) + '"' + (open ? ' open' : '') + '>'
                 + '<summary>Technical details</summary><dl class="c-techlist">' + c.technical.map(cardTechHtml).join('') + '</dl></details>';
+        }
+        return h + '</div>';
+    }
+
+    // #1364: a health card is counted by its state word, never as "failed".
+    function isHealthCard(a) { return !!(a && a.status === 'failed' && a.meta && a.meta.healthCard === true); }
+    function cardCounts(all) {
+        var c = { failed: 0, attention: 0, suggestion: 0 };
+        all.forEach(function (a) {
+            if (a.status !== 'failed') return;
+            c[isHealthCard(a) ? (a.meta.tone === 'suggestion' ? 'suggestion' : 'attention') : 'failed']++;
+        });
+        return c;
+    }
+    function cardPillText(c) {
+        var t = [];
+        if (c.failed > 0) t.push(c.failed + ' failed');
+        if (c.attention > 0) t.push(c.attention + (c.attention > 1 ? ' need' : ' needs') + ' attention');
+        if (c.suggestion > 0) t.push(c.suggestion + ' suggestion' + (c.suggestion > 1 ? 's' : ''));
+        return t.join(', ');
+    }
+    function healthActionName(action) {
+        return action === 'backup_now' || action === 'open_storage' ? action : '';
+    }
+    function healthCardHtml(a, open) {
+        var meta = a && a.meta ? a.meta : {};
+        var details = Array.isArray(meta.details) ? meta.details : [];
+        var h = '<div class="card health-card-body"><div class="health-text">' + esc(meta.text || '') + '</div>';
+        if (details.length) {
+            h += '<details class="c-tech" data-card-opid="' + esc(a.opId) + '"' + (open ? ' open' : '') + '>'
+                + '<summary>Show details</summary><dl class="c-techlist">';
+            details.forEach(function (item) {
+                if (!item || typeof item !== 'object' || !item.label) return;
+                h += '<dt>' + esc(item.label) + '</dt><dd' + (item.mono ? ' class="mono"' : '') + '>' + esc(item.value || '') + '</dd>';
+            });
+            h += '</dl></details>';
         }
         return h + '</div>';
     }
@@ -597,6 +638,9 @@
         + '.row { padding: 10px 12px; border-bottom: 1px solid var(--border-color, #3a3a3a); }'
         + '.row:last-child { border-bottom: none; }'
         + '.row .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }'
+        + '.row.health-card .label { font-size: 13px; font-weight: 600; }'
+        + '.row.health-card .health-text { font-size: 12px; line-height: 1.5; }'
+        + '.row.health-card .btns { margin-top: 8px; }'
         // R1: the title wraps to two lines; the full text stays in the tooltip.
         + '.row .label { font-weight: 700; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;'
         + '  -webkit-line-clamp: 2; line-clamp: 2; word-break: break-word; min-width: 0; flex: 1 1 auto; }'
@@ -609,6 +653,8 @@
         + '.status.stalled { background: rgba(234,179,8,0.18); color: color-mix(in srgb, #eab308 45%, var(--text-color, #e0e0e0)); }'
         + '.status.waiting { background: rgba(91,155,213,0.18); color: color-mix(in srgb, #5b9bd5 50%, var(--text-color, #e0e0e0)); }'
         + '.status.failed  { background: rgba(217,83,79,0.18); color: color-mix(in srgb, #d9534f 60%, var(--text-color, #e0e0e0)); }'
+        + '.status.tone-attention { background: rgba(230,138,0,0.16); color: color-mix(in srgb, #9b5a00 48%, var(--text-color, #e0e0e0)); }'
+        + '.status.tone-suggestion { background: rgba(128,128,128,0.16); color: var(--text-color, #e0e0e0); }'
         + '.status.done    { background: rgba(0,128,64,0.2); color: color-mix(in srgb, #4caf50 50%, var(--text-color, #e0e0e0)); }'
         // R3: a finished record shows its age as plain small text, not a state pill.
         + '.status.age { background: transparent; text-transform: none; letter-spacing: 0; font-size: 11px; opacity: 0.7; padding: 1px 0; }'
@@ -850,6 +896,7 @@
 
     // #1199: the Settings page opens on the Debug Console tab when its address ends in this hash.
     var DEBUG_CONSOLE_URL = '/Settings/AICliAgentsManager#aicli-tab=debug';
+    var STORAGE_SETTINGS_URL = '/Settings/AICliAgentsManager#aicli-tab=storage';
 
     function _needsFastPoll(entries) {
         return entries.some(function (a) { return a.status !== 'done'; });
@@ -1573,7 +1620,9 @@
             });
             var running = all.filter(function (a) { return a.status === 'running'; }).length;
             var stalled = all.filter(function (a) { return a.status === 'stalled'; }).length;
-            var failed = all.filter(function (a) { return a.status === 'failed'; }).length;
+            var cards = cardCounts(all);
+            var failed = cards.failed;
+            var health = cards.attention + cards.suggestion;
             var waiting = all.filter(function (a) { return a.status === 'waiting'; }).length;
             // #1284: a secret request is counted on its own, so the pill can lead with it.
             var secretAsks = all.filter(function (a) { return a.status === 'pending_approval' && isSecretRequest(a); }).length;
@@ -1593,7 +1642,7 @@
                 if (said && !self._announced[akey]) {
                     self._announced[akey] = 1;
                     if (self._live) {
-                        var failedNotice = a.status === 'failed';
+                        var failedNotice = a.status === 'failed' && !isHealthCard(a);
                         self._live.setAttribute('role', failedNotice ? 'alert' : 'status');
                         self._live.setAttribute('aria-live', failedNotice ? 'assertive' : 'polite');
                         self._live.textContent = said;
@@ -1601,7 +1650,7 @@
                 }
             });
             var earlier = historyEarlier(this._hist, currentIds);
-            var needsPerson = running + stalled + failed + waiting + pending + secretAsks + relayWaiting + notes;
+            var needsPerson = running + stalled + failed + health + waiting + pending + secretAsks + relayWaiting + notes;
 
             // Invisible when idle: transient `done` entries (every successful
             // session start produces one for up to 60 s) must not summon the pill.
@@ -1615,7 +1664,7 @@
 
             var pillText = running > 0 ? running + ' task' + (running > 1 ? 's' : '') + ' running' : '';
             if (stalled > 0) pillText += (pillText ? ', ' : '') + stalled + ' stalled';
-            if (failed > 0) pillText += (pillText ? ', ' : '') + failed + ' failed';
+            if (failed + health > 0) pillText += (pillText ? ', ' : '') + cardPillText(cards);
             if (waiting > 0) pillText += (pillText ? ', ' : '') + waiting + ' waiting';
             if (relayWaiting > 0) pillText += (pillText ? ', ' : '') + relayWaiting + ' message' + (relayWaiting > 1 ? 's' : '') + ' waiting';
             if (notes > 0) pillText += (pillText ? ', ' : '') + notes + ' Notebook update' + (notes > 1 ? 's' : '');
@@ -1627,7 +1676,7 @@
             if (secretAsks > 0) pillText = secretPillText(secretAsks) + (pillText ? ', ' + pillText : '');
             var dotClass = (pending > 0 || secretAsks > 0) ? 'dot approve'
                 : (failed > 0 ? 'dot bad'
-                : (stalled > 0 ? 'dot stall'
+                : (stalled > 0 || cards.attention > 0 ? 'dot stall'
                 : (running > 0 ? 'dot spin'
                 : (relayWaiting > 0 ? 'dot relay' : 'dot wait'))));
 
@@ -1671,7 +1720,7 @@
                 html += '</div>';
             }
             var fullText = quiet ? 'Activity' : (pillText || all.length + ' item' + (all.length > 1 ? 's' : ''));
-            var shortText = _pillShortText({ running: running, stalled: stalled, failed: failed, waiting: waiting + notes, pending: pending + secretAsks, relay: relayWaiting }, all.length);
+            var shortText = _pillShortText({ running: running, stalled: stalled, failed: failed + health, waiting: waiting + notes, pending: pending + secretAsks, relay: relayWaiting }, all.length);
             html += '<button type="button" class="pill" data-act="toggle" aria-expanded="' + (this._open ? 'true' : 'false') + '"'
                 + ' aria-label="' + (quiet ? 'Activity' : 'Activity: ' + esc(fullText)) + '" title="' + esc(fullText) + '">'
                 + '<span class="' + dotClass + '" aria-hidden="true"></span>'
@@ -1736,6 +1785,19 @@
                     }
                     // #1199: the Debug Console opens in a new tab, so the open Activity list stays.
                     if (act === 'open_debug_console') { window.open(DEBUG_CONSOLE_URL, '_blank', 'noopener'); return; }
+                    if (act === 'open_storage') { window.open(STORAGE_SETTINGS_URL, '_blank', 'noopener'); return; }
+                    if (act === 'backup_now') {
+                        var healthUser = el.getAttribute('data-user') || '';
+                        if (!/^[A-Za-z0-9._-]+$/.test(healthUser) || healthUser === '.' || healthUser === '..') {
+                            self._relayNote[opId] = 'The home name is not valid. Nothing was started.';
+                            self._render();
+                            return;
+                        }
+                        el.disabled = true;
+                        el.textContent = 'Starting…';
+                        self._startHomeJob('backup_home', healthUser, opId, { user: healthUser });
+                        return;
+                    }
                     if (act === 'boot_fill_archive' || act === 'boot_fill_move') {
                         var fillKind = act === 'boot_fill_archive' ? 'archive' : 'move';
                         if (window.aicliBootSpace && typeof window.aicliBootSpace.openFromActivity === 'function') {
@@ -1973,7 +2035,32 @@
                 + '</div>';
         }
 
+        _healthRow(a) {
+            var meta = a.meta || {};
+            var tone = meta.tone === 'suggestion' ? 'suggestion' : 'attention';
+            var action = healthActionName(meta.action);
+            var primary = [];
+            var D = function (act, label, title, data) {
+                return { act: act, label: label, title: title, mod: 'deliver', opId: a.opId, data: data || {} };
+            };
+            if (action === 'backup_now') {
+                primary.push(D('backup_now', 'Back up now', 'Starts a backup of this home.', { user: String(meta.user || '') }));
+            } else if (action === 'open_storage') {
+                primary.push(D('open_storage', 'Open storage settings', 'Opens the Storage tab in a new tab.'));
+            }
+            if (!this._cardOpen) this._cardOpen = {};
+            var btns = buttonRow({ primary: primary, dismiss: dismissBtn(a.opId, false), menu: [], name: a.label || a.opId });
+            return '<div class="row has-card health-card" data-testid="health-card">'
+                + '<div class="top"><span class="label" title="' + esc(a.label) + '">' + esc(a.label || a.opId) + '</span>'
+                + '<span class="status tone-' + tone + '">' + esc(pillWord(a)) + '</span></div>'
+                + healthCardHtml(a, !!this._cardOpen[a.opId])
+                + (this._relayNote[a.opId] ? '<div class="consequence" role="alert">' + esc(this._relayNote[a.opId]) + '</div>' : '')
+                + btns
+                + '</div>';
+        }
+
         _row(a) {
+            if (a.meta && a.meta.healthCard === true) return this._healthRow(a);
             // #1284: a secret request has its own card and buttons.
             if (a.status === 'pending_approval' && isSecretRequest(a)) return this._secretRow(a);
             // #1271: a script run has its own card (one name, one status, one button); a pending approval keeps its card.
@@ -2153,6 +2240,7 @@
     AicliActivityTray.rules = {
         clampText: clampText, filesOf: filesOf, stepText: stepText, failedActionOf: failedActionOf, pillWord: pillWord, greyLine: greyLine, actorLine: actorLine, ageText: ageText,
         isRecord: isRecord, showsCancel: showsCancel, statementText: statementText, cardOf: cardOf, threeWay: threeWay,
+        healthActionName: healthActionName, cardCounts: cardCounts, cardPillText: cardPillText,
         focusKeyOf: focusKeyOf, focusSelectorOf: focusSelectorOf, historyRemember: historyRemember, historyEarlier: historyEarlier, announcementFor: announcementFor,
         linkifyHtml: linkifyHtml, secretPillText: secretPillText, secretHeadline: secretHeadline,
         waitsForPerson: waitsForPerson, orderForTray: orderForTray, orderWhileOpen: orderWhileOpen,

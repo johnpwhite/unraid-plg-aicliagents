@@ -30,26 +30,25 @@ function aicliHealthApply(r) {
     dot.style.background = AICLI_HEALTH_COLORS[overall] || '#888';
     if (label) label.textContent = 'Health: ' + overall;
     var lines = [];
-    if (r && r.checks) {
-        Object.keys(r.checks).forEach(function (k) {
-            var c = r.checks[k] || {};
-            if (c.status !== 'ok') lines.push(k + ': ' + (c.status || '?') + (c.message ? ' — ' + c.message : ''));
-        });
-    }
-    // The (i) panel of the chip lists the checks that are not OK. textContent only, so a message is never markup.
+    var cards = r && Array.isArray(r.cards) ? r.cards : [];
+    cards.forEach(function (card) {
+        if (!card || typeof card.title !== 'string' || typeof card.text !== 'string') return;
+        lines.push({ title: card.title, text: card.text });
+    });
+    // The (i) panel and its tooltip use the same titles and text as the Activity cards.
     var detail = document.getElementById('aicli-health-detail');
     if (detail) {
         detail.textContent = '';
         if (!lines.length) {
-            detail.textContent = overall === 'unknown' ? 'The health state is not known yet.' : 'All checks are OK.';
+            detail.textContent = overall === 'unknown' ? 'The health state is not known yet.' : (overall === 'ok' ? 'All checks are OK.' : 'The health report is updating.');
         } else {
             var ul = document.createElement('ul');
-            lines.forEach(function (t) { var li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+            lines.forEach(function (card) { var li = document.createElement('li'); li.textContent = card.title + ' — ' + card.text; ul.appendChild(li); });
             detail.appendChild(ul);
         }
     }
     chip.title = 'Plugin health: ' + overall
-        + (lines.length ? '\n' + lines.join('\n') : '\nAll checks OK')
+        + (lines.length ? '\n' + lines.map(function (card) { return card.title + ' — ' + card.text; }).join('\n') : '\nAll checks OK')
         + '\nClick to open the Debug Console.';
 }
 

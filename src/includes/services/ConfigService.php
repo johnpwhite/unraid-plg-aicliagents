@@ -3730,6 +3730,26 @@ class ConfigService {
         return $ok && $found;
     }
 
+    /** Mark the current scheduled occurrence when its due time first waits behind a usage limit. */
+    public static function markScheduledContinueHeld(string $sessionId, string $entryId, int $expectedAt, int $heldSince): bool
+    {
+        if ($sessionId === '' || $entryId === '' || $expectedAt <= 0) return false;
+        $found = false;
+        $ok = self::mutateScheduledContinueMap(static function (array $map) use ($sessionId, $entryId, $expectedAt, $heldSince, &$found): ?array {
+            foreach ($map[$sessionId] ?? [] as $i => $entry) {
+                if ((string)($entry['id'] ?? '') !== $entryId || (int)($entry['at'] ?? 0) !== $expectedAt
+                    || (int)($entry['last_fired_at'] ?? 0) >= $expectedAt) continue;
+                $found = true;
+                if ((int)($entry['held_since'] ?? 0) > 0) return null;
+                $entry['held_since'] = max(1, $heldSince);
+                $map[$sessionId][$i] = $entry;
+                return $map;
+            }
+            return null;
+        });
+        return $ok && $found;
+    }
+
     /**
      * Remove entries of one workspace. With $entryId only that entry goes; with $source
      * only the entries of that source go (a detector clears its own entry and nothing

@@ -656,7 +656,7 @@ _backup_secret_guard_scrub() {
         return 1
     fi
     scan_timeout=$((limit + 30))
-    if output="$(AICLI_SECRET_GUARD_LIVE_ROOT="${BK_LIVE_ROOT:-}" timeout "$scan_timeout" php "$cli" scrub-snapshot-backup "$tree" "$user" "${@:3}" 2>/dev/null)"; then
+    if output="$(AICLI_SECRET_GUARD_LIVE_ROOT="${BK_LIVE_ROOT:-}" timeout --kill-after=5 "$scan_timeout" php "$cli" scrub-snapshot-backup "$tree" "$user" "${@:3}" 2>/dev/null)"; then
         BK_SECRET_GUARD_REASON_CODE=''
         BK_SECRET_GUARD_REASON=''
         return 0

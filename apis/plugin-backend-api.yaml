@@ -36,6 +36,7 @@ paths:
               - background_jobs_list
               - background_jobs_read_log
               - background_jobs_stop
+              - background_jobs_clear_finished
               - run_close_workspace
               - run_always_close
               - run_extend_time_limit
@@ -67,6 +68,12 @@ paths:
                     csrf_token: { type: string }
                     action: { const: background_jobs_stop }
                     jobId: { type: string }
+                - type: object
+                  required: [csrf_token, workspaceId]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: background_jobs_clear_finished }
+                    workspaceId: { type: string, description: Clears the finished jobs of this workspace and their logs. Person only. }
                 - type: object
                   required: [csrf_token, opId]
                   properties:

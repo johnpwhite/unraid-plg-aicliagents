@@ -225,8 +225,14 @@ final class QuotaDetectionService
         // the person sent or an agent line under it means the task resumed (Forgejo #459).
         if (self::codexResumedAfterLimit($text)) return null;
         // The reset time comes from the message row and the rows it wraps onto, never from an
-        // older row.
-        $text = implode("\n", array_slice($tail, $hit, 5));
+        // older row. #1359: the message ends at the first empty row. Text that appears below it later (a "Recap") must not
+        // change the fingerprint: the same message would count as a new limit, and a passed reset time would become the next day.
+        $rows = [];
+        foreach (array_slice($tail, $hit, 5) as $row) {
+            if (trim((string)$row) === '') break;
+            $rows[] = (string)$row;
+        }
+        $text = implode("\n", $rows);
 
         if (preg_match(self::CODEX_DATE_RESET, $text, $m)) {
             $at = self::namedDateTime($now, (string)$m[1], (int)$m[2], (int)$m[4], (int)($m[5] ?: 0), (string)$m[6], (string)($m[7] ?? ''), (int)($m[3] ?: 0));

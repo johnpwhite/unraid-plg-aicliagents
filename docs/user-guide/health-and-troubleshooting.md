@@ -21,7 +21,7 @@ The plugin watches itself and tells you when something needs a look. The **Healt
 ### How to read the dot
 
 1. Look at the right end of the tab bar. The dot has one of three colours. The word beside it reads **Health: ok**, **Health: warn** or **Health: fail**.
-2. Press the (i) button next to the dot. On a desktop you can also hold the pointer over it. Expect: a panel opens under the tab bar. It says what the colours mean. Below that it says "All checks are OK.", or it lists each check that is not fine, with a message. Press the (i) again, or press Escape, to close the panel. A phone has no hover, so use the (i).
+2. Press the (i) button next to the dot. On a desktop you can also hold the pointer over it. Expect: a panel opens under the tab bar. It says what the colours mean. Below that it says "All checks are OK.", or it lists the same titles and messages as the health cards in the Activity tray. Press the (i) again, or press Escape, to close the panel. A phone has no hover, so use the (i).
 3. Press **Open the Debug Console** in the panel, or press the dot. Expect: the Debug Console opens.
 
 | Colour | Word | Meaning |
@@ -31,7 +31,17 @@ The plugin watches itself and tells you when something needs a look. The **Healt
 | Red | fail | Something is broken and needs your attention. |
 | Grey | unknown or "checking" | The plugin has not read its health yet. |
 
-The overall colour is the worst result of all checks. The page reads the health again every minute. The plugin also checks itself in the background every 30 minutes. When the result gets worse, the plugin sends one Unraid notification that lists the checks that are not fine. It stays silent while the same problem remains. It sends no message when the problem ends. The plugin also publishes health changes to the Relay (see [Agent Relay](relay.md)).
+The overall colour is the worst result of all checks. The page reads the health again every minute. The plugin also checks itself in the background every 30 minutes. When the set of health problems changes, the plugin sends a notice for each health card. Each notice uses the same title and message as its Activity card. It stays silent while the same problems remain. It sends no message when a problem ends. The plugin also publishes health changes to the Relay (see [Agent Relay](relay.md)).
+
+### Health cards
+
+Each problem has its own card. The card says **Needs attention**. A storage improvement says **Suggestion**. These words stay visible when the Activity tray changes its colours.
+
+A home with an old or unfinished backup has one card. It says when the last good backup finished, why a later try stopped when the cause is known, and when the next try is due if a schedule is set. **Back up now** starts a backup unless one is already running. **Show details** opens the file and run information. **Dismiss** hides the card. A failed backup try does not make a second card. A check for saved secrets that stops a backup adds its cause to the backup card.
+
+The storage suggestion says that the server can start slowly after a reboot. **Open storage settings** opens the Storage tab. The card explains the improvement and keeps the folder names under **Show details**.
+
+A health card leaves when its problem ends. A dismissed backup card returns after seven days if it still needs attention. Another dismissed card returns if its risk grows, or after its problem ends and starts again.
 
 ### The checks, in plain words
 
@@ -57,10 +67,10 @@ Four more checks appear only when they apply.
 | :-- | :-- | :-- | :-- |
 | **voice** | You set a voice engine address. | The last attempt to make speech failed. The message gives the reason. | Check that the engine runs. See [Voice](voice.md). |
 | **voice_input** | You set a transcription address. | The last transcription failed. | Check that the engine runs and that its model is installed. |
-| **backup** | A home has a backup folder. | The newest copy is older than twice the schedule interval (7 days when the schedule is off), or the last restore failed. This check never turns red. | Run a backup, or fix the target. See [Home backup and restore](backup-restore.md). |
+| **backup** | A home has a backup folder. | A home has no good backup within its expected time, or its last restore failed. This check never turns red. | Read that home's health card. Run a backup, or fix the target. See [Home backup and restore](backup-restore.md). |
 | **favourites** | The favourites file was damaged. | The plugin set the damaged file aside. | Add your favourites again. |
 
-If a check cannot run, it shows warn with the message "check errored". The other checks still run.
+If a check cannot run, its card says what to do and puts the technical result under **Show details**. The other checks still run.
 
 ### Job run records
 
@@ -90,7 +100,7 @@ Each row has three parts, and each part has one job:
 
 The rows under **Earlier in this page session** show the state or the time on the right. The time column has a fixed width, so the chips of all earlier rows line up in one column, however long a title is.
 
-A long text in a card shows its first lines and a button **Show more**; the button shows the whole text, and **Show less** cuts it again. A card about files, for example the secret check, has a list **Show files** that is closed at first. It groups the files by agent and folder, such as "Codex sessions: 14 files", and shows the full names only when you open it. The secret check shows a card only when it removed a secret (one sentence, such as "2 secrets removed from 1 file in Codex sessions.") or could not check a file. A repeat of the same check updates that one card and says how many checks found something.
+A long text in a card shows its first lines and a button **Show more**; the button shows the whole text, and **Show less** cuts it again. A card about files, for example the secret check, has a list **Show files** that is closed at first. It groups the files by agent and folder, such as "Codex sessions: 14 files", and shows the full names only when you open it. The secret check shows a card only when it removed a secret or could not check a file while saving a home. A secret check that stops a backup adds its cause to that home's backup card. A repeat of the same check updates its card.
 
 The list keeps its order while the panel is open. A row stays where it is and shows its new content. A new row goes to the top. A row that you dismiss leaves the other rows where they are. The list sorts again the next time you open the panel. A failed row that points to the Debug Console has a button **Open Debug Console**. It opens the Debug Console in a new tab, so the panel stays open.
 
@@ -276,6 +286,7 @@ If the problem is not here, build a support bundle and ask on the forum thread f
 <details>
 <summary>Change history</summary>
 
+- **2026-12-16** — Each health problem has a plain-language Activity card. A backup problem has one card per home, and the storage improvement has its own suggestion. The health panel uses the same titles and messages. Spec `docs/specs/HEALTH_AND_BACKUP_CARDS.md`, issue #1364.
 - **2026-12-11** — All Activity cards use one button style and one button size. **Dismiss** is a visible button on every card that you can dismiss, also on the card of a script run. Every button that opens a workspace says **Open workspace** (the old **Go to <workspace>** is gone). Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1294.
 - **2026-12-03** — A long text in an Activity card is cut after a few lines, with a button **Show more**. A card about files has a closed list **Show files**, grouped by agent and folder. The secret check no longer fills the tray with file names: a check that finds nothing shows nothing, and a check that removed a secret shows one short sentence. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1184.
 - **2026-12-03** — A failed card in the Activity tray that points to the Debug Console has a button **Open Debug Console**. It opens the Debug Console in a new tab. The open Activity list also keeps its order: a row stays where it is while you read it, a new row goes to the top, and the list sorts again the next time you open it. Spec `docs/specs/ACTIVITY_TRAY.md`, issues #1199 and #1200.

@@ -6,17 +6,19 @@
 
 ## In plain words
 
-An agent can start a command that keeps running after the request returns. The plugin keeps a record and a limited log for each job. The drawer lists jobs for each workspace, and the Activity tray shows job changes. You can read a log a page at a time or stop an active job. The plugin sends a short notice when a job meets a notice condition and the agent pane is ready.
+An agent can start a command that keeps running after the request returns. The plugin keeps a record and a limited log for each job. The drawer counts active jobs and shows the newest jobs for each workspace. You can read a log a page at a time, stop an active job, or clear finished jobs after confirmation. The Activity tray shows job changes and plain reasons when a job stops.
 
 ## Start a job
 
 Ask the agent to start a background job when the work needs to continue after the request returns. The agent can choose a folder inside its own workspace, a time limit and a lower log limit. It can also ask for a notice when a line matches a pattern, when the command has been quiet, or when it exits.
 
-The plugin checks the command with the share guard. It starts the job without a terminal and without input. It keeps standard output and errors in a bounded log. The agent can list its jobs, read the log in small parts, and stop a running job. A parent can use these controls for a helper that it started, subject to that workspace's access settings.
+The plugin checks the command with the share guard. It starts the job in the workspace folder, or in the folder that the agent chose, without a terminal and without input. If that folder no longer exists, the command does not start and the log says so. It keeps standard output and errors in a bounded log. The agent can list its jobs, read the log in small parts, and stop a running job. A parent can use these controls for a helper that it started, subject to that workspace's access settings.
 
 ## Find jobs in the drawer
 
-Open the drawer, select **…** on a workspace row, then select **Background jobs…** (in the group **Agent**; for a stopped workspace it is the last item of **Workspace**). The menu shows a count only when the workspace has jobs. A dialog opens with the job list. Press **Log** to read a job log, or **Stop** to stop an active job. Press **Close** or Escape to close the dialog. The list shows each job's safe label, id, redacted command summary, kind, state, elapsed time or duration, and exit code when known. An interrupted job shows its reason. A workspace with no recent job shows **No recent background jobs.**
+Open the drawer, select **…** on a workspace row, then select **Background jobs…**. The menu shows a count only when jobs are queued, starting or running. The count covers all of that workspace's active jobs. A dialog opens with the newest 100 jobs, grouped under **Running** and **Finished**. Each row shows the job name, state in words, duration and end time. Older jobs without a name use their redacted command summary. The job id is available in the row's title when you point to it.
+
+In **Finished**, select **Clear finished jobs** to remove every finished job for that workspace, including jobs older than the 100 shown. The dialog asks you to confirm. It removes the job records, logs, launch data and CI proof. It leaves running jobs alone. Select **Keep** or press Escape to cancel. A message confirms how many jobs the server cleared. A group with no recent job does not appear. When there are no recent jobs, the dialog says **No recent background jobs.**
 
 The row menu groups actions under **Agent**, **Workspace**, **Messages**, **Files** and **Settings**, with the red actions last. An item with an arrow opens a side menu, an item with "…" opens a dialog, and an item with no mark acts at once. On a wide screen, a side menu opens beside the menu. It opens to the right when there is room, or to the left when there is not. Below 480 px, the side menu slides into a full-screen page with **Back**. Use **Right** or **Enter** to open it. Use **Left** or **Escape** to close it and return to its heading. Each menu item has a 44 px touch target on a phone.
 
@@ -36,8 +38,7 @@ The **Stop jobs when a workspace closes** setting applies when its workspace clo
 
 When a helper has a running job, the default is to refuse its completion report. It must stop the job or wait for it to finish first.
 
-The **Activity** tray shows the workspace and job names. A failed card shows why
-the job stopped. Choose **Open log** for details.
+The **Activity** tray shows the workspace and job names. A failed card shows a plain reason for the job state. Choose **Open log** for details.
 
 ## If a job stops unexpectedly
 
@@ -45,6 +46,9 @@ The plugin records whether the job completed, failed, timed out, stopped, or was
 
 <details>
 <summary>Change history</summary>
+
+- **2026-12-16** — A job starts in its own folder, and a running job of a helper no longer shows as interrupted. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issues #1362 and #1363.
+- **2026-12-16** — The drawer counts active jobs, groups recent jobs by state and lets a person clear finished jobs for one workspace. Spec `docs/specs/DRAWER_JOBS_AND_PLANNED_CONTINUES.md`, issues #1360 and #1361.
 
 - **2026-12-08** — Failed background jobs name the work and give the reason. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1225.
 
