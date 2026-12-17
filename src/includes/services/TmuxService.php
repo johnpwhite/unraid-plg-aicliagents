@@ -2861,6 +2861,9 @@ class TmuxService {
      * pane from looking idle, and a reported sub-agent then waited for the maximum close wait
      * (#984). This pattern reads that one footer item.
      */
+    /** The row under an ended OpenCode 2 turn: agent · model · duration, then perhaps the speed. */
+    public const OPENCODE2_TURN_END_RE = '/^\s*\S+\s+·\s+\S.*\s·\s+(?:\d+h\s*)?(?:\d+m\s*)?\d+(?:\.\d+)?m?s(?:\s+·\s+[\d.]+\s+tok\/s)?\s*$/uD';
+
     /**
      * #1259: why an OpenCode 2 pane must not get typed text now, or null. A running turn (the busy patterns of the auto-close
      * rule, where a listed background shell alone does not count), "Compaction queued", or a queued message at the bottom
@@ -2876,6 +2879,11 @@ class TmuxService {
         }
         if (preg_match('/\bCompaction queued\b/u', implode("\n", array_slice($rows, -40))) === 1) return 'agent-queue';
         $rawRows = array_slice(preg_split('/\R/', $raw) ?: [], -40);
+        // #1290: a usage-limit box has the same grey bar. The row "Build · Model · 1.2s" ends a turn, so a grey bar above it
+        // belongs to that turn; a queued message is always below it.
+        foreach ($rawRows as $i => $row) {
+            if (preg_match(self::OPENCODE2_TURN_END_RE, (string)preg_replace('/\x1b\[[0-9;]*m/', '', (string)$row)) === 1) $rawRows = array_slice($rawRows, $i + 1, null, true);
+        }
         foreach ($rawRows as $row) {
             if (preg_match('/\x1b\[38;2;72;72;72m(?:\x1b\[[0-9;]*m)*\x{2503}/u', (string)$row) === 1) return 'agent-queue';
         }

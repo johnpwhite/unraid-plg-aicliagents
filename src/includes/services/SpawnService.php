@@ -58,6 +58,8 @@ class SpawnService
     public const MODEL_WAIT_SECONDS = 30;
     /** #1288: with no known display name, the footer must stay unchanged for this many seconds. */
     public const MODEL_STABLE_SECONDS = 3;
+    /** #1341: the same for a workspace with no model of its own when the footer does not name the global model. */
+    public const MODEL_SOFT_SECONDS = 10;
     /** @var string|null #1288: the footer text when the last typeFirstLine() refused to type because the model was wrong; null otherwise. */
     public static ?string $modelRefused = null;
     /** @var callable|null fn(string $id): ?array{model:string,names:list<string>}. Replaces the lookup of the model an OpenCode 2 helper should show. */
@@ -1377,13 +1379,16 @@ class SpawnService
             $closeReleaseNotes = $agentId === 'opencode2' && $noun === 'sub-agent workspace';
             // #1288: the OpenCode 2 screen shows a built-in default model for a few seconds, and a message sent then runs on it.
             // The wait covers every OpenCode 2 start with a task: a helper, a script run and a top-level workspace that a tool made.
-            $expect = $agentId === 'opencode2' ? self::expectedOpencode2Model($id) : null;
+            // #1341: with no known model the footer must be steady first.
+            $expect = $agentId === 'opencode2' ? (self::expectedOpencode2Model($id) ?? ['model' => '', 'names' => []]) : null;
             $typed = self::typeFirstLine($agentId, $id, $firstLine, null, $closeReleaseNotes, $expect);
             if (!$typed && self::$modelRefused !== null && $expect !== null) {
                 $delivery = 'pane_input_pending';
                 $wanted = $expect['names'] !== [] ? implode(' ', $expect['names']) : $expect['model'];
                 $name = ConfigService::workspaceName($id);
-                $title = ($name !== '' ? $name : $id) . ': OpenCode 2 started on ' . self::$modelRefused . ', not ' . $wanted . '. The task was not sent.';
+                $title = ($name !== '' ? $name : $id) . ($wanted !== '' && Opencode2ModelState::footerUsable(self::$modelRefused)
+                    ? ': OpenCode 2 started on ' . self::$modelRefused . ', not ' . $wanted . '. The task was not sent.'
+                    : ': OpenCode 2 has no usable model. It shows "' . self::$modelRefused . '". The task was not sent.');
                 $deliveryNote = $title . ' Choose the model in the workspace, then send: ' . $firstLine;
                 LogService::log("OpenCode 2 helper $id shows '" . self::$modelRefused . "' and not '$wanted'; the task was not typed.", LogService::LOG_WARN, 'SpawnService');
                 self::notify($title, 'Choose the model in the workspace, then send: ' . $firstLine, $id, '', self::NOTICE_ACTION, $name);
@@ -1534,10 +1539,11 @@ class SpawnService
     }
 
     /**
-     * #1288: the model an OpenCode 2 helper should show in its footer, or null when it has no model of its own.
+     * #1288: the model an OpenCode 2 workspace should show in its footer, or null when no model is known.
      * `names` are the display names from the models cache (model, then provider); empty when they are unknown.
+     * `soft` (#1341): it is only the model of the global config, so another steady model is accepted too.
      *
-     * @return array{model:string,names:list<string>}|null
+     * @return array{model:string,names:list<string>,soft?:bool}|null
      */
     private static function expectedOpencode2Model(string $id): ?array
     {
@@ -1547,7 +1553,10 @@ class SpawnService
             $ocUser = (string)(getAICliConfig()['user'] ?? 'root');
             $home = UtilityService::getWorkDir($ocUser !== '' ? $ocUser : 'root') . '/home';
             $want = Opencode2ModelState::wanted($record, (string)($record['path'] ?? ''), $home);
-            if ($want === null) return null;
+            if ($want === null) {
+                $global = Opencode2ModelState::expected($record, (string)($record['path'] ?? ''), $home);
+                return $global === '' ? null : ['model' => $global, 'names' => Opencode2ModelState::displayNames($home, $global), 'soft' => true];
+            }
             return ['model' => $want['model'], 'names' => Opencode2ModelState::displayNames($home, $want['model'])];
         } catch (\Throwable $e) {
             return null;
@@ -1601,10 +1610,13 @@ class SpawnService
                 if ($footer !== $shown) { $shown = $footer; $shownSince = $now; }
                 if ($footer !== null) {
                     $names = array_values(array_filter((array)($expect['names'] ?? []), static fn($n): bool => is_string($n) && $n !== ''));
-                    if ($names !== []) {
+                    if (!Opencode2ModelState::footerUsable($footer)) {
+                        $match = false;
+                    } elseif ($names !== []) {
                         $lower = mb_strtolower($footer);
                         $match = true;
                         foreach ($names as $n) if (strpos($lower, mb_strtolower($n)) === false) { $match = false; break; }
+                        if (!$match && !empty($expect['soft'])) $match = ($now - $shownSince) >= self::MODEL_SOFT_SECONDS;
                     } else {
                         $match = ($now - $shownSince) >= self::MODEL_STABLE_SECONDS;
                     }
@@ -1620,6 +1632,15 @@ class SpawnService
                 // No footer on the screen at all: the layout is unknown, so the normal readiness check decides.
             }
             $gate = self::gate($agentId, $id);
+            if ($gate['ready'] && $expect !== null) {
+                // #1341: the screen can be drawn between the footer read above and the ready check. Read the footer again, and
+                // accept "no footer" only when it stays absent.
+                if (self::footerModelText($agentId, $id) !== $shown) continue;
+                if ($shown === null && (self::now() - $shownSince) < self::MODEL_STABLE_SECONDS) {
+                    $sleep(1000);
+                    continue;
+                }
+            }
             if ($gate['ready']) {
                 $res = self::$paneTyper !== null
                     ? (self::$paneTyper)($agentId, $id, $firstLine, true)

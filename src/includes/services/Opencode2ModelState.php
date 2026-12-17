@@ -18,6 +18,9 @@ namespace AICliAgents\Services;
  * the workspace folder's own `opencode.json`, and for a sub-agent the `model` of the global OpenCode 2 config.
  * A workspace a person made, with no model of its own, is left as it is.
  *
+ * #1352: a `model` key in a config file wins over `recent`, and the last config wins. So a model given at the spawn also
+ * goes along as the last config of this one start (startConfig, exported as OPENCODE_CONFIG_CONTENT by aicli-shell.sh).
+ *
  * Spec: docs/specs/OPENCODE_V2_AGENT.md ("The model of a workspace").
  */
 final class Opencode2ModelState
@@ -149,6 +152,43 @@ final class Opencode2ModelState
             }
         }
         return null;
+    }
+
+    /**
+     * #1341: the model the screen should end on: the workspace's own, else the one of the global config, else ''.
+     * @param array<string,mixed>|null $record the workspace record
+     */
+    public static function expected(?array $record, string $path, string $home): string
+    {
+        return self::wanted($record, $path, $home)['model'] ?? self::configModel(self::globalConfigFile($home));
+    }
+
+    /** #1341: whether a footer text names a model that can run. OpenCode 2 marks one it does not know "(unavailable)". */
+    public static function footerUsable(string $footer): bool
+    {
+        return preg_match('/\(unavailable\)|No (?:model|provider) selected|Connect a provider/i', $footer) !== 1;
+    }
+
+    /**
+     * #1352: the config text that makes the model given at the spawn win over the global config, or '' when there is no
+     * such model (a project or global model is in a config file already, so it wins by itself).
+     * @param array<string,mixed>|null $record the workspace record
+     */
+    public static function startConfig(?array $record, string $path, string $home): string
+    {
+        $want = self::wanted($record, $path, $home);
+        if ($want === null || $want['source'] !== 'spawn') return '';
+        $model = $want['model'] . ($want['variant'] !== '' ? '#' . $want['variant'] : '');
+        return (string)json_encode(['model' => $model], JSON_UNESCAPED_SLASHES);
+    }
+
+    /** startConfig() for a saved workspace. @return string '' when the workspace is not found */
+    public static function startConfigFor(string $id, string $home): string
+    {
+        foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) {
+            if ((string)($w['id'] ?? '') === $id) return self::startConfig($w, (string)($w['path'] ?? ''), $home);
+        }
+        return '';
     }
 
     /** Called by the start of an OpenCode 2 workspace. Best effort: a failure never stops the start. */

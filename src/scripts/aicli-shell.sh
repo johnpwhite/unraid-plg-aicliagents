@@ -1150,7 +1150,13 @@ PRIOEOF
         # OPENCODE2_SESSION_TABS.md (#1228): write the session tabs switch (the workspace override, else the server
         # default Off) into cli.json before the agent starts. It never stops the launch.
         if [ -f "$PLUGIN_SRC/scripts/opencode2-tabs.php" ] && [ -n "$(type -P php)" ]; then
-            timeout 10 "$(type -P php)" -d display_errors=0 "$PLUGIN_SRC/scripts/opencode2-tabs.php" "$ID" "$HOME_DIR" >/dev/null 2>&1 || true
+            # #1352: for a workspace with a model given at the spawn it prints a config text. OpenCode 2 reads this variable as
+            # its last config, so this model wins over the global one, in this workspace only (each has its own server).
+            _oc2_cfg="$(timeout 10 "$(type -P php)" -d display_errors=0 "$PLUGIN_SRC/scripts/opencode2-tabs.php" "$ID" "$HOME_DIR" 2>/dev/null || true)"
+            case "$_oc2_cfg" in
+                '{"model":"'*'"}') printf '[ -n "${OPENCODE_CONFIG_CONTENT:-}" ] || export OPENCODE_CONFIG_CONTENT=%q\n' "$_oc2_cfg" >> "$RUN_SCRIPT" ;;
+            esac
+            unset _oc2_cfg
         fi
         unset _oc2_root
     fi
