@@ -212,6 +212,9 @@ class ConfigService {
             'guard_hide_credentials_helpers'       => '1',
             // HELPER_SECRET_GUARD.md (#1106): a new helper gets no shared secret unless its parent names it.
             'guard_helper_secrets'                 => '1',
+            // WEB_CHAT_VIEW.md (#1329): chat permission answers are an allowance and start Off.
+            // No agent setting tool may change this server default.
+            'chat_permission_answers'              => '0',
             // HUB_SECRET_LAUNCHER.md (#1126): a Config Hub server that uses a vault secret starts through the plugin launcher, so the
             // secret is not written into the shared agent files. A person turns it off on Settings only.
             'hub_secret_launcher'                  => '1',
@@ -865,6 +868,10 @@ class ConfigService {
         // RESPONSIVE_PRIORITY.md: responsive_priority is 0 or 1. Anything else is 0.
         if (array_key_exists('responsive_priority', $newConfig)) {
             $newConfig['responsive_priority'] = ((string)$newConfig['responsive_priority'] === '1') ? '1' : '0';
+        }
+        // WEB_CHAT_VIEW.md (#1329): a bad value must never enable chat permission answers.
+        if (array_key_exists('chat_permission_answers', $newConfig)) {
+            $newConfig['chat_permission_answers'] = ((string)$newConfig['chat_permission_answers'] === '1') ? '1' : '0';
         }
 
         // SECRET_GUARD.md (#1017): protections are binary, and a bad sweep interval keeps the safe default.
@@ -2255,27 +2262,81 @@ class ConfigService {
     }
 
     /**
-     * SHFS_RECURSIVE_READ_GUARD.md R18: the general person-facing way to change `protections` (and the old `guardExempt`). The
-     * credential-only agent writer can add only `credentials: on`. Every other save of the record keeps the values on disk
-     * (see the merge in saveWorkspacesLocked()), so a tool call, a stale tab or a writer
-     * that read the record earlier cannot loosen a protection. The read, the change and the write are one step under the
-     * workspaces lock. $overrides is name => 'on'|'off' (already checked by GuardPolicy::validateOverrides()); an empty list
-     * removes the field. The new form is written, and the old `guardExempt` is removed. Returns true only when saved.
+     * SHFS_RECURSIVE_READ_GUARD.md R18: the general writer for `protections` and the old `guardExempt` field.
+     * A person sends the full map. An agent must send the names it changes; the writer merges only those names and checks
+     * every trusted effective value under the workspace lock. It refuses the whole save if an agent would make any value
+     * looser. $overrides is name => 'on'|'off' after GuardPolicy::validateOverrides(); a named key missing from that map
+     * means `default`. An empty full map removes the field. The new form is written, and the old `guardExempt` is removed.
      * @param array<string,string> $overrides
+     * @param list<string>|null $namedProtectionKeys null for a person's full map; a list for an agent patch
+     * @param array{before:array<string,string>,protections:array<string,string>}|null $saveDetails
      */
-    public static function setWorkspaceProtections(string $id, array $overrides, ?string $relayDmMode = null): bool {
-        if ($relayDmMode !== null && !in_array($relayDmMode, ['default', 'act', 'data'], true)) return false;
+    public static function setWorkspaceProtections(
+        string $id,
+        array $overrides,
+        ?string $relayDmMode = null,
+        ?array $namedProtectionKeys = null,
+        ?array &$saveDetails = null,
+        ?string &$error = null
+    ): bool {
+        $result = self::writeWorkspaceProtections($id, $overrides, $relayDmMode, $namedProtectionKeys);
+        $saveDetails = $result['details'];
+        $error = $result['error'];
+        return $result['saved'];
+    }
+
+    /** @return array{saved:bool,error:?string,details:array{before:array<string,string>,protections:array<string,string>}|null} */
+    private static function writeWorkspaceProtections(string $id, array $overrides, ?string $relayDmMode, ?array $namedProtectionKeys): array {
+        $details = null;
+        $error = null;
+        if ($relayDmMode !== null && !in_array($relayDmMode, ['default', 'act', 'data'], true)) {
+            return ['saved' => false, 'error' => 'Direct-message handling must be default, act or data.', 'details' => null];
+        }
+        try { $actorType = (string)(EventActor::current()['type'] ?? ''); } catch (\Throwable $e) { $actorType = ''; }
+        if ($actorType === 'agent' && $namedProtectionKeys === null) {
+            return ['saved' => false, 'error' => 'An agent protection save must name each changed choice. No changes were saved.', 'details' => null];
+        }
+        if ($namedProtectionKeys !== null && $actorType !== 'agent') {
+            return ['saved' => false, 'error' => 'Only an agent can use a partial protection save. No changes were saved.', 'details' => null];
+        }
+
         $busy = false;
-        $ok = self::withWorkspacesLock(static function () use ($id, $overrides, $relayDmMode): bool {
+        $ok = self::withWorkspacesLock(static function () use ($id, $overrides, $relayDmMode, $namedProtectionKeys, &$details, &$error): bool {
             $record = null;
             foreach ((self::getWorkspaces()['sessions'] ?? []) as $w) {
                 if (is_array($w) && (string)($w['id'] ?? '') === $id) { $record = $w; break; }
             }
             if ($record === null) return false;
-            $clean = [];
-            foreach (GuardPolicy::NAMES as $name) {
-                if (isset($overrides[$name]) && ($overrides[$name] === 'on' || $overrides[$name] === 'off')) $clean[$name] = $overrides[$name];
+
+            $trustedBefore = GuardRecordStore::trustedRecord($record);
+            $beforeOverrides = GuardPolicy::overrides($trustedBefore);
+            if ($namedProtectionKeys === null) {
+                $clean = [];
+                foreach (GuardPolicy::NAMES as $name) {
+                    if (isset($overrides[$name]) && ($overrides[$name] === 'on' || $overrides[$name] === 'off')) $clean[$name] = $overrides[$name];
+                }
+            } else {
+                $clean = $beforeOverrides;
+                foreach ($namedProtectionKeys as $name) {
+                    if (!is_string($name) || !in_array($name, GuardPolicy::NAMES, true)) {
+                        $error = 'Unknown protection. No changes were saved.';
+                        return false;
+                    }
+                    if (isset($overrides[$name]) && ($overrides[$name] === 'on' || $overrides[$name] === 'off')) $clean[$name] = $overrides[$name];
+                    else unset($clean[$name]);
+                }
+
+                $config = self::getConfig();
+                $afterRecord = $trustedBefore;
+                unset($afterRecord['guardExempt']);
+                if ($clean === []) unset($afterRecord['protections']); else $afterRecord['protections'] = $clean;
+                if (GuardPolicy::wouldLoosen($trustedBefore, $afterRecord, $config)) {
+                    $error = 'An agent can only keep or tighten workspace protections. No changes were saved.';
+                    return false;
+                }
             }
+
+            $details = ['before' => $beforeOverrides, 'protections' => $clean];
             unset($record['guardExempt']);
             if ($clean === []) unset($record['protections']); else $record['protections'] = $clean;
             if ($relayDmMode !== null) {
@@ -2290,16 +2351,17 @@ class ConfigService {
                 self::$guardExemptWriter = false;
                 self::$relayDmModeWriter = false;
             }
-            // #1009: the protection record that the launch trusts. The person's save is the host-side writer. A helper's
-            // view cannot write the guard folder, so an agent tool never reaches this method (it is not an agent path).
-            // The helper mark never goes back to false here: a helper that edited its own store record to look like a
-            // top-level workspace stays a helper when the person saves (GuardRecordStore::savePersonSetting).
+            // The host-side protection record is updated only after the checked workspace save. The helper mark never goes
+            // back to false here: a workspace that edited its store record stays a helper until a person clears the mark.
             if ($saved && !GuardRecordStore::savePersonSetting($id, SpawnService::hasParent($record), $clean, GuardRecordStore::planOf($record))) {
                 LogService::log("setWorkspaceProtections: the protection record of $id could not be written; the launch uses the strict default for a helper (#1009)", LogService::LOG_WARN, "ConfigService");
             }
+            if (!$saved) $error = 'Could not save the protection settings for this workspace. Retry in a moment.';
             return $saved;
         }, $busy);
-        return $ok === true && !$busy;
+        $saved = $ok === true && !$busy;
+        if (!$saved && $error === null) $error = $busy ? 'The workspace settings are busy. Retry in a moment.' : 'Could not save the protection settings for this workspace. Retry in a moment.';
+        return ['saved' => $saved, 'error' => $error, 'details' => $details];
     }
 
     /** An agent can only tighten its direct-message handling to Information only. */
@@ -3108,6 +3170,12 @@ class ConfigService {
         return is_array($data) ? $data : null;
     }
 
+    /** Read only the resume record owned by one workspace. */
+    public static function workspaceResumeRecord(string $sessionId): ?array {
+        if (preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId) !== 1) return null;
+        return self::readResumeJson(self::getSessionResumeFilePath($sessionId));
+    }
+
     /**
      * Ids of the OPEN drawer workspaces on this folder with this agent. Closing a
      * workspace removes it from the drawer, which is exactly what frees its
@@ -3295,6 +3363,7 @@ class ConfigService {
         $source = array_key_exists($source, self::BINDING_CONFIDENCE) ? $source : 'unknown';
         $prevChat = is_array($previous) ? (string)($previous['chat_id'] ?? '') : '';
         $history = is_array($previous['history'] ?? null) ? array_values($previous['history']) : [];
+        $bindingRevision = max(1, (int)($previous['binding_revision'] ?? (count($history) + 1)));
         $boundAt = $now;
         if ($prevChat !== '' && $prevChat === $chatId) {
             $boundAt = (int)($previous['bound_at'] ?? $previous['saved_at'] ?? $now);
@@ -3302,8 +3371,10 @@ class ConfigService {
             $history[] = ['chat_id' => $prevChat, 'until' => $now, 'reason' => 'replaced'];
             $history = array_slice($history, -10);
         }
+        if ($previous !== null && $prevChat !== $chatId) $bindingRevision++;
         return [
             'schema' => 2,
+            'binding_revision' => $bindingRevision,
             'source' => $source,
             'confidence' => self::BINDING_CONFIDENCE[$source],
             'agent_version' => $agentVersion,
@@ -3316,31 +3387,36 @@ class ConfigService {
 
     public static function saveResumeId($path, $agentId, $chatId, ?string $sessionId = null, string $source = 'unknown') {
         $sid = (string)($sessionId ?? '');
-        $now = time();
-        // #988: a close races the removal of the workspace. A workspace that is being deleted or
-        // is deleted keeps no resume record: it would be an orphan that a later workspace could meet.
-        if ($sid !== '' && self::isWorkspaceRemoved($sid)) return true;
-        // CLAUDE_RESUME_BY_SESSION_ID.md R1/R4: a named Claude session's exit line gives
-        // its NAME, which is not unique. Every save path comes through here, so resolve
-        // it to the conversation's id once, before anything is written.
-        if ((string)$agentId === ClaudeSessionNameResolver::AGENT_ID && is_string($chatId)
-            && !ClaudeSessionNameResolver::isSessionId($chatId)) {
-            $previous = $sid !== '' ? self::readResumeJson(self::getSessionResumeFilePath($sid)) : null;
-            $chatId = ClaudeSessionNameResolver::resolve((string)$agentId, (string)$path, $chatId,
-                is_array($previous) ? (string)($previous['chat_id'] ?? '') : null,
-                $sid !== '' && self::isSharedFolder((string)$path, (string)$agentId, $sid));
+        if ($sid !== '' && !SessionLaunchLock::acquire($sid, SessionLaunchLock::START_WAIT_SECONDS)) return false;
+        try {
+            $now = time();
+            // #988: a close races the removal of the workspace. A workspace that is being deleted or
+            // is deleted keeps no resume record: it would be an orphan that a later workspace could meet.
+            if ($sid !== '' && self::isWorkspaceRemoved($sid)) return true;
+            // CLAUDE_RESUME_BY_SESSION_ID.md R1/R4: a named Claude session's exit line gives
+            // its NAME, which is not unique. Every save path comes through here, so resolve
+            // it to the conversation's id once, before anything is written.
+            if ((string)$agentId === ClaudeSessionNameResolver::AGENT_ID && is_string($chatId)
+                && !ClaudeSessionNameResolver::isSessionId($chatId)) {
+                $previous = $sid !== '' ? self::readResumeJson(self::getSessionResumeFilePath($sid)) : null;
+                $chatId = ClaudeSessionNameResolver::resolve((string)$agentId, (string)$path, $chatId,
+                    is_array($previous) ? (string)($previous['chat_id'] ?? '') : null,
+                    $sid !== '' && self::isSharedFolder((string)$path, (string)$agentId, $sid));
+            }
+            $ok = AtomicWriteService::writeJson(self::getResumeFilePath($path, $agentId),
+                ['chat_id' => $chatId, 'saved_at' => $now, 'owner' => $sid]);
+            if ($sid !== '') {
+                $file = self::getSessionResumeFilePath($sid);
+                $version = '';
+                try { $version = (string)AgentRegistry::getInstalledVersion((string)$agentId); } catch (\Throwable $e) { /* unknown */ }
+                $ok = AtomicWriteService::writeJson($file,
+                    ['chat_id' => $chatId, 'path' => (string)$path, 'agent' => (string)$agentId, 'saved_at' => $now]
+                    + self::bindingV2Fields(self::readResumeJson($file), (string)$chatId, $source, $version, $now)) && $ok;
+            }
+            return $ok;
+        } finally {
+            if ($sid !== '') SessionLaunchLock::release($sid);
         }
-        $ok = AtomicWriteService::writeJson(self::getResumeFilePath($path, $agentId),
-            ['chat_id' => $chatId, 'saved_at' => $now, 'owner' => $sid]);
-        if ($sid !== '') {
-            $file = self::getSessionResumeFilePath($sid);
-            $version = '';
-            try { $version = (string)AgentRegistry::getInstalledVersion((string)$agentId); } catch (\Throwable $e) { /* unknown */ }
-            $ok = AtomicWriteService::writeJson($file,
-                ['chat_id' => $chatId, 'path' => (string)$path, 'agent' => (string)$agentId, 'saved_at' => $now]
-                + self::bindingV2Fields(self::readResumeJson($file), (string)$chatId, $source, $version, $now)) && $ok;
-        }
-        return $ok;
     }
 
     /**
@@ -3365,14 +3441,19 @@ class ConfigService {
     /** "Start as new": drop this workspace's record, and the folder pointer only if it is ours to drop. */
     public static function clearResumeId($path, $agentId, ?string $sessionId = null) {
         $sid = (string)($sessionId ?? '');
-        if ($sid !== '') @unlink(self::getSessionResumeFilePath($sid));
-        $file    = self::getResumeFilePath($path, $agentId);
-        $pointer = self::readResumeJson($file);
-        if ($pointer === null) return true;
-        $owner = (string)($pointer['owner'] ?? '');
-        $ours  = $owner === $sid
-            || ($owner === '' && ($sid === '' || !self::isSharedFolder((string)$path, (string)$agentId, $sid)));
-        return $ours ? @unlink($file) : true;
+        if ($sid !== '' && !SessionLaunchLock::acquire($sid, SessionLaunchLock::START_WAIT_SECONDS)) return false;
+        try {
+            if ($sid !== '') @unlink(self::getSessionResumeFilePath($sid));
+            $file    = self::getResumeFilePath($path, $agentId);
+            $pointer = self::readResumeJson($file);
+            if ($pointer === null) return true;
+            $owner = (string)($pointer['owner'] ?? '');
+            $ours  = $owner === $sid
+                || ($owner === '' && ($sid === '' || !self::isSharedFolder((string)$path, (string)$agentId, $sid)));
+            return $ours ? @unlink($file) : true;
+        } finally {
+            if ($sid !== '') SessionLaunchLock::release($sid);
+        }
     }
 
     /**
@@ -3404,31 +3485,39 @@ class ConfigService {
                 catch (\Throwable $e) { LogService::log('planned Continue removal after workspace removal failed', LogService::LOG_WARN, 'ConfigService'); }
                 try { TmuxService::forgetPendingRelay($id); }
                 catch (\Throwable $e) { LogService::log('Relay queue removal after workspace removal failed', LogService::LOG_WARN, 'ConfigService'); }
-                // #988: the workspace's own record names its conversation. Read it BEFORE it is
-                // removed: an ownerless folder pointer that holds that same id was written by this
-                // workspace (the older run loop saved no owner), so it must go too. Without this,
-                // a deleted workspace's pointer survives and a later workspace can resume it.
-                $ownSession = self::readResumeJson(self::getSessionResumeFilePath($id));
-                $ownChat = is_array($ownSession) ? (string)($ownSession['chat_id'] ?? '') : '';
-                @unlink(self::getSessionResumeFilePath($id));
-                ArgsService::deleteIdArgs($id);
                 $rec = $beforeById[$id] ?? null;
-                if ($rec === null) continue;
-                $path = (string)($rec['path'] ?? ''); $agent = (string)($rec['agentId'] ?? '');
-                if ($path === '' || $agent === '') continue;
-                $ptrFile = self::getResumeFilePath($path, $agent);
-                $ptr = self::readResumeJson($ptrFile);
+                $path = (string)($rec['path'] ?? '');
+                $agent = (string)($rec['agentId'] ?? '');
                 $shared = false;
-                foreach ($live as $w) {
-                    if (rtrim((string)($w['path'] ?? ''), '/') === rtrim($path, '/') && (string)($w['agentId'] ?? '') === $agent) { $shared = true; break; }
+                if ($rec !== null) {
+                    foreach ($live as $w) {
+                        if (rtrim((string)($w['path'] ?? ''), '/') === rtrim($path, '/') && (string)($w['agentId'] ?? '') === $agent) { $shared = true; break; }
+                    }
                 }
-                $ptrOwner = is_array($ptr) ? (string)($ptr['owner'] ?? '') : '';
-                $ownsPointer = $ptrOwner === $id
-                    // A pointer with no owner is this workspace's when it holds this workspace's own
-                    // conversation and no sibling stays to use it.
-                    || (!$shared && is_array($ptr) && $ptrOwner === ''
-                        && $ownChat !== '' && (string)($ptr['chat_id'] ?? '') === $ownChat);
-                if ($ownsPointer) @unlink($ptrFile);
+                // Serialize binding removal with a person-prompt paste. If the sender holds the
+                // lock, leave these records for a later orphan sweep instead of racing its final check.
+                if (SessionLaunchLock::acquire($id, 0.25)) {
+                    try {
+                        $ownSession = self::readResumeJson(self::getSessionResumeFilePath($id));
+                        $ownChat = is_array($ownSession) ? (string)($ownSession['chat_id'] ?? '') : '';
+                        @unlink(self::getSessionResumeFilePath($id));
+                        if ($path !== '' && $agent !== '') {
+                            $ptrFile = self::getResumeFilePath($path, $agent);
+                            $ptr = self::readResumeJson($ptrFile);
+                            $ptrOwner = is_array($ptr) ? (string)($ptr['owner'] ?? '') : '';
+                            $ownsPointer = $ptrOwner === $id
+                                // Older run loops saved no owner. The conversation id still identifies their pointer.
+                                || (!$shared && is_array($ptr) && $ptrOwner === ''
+                                    && $ownChat !== '' && (string)($ptr['chat_id'] ?? '') === $ownChat);
+                            if ($ownsPointer) @unlink($ptrFile);
+                        }
+                    } finally {
+                        SessionLaunchLock::release($id);
+                    }
+                }
+                ArgsService::deleteIdArgs($id);
+                if ($rec === null) continue;
+                if ($path === '' || $agent === '') continue;
                 if (!$shared) {
                     // #988 launch arguments; #989 environment variables and workspace secrets.
                     // The log lines name the kind of file only, never a key or a value.
@@ -3486,13 +3575,23 @@ class ConfigService {
         foreach (glob($dir . '/session_*.json') ?: [] as $f) {
             $id = substr(basename($f, '.json'), 8);
             if (isset($keep[$id]) || ($now - (int)@filemtime($f)) < self::ORPHAN_RESUME_MIN_AGE) continue;
-            if (@unlink($f)) $n++;
+            if (!SessionLaunchLock::acquire($id, 0.25)) continue;
+            try {
+                if (@unlink($f)) $n++;
+            } finally {
+                SessionLaunchLock::release($id);
+            }
         }
         foreach (glob($dir . '/resume_*.json') ?: [] as $f) {
             $ptr = self::readResumeJson($f);
             $owner = is_array($ptr) ? (string)($ptr['owner'] ?? '') : '';
             if ($owner === '' || isset($keep[$owner]) || ($now - (int)@filemtime($f)) < self::ORPHAN_RESUME_MIN_AGE) continue;
-            if (@unlink($f)) $n++;
+            if (!SessionLaunchLock::acquire($owner, 0.25)) continue;
+            try {
+                if (@unlink($f)) $n++;
+            } finally {
+                SessionLaunchLock::release($owner);
+            }
         }
         if ($n > 0) LogService::log("Removed $n orphan resume record(s) of deleted workspaces", LogService::LOG_INFO, 'ConfigService');
         return $n;

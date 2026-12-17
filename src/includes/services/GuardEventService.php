@@ -2,7 +2,7 @@
 /**
  * <module_context>
  *     <name>GuardEventService</name>
- *     <description>Events of the share-filesystem guard (docs/specs/SHFS_RECURSIVE_READ_GUARD.md R13 and R14, Forgejo #972). raiseRefusal() turns one refusal (from the shell wrapper or the agent hook) into the ledger event `guard.refused` and one Activity tray record, at most once for each workspace in 60 seconds. recordProtectionChange() (R18) writes one tray record and one ledger event for each protection that a person changes for a workspace.</description>
+ *     <description>Events of the share-filesystem guard (docs/specs/SHFS_RECURSIVE_READ_GUARD.md R13 and R14, Forgejo #972). raiseRefusal() turns one refusal (from the shell wrapper or the agent hook) into the ledger event `guard.refused` and one Activity tray record, at most once for each workspace in 60 seconds. recordProtectionChange() (R18) writes one tray record and one ledger event for each workspace protection change, with the real actor name.</description>
  *     <dependencies>EventLedger, ActivityService, ConfigService (workspace name), SecretPaths (state folder), LogService.</dependencies>
  *     <constraints>Never throws to its caller: a refusal must not fail because an event could not be written. The rate limit uses one small file for each workspace in the guard state folder (RAM). allowEvent() is a pure decision over a folder, a key and a clock, so a test can drive it. The command text is cut to 200 characters and passes the ledger's own secret scrub.</constraints>
  * </module_context>
@@ -122,24 +122,28 @@ class GuardEventService
         'secretSweep' => 'live-home secret sweep',
         'credentials' => 'hide credentials from sub-agents',
         'helperSecrets' => 'keep shared secrets from helpers',
+        'permissionAnswers' => 'allow permission answers from chat',
         'secretAllow' => 'shared secrets this helper may get',
         'relay_dm_mode' => 'direct-message handling',
     ];
 
     /**
-     * R18 and #1032: one ledger event for one changed protection. The person-facing dialog can change any value. An agent
-     * can set only credentials to On. Best effort.
+     * R18, #1032 and #1329: one ledger event for one changed protection. A person may change any value. An agent may save
+     * only named choices that keep or tighten every effective protection. Best effort.
      */
-    public static function recordProtectionChange(string $workspaceId, string $protection, string $from, string $to, string $actorName = 'You', bool $recordActivity = true): void
+    public static function recordProtectionChange(string $workspaceId, string $protection, string $from, string $to, ?string $actorName = null, bool $recordActivity = true): void
     {
         try {
+            $actorName = $actorName ?? self::currentActorName();
             $name = self::workspaceName($workspaceId);
             $label = self::PROTECTION_LABELS[$protection] ?? $protection;
             $word = ['default' => 'the server default', 'on' => 'On', 'off' => 'Off', 'act' => 'Act if it fits', 'data' => 'Information only'];
             $title = ucfirst($label) . ' changed for a workspace';
             $when = $protection === 'relay_dm_mode'
                 ? ' It applies to the next Relay notice or inbox read.'
-                : ' It applies when the workspace starts again.';
+                : ($protection === 'permissionAnswers'
+                    ? ' It applies at once.'
+                    : ' It applies when the workspace starts again.');
             $detail = ucfirst($label) . ' is now ' . ($word[$to] ?? $to) . ' for this workspace (was ' . ($word[$from] ?? $from) . ').' . $when;
             if (class_exists(EventLedger::class)) {
                 EventLedger::append('guard.protection.changed', ['workspaceId' => $workspaceId], "$title: $name", ['workspaceId' => $workspaceId, 'protection' => $protection, 'from' => $from, 'to' => $to, 'by' => $actorName]);
@@ -155,6 +159,23 @@ class GuardEventService
         } catch (\Throwable $e) {
             LogService::log('guard protection record failed: ' . $e->getMessage(), LogService::LOG_WARN, 'GuardEventService');
         }
+    }
+
+    /** The display name used by a protection event when its caller did not pass one. */
+    private static function currentActorName(): string
+    {
+        try {
+            $actor = EventActor::current();
+        } catch (\Throwable $e) {
+            $actor = ['type' => 'system'];
+        }
+        $type = (string)($actor['type'] ?? 'system');
+        if ($type === 'agent') {
+            $name = (string)($actor['agentId'] ?? '') !== '' ? 'agent ' . $actor['agentId'] : 'an agent';
+            return $name . ' (agent tool)';
+        }
+        if ($type === 'human') return 'You';
+        return 'Plugin';
     }
 
     /**

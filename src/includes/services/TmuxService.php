@@ -44,6 +44,10 @@ class TmuxService {
     public static $tmuxRunner = null;
     public static $sessionResolver = null;
     public static $sleeper = null;
+    /** Test seam: current binding for a person-prompt paste. */
+    public static $personPromptBindingProbe = null;
+    /** Test seam: readiness result for a person-prompt paste. */
+    public static $personPromptReadinessProbe = null;
     /** Test seam: observes a terminal-delivery call. */
     public static $trustedRelayDeliveryProbe = null;
     /** Test seam: captures the detached queue kick instead of starting a worker. */
@@ -57,6 +61,8 @@ class TmuxService {
         self::$tmuxRunner = null;
         self::$sessionResolver = null;
         self::$sleeper = null;
+        self::$personPromptBindingProbe = null;
+        self::$personPromptReadinessProbe = null;
         self::$trustedRelayDeliveryProbe = null;
         self::$relayDrainKicker = null;
         self::$processProbe = null;
@@ -509,14 +515,15 @@ class TmuxService {
         $load = self::runTmuxAt($sock, ['load-buffer', '-b', $buf, '-'], $text);
         if ($load['rc'] !== 0) {
             LogService::log("tmux load-buffer failed for $name ($bytes bytes)", LogService::LOG_ERROR, "TmuxService");
-            return ['status' => 'error', 'message' => 'tmux load-buffer failed'];
+            return ['status' => 'error', 'message' => 'tmux load-buffer failed', 'dispatch' => 'not-sent'];
         }
         $paste = self::runTmuxAt($sock, ['paste-buffer', '-p', '-d', '-b', $buf, '-t', $name]);
         if ($paste['rc'] !== 0) {
             // Best-effort buffer cleanup so the content doesn't strand in tmux.
             self::runTmuxAt($sock, ['delete-buffer', '-b', $buf]);
             LogService::log("tmux paste-buffer failed for $name ($bytes bytes)", LogService::LOG_ERROR, "TmuxService");
-            return ['status' => 'error', 'message' => 'tmux paste-buffer failed'];
+            return ['status' => 'error', 'message' => 'tmux paste-buffer failed', 'dispatch' => 'may-have-sent',
+                'reason' => ($paste['rc'] ?? -1) === 124 ? 'paste-timeout' : 'paste-error'];
         }
         LogService::log("Pasted $bytes bytes into $name", LogService::LOG_INFO, "TmuxService");
         QuotaHoldService::noteTyped($sessionId);
@@ -1648,6 +1655,105 @@ class TmuxService {
     }
 
     /**
+     * Paste one person's chat prompt only when the pane is ready. Before every Enter,
+     * check that the input box still contains only this prompt. This path does not use
+     * Relay notice wording or the Relay delivery queue.
+     *
+     * @return array{status:string,message?:string,reason?:string,confirmed?:?bool,held?:string}
+     */
+    public static function pastePersonPromptAndConfirm(
+        string $agentId,
+        string $sessionId,
+        string $text,
+        int $expectedBindingRevision,
+        int $expectedRuntimeEpoch
+    ): array {
+        if ($expectedBindingRevision < 1 || $expectedRuntimeEpoch < 1) return ['status' => 'changed'];
+        if (!SessionLaunchLock::acquire($sessionId, 0.25)) {
+            return ['status' => 'deferred', 'reason' => 'session-changing'];
+        }
+        try {
+            $target = self::personPromptTarget($agentId, $sessionId, $expectedBindingRevision, $expectedRuntimeEpoch);
+            if (($target['status'] ?? '') !== 'ok') return $target;
+
+            $gate = self::personPromptReadiness($agentId, $sessionId);
+            if (($gate['ready'] ?? false) !== true) {
+                return ['status' => 'deferred', 'reason' => (string)($gate['reason'] ?? 'not-ready')];
+            }
+
+            $target = self::personPromptTarget($agentId, $sessionId, $expectedBindingRevision, $expectedRuntimeEpoch);
+            if (($target['status'] ?? '') !== 'ok') return $target;
+
+            // This is the last pane check before paste. A person may have started typing while the binding was checked.
+            $gate = self::personPromptReadiness($agentId, $sessionId);
+            if (($gate['ready'] ?? false) !== true) {
+                return ['status' => 'deferred', 'reason' => (string)($gate['reason'] ?? 'not-ready')];
+            }
+            $name = (string)$target['name'];
+            $sock = (string)$target['sock'];
+
+            $pasted = self::pasteText($agentId, $sessionId, $text);
+            if (($pasted['status'] ?? '') !== 'ok') {
+                if (($pasted['status'] ?? '') === 'held_quota') {
+                    return ['status' => 'deferred', 'reason' => 'agent-busy'];
+                }
+                if (($pasted['dispatch'] ?? '') === 'may-have-sent') {
+                    return ['status' => 'uncertain', 'reason' => (string)($pasted['reason'] ?? 'paste-error')];
+                }
+                return ['status' => 'not_sent'];
+            }
+
+            $result = self::pressPersonPromptAndConfirm($name, $sock, $text, $agentId, $sessionId);
+            if (($result['held'] ?? '') === 'foreign-text') {
+                return ['status' => 'uncertain', 'reason' => 'input-changed'];
+            }
+            if (!$result['sent'] || ($result['confirmed'] ?? null) !== true) {
+                return ['status' => 'uncertain', 'reason' => 'confirmation-missing'];
+            }
+            return ['status' => 'ok', 'confirmed' => true];
+        } finally {
+            SessionLaunchLock::release($sessionId);
+        }
+    }
+
+    /** Check the page binding and the tmux session that is about to receive the paste. */
+    private static function personPromptTarget(string $agentId, string $sessionId, int $expectedRevision, int $expectedEpoch): array
+    {
+        try {
+            $binding = is_callable(self::$personPromptBindingProbe)
+                ? call_user_func(self::$personPromptBindingProbe, $sessionId)
+                : (new WorkspaceBindingService())->read($sessionId, $sessionId);
+        } catch (\Throwable) {
+            return ['status' => 'deferred', 'reason' => 'capture-failed'];
+        }
+        if (!is_array($binding) || ($binding['status'] ?? '') !== 'ok' || ($binding['state'] ?? '') !== 'bound'
+            || (string)($binding['agent'] ?? '') !== $agentId
+            || (int)($binding['bindingRevision'] ?? 0) !== $expectedRevision
+            || (int)($binding['runtimeEpoch'] ?? 0) !== $expectedEpoch) {
+            return ['status' => 'changed'];
+        }
+
+        [$name, $sock] = self::resolveSession($agentId, $sessionId);
+        if ($name === '') return ['status' => 'deferred', 'reason' => 'no-session'];
+        $created = self::runTmuxAt($sock, ['display-message', '-p', '-t', $name, '#{session_created}']);
+        if (($created['rc'] ?? -1) !== 0 || preg_match('/^[0-9]{1,12}$/D', trim((string)($created['out'] ?? ''))) !== 1) {
+            return ['status' => 'deferred', 'reason' => 'capture-failed'];
+        }
+        if ((int)trim((string)$created['out']) !== $expectedEpoch) return ['status' => 'changed'];
+        return ['status' => 'ok', 'name' => $name, 'sock' => $sock];
+    }
+
+    /** Readiness has a test seam so the sender can be checked without a live agent process. */
+    private static function personPromptReadiness(string $agentId, string $sessionId): array
+    {
+        if (is_callable(self::$personPromptReadinessProbe)) {
+            $result = call_user_func(self::$personPromptReadinessProbe, $agentId, $sessionId);
+            return is_array($result) ? $result : ['ready' => false, 'reason' => 'capture-failed'];
+        }
+        return self::paneAcceptsInput($agentId, $sessionId);
+    }
+
+    /**
      * docs/specs/VOICE_INPUT.md R3: press Enter on text a caller ALREADY
      * pasted with its own pasteText() call — unlike pasteAndConfirm(), this
      * never pastes anything itself. VoiceService::dictate() pastes dictated
@@ -1788,6 +1894,71 @@ class TmuxService {
             if ($onLine === true && $attempt === self::STUCK_NUDGE_AFTER) self::nudgeStuckAgent($name, $sock);
         }
         return ['sent' => true, 'confirmed' => false, 'attempts' => $attempt];
+    }
+
+    /**
+     * Press Enter only while the input box holds the whole person prompt and no extra text.
+     * A missing or changed input box is uncertain. The caller must not paste it again.
+     *
+     * @return array{sent:bool,confirmed:?bool,attempts:int,held?:string}
+     */
+    private static function pressPersonPromptAndConfirm(string $name, string $sock, string $text, string $agentId, string $sessionId): array {
+        if (QuotaHoldService::refusal($sessionId, $agentId) !== null) {
+            return ['sent' => true, 'confirmed' => false, 'attempts' => 0, 'held' => 'quota'];
+        }
+        self::pause(self::pasteSettleUs($agentId));
+        $marker = self::noticeMarker($text);
+        $attempt = 0;
+        foreach (self::ENTER_LADDER_US as $wait) {
+            $before = self::captureForConfirm($sock, $name);
+            if ($before === null) return ['sent' => true, 'confirmed' => null, 'attempts' => $attempt];
+            if (self::personPromptOnlyOnInputLine($before, $text, $agentId) !== true) {
+                return ['sent' => true, 'confirmed' => false, 'attempts' => $attempt, 'held' => 'foreign-text'];
+            }
+
+            $attempt++;
+            self::leaveCopyMode($name, $sock);
+            $sent = self::runTmuxAt($sock, ['send-keys', '-t', $name, 'Enter']);
+            if (($sent['rc'] ?? -1) !== 0) return ['sent' => false, 'confirmed' => false, 'attempts' => $attempt];
+            self::pause($wait);
+
+            $after = self::captureForConfirm($sock, $name);
+            if ($after === null) return ['sent' => true, 'confirmed' => null, 'attempts' => $attempt];
+            $onLine = self::noticeStillOnInputLine($after, $marker, $agentId);
+            if ($onLine === false) return ['sent' => true, 'confirmed' => true, 'attempts' => $attempt];
+            if ($onLine !== true || self::personPromptOnlyOnInputLine($after, $text, $agentId) !== true) {
+                return ['sent' => true, 'confirmed' => false, 'attempts' => $attempt, 'held' => 'foreign-text'];
+            }
+        }
+        return ['sent' => true, 'confirmed' => false, 'attempts' => $attempt];
+    }
+
+    /**
+     * PURE — true only when the input line contains this whole prompt. False means other text is present. Null means the input line
+     * cannot be read safely.
+     */
+    public static function personPromptOnlyOnInputLine(string $capture, string $text, ?string $agentId = null): ?bool {
+        $expected = self::squashSpace($text);
+        if ($expected === '') return false;
+        $matchesPrompt = static function (string $actual) use ($expected): bool {
+            $flat = self::squashSpace($actual);
+            return $flat === $expected;
+        };
+
+        $box = self::boxInteriorLines(rtrim($capture, "\r\n"));
+        if ($box !== null) return $matchesPrompt(implode(' ', $box['lines']));
+
+        $ruled = self::ruledInputBox(preg_split('/\R/', self::plainPaneText($capture)) ?: []);
+        if ($ruled !== null) return $matchesPrompt((string)($ruled['text'] ?? ''));
+        if (self::inputNeedsRuledBox($agentId)) return null;
+
+        $last = null;
+        foreach (preg_split('/\R/', self::plainPaneText($capture)) ?: [] as $line) {
+            if (preg_match('/^[^\S\r\n]*[❯➤▶»›][ \t\x{00A0}]*(.*)$/u', (string)$line, $match) === 1) {
+                $last = (string)$match[1];
+            }
+        }
+        return $last === null ? null : $matchesPrompt($last);
     }
 
     /**

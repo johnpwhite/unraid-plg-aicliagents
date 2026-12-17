@@ -35,6 +35,7 @@ final class ProtectionChangeRecorder {
         'guard_view_parent_checkout'             => 'Share guard: parent checkout read-only',
         'guard_hide_credentials_helpers' => 'Hide credentials from sub-agents',
         'guard_helper_secrets'          => 'Keep shared secrets from helpers',
+        'chat_permission_answers'       => 'Allow permission answers from chat',
         'hub_secret_launcher'           => 'Keep Config Hub secrets out of shared agent files',
         'guard_allow_git_index'         => 'Allow git index reads through the guard',
         // BOOT_DISK_SPACE.md R8 (#1203).
@@ -353,7 +354,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|hub_secret_launcher|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|auto_update_script_agents|notice_push_approvals|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|hub_secret_launcher|chat_permission_answers|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|auto_update_script_agents|notice_push_approvals|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */

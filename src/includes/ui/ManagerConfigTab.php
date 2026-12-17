@@ -589,6 +589,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <?=aicli_help_panel('guard-allow-git-index')?>
                         </dd>
+                        <?php /* WEB_CHAT_VIEW.md (#1329): a person may let the web chat answer supported Codex permission requests. This applies at once; no agent setting tool can change it. */ ?>
+                        <dt>Allow permission answers from chat <?=aicli_help_btn('chat-permission-answers', 'Allow permission answers from chat')?></dt>
+                        <dd>
+                            <select name="chat_permission_answers" data-aicli-weaker="1" data-aicli-protection="Allow permission answers from chat" data-aicli-confirm-title="Allow permission answers from chat?" data-aicli-confirm-text="When the chat page is available, a person can answer supported Codex permission requests. Other agents still use Open terminal. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Allow permission answers from chat" data-testid="chat-permission-answers" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_permission_answers'] ?? '0', "1", _('On'))?>
+                                <?=mk_option($config['chat_permission_answers'] ?? '0', "0", _('Off (default)'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-permission-answers')?>
+                        </dd>
                         <?php /* SUBAGENT_CREDENTIAL_HIDING.md (#1032): independent of the share-view master switch. */ ?>
                         <dt>Hide credentials from sub-agents <?=aicli_help_btn('guard-hide-credentials', 'Hide credentials from sub-agents')?></dt>
                         <dd>

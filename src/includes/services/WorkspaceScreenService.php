@@ -14,8 +14,8 @@ namespace AICliAgents\Services;
  *   - the workspace id is validated before any lookup;
  *   - the text is plain (colour removed), capped in lines and in bytes;
  *   - known secret values and token-shaped strings are masked (mask());
- *   - every read writes ONE audit line to the plugin log (caller, target, size),
- *     never the screen text itself.
+ *   - agent-tool reads write ONE audit line to the plugin log (caller, target, size),
+ *     never the screen text itself; the chat poll can skip that audit line.
  */
 final class WorkspaceScreenService
 {
@@ -36,15 +36,16 @@ final class WorkspaceScreenService
     }
 
     /**
+     * @param bool $writeAudit Set false only when the caller is the polling chat page.
      * @return array<string,mixed> ['error'=>...] on refusal, else the screen record:
      *   workspaceId, name, agentId, agentVersion, model, provider, lines, text,
      *   lineCount, bytes, truncated
      */
-    public static function read(string $workspaceId, $lines = null, string $caller = '', bool $auditRefusal = true): array
+    public static function read(string $workspaceId, $lines = null, string $caller = '', bool $auditRefusal = true, bool $writeAudit = true): array
     {
         $workspaceId = trim($workspaceId);
-        $refuse = static function (string $message) use ($workspaceId, $auditRefusal): array {
-            if ($auditRefusal) {
+        $refuse = static function (string $message) use ($workspaceId, $auditRefusal, $writeAudit): array {
+            if ($auditRefusal && $writeAudit) {
                 AgentActionAudit::record(
                     (string)(getenv('AICLI_ACTION_SURFACE') ?: 'mcp'),
                     'aicli_read_workspace_screen', 'read', ['workspaceId' => $workspaceId], 'refused', $message
@@ -102,7 +103,7 @@ final class WorkspaceScreenService
 
         $agentName = $agentId;
         try { $agentName = (string)(AgentRegistry::getRegistry()[$agentId]['name'] ?? $agentId); } catch (\Throwable $e) { }
-        self::audit($name, $agentName, $caller, count($outLines), strlen($text));
+        if ($writeAudit) self::audit($name, $agentName, $caller, count($outLines), strlen($text));
 
         return [
             'workspaceId' => $workspaceId,

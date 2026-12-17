@@ -1631,7 +1631,7 @@ class AdminMcpTools {
                     $meta['artefactId'] = $artId;
                 }
                 $wsKey = preg_replace('/[^a-z0-9]/', '', $caller['workspaceId'] !== '' ? $caller['workspaceId'] : 'none');
-                $opId = 'admin_artefacts_' . $wsKey . ($isGlobal ? '_global' : '') . '_' . intdiv(time(), 10);
+                $opId = 'admin_artefacts_' . $wsKey . ($isGlobal ? '_global' : '') . '_' . intdiv(TrayGrouping::now(), 10);
                 // #1313: the read of the batch row, the count and the write run under the same lock as the grouped rows, so two
                 // artefact calls at once lose no page, no count and no "needs you" flag.
                 TrayGrouping::within($opId, 10, static function (array $g) use ($opId, $meta, $info, $result, $tool, $key, $agentName, $where, $artId): void {

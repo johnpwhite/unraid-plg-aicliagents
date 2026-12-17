@@ -2,9 +2,9 @@
 /**
  * <module_context>
  *     <name>GuardPolicy</name>
- *     <description>The resolver for share-filesystem and secret protections (docs/specs/SHFS_RECURSIVE_READ_GUARD.md R18, docs/specs/SECRET_GUARD.md, and docs/specs/SUBAGENT_CREDENTIAL_HIDING.md, Forgejo #972, #1017 and #1032). Each protection is a separate choice: a server default on the Settings page and an override in the workspace record (`protections`, values on or off; a missing name means "use the server default"). The `shfs_guard` master switch controls only the share protections. The values are fixed when the workspace starts.</description>
+ *     <description>The resolver for workspace protections and allowances (docs/specs/SHFS_RECURSIVE_READ_GUARD.md R18 and docs/specs/WEB_CHAT_VIEW.md, Forgejo #972 and #1329). Each choice has a server default and a workspace override. A missing override uses the server default. The `shfs_guard` master switch controls only the share protections. The workspace chat permission setting applies at once.</description>
  *     <dependencies>ConfigService (getConfig), SpawnService (hasParent), ShfsView (the config test seam)</dependencies>
- *     <constraints>Pure but for the config read. An unknown protection name or value is ignored (never "on" by accident). The legacy record field `guardExempt: true` without `protections` reads as shell off and hooks off. A person can change every protection. The only agent writer can set credentials to on (ConfigService::setWorkspaceCredentialsOnByAgent).</constraints>
+ *     <constraints>Pure but for the config read. An unknown protection name or value is ignored (never "on" by accident). The legacy record field `guardExempt: true` without `protections` reads as shell off and hooks off. A person can change every protection. An agent save changes only named choices and only when each effective value stays the same or gets stricter. The credentials tool can set credentials to on.</constraints>
  * </module_context>
  */
 
@@ -16,14 +16,33 @@ class GuardPolicy
     public const SHARE_NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewPidns', 'viewParentCheckout'];
     public const SECRET_NAMES = ['secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets'];
     /** GitHub #46: `gitIndex` is an ALLOWANCE (on lets git ls-files and git grep through the guard), not a protection. It follows the same rules: a server default, an override for each workspace, only a person loosens it. It is not a share protection, so the master switch does not change it. */
-    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewPidns', 'viewParentCheckout', 'gitIndex', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets'];
+    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewPidns', 'viewParentCheckout', 'gitIndex', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets', 'permissionAnswers'];
     /** GitHub #46: the names whose On LOOSENS the guard (an allowance). Their stricter value is Off, so a value from a store that a workspace can edit may only switch them Off. */
-    public const ALLOWANCE_NAMES = ['gitIndex'];
+    public const ALLOWANCE_NAMES = ['gitIndex', 'permissionAnswers'];
 
     /** The value that makes a name stricter: On for a protection, Off for an allowance. */
     public static function stricterValue(string $name): string
     {
         return in_array($name, self::ALLOWANCE_NAMES, true) ? 'off' : 'on';
+    }
+
+    /**
+     * The names whose effective values move from stricter to looser.
+     * Allowances use Off as the stricter value; other protections use On.
+     * @param array<string,bool> $before
+     * @param array<string,bool> $after
+     * @return list<string>
+     */
+    public static function loosenedKeys(array $before, array $after): array
+    {
+        $loosened = [];
+        foreach (self::NAMES as $name) {
+            $strictOn = self::stricterValue($name) === 'on';
+            $wasStrict = (bool)($before[$name] ?? false) === $strictOn;
+            $isStrict = (bool)($after[$name] ?? false) === $strictOn;
+            if ($wasStrict && !$isStrict) $loosened[] = $name;
+        }
+        return $loosened;
     }
 
     /** Protection name => the server key. `view` has two keys: see serverKey(). */
@@ -41,6 +60,7 @@ class GuardPolicy
         'secretSweep' => 'secret_live_sweep',
         'credentials' => 'guard_hide_credentials_helpers',
         'helperSecrets' => 'guard_helper_secrets',
+        'permissionAnswers' => 'chat_permission_answers',
     ];
     public const KEY_VIEW_HELPERS = 'guard_view_helpers';
     public const KEY_VIEW_PARENTS = 'guard_view_parents';
@@ -62,6 +82,8 @@ class GuardPolicy
         'secret_live_sweep' => '1',
         'guard_hide_credentials_helpers' => '1',
         'guard_helper_secrets' => '1',
+        // WEB_CHAT_VIEW.md (#1329): chat approval answers are an allowance, so the default is Off.
+        'chat_permission_answers' => '0',
     ];
 
     /** @return array<string,mixed> the plugin config (the ShfsView seam first, for tests) */
@@ -116,7 +138,10 @@ class GuardPolicy
                 $out[$name] = false;
                 continue;
             }
-            $out[$name] = self::flag($config[$key] ?? null, self::DEFAULTS[$key] === '1');
+            // A malformed chat setting must not enable chat answers.
+            $out[$name] = $name === 'permissionAnswers'
+                ? (string)($config[$key] ?? self::DEFAULTS[$key]) === '1'
+                : self::flag($config[$key] ?? null, self::DEFAULTS[$key] === '1');
         }
         return $out;
     }
@@ -190,6 +215,15 @@ class GuardPolicy
         return self::effectiveProtections(GuardRecordStore::trustedRecord($workspaceRecord), $config);
     }
 
+    /** Compare two trusted workspace records inside the policy boundary. */
+    public static function wouldLoosen(array $before, array $after, ?array $config = null): bool
+    {
+        return self::loosenedKeys(
+            self::effectiveProtections($before, $config),
+            self::effectiveProtections($after, $config)
+        ) !== [];
+    }
+
     /**
      * #1009: the overrides and the kind (helper or not) that the Manager shows for one record, from the same trusted source
      * as the launch.
@@ -203,7 +237,7 @@ class GuardPolicy
     }
 
     /**
-     * Check a map of overrides that a person sent. Returns [clean map, error sentence or null]. 'default' (or an empty
+     * Check a map of overrides that a person or agent sent. Returns [clean map, error sentence or null]. 'default' (or an empty
      * value) removes an override. An unknown name or value is an error.
      * @param mixed $raw
      * @return array{0:array<string,string>,1:?string}

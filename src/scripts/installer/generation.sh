@@ -228,6 +228,14 @@ aicli_referenced_generations() {
                 | grep -oE '\.generations/[0-9]+\.[0-9.]+-[a-f0-9]+' \
                 | sed 's|^\.generations/||'
         done
+        # #1381: the terminal server of a workspace with a long start command names only its start file
+        # (TerminalService::bridgeCommand). The version path is inside that file. A file that no process names is skipped.
+        cat "$scan_dir"/[0-9]*/cmdline 2>/dev/null | tr '\0' '\n' \
+            | grep -E '^/[A-Za-z0-9/._-]+/unraid-aicliagents-[A-Za-z0-9_-]+\.bridge$' | sort -u \
+            | while IFS= read -r f; do
+                [ -r "$f" ] || continue
+                { grep -oE '\.generations/[0-9]+\.[0-9.]+-[a-f0-9]+' "$f" || true; } 2>/dev/null | sed 's|^\.generations/||'
+            done
         find "$scan_dir"/[0-9]*/fd -mindepth 1 -maxdepth 1 -type l -lname '*.generations/*' \
                 -printf '%l\n' 2>/dev/null \
             | grep -oE '\.generations/[0-9]+\.[0-9.]+-[a-f0-9]+' \

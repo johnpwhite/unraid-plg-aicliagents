@@ -524,6 +524,9 @@ HTML,
 <p>Lets an agent ask you for a token or password. You see the request in the Activity tray and in the Notebook of that workspace, and you decide. The agent never gets a value that you do not save. On by default.</p>
 <p>When it is off, the agent gets the answer "This workspace may not ask for secrets." A request that is open now stays open. You can change this for one workspace in its menu, under "Agent rights and limits". An agent cannot change this setting.</p>
 HTML,
+    'chat-permission-answers' => <<<'HTML'
+<p>Off by default. When web chat is available, On lets you answer supported Codex permission questions there. Other agents show Open terminal. You can set a choice for one workspace in Rights and protections. The choice applies at once. An agent can turn it Off, but only you can turn it On. This does not change what Codex can do or the safety rules it uses.</p>
+HTML,
     'secret-mcp-only' => <<<'HTML'
 <p>For agents with a supported MCP environment, vault values go only to the selected server. Other agents keep the old shell access and show a warning. Turn this off only when you accept that agent shells can receive vault values.</p>
 HTML,

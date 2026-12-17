@@ -311,6 +311,7 @@ if (isset($_GET['action'])) {
         } else {
             // Standard JSON handlers
             $result = $aicliLean ? \AICliAgents\Handlers\NotebookHandler::handle($action, $id) : (\AICliAgents\Handlers\TerminalHandler::handle($action, $id)
+                   ?? \AICliAgents\Handlers\ChatHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\StorageHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\AgentHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\AgentLinkHandler::handle($action, $id)

@@ -18,6 +18,9 @@ namespace AICliAgents\Services;
 
 class ConversationListService
 {
+    /** Test seam: the home that holds agent files. Null uses the configured plugin user's home. */
+    public static ?string $homeOverrideForTests = null;
+
     /** The longest list the picker shows. */
     public const MAX_ITEMS = 12;
 
@@ -90,7 +93,7 @@ class ConversationListService
     {
         $config = ConfigService::getConfig();
         $user = (string)(($config['user'] ?? 'root') ?: 'root');
-        $home = UtilityService::getWorkDir($user) . '/home';
+        $home = self::$homeOverrideForTests ?? (UtilityService::getWorkDir($user) . '/home');
         $forms = [$path];
         try {
             $forms[] = (string)PoolPathService::launchDirectory($path, $config);

@@ -3,7 +3,7 @@
  * <module_context>
  *     <name>SessionLaunchLock</name>
  *     <description>One lock for each workspace session. Only one request at a
- *     time may start, close or restart the agent of that workspace.
+ *     time may start, close or restart the agent, or change its saved conversation binding.
  *     (/tmp/unraid-aicliagents/launch-lock/&lt;safeId&gt;.lock) Forgejo #352,
  *     2026-09-29: see docs/specs/WORKSPACE_RELOAD_ONTO_CURRENT.md, "2026-09-29:
  *     one switch launches the agent once".</description>

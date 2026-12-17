@@ -5116,6 +5116,29 @@ _relay_drain_tick() {
         >/dev/null 2>&1 || true
 }
 
+# Person prompts have their own queue and sender. This tick never passes prompt
+# text to a Relay notice adapter. The queue marks work without storing text in
+# the marker, so the supervisor can wake it every 5 seconds while it is pending.
+_person_prompt_queue_pending() {
+    local f
+    for f in "${MOUNT_ROOT}/web-chat-queue/pending/"*.work; do
+        [ -f "$f" ] && [ ! -L "$f" ] && return 0
+    done
+    return 1
+}
+
+_PERSON_PROMPT_QUEUE_LAST=0
+_person_prompt_queue_tick() {
+    [ "$(command -v php)" ] || return 0
+    _person_prompt_queue_pending || return 0
+    local now; now=$(date +%s)
+    [ $(( now - _PERSON_PROMPT_QUEUE_LAST )) -ge 5 ] || return 0
+    _PERSON_PROMPT_QUEUE_LAST="$now"
+    timeout 20 php -d display_errors=0 \
+        "/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/person-prompt-queue.php" drain-all \
+        >/dev/null 2>&1 || true
+}
+
 # ---------------------------------------------------------------------------
 # Relay linked boxes — send each peer's outbox, refresh hello + contacts
 # ---------------------------------------------------------------------------
@@ -5702,6 +5725,7 @@ _do_start() {
     # Main work loop
     while [ "$_STOPPING" -eq 0 ]; do
         _work_tick
+        _person_prompt_queue_tick
         _relay_drain_tick
         _relay_peer_tick
         _relay_sweep_tick

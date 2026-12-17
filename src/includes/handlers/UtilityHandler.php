@@ -171,6 +171,10 @@ class UtilityHandler {
     }
 
     private static function save() {
+        // WEB_CHAT_VIEW.md (#1329): an agent-facing request cannot write this person-only setting.
+        if (!self::isHumanActor() && array_key_exists('chat_permission_answers', $_POST)) {
+            return ['status' => 'error', 'message' => 'Only a person can change Allow permission answers from chat.'];
+        }
         // ARTEFACTS.md: normalise the five Notebook settings (a person's form post).
         // A bad folder name keeps the stored one; the rest of the form still saves.
         foreach (['notebook_enabled', 'wiki_page_enabled', 'notebook_auto_open', 'notebook_allow_prod_secrets', 'notebook_spoken_notice', 'notebook_journal', 'notebook_notify_agent', 'notebook_draft_expiry_enabled', 'notebook_saved_searches_enabled', 'notebook_share_enabled', 'notebook_history_diff_enabled'] as $nbKey) {
@@ -186,6 +190,8 @@ class UtilityHandler {
         if (array_key_exists('quota_injection_hold', $_POST)) $_POST['quota_injection_hold'] = ((string)$_POST['quota_injection_hold'] === '0') ? '0' : '1';
         // SHFS_RECURSIVE_READ_GUARD.md R13: the guard switch posts only 1 or 0.
         if (array_key_exists('shfs_guard', $_POST)) $_POST['shfs_guard'] = ((string)$_POST['shfs_guard'] === '0') ? '0' : '1';
+        // WEB_CHAT_VIEW.md (#1329): malformed chat permission values fail closed.
+        if (array_key_exists('chat_permission_answers', $_POST)) $_POST['chat_permission_answers'] = ((string)$_POST['chat_permission_answers'] === '1') ? '1' : '0';
         // R18: each protection default posts only 1 or 0 (a missing value keeps the stored one).
         foreach (\AICliAgents\Services\GuardPolicy::serverKeys() as $guardKey) {
             if (array_key_exists($guardKey, $_POST)) $_POST[$guardKey] = ((string)$_POST[$guardKey] === '0') ? '0' : '1';
@@ -442,29 +448,56 @@ class UtilityHandler {
     }
 
     /**
-     * SHFS_RECURSIVE_READ_GUARD.md R18 (#972) and RELAY_NOTICE_WORDING.md (#1082): a person sets the per-workspace
-     * overrides of the guard protections and Relay direct-message mode, in the
-     * "Rights and protections" dialog of the UI. The post holds `id` and `protections`: a JSON object (or a form array) of
-     * protection name => default, on or off. It is the whole set: a name that is left out goes back to the server default.
-     * This browser action is the only caller of ConfigService::setWorkspaceProtections(), the general settings writer.
-     * No MCP tool or admin-agent.php verb reaches that method. Separate agent writers can only set credentials On or
-     * direct-message handling to Information only. Protection changes apply on workspace start; Relay mode applies to
-     * the next notice or inbox read. One tray record for each real change.
+     * SHFS_RECURSIVE_READ_GUARD.md R18 (#972) and WEB_CHAT_VIEW.md (#1329): a person sets the full map of workspace
+     * protection choices. An agent save is a patch: it changes only named choices and the server refuses the whole save if
+     * any trusted effective protection becomes looser. Relay direct-message mode keeps its existing save rules. The post
+     * holds `id` and `protections`: a JSON object (or a form array) of protection name => default, on or off. A missing
+     * choice clears an override for a person and leaves it unchanged for an agent. Most protection changes apply on start;
+     * permission answers apply at once. Relay mode applies to the next notice or inbox read. Each real change gets one tray row.
      */
     private static function setWorkspaceProtections() {
         $id = trim((string)($_POST['id'] ?? ''));
         if ($id === '' || !preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $id)) {
             return ['status' => 'error', 'message' => 'Workspace id is required'];
         }
+        $record = self::workspaceRecordById($id);
+        if ($record === null) return ['status' => 'error', 'message' => 'Workspace not found'];
         $raw = $_POST['protections'] ?? null;
         if (is_string($raw)) $raw = json_decode($raw, true);
-        [$new, $err] = \AICliAgents\Services\GuardPolicy::validateOverrides($raw);
+        [$requested, $err] = \AICliAgents\Services\GuardPolicy::validateOverrides($raw);
         if ($err !== null) return ['status' => 'error', 'message' => $err];
-        if (self::workspaceRecordById($id) === null) return ['status' => 'error', 'message' => 'Workspace not found'];
+        $actorType = (string)(\AICliAgents\Services\EventActor::current()['type'] ?? '');
+        $isAgent = $actorType === 'agent';
+        $isHuman = $actorType === 'human';
+        $namedKeys = is_array($raw) ? array_keys($raw) : [];
+        if (!$isHuman && !$isAgent && is_array($raw) && array_key_exists('permissionAnswers', $raw)) {
+            return ['status' => 'error', 'message' => 'Only a person or an agent making a stricter save can change Allow permission answers from chat.'];
+        }
+        $before = \AICliAgents\Services\ConfigService::getWorkspaceProtections($id);
+        $new = $requested;
+        if ($isAgent) {
+            // An agent patch keeps every unnamed override. `default` is still a named choice and clears that one override.
+            $new = $before;
+            foreach ($namedKeys as $name) {
+                if (array_key_exists($name, $requested)) $new[$name] = $requested[$name];
+                else unset($new[$name]);
+            }
+
+            // Check the trusted values before any other field in this request can be written. ConfigService repeats this
+            // check under the workspace lock, so a concurrent save cannot race this preflight.
+            $trustedRecord = \AICliAgents\Services\GuardRecordStore::trustedRecord($record);
+            $config = \AICliAgents\Services\ConfigService::getConfig();
+            $afterRecord = $trustedRecord;
+            unset($afterRecord['guardExempt']);
+            if ($new === []) unset($afterRecord['protections']); else $afterRecord['protections'] = $new;
+            if (\AICliAgents\Services\GuardPolicy::wouldLoosen($trustedRecord, $afterRecord, $config)) {
+                return ['status' => 'error', 'message' => 'An agent can only keep or tighten workspace protections. No changes were saved.'];
+            }
+        }
         // HELPER_SECRET_GUARD.md R6: the list of vault names a helper may get. Only this person's POST writes it. A missing field
         // leaves the list as it is; an empty list clears it. A name that is not a valid vault key name refuses the whole save, before anything else is saved (M9).
         $allowNew = null;
-        $allowBefore = array_values((array)\AICliAgents\Services\GuardRecordStore::trustedRecord((array)self::workspaceRecordById($id))['_guardSecretAllow']);
+        $allowBefore = array_values((array)\AICliAgents\Services\GuardRecordStore::trustedRecord($record)['_guardSecretAllow']);
         if (array_key_exists('secretAllow', $_POST)) {
             $rawAllow = $_POST['secretAllow'];
             if (is_string($rawAllow)) {
@@ -485,12 +518,13 @@ class UtilityHandler {
             sort($sortedBefore, SORT_STRING);
             if ($sortedBefore === $allowNew) $allowNew = null;
         }
-        // #1009: only a person lowers the helper mark of a workspace (this browser action; no agent tool reaches it).
-        if (((string)($_POST['clearHelper'] ?? '')) === '1') {
+        $clearHelper = ((string)($_POST['clearHelper'] ?? '')) === '1';
+        // Keep the person path at its existing point in the save. An agent reaches this only after the strictness preflight.
+        if ($clearHelper && !$isAgent) {
             if (!\AICliAgents\Services\GuardRecordStore::clearHelper($id)) return ['status' => 'error', 'message' => 'Could not clear the helper mark of this workspace. Retry in a moment.'];
             \AICliAgents\Services\GuardEventService::recordProtectionChange($id, 'helper', 'helper', 'top-level');
+            $clearHelper = false;
         }
-        $before = \AICliAgents\Services\ConfigService::getWorkspaceProtections($id);
         $relayDmMode = null;
         $relayDmChanged = false;
         $relayDmBefore = \AICliAgents\Services\ConfigService::getWorkspaceRelayDmMode($id);
@@ -499,25 +533,44 @@ class UtilityHandler {
             if (!in_array($relayDmMode, ['default', 'act', 'data'], true)) return ['status' => 'error', 'message' => 'Direct-message handling must be default, act or data.'];
             $relayDmChanged = $relayDmBefore !== $relayDmMode;
         }
+        // A record that still holds the old `guardExempt` is written in the new form even when no value changes.
+        $legacy = ($record["guardExempt"] ?? null) !== null;
+        // #1009: a helper whose protection record has no folder yet (an upgrade, or a parent that ran in a view) is saved once, so that
+        // the save writes the plan from the saved record. The start of such a helper is refused until then.
+        $guardRec = \AICliAgents\Services\GuardRecordStore::read($id);
+        $needsPlan = \AICliAgents\Services\SpawnService::hasParent($record) && ($guardRec === null || $guardRec["plan"] === null || $guardRec["plan"]["path"] === "");
+        if ($needsPlan) $legacy = true;
         $changed = [];
         foreach (\AICliAgents\Services\GuardPolicy::NAMES as $name) {
             if (($before[$name] ?? 'default') !== ($new[$name] ?? 'default')) $changed[] = $name;
         }
-        // A record that still holds the old `guardExempt` is written in the new form even when no value changes.
-        $legacy = (self::workspaceRecordById($id)["guardExempt"] ?? null) !== null;
-        // #1009: a helper whose protection record has no folder yet (an upgrade, or a parent that ran in a view) is saved once, so that
-        // the save writes the plan from the saved record. The start of such a helper is refused until then.
-        $guardRec = \AICliAgents\Services\GuardRecordStore::read($id);
-        $needsPlan = \AICliAgents\Services\SpawnService::hasParent(self::workspaceRecordById($id)) && ($guardRec === null || $guardRec["plan"] === null || $guardRec["plan"]["path"] === "");
-        if ($needsPlan) $legacy = true;
         if ($changed === [] && !$legacy && !$relayDmChanged && $allowNew === null) {
+            if ($clearHelper) {
+                if (!\AICliAgents\Services\GuardRecordStore::clearHelper($id)) return ['status' => 'error', 'message' => 'Could not clear the helper mark of this workspace. Retry in a moment.'];
+                \AICliAgents\Services\GuardEventService::recordProtectionChange($id, 'helper', 'helper', 'top-level');
+            }
             return ['status' => 'ok', 'protections' => (object)$new, 'relayDmMode' => $relayDmBefore, 'changed' => []];
         }
-        if (!\AICliAgents\Services\ConfigService::setWorkspaceProtections($id, $new, $relayDmMode)) {
-            return ['status' => 'error', 'message' => 'Could not save the protection settings for this workspace. Retry in a moment.'];
+        $saveDetails = null;
+        $saveError = null;
+        $saveInput = $isAgent ? $requested : $new;
+        if (!\AICliAgents\Services\ConfigService::setWorkspaceProtections($id, $saveInput, $relayDmMode, $isAgent ? $namedKeys : null, $saveDetails, $saveError)) {
+            return ['status' => 'error', 'message' => $saveError ?? 'Could not save the protection settings for this workspace. Retry in a moment.'];
+        }
+        if (is_array($saveDetails)) {
+            $before = $saveDetails['before'] ?? $before;
+            $new = $saveDetails['protections'] ?? $new;
+            $changed = [];
+            foreach (\AICliAgents\Services\GuardPolicy::NAMES as $name) {
+                if (($before[$name] ?? 'default') !== ($new[$name] ?? 'default')) $changed[] = $name;
+            }
         }
         foreach ($changed as $name) {
             \AICliAgents\Services\GuardEventService::recordProtectionChange($id, $name, $before[$name] ?? 'default', $new[$name] ?? 'default');
+        }
+        if ($clearHelper) {
+            if (!\AICliAgents\Services\GuardRecordStore::clearHelper($id)) return ['status' => 'error', 'message' => 'Could not clear the helper mark of this workspace. Retry in a moment.'];
+            \AICliAgents\Services\GuardEventService::recordProtectionChange($id, 'helper', 'helper', 'top-level');
         }
         if ($allowNew !== null) {
             $helperNow = \AICliAgents\Services\SpawnService::hasParent(self::workspaceRecordById($id));
@@ -1619,4 +1672,13 @@ class UtilityHandler {
         }
         return ['status' => 'error', 'message' => 'Failed to save image'];
     }
+
+    private static function isHumanActor(): bool {
+        try {
+            return (string)(\AICliAgents\Services\EventActor::current()['type'] ?? '') === 'human';
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
 }

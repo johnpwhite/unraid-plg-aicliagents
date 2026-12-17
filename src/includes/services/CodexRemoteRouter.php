@@ -435,6 +435,100 @@ final class CodexRemoteRouter {
         return $actor === 'terminal' && (string)($approval['decision_owner'] ?? '') === 'terminal';
     }
 
+    /** A web chat answer uses its own token and keeps the terminal as the request owner. */
+    public static function chatApprovalResponseMayForward(array $approval): bool {
+        return (string)($approval['decision_owner'] ?? '') === 'terminal'
+            && preg_match('/^[a-f0-9]{32}$/D', (string)($approval['chat_token'] ?? '')) === 1
+            && is_array($approval['chat'] ?? null);
+    }
+
+    /** Return the safe fields and choices of a supported approval request, or null. */
+    public static function chatApprovalDetails(array $request): ?array {
+        $method = $request['method'] ?? '';
+        if (!is_string($method) || !in_array($method, self::SERVER_REQUESTS, true)) return null;
+        $params = is_array($request['params'] ?? null) ? $request['params'] : [];
+        $available = $params['availableDecisions'] ?? null;
+        if (!is_array($available)) return null;
+
+        $decisions = [];
+        foreach ($available as $choice) {
+            if (is_array($choice)) $choice = $choice['decision'] ?? $choice['value'] ?? '';
+            if (!is_string($choice) || !in_array($choice, ['accept', 'decline', 'cancel'], true)) continue;
+            $decisions[$choice] = true;
+        }
+        if ($decisions === []) return null;
+
+        $command = self::chatSafeText($params['command'] ?? '', 512);
+        $reason = self::chatSafeText($params['reason'] ?? '', 512);
+        $cwd = self::chatSafeText($params['cwd'] ?? '', 512);
+        $grantRoot = self::chatSafeText($params['grantRoot'] ?? '', 512);
+        if ($method === 'item/commandExecution/requestApproval') {
+            $title = 'Codex asks to run a command';
+            $detail = $command !== '' ? $command : ($reason !== '' ? $reason : 'Codex asks to run a command.');
+        } else {
+            $title = 'Codex asks to change files';
+            $detail = $reason !== '' ? $reason : 'Codex asks to change files.';
+        }
+        $choices = [];
+        foreach (['accept' => 'Allow once', 'decline' => 'Deny', 'cancel' => 'Cancel'] as $value => $label) {
+            if (isset($decisions[$value])) $choices[] = ['value' => $value, 'label' => $label];
+        }
+        return [
+            'method' => $method,
+            'title' => $title,
+            'detail' => $detail,
+            'cwd' => $cwd,
+            'grantRoot' => $grantRoot,
+            'decisions' => $choices,
+            'allowedDecisions' => array_keys($decisions),
+        ];
+    }
+
+    /** Return open supported approvals for this exact workspace and thread. */
+    public static function chatApprovalCards(array $pending, string $workspaceId, string $threadId): array {
+        $cards = [];
+        foreach ($pending as $approval) {
+            if (!is_array($approval) || (string)($approval['backend_key'] ?? '') !== $workspaceId
+                || (string)($approval['thread_id'] ?? '') !== $threadId
+                || !self::chatApprovalResponseMayForward($approval)) continue;
+            $details = $approval['chat'];
+            $token = (string)$approval['chat_token'];
+            $cards[] = [
+                'requestId' => $token,
+                'method' => (string)$details['method'],
+                'title' => (string)$details['title'],
+                'detail' => (string)$details['detail'],
+                'cwd' => (string)$details['cwd'],
+                'grantRoot' => (string)$details['grantRoot'],
+                'decisions' => (array)$details['decisions'],
+            ];
+            if (count($cards) >= 10) break;
+        }
+        return $cards;
+    }
+
+    /** Consume one chat answer only for its exact open request and advertised decision. */
+    public static function consumeChatApprovalResponse(array &$pending, string $requestToken, string $workspaceId, string $threadId, string $decision): ?array {
+        if (preg_match('/^[a-f0-9]{32}$/D', $requestToken) !== 1) return null;
+        foreach ($pending as $key => $approval) {
+            if (!is_array($approval) || (string)($approval['chat_token'] ?? '') !== $requestToken
+                || (string)($approval['backend_key'] ?? '') !== $workspaceId
+                || (string)($approval['thread_id'] ?? '') !== $threadId
+                || !self::chatApprovalResponseMayForward($approval)
+                || !in_array($decision, (array)($approval['chat']['allowedDecisions'] ?? []), true)) continue;
+            unset($pending[$key]);
+            $approval['decision'] = $decision;
+            return $approval;
+        }
+        return null;
+    }
+
+    private static function chatSafeText($value, int $max): string {
+        if (!is_string($value) || str_contains($value, "\0")) return '';
+        $value = trim((string)preg_replace('/[\x00-\x1f\x7f]+/', ' ', $value));
+        return strlen($value) > $max ? substr($value, 0, $max) : $value;
+    }
+
     /** Unix sockets are not regular files. Check their lstat mode directly. */
     public static function isWorkspaceUnixSocket(string $path): bool {
         return CodexRemoteProcess::isUnixSocketPath($path);
@@ -720,6 +814,37 @@ final class CodexRemoteRouter {
         return is_array($data) && ($data['ok'] ?? false) === true && ($data['socket'] ?? '') === $path ? $path : null;
     }
 
+    /** Read the supported open permission requests of one checked Codex chat binding. */
+    public static function chatApprovalState(string $workspaceId, string $threadId, int $revision, int $runtimeEpoch): array {
+        return self::chatControlRequest([
+            'op' => 'chat_approval_state', 'workspaceId' => $workspaceId, 'threadId' => $threadId,
+            'bindingRevision' => $revision, 'runtimeEpoch' => $runtimeEpoch,
+        ]) ?? ['status' => 'unavailable', 'permissionRequests' => [], 'fallbackAction' => 'Open terminal'];
+    }
+
+    /** Answer one supported approval request through its existing workspace app-server route. */
+    public static function answerChatApproval(string $workspaceId, string $threadId, int $revision, int $runtimeEpoch, string $requestToken, string $decision): array {
+        return self::chatControlRequest([
+            'op' => 'chat_approval_answer', 'workspaceId' => $workspaceId, 'threadId' => $threadId,
+            'bindingRevision' => $revision, 'runtimeEpoch' => $runtimeEpoch,
+            'requestId' => $requestToken, 'decision' => $decision,
+        ]) ?? ['status' => 'error', 'message' => 'The permission request is not available. Open terminal.', 'fallbackAction' => 'Open terminal'];
+    }
+
+    /** Send a small request through the private local router socket. */
+    private static function chatControlRequest(array $request): ?array {
+        $dir = CodexRemoteProcess::controlDir();
+        $socket = @stream_socket_client('unix://' . $dir . '/router-control.sock', $errno, $error, 1.0);
+        if (!is_resource($socket)) return null;
+        stream_set_timeout($socket, 2);
+        $bytes = json_encode($request, JSON_UNESCAPED_SLASHES) . "\n";
+        if (@fwrite($socket, $bytes) !== strlen($bytes)) { @fclose($socket); return null; }
+        $line = @fgets($socket, 32768);
+        @fclose($socket);
+        $reply = is_string($line) ? json_decode($line, true) : null;
+        return is_array($reply) ? $reply : null;
+    }
+
     /**
      * #1176: true when this router runs from an older plugin generation than the active one. A dev-set or promote flip
      * changes the active generation but leaves a running daemon on its old code. $ownPath is a path of this code.
@@ -997,6 +1122,13 @@ final class CodexRemoteRouter {
         $end = strpos($clients[$id]['in'], "\n");
         if ($end === false) return;
         $data = json_decode(substr($clients[$id]['in'], 0, $end), true);
+        $op = is_array($data) ? (string)($data['op'] ?? '') : '';
+        if (in_array($op, ['chat_approval_state', 'chat_approval_answer'], true)) {
+            $reply = self::handleChatApprovalControl($op, $data, $peers);
+            $clients[$id]['out'] = json_encode($reply, JSON_UNESCAPED_SLASHES) . "\n";
+            $clients[$id]['reading'] = false;
+            return;
+        }
         $ok = is_array($data) && ($data['op'] ?? '') === 'register'
             && preg_match('/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/D', (string)($data['marker'] ?? '')) === 1
             && preg_match('/^SHA256:[A-Za-z0-9+\/]{43}$/D', (string)($data['fingerprint'] ?? '')) === 1
@@ -1034,6 +1166,95 @@ final class CodexRemoteRouter {
         if (!$listenerCreated) self::log($marker, '', '', 'peer_drop_' . $dropReason);
         $clients[$id]['out'] = json_encode($reply, JSON_UNESCAPED_SLASHES) . "\n";
         $clients[$id]['reading'] = false;
+    }
+
+    /** Handle a local chat request after rechecking its binding and effective protection. */
+    private static function handleChatApprovalControl(string $op, array $data, array &$peers): array {
+        $workspaceId = is_string($data['workspaceId'] ?? null) ? $data['workspaceId'] : '';
+        $threadId = is_string($data['threadId'] ?? null) ? $data['threadId'] : '';
+        $revision = $data['bindingRevision'] ?? null;
+        $runtimeEpoch = $data['runtimeEpoch'] ?? null;
+        if (preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $workspaceId) !== 1
+            || $threadId === '' || strlen($threadId) > 256 || str_contains($threadId, "\0")
+            || !is_int($revision) || $revision < 1 || !is_int($runtimeEpoch) || $runtimeEpoch < 1) {
+            return ['status' => 'error', 'message' => 'Refresh the chat before using permission answers.', 'fallbackAction' => 'Open terminal'];
+        }
+
+        $binding = (new WorkspaceBindingService())->read($workspaceId, $workspaceId, $threadId, $revision, $runtimeEpoch);
+        if (($binding['status'] ?? '') !== 'ok') {
+            return ['status' => 'error', 'message' => (string)($binding['reason'] ?? 'The conversation changed. Refresh the chat.'), 'fallbackAction' => 'Open terminal'];
+        }
+        if (($binding['state'] ?? '') !== 'bound' || ($binding['agent'] ?? '') !== 'codex-cli'
+            || ($binding['conversationId'] ?? null) !== $threadId
+            || ($binding['bindingRevision'] ?? null) !== $revision
+            || ($binding['runtimeEpoch'] ?? null) !== $runtimeEpoch) {
+            return ['status' => 'error', 'message' => 'This permission request is no longer linked to this Codex conversation. Open terminal.', 'fallbackAction' => 'Open terminal'];
+        }
+        if (!self::chatPermissionEnabled($workspaceId)) {
+            return $op === 'chat_approval_state'
+                ? ['status' => 'ok', 'permissionAnswersEnabled' => false, 'permissionRequests' => [], 'fallbackAction' => 'Open terminal']
+                : ['status' => 'error', 'message' => 'Allow permission answers from chat is Off. Open terminal.', 'fallbackAction' => 'Open terminal'];
+        }
+
+        if ($op === 'chat_approval_state') {
+            $cards = [];
+            $seen = [];
+            foreach ($peers as $peer) {
+                if (!is_array($peer) || empty($peer['workspace_backends'][$workspaceId]['ready'])
+                    || ($peer['thread_owners'][$threadId] ?? null) !== $workspaceId
+                    || !self::workspaceRouteAvailable($workspaceId)
+                    || !self::approvalResponseAllowed($threadId, (array)($peer['thread_cwds'] ?? []),
+                        CodexRemoteService::conversationMode(), [CodexRemoteService::class, 'conversationCwdAllowed'])) continue;
+                foreach (self::chatApprovalCards((array)($peer['server_requests'] ?? []), $workspaceId, $threadId) as $card) {
+                    $identity = (string)($card['requestId'] ?? '');
+                    if ($identity === '' || isset($seen[$identity])) continue;
+                    $seen[$identity] = true;
+                    $cards[] = $card;
+                    if (count($cards) >= 10) break 2;
+                }
+            }
+            return ['status' => 'ok', 'permissionAnswersEnabled' => true, 'permissionRequests' => $cards, 'fallbackAction' => null];
+        }
+
+        $requestToken = is_string($data['requestId'] ?? null) ? $data['requestId'] : '';
+        $decision = is_string($data['decision'] ?? null) ? $data['decision'] : '';
+        if (preg_match('/^[a-f0-9]{32}$/D', $requestToken) !== 1
+            || !in_array($decision, ['accept', 'decline', 'cancel'], true)) {
+            return ['status' => 'error', 'message' => 'That permission answer is not valid. Refresh the chat.', 'fallbackAction' => 'Open terminal'];
+        }
+
+        foreach (array_keys($peers) as $peerId) {
+            if (empty($peers[$peerId]['workspace_backends'][$workspaceId]['ready'])
+                || ($peers[$peerId]['thread_owners'][$threadId] ?? null) !== $workspaceId
+                || !self::workspaceRouteAvailable($workspaceId)
+                || !self::approvalResponseAllowed($threadId, (array)($peers[$peerId]['thread_cwds'] ?? []),
+                    CodexRemoteService::conversationMode(), [CodexRemoteService::class, 'conversationCwdAllowed'])) continue;
+            $approval = self::consumeChatApprovalResponse($peers[$peerId]['server_requests'], $requestToken, $workspaceId, $threadId, $decision);
+            if ($approval === null) continue;
+            $response = json_encode([
+                'jsonrpc' => '2.0', 'id' => $approval['backend_id'], 'result' => ['decision' => $decision],
+            ], JSON_UNESCAPED_SLASHES) . "\n";
+            if (!self::queueBackendResponse((string)$peerId, $workspaceId, $response, $peers)) {
+                return ['status' => 'error', 'message' => 'The permission answer could not reach Codex. Open terminal.', 'fallbackAction' => 'Open terminal'];
+            }
+            self::logPeer($peers[$peerId], 'chat/permissionAnswer', self::safeId($approval['backend_id']), 'chat_approval_answered', $threadId);
+            return ['status' => 'ok', 'resolved' => true, 'requestId' => $requestToken];
+        }
+
+        return ['status' => 'error', 'message' => 'This permission request is no longer open. Refresh the chat.', 'fallbackAction' => 'Open terminal'];
+    }
+
+    private static function chatPermissionEnabled(string $workspaceId): bool {
+        try {
+            foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $workspace) {
+                if (!is_array($workspace) || (string)($workspace['id'] ?? '') !== $workspaceId) continue;
+                $protections = GuardPolicy::effectiveForLaunch($workspace);
+                return !empty($protections['permissionAnswers']);
+            }
+        } catch (\Throwable $error) {
+            return false;
+        }
+        return false;
     }
 
     private static function writeControl(int $id, array &$clients): void {
@@ -2519,8 +2740,18 @@ final class CodexRemoteRouter {
         $backendId = $message['id'];
         $clientId = self::newBackendId($p);
         $message['id'] = $clientId;
-        $p['server_requests'][self::idKey($clientId)] = ['backend_id' => $backendId, 'backend_key' => $backendKey,
+        $approval = ['backend_id' => $backendId, 'backend_key' => $backendKey,
             'thread_id' => $threadId, 'decision_owner' => 'terminal'];
+        $chat = self::chatApprovalDetails($message);
+        if ($chat !== null) {
+            try {
+                $approval['chat_token'] = bin2hex(random_bytes(16));
+                $approval['chat'] = $chat;
+            } catch (\Throwable $error) {
+                // The terminal route stays available if a chat token cannot be made.
+            }
+        }
+        $p['server_requests'][self::idKey($clientId)] = $approval;
         self::queueClientMessage($p, $message);
         self::logPeer($p, $method, self::safeId($backendId), 'approval_forward', $threadId ?? '');
     }
