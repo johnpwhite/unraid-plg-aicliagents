@@ -138,8 +138,27 @@ final class SecretRequestService {
 
     // ------------------------------------------------------------------ files
 
-    /** The requests (no values) live in the flash data folder: they stay after a restart of the server (SecretPaths::DATA_NAMES). */
-    public static function requestsPath(): string { return SecretPaths::flashData('secret-requests') . '/requests.json'; }
+    /**
+     * #1323: the requests (no values) live at the top of the flash folder. They stay after a restart of the server, and a
+     * hidden view mounts that folder read-only, so a helper cannot write, change or remove a request.
+     */
+    public static function requestsPath(): string { return SecretPaths::flashRoot() . '/secret-requests.json'; }
+    /** #1323: a helper in its view writes signed submissions here (the flash data folder); the host takes them in. */
+    public static function outboxDir(): string { return SecretPaths::flashData('secret-requests') . '/outbox'; }
+    /**
+     * #1323: the request key of each workspace (host, root only). Every view start binds a folder with only the own key over
+     * this folder (ShfsView), so in a view the folder shows one key: the workspace's own.
+     */
+    public static function requestKeyDir(): string { return SecretPaths::stateRoot() . '/secret-request-keys'; }
+    private const SUBMISSION_MAX_BYTES = 16384;
+    private const INTAKE_MAX = 50;
+    /** A submission older than this (seconds) is a replay. */
+    private const SUBMISSION_MAX_AGE = 600;
+    /** The most open requests that one asker may have at a time (a flood stops here). */
+    public const OPEN_MAX_PER_ASKER = 10;
+    /** The request arguments that a submission carries; the host builds the record from them again. */
+    private const ARG_KEYS = ['name', 'reason', 'how_to', 'how_to_refresh', 'how_to_remove', 'read_only', 'purpose', 'workspace'];
+    private static bool $inIntake = false;
     /** The names that an agent may use with secret-env, for each workspace (no values). Top level of the flash folder: a hidden view cannot write it. */
     public static function usablePath(): string { return SecretPaths::flashRoot() . '/secret-usable.json'; }
     private static function howToLockPath(): string { return SecretPaths::stateRoot() . '/secret-howto.lock'; }
@@ -182,12 +201,14 @@ final class SecretRequestService {
 
     /** @return array<string,mixed>|null */
     public static function get(string $id): ?array {
+        self::intake();
         $r = self::readAll()[$id] ?? null;
         return is_array($r) ? $r : null;
     }
 
     /** @return list<array<string,mixed>> the open requests, oldest first, optionally of one workspace */
     public static function listOpen(string $workspaceId = ''): array {
+        self::intake();
         $out = [];
         foreach (self::readAll() as $r) {
             if (!is_array($r) || (string)($r['state'] ?? 'open') !== 'open') continue;
@@ -264,6 +285,16 @@ final class SecretRequestService {
      * @return array<string,mixed> ['status'=>'ok','requestId','message'] or ['error'=>sentence]
      */
     public static function request(array $args, string $callerId): array {
+        return self::requestAs($args, $callerId, '');
+    }
+
+    /**
+     * The checks and the record of a request. $fixedId is set only by the host intake of a signed submission: the host builds
+     * the record from the signed arguments again, so the name, agent and workspace name that the person sees are the host's.
+     * @param array<string,mixed> $args
+     * @return array<string,mixed>
+     */
+    private static function requestAs(array $args, string $callerId, string $fixedId): array {
         try {
             if ($callerId === '') return ['error' => 'Call this from inside a workspace. A request needs a workspace to answer to.'];
             $caller = SpawnService::findRecord($callerId);
@@ -311,7 +342,7 @@ final class SecretRequestService {
             if ($purpose === 'remove' && !$exists) return ['error' => "$name is not saved in this workspace. There is nothing to remove."];
 
             $record = [
-                'id' => 'sr_' . bin2hex(random_bytes(6)),
+                'id' => $fixedId !== '' ? $fixedId : 'sr_' . bin2hex(random_bytes(6)),
                 'workspaceId' => $targetId,
                 'workspaceName' => (string)($target['name'] ?? $targetId),
                 'agentId' => (string)($target['agentId'] ?? ''),
@@ -328,37 +359,62 @@ final class SecretRequestService {
                 'noteId' => '',
             ];
             $record['opId'] = 'secret_' . $record['id'];
-            // The check for an open request of the same name and the write are one step under the lock (two calls at once make one request).
-            $dupId = '';
-            $superseded = [];
-            if (!self::mutate(static function (array $all) use ($record, &$dupId, &$superseded): ?array {
-                foreach ($all as $oid => $o) {
-                    if ((string)($o['state'] ?? '') !== 'open' || (string)$o['workspaceId'] !== $record['workspaceId'] || (string)$o['name'] !== $record['name']) continue;
-                    if ((string)$o['purpose'] === $record['purpose']) { $dupId = (string)$oid; return null; }
-                    // A new purpose for the same name replaces the older open request.
-                    $all[$oid]['state'] = 'cancelled';
-                    $all[$oid]['answeredAt'] = time();
-                    $superseded[] = $all[$oid];
-                }
-                $all[$record['id']] = $record;
-                return $all;
-            })) {
-                return ['error' => 'The request could not be saved. Try again in a moment.'];
-            }
-            if ($dupId !== '') {
-                if ($steps !== []) self::saveHowTo($targetId, $name, $steps);
-                return ['status' => 'ok', 'requestId' => $dupId, 'duplicate' => true, 'message' => 'This request is open already. ' . self::requestSentText()];
-            }
-            foreach ($superseded as $old) self::afterClose($old, 'cancelled', null, null);
-            if ($steps !== []) self::saveHowTo($targetId, $name, $steps);
-            self::saveHowTo($targetId, $name, [], (int)$record['askedAt']);
-            self::publishTray($record);
-            self::writeCard('open', $record);
-            return ['status' => 'ok', 'requestId' => $record['id'], 'message' => self::requestSentText()];
+            // #1323: in a hidden view the flash root is read-only. The view signs a submission with its own request key, and
+            // the host takes it in at its next read of the requests.
+            if ($fixedId === '' && !SecretPaths::flashTopWritable()) return self::submitRequest($args, (string)$record['id'], $callerId);
+            return self::admit($record, $steps);
         } catch (\Throwable $e) {
             LogService::log('Secret request failed: ' . $e->getMessage(), LogService::LOG_ERROR, 'SecretRequestService');
             return ['error' => 'The request could not be made.'];
         }
+    }
+
+
+    /**
+     * Save a checked request in the store under the lock, then write its tray entry, card and steps (host only).
+     * @param array<string,mixed> $record
+     * @param array<string,string> $steps
+     * @return array<string,mixed>
+     */
+    private static function admit(array $record, array $steps): array {
+        $targetId = (string)$record['workspaceId'];
+        $name = (string)$record['name'];
+        // The check for an open request of the same name and the write are one step under the lock (two calls at once make one request).
+        $dupId = '';
+        $superseded = [];
+        $refused = '';
+        if (!self::mutate(static function (array $all) use ($record, &$dupId, &$superseded, &$refused): ?array {
+            // #1323: an id is used once. A submission that reuses the id of a request (open or answered) is refused, so a helper
+            // cannot replace or reopen another request.
+            if (isset($all[$record['id']])) { $refused = 'used_id'; return null; }
+            $openByAsker = 0;
+            foreach ($all as $o) if (is_array($o) && (string)($o['state'] ?? '') === 'open' && (string)($o['askedBy'] ?? '') === (string)$record['askedBy']) $openByAsker++;
+            foreach ($all as $oid => $o) {
+                if ((string)($o['state'] ?? '') !== 'open' || (string)$o['workspaceId'] !== $record['workspaceId'] || (string)$o['name'] !== $record['name']) continue;
+                if ((string)$o['purpose'] === $record['purpose']) { $dupId = (string)$oid; return null; }
+                // A new purpose for the same name replaces the older open request.
+                $all[$oid]['state'] = 'cancelled';
+                $all[$oid]['answeredAt'] = time();
+                $superseded[] = $all[$oid];
+            }
+            if ($dupId === '' && $openByAsker >= self::OPEN_MAX_PER_ASKER) { $refused = 'too_many'; return null; }
+            $all[$record['id']] = $record;
+            return $all;
+        })) {
+            return ['error' => 'The request could not be saved. Try again in a moment.'];
+        }
+        if ($refused === 'used_id') return ['error' => 'This request id is used already.', 'refused' => 'used_id'];
+        if ($refused === 'too_many') return ['error' => 'You have ' . self::OPEN_MAX_PER_ASKER . ' open secret requests. Wait for the person to answer them, or cancel one.', 'refused' => 'too_many'];
+        if ($dupId !== '') {
+            if ($steps !== []) self::saveHowTo($targetId, $name, $steps);
+            return ['status' => 'ok', 'requestId' => $dupId, 'duplicate' => true, 'message' => 'This request is open already. ' . self::requestSentText()];
+        }
+        foreach ($superseded as $old) self::afterClose($old, 'cancelled', null, null);
+        if ($steps !== []) self::saveHowTo($targetId, $name, $steps);
+        self::saveHowTo($targetId, $name, [], (int)$record['askedAt']);
+        self::publishTray($record);
+        self::writeCard('open', $record);
+        return ['status' => 'ok', 'requestId' => $record['id'], 'message' => self::requestSentText()];
     }
 
     /** The agent cancels its own open request (or the parent cancels the request of its sub-agent). */
@@ -367,8 +423,204 @@ final class SecretRequestService {
         if ($r === null || (string)$r['state'] !== 'open') return ['error' => 'There is no open request with this id.'];
         $mine = (string)$r['askedBy'] === $callerId && $callerId !== '';
         if (!$mine) return ['error' => 'An agent can cancel only its own request.'];
+        if (!SecretPaths::flashTopWritable()) return self::submitCancel($id, $callerId);
         self::closeRecord($id, 'cancelled', null);
         return ['status' => 'ok', 'message' => 'The request is cancelled.'];
+    }
+
+    // ------------------------------------------------------------------ #1323: request keys, submissions and the intake
+
+    /**
+     * The request key of a workspace (32 bytes), from the host key folder. $create makes it when it is missing (host only).
+     * In a view the folder holds only the workspace's own key (ShfsView::prepareRequestKeyBind).
+     */
+    public static function requestKey(string $workspaceId, bool $create = false): ?string {
+        if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $workspaceId) !== 1) return null;
+        $dir = self::requestKeyDir();
+        $path = $dir . '/' . $workspaceId . '.key';
+        if (is_file($path) && !is_link($path) && !is_link($dir)) {
+            $k = (string)@file_get_contents($path);
+            if (strlen($k) === 32) return $k;
+        }
+        if (!$create || is_link($dir)) return null;
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) return null;
+        @chmod($dir, 0700);
+        ConfigService::refuseLiveStateInTests($path);
+        $key = random_bytes(32);
+        $tmp = $path . '.' . bin2hex(random_bytes(4));
+        $old = umask(0077);
+        try { $ok = @file_put_contents($tmp, $key) === 32; } finally { umask($old); }
+        if (!$ok || !@rename($tmp, $path)) { @unlink($tmp); return null; }
+        @chmod($path, 0600);
+        return $key;
+    }
+
+    /** @param mixed $v @return mixed */
+    private static function canonical($v) {
+        if (!is_array($v)) return $v;
+        if (array_is_list($v)) return array_map([self::class, 'canonical'], $v);
+        ksort($v);
+        foreach ($v as $k => $x) $v[$k] = self::canonical($x);
+        return $v;
+    }
+
+    /**
+     * The signature of a submission body: {id, askedBy, at, args} for a request, {requestId, askedBy, at} for a cancel.
+     * @param array<string,mixed> $body
+     */
+    public static function signSubmission(string $kind, array $body, string $key): string {
+        $text = json_encode(self::canonical(['kind' => $kind, 'body' => $body]), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        return hash_hmac('sha256', (string)$text, $key);
+    }
+
+    /** @param array<string,mixed> $doc */
+    private static function writeSubmission(string $kind, string $requestId, array $doc): bool {
+        $dir = self::outboxDir();
+        if (is_link($dir) || is_link(dirname($dir))) return false;
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) return false;
+        $file = $dir . '/' . $kind . '_' . $requestId . '_' . bin2hex(random_bytes(4)) . '.json';
+        ConfigService::refuseLiveStateInTests($file);
+        return AtomicWriteService::writeJson($file, $doc);
+    }
+
+    /** @param array<string,mixed> $args @return array<string,mixed> only the known request arguments */
+    private static function submittedArgs(array $args): array {
+        return array_intersect_key($args, array_flip(self::ARG_KEYS));
+    }
+
+    /**
+     * In a view: write the checked request as a submission signed with the view's own key. The host builds the record again.
+     * @param array<string,mixed> $args
+     * @return array<string,mixed>
+     */
+    private static function submitRequest(array $args, string $id, string $callerId): array {
+        $key = self::requestKey($callerId, false);
+        if ($key === null) return ['error' => 'The request could not be signed in this workspace. Restart the workspace, then ask again.'];
+        $body = ['id' => $id, 'askedBy' => $callerId, 'at' => time(), 'args' => self::submittedArgs($args)];
+        $doc = ['kind' => 'request', 'body' => $body, 'sig' => self::signSubmission('request', $body, $key)];
+        if (!self::writeSubmission('request', $id, $doc)) return ['error' => 'The request could not be saved. Try again in a moment.'];
+        return ['status' => 'ok', 'requestId' => $id, 'message' => self::requestSentText()];
+    }
+
+    /** @return array<string,mixed> */
+    private static function submitCancel(string $id, string $callerId): array {
+        $key = self::requestKey($callerId, false);
+        if ($key === null) return ['error' => 'The cancel could not be signed in this workspace. Restart the workspace, then try again.'];
+        $body = ['requestId' => $id, 'askedBy' => $callerId, 'at' => time()];
+        $doc = ['kind' => 'cancel', 'body' => $body, 'sig' => self::signSubmission('cancel', $body, $key)];
+        if (!self::writeSubmission('cancel', $id, $doc)) return ['error' => 'The cancel could not be saved. Try again in a moment.'];
+        return ['status' => 'ok', 'message' => 'The request is cancelled.'];
+    }
+
+    /**
+     * Take the signed submissions of the outbox in (host only). Each file is first claimed by a rename, so two host readers
+     * never take the same file. A submission counts only with a valid, fresh signature by the key of the workspace that asked;
+     * the host then runs the same checks as a request on the host and builds the record itself. Any other file is removed and
+     * logged with its reason. Also retires the old request file of the flash data folder once.
+     */
+    public static function intake(): void {
+        if (self::$inIntake || !SecretPaths::flashTopWritable()) return;
+        self::$inIntake = true;
+        try {
+            self::retireLegacyStore();
+            $dir = self::outboxDir();
+            if (!is_dir($dir) || is_link($dir) || is_link(dirname($dir))) return;
+            $h = @opendir($dir);
+            if ($h === false) return;
+            $names = [];
+            while (($n = readdir($h)) !== false && count($names) < self::INTAKE_MAX * 4) {
+                if ($n !== '.' && $n !== '..') $names[] = $n;
+            }
+            closedir($h);
+            sort($names);
+            $taken = 0;
+            foreach ($names as $n) {
+                $file = $dir . '/' . $n;
+                if (strpos($n, '.taking-') !== false) {
+                    // A claim of a reader that stopped: remove it after ten minutes.
+                    $st = @lstat($file);
+                    if (!is_array($st) || time() - (int)$st['mtime'] > self::SUBMISSION_MAX_AGE) @unlink($file);
+                    continue;
+                }
+                if (preg_match('/^(request|cancel)_sr_[0-9a-f]{12}_[0-9a-f]{8}\.json$/D', $n) !== 1) {
+                    @unlink($file);
+                    LogService::log('Secret request: a file that is not a submission was removed from the outbox: ' . substr($n, 0, 80), LogService::LOG_WARN, 'SecretRequestService');
+                    continue;
+                }
+                if ($taken >= self::INTAKE_MAX) break;
+                $claim = $file . '.taking-' . bin2hex(random_bytes(4));
+                if (!@rename($file, $claim)) continue; // another reader has it
+                $taken++;
+                $why = self::takeIn($claim);
+                @unlink($claim);
+                if ($why !== null) {
+                    LogService::log('Secret request: a submission was refused (' . $why . '): ' . $n, LogService::LOG_WARN, 'SecretRequestService');
+                }
+            }
+        } finally {
+            self::$inIntake = false;
+        }
+    }
+
+    /**
+     * #1323: the request file of the flash data folder (before this fix) is never read: a helper could write it. Once, on the
+     * host, its open requests are closed in the Activity tray (so no tray entry stays that cannot be answered), the count is
+     * logged, and the file is renamed. Its records are not taken over.
+     */
+    private static function retireLegacyStore(): void {
+        $old = SecretPaths::flashDataRoot() . '/secret-requests/requests.json';
+        if (!is_file($old) || is_link($old)) return;
+        $raw = @file_get_contents($old);
+        $d = is_string($raw) ? json_decode($raw, true) : null;
+        $open = 0;
+        foreach ((is_array($d['requests'] ?? null) ? $d['requests'] : []) as $id => $r) {
+            if (!is_array($r) || (string)($r['state'] ?? '') !== 'open' || preg_match('/^sr_[0-9a-f]{12}$/D', (string)$id) !== 1) continue;
+            $open++;
+            try {
+                ActivityService::update('secret_' . $id, ['status' => 'done', 'progress' => 100, 'error' => null,
+                    'step' => 'This request was made before an update and is closed. The agent can ask again.',
+                    'meta' => ['kind' => 'notice', 'secretState' => 'cancelled']]);
+            } catch (\Throwable $e) { /* the tray entry may be gone */ }
+        }
+        ConfigService::refuseLiveStateInTests($old);
+        @rename($old, $old . '.retired-' . date('Ymd-His'));
+        LogService::log("Secret request: the old request file was retired; $open open request(s) were closed. The agents can ask again.", LogService::LOG_INFO, 'SecretRequestService');
+    }
+
+    /** @return string|null null when the submission was taken in, else the reason of the refusal */
+    private static function takeIn(string $file): ?string {
+        $h = @fopen($file, 'rb');
+        if ($h === false) return 'not readable';
+        try {
+            $st = @fstat($h);
+            if (!is_array($st) || ($st['mode'] & 0170000) !== 0100000) return 'not a plain file';
+            if ((int)$st['size'] > self::SUBMISSION_MAX_BYTES) return 'too large';
+            $raw = stream_get_contents($h, self::SUBMISSION_MAX_BYTES + 1);
+        } finally { fclose($h); }
+        $doc = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($doc) || !is_array($doc['body'] ?? null)) return 'not a submission';
+        $kind = (string)($doc['kind'] ?? '');
+        $body = $doc['body'];
+        $by = (string)($body['askedBy'] ?? '');
+        $key = self::requestKey($by, false);
+        if ($key === null || !in_array($kind, ['request', 'cancel'], true)
+            || !hash_equals(self::signSubmission($kind, $body, $key), (string)($doc['sig'] ?? ''))) return 'bad signature';
+        $age = time() - (int)($body['at'] ?? 0);
+        if ($age > self::SUBMISSION_MAX_AGE || $age < -60) return 'too old';
+        if ($kind === 'request') {
+            $id = (string)($body['id'] ?? '');
+            if (preg_match('/^sr_[0-9a-f]{12}$/D', $id) !== 1 || !is_array($body['args'] ?? null)) return 'bad fields';
+            $out = self::requestAs(self::submittedArgs($body['args']), $by, $id);
+            if (isset($out['error'])) return 'refused: ' . (string)$out['error'];
+            if (!empty($out['duplicate'])) return null;
+            return null;
+        }
+        $rid = (string)($body['requestId'] ?? '');
+        $r = self::readAll()[$rid] ?? null;
+        if (!is_array($r) || (string)($r['state'] ?? '') !== 'open') return null;
+        if ((string)($r['askedBy'] ?? '') !== $by) return 'not the asker';
+        self::closeRecord($rid, 'cancelled', null);
+        return null;
     }
 
     // ------------------------------------------------------------------ the person side

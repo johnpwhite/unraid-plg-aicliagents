@@ -72,6 +72,9 @@ class ActivityHandler
         // cannot call PHP per transition, so the tray's poll IS the bridge
         // (same lazy pattern as the watchdog itself).
         \AICliAgents\Services\SupervisorService::syncJobActivities();
+        // #1323: a helper in a view cannot write the request store. Its signed submissions are taken in here, on the host, so a
+        // new request shows in the tray at the next poll.
+        try { \AICliAgents\Services\SecretRequestService::intake(); } catch (\Throwable $e) { /* the tray still lists */ }
         $activities = ActivityService::listAll();
         // #1344: resolve saved-secret availability when the tray is drawn, so old open requests get the same choice.
         foreach ($activities as &$activity) {

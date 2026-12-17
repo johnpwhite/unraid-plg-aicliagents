@@ -683,6 +683,35 @@ class ShfsView
     }
 
     /**
+     * #1323: make a fresh folder with only this workspace's secret request key, for a bind over the host key folder. Older
+     * folders of the same workspace are removed first. Null when the key or the folder cannot be made (the start stops).
+     * @return array<string,mixed>|null the bind item
+     */
+    public static function prepareRequestKeyBind(string $id): ?array
+    {
+        if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) !== 1) return null;
+        $key = SecretRequestService::requestKey($id, true);
+        $hostDir = SecretRequestService::requestKeyDir();
+        $viewDir = RunUserService::viewDir();
+        if ($key === null || self::badChars($hostDir) || self::badChars($viewDir) || !is_dir($hostDir) || is_link($hostDir)) return null;
+        if (is_link($viewDir) || (!is_dir($viewDir) && !@mkdir($viewDir, 0700, true) && !is_dir($viewDir))) return null;
+        foreach (glob($viewDir . '/' . $id . '.reqkey.*') ?: [] as $old) {
+            if (is_link($old)) { @unlink($old); continue; }
+            if (is_dir($old)) self::removeTreeNoFollow($old);
+        }
+        $dir = $viewDir . '/' . $id . '.reqkey.' . bin2hex(random_bytes(8));
+        $old = umask(0077);
+        try {
+            if (!@mkdir($dir, 0700)) return null;
+            $h = @fopen($dir . '/' . $id . '.key', 'xb');
+            if ($h === false) { self::removeTreeNoFollow($dir); return null; }
+            $ok = fwrite($h, $key) === 32;
+            fclose($h);
+        } finally { umask($old); }
+        if (!$ok) { self::removeTreeNoFollow($dir); return null; }
+        return ['path' => $hostDir, 'mode' => 'ro', 'source' => 'system', 'from' => $dir, 'origin' => 'requestKey', 'apply' => true];
+    }
+    /**
      * R7, C1: write the filtered copies on the host, root only, into a FRESH folder with a random name that this call makes
      * (mode 0700, owner and kind checked with lstat). Each file is created with `x` (O_EXCL), so a link that somebody planted can
      * never be followed. Old folders of this workspace are removed first, without following a link. The vault copy holds the
@@ -938,6 +967,10 @@ class ShfsView
         self::holdUnknownCron();
         // HELPER_SECRET_GUARD.md R7: the filtered secret copies go when the view is released.
         self::removeSecretCopies($id);
+        // #1323: the folder with the own request key goes too.
+        if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) === 1) {
+            foreach (glob(RunUserService::viewDir() . '/' . $id . '.reqkey.*') ?: [] as $k) { if (is_link($k)) @unlink($k); elseif (is_dir($k)) self::removeTreeNoFollow($k); }
+        }
         // #1130: the pid file is never removed while its space is alive: the space is ended first, and if that fails the files stay.
         $spaceEnded = self::endSpace($id, 5000, $reason);
         foreach ([self::nsFile($id), self::pidNsFile($id)] as $f) {
@@ -1054,6 +1087,13 @@ class ShfsView
             }
             unset($pb);
         }
+        // #1323: every view gets its own secret request key, and only that one: a fresh folder with the own key is bound over
+        // the host key folder, the folder of the per-view copies is hidden, and the view loses the powers to undo a bind.
+        $keyBind = self::prepareRequestKeyBind($id);
+        if ($keyBind === null) return ['', 'request_key'];
+        $plan['binds'][] = $keyBind;
+        $viewDirForKeys = RunUserService::viewDir();
+        if (!self::badChars($viewDirForKeys)) $plan['hide'] = array_values(array_unique(array_merge((array)($plan['hide'] ?? []), [$viewDirForKeys])));
         $args = '';
         // A plan with no guarded root to cover (the share view is off) still binds the system folders and the secret copies.
         // The flag is only for a plan that was made with the share view off (I7): a share view with no root still fails.
@@ -1109,6 +1149,8 @@ class ShfsView
         // The agent must not remove a credential mask or bypass its mode-000 target, even when the person has
         // turned off the broader "Drop admin powers" protection for the share view.
         // R8: the same four powers go for the secret copies.
+        // #1323: the request key bind follows the person's "Drop admin powers" choice like the share binds: with it off, the
+        // agent may undo binds (a person's choice to trust the helper).
         $drop = $dropCaps ? self::DROP_CAPS : ((!empty($plan['masks']) || !empty($plan['secretCopies'])) ? ['sys_admin', 'sys_ptrace', 'dac_override', 'dac_read_search'] : []);
         // #1130: with a separate process list the agent must not keep sys_admin (it could umount its own /proc and get the host
         // list back) or sys_ptrace, whatever "Drop admin powers" says. This only makes the view stricter.
