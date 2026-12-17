@@ -45,7 +45,7 @@ final class WorkspaceOverrides {
             'text' => 'Choose Never to stop the plugin from typing Continue into this workspace after a temporary model error. The server setting applies to every other workspace.'],
         // QUOTA_INJECTION_HOLD.md (#1210): a person-only protection. On or Off for this workspace; the server default decides without an override.
         'quotaHold'       => ['label' => 'Hold automatic input at a usage limit', 'values' => ['on', 'off'], 'server' => 'quota_injection_hold',
-            'text' => 'While this agent is at its usage limit, the plugin types nothing on its own: no Relay notice, job notice, Notebook notice, scheduled continue or message from another agent. They are kept and delivered after the limit clears. What a person types, and the check at the reset time, are never held. Off lets everything through.'],
+            'text' => 'While this agent is at its usage limit, the plugin types nothing on its own: no Relay notice, job notice, Notebook notice, wake-up or message from another agent. They are kept and delivered after the limit clears. What a person types, and the check at the reset time, are never held. Off lets everything through.'],
         // WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982) slice 5. The server switch move_enabled stays the master: an override of On never moves a workspace on a server where moving is off.
         'move'            => ['label' => 'Allow moving this workspace', 'values' => ['on', 'off'], 'server' => 'move_enabled',
             'text' => 'Whether this workspace may move to another server. Off removes Move to another server from its menu and refuses an agent\'s proposal. The server switch (Settings, Move workspaces) must be on for On to work.'],
@@ -107,8 +107,8 @@ final class WorkspaceOverrides {
             'text' => 'A line with an Open note button when an agent in this workspace creates or changes a note. Only items that need me shows questions and requests addressed to you.'],
         'trayJobs'        => ['label' => 'Background jobs', 'values' => ['show', 'problems', 'hide'], 'server' => 'tray_background_jobs',
             'text' => 'One line for each background job of this workspace. Only problems shows a job that failed, timed out or was interrupted.'],
-        'trayContinues'   => ['label' => 'Continues and schedules', 'values' => ['show', 'problems', 'hide'], 'server' => 'tray_continues',
-            'text' => 'A line when the plugin types Continue into this workspace. Only problems shows a missed or dropped schedule and a workspace that stopped again.'],
+        'trayContinues'   => ['label' => 'Continues and wake-ups', 'values' => ['show', 'problems', 'hide'], 'server' => 'tray_continues',
+            'text' => 'A line when the plugin types Continue into this workspace. Only problems shows a missed or dropped wake-up and a workspace that stopped again.'],
         'trayQuota'       => ['label' => 'Usage-limit holds', 'values' => ['show', 'problems', 'hide'], 'server' => 'tray_quota_holds',
             'text' => 'A line when messages for this workspace wait because the agent reached its usage limit, and when they are delivered or dropped.'],
         'trayRelay'       => ['label' => 'Relay messages waiting', 'values' => ['show', 'hide'], 'server' => 'tray_relay_waiting',

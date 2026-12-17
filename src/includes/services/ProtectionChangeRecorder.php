@@ -201,7 +201,7 @@ final class ProtectionChangeRecorder {
         'dictation_enabled'             => 'Dictation',
         'voicemail_enabled'             => 'Voice mail',
         'autocontinue_patterns_enabled' => 'Own continue patterns',
-        'scheduled_continue_enabled'    => 'Scheduled continue',
+        'scheduled_continue_enabled'    => 'Scheduled wake-ups',
         'quota_detection_enabled'       => 'Usage limit detection',
         'ssh_links_enabled'             => 'Ssh launch links',
         'file_editor_enabled'           => 'File editor',

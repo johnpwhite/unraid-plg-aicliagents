@@ -39,7 +39,7 @@ Open **Settings**, then **AI CLI Agents**, then the **Configuration** tab. Each 
 | Agent voice | **Keep spoken messages as voice mail** | No new voice mail is kept. A workspace that sent its speech to voice mail speaks it again. |
 | Dictation | **Speak to type into a workspace** | The microphone is hidden and the transcription requests are refused. |
 | Automatic continue | **Use my own continue patterns** | Only the built-in patterns count. The list of your patterns is hidden. |
-| Automatic continue | **Allow scheduled continues** | No scheduled Continue is typed. The **Schedule** item is hidden. Saved schedules stay. |
+| Automatic continue | **Allow scheduled wake-ups** | The plugin wakes no agent at a set time. The item **Set a wake-up…** is hidden. Saved wake-ups stay. |
 | Automatic continue | **Watch for usage limit messages** | The plugin stops reading the terminals for a usage limit message. |
 | SSH keys | **Allow ssh launch links** | The ssh key icon becomes "copy session name" and new keys are refused. Saved keys stay. |
 | Workspace tools | **Open and edit files** | The file editor and the **Config and files…** item are hidden. |
@@ -65,6 +65,7 @@ Open **Settings**, then **AI CLI Agents**, then the **Configuration** tab. Each 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — The switch **Allow scheduled continues** is now **Allow scheduled wake-ups**. Spec `docs/specs/SCHEDULED_CONTINUE.md`, issue #1348.
 - **2026-12-14** — Added the missing feature switches and a Common tasks section. The page now lists the switch for secret requests, workspace moves, ChatGPT Remote, Config Hub backup, and the four Notebook sub-switches. Spec `docs/specs/FEATURE_SWITCHES.md`, issue #1350.
 - **2026-11-16** — The page now hides or stops the ssh link, the file editor, upload (drag, drop, paste) and export and import when the switch is Off. Switching the Relay Off also stops its HTTPS listener. A change of a Relay tab switch shows in the Activity tray. Spec `docs/specs/FEATURE_SWITCHES.md`, issue #1010.
 - **2026-11-16** — New page. One On or Off switch for each feature that is not core. Spec `docs/specs/FEATURE_SWITCHES.md`, issue #1010.

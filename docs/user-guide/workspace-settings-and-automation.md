@@ -19,7 +19,7 @@ Words used on this page:
 
 ## Where to find it
 
-- **The "..." button on a workspace row** (or a right-click on the row): **Workspace settings…**, **Config and files…**, **Add to favourites** or **Update favourite**, **Export bundle…**, **Continue now** and **Continue later…**. Some items show only for a running workspace.
+- **The "..." button on a workspace row** (or a right-click on the row): **Workspace settings…**, **Config and files…**, **Add to favourites** or **Update favourite**, **Export bundle…**, **Continue now** and **Set a wake-up…**. Some items show only for a running workspace.
 - **The New workspace window** (**New workspace** in the drawer): the **Favourites** section, the **Secrets** button in the path bar, and **Import bundle…** in the footer.
 - **The key icon**: in the icon row of a pinned drawer, or on the tab of an unpinned drawer.
 - **Settings, Agent Store tab**: the chips **Variables**, **Terminal** and **Start options** on each agent card.
@@ -50,12 +50,12 @@ On a phone, the menu items, the buttons of the dialogs and the rows of the tree 
 2. Press **Add to favourites** (or **Update favourite**).
 3. Expect: the message "Saved to favourites".
 
-### Schedule an automatic continue
+### Wake an agent at a set time
 
 1. Open the row menu of a running workspace.
-2. Press **Continue later…**.
-3. Set **When** and **Repeat**, then press **Schedule**.
-4. Expect: "Scheduled Continue updated." A clock mark shows on the row.
+2. Press **Set a wake-up…**.
+3. Set **When** and **Repeat**, then press **Set wake-up**.
+4. Expect: "The wake-up is saved." A clock mark shows on the row.
 
 ### Export workspace settings
 
@@ -331,24 +331,24 @@ With **On**, the plugin types the message after a restart, an upgrade or a reloa
 
 When a new version of the plugin is installed, the page shows "A new version was installed — reconnecting all terminals and reloading in N s…". **Reconnect now** does it at once. **Not now** keeps the page as it is. The reconnect does not stop your agents.
 
-### Scheduled continue and automatic continue
+### Wake-ups and automatic continue
 
-#### Schedule a continue
+#### Set a wake-up
 
-Use a schedule when you know the time, for example when a usage quota resets.
+A wake-up tells an agent to continue at a set time. You can set one, the agent can set one for itself, and the plugin sets one when a usage limit has a reset time. Use one when you know the time, for example when a usage quota resets.
 
-1. Open the "..." menu of a running workspace. Choose **Continue later**. The row names its next planned time. When that time has passed, the label reads **Continue later (overdue)**. Its tooltip gives the planned time and says whether the plan waits for a usage limit, waits for the agent to become ready, or starts within a minute.
-2. In the dialog **Schedule continue**, set **When**. The start value is 5 hours from now.
-3. Set **Repeat** to **Once**, **Every day** or **Every week**. Press **Schedule**.
-4. Expect: "Scheduled Continue updated." The dialog closes after about two seconds. A clock tag shows on the row.
+1. Open the "..." menu of a running workspace. Choose **Set a wake-up…**. The item names the next wake-up when there is one. When its time has passed, the label reads **Set a wake-up (overdue)**, and its tooltip says what the wake-up waits for: the usage limit, or an agent that is ready for input.
+2. In the dialog **Set a wake-up**, set **When**. The start value is 5 hours from now.
+3. Set **Repeat** to **Once**, **Every day** or **Every week**. Press **Set wake-up**.
+4. Expect: "The wake-up is saved." The dialog closes after about two seconds. A clock tag shows on the row.
 
-A time in the past is refused ("Pick a future time"). A workspace can hold up to 20 schedules that you add. A new schedule never replaces an old one. Point at the tag to read the next time and why it waits. Press the tag to open the dialog. It lists every pending schedule with its time, repeat, source and wait reason. Press **Remove** to delete one schedule. Press **Edit** on a schedule that you added, change the time or the repeat, and press **Update schedule**. Press **Cancel schedule** (**Cancel all schedules** when there are several) to delete all of them. An agent can add schedules for its own workspace and for the sub-agents it started, but not for any other workspace. The dialog identifies the source in plain words. When an agent's schedule fires, the text starts with a tag that names the agent. When it gives a reason, the tag is followed by that reason.
+A time in the past is refused ("Pick a future time"). A workspace can hold up to 20 wake-ups that you add. A new one never replaces an old one. Point at the clock to read the next time, the reason and who set it, for example "Wake-up at 23:11: heartbeat (set by the agent)". Press the clock to open the dialog. It lists every wake-up with its time, repeat, reason and who set it. Press **Remove** to delete one. Press **Edit** on a wake-up that you added, change the time or the repeat, and press **Save changes**. Press **Cancel wake-up** (**Cancel all wake-ups** when there are several) to delete all of them. An agent can set wake-ups for its own workspace and for the sub-agents it started, but not for any other workspace. When an agent's wake-up fires, the text starts with a tag that names the agent. When it gives a reason, the tag is followed by that reason.
 
-When several schedules are due at the same time, the plugin types one for each workspace in each check, the oldest first. The others follow in the next check.
+When several wake-ups are due at the same time, the plugin types one for each workspace in each check, the oldest first. The others follow in the next check.
 
-At the set time, the plugin types the message as carefully as **Continue now**. It never types into a question or a busy agent. If a plan waits behind a usage limit, it stays due and fires after the limit clears, even when more than six hours pass. A one-time schedule ends after it fires. A daily or weekly schedule moves to the next time. If the workspace is closed, the plugin starts and resumes it, but only when **Restart all saved workspaces** is on for that agent. A plan missed for more than six hours for another reason is skipped. The Activity tray says it was missed by more than 6 hours, so it was not sent. Schedules survive a server restart and a plugin upgrade.
+At the set time, the plugin types the message as carefully as **Continue now**. It never types into a question or a busy agent. If a wake-up waits behind a usage limit, it stays due and fires after the limit clears, even when more than six hours pass. A one-time wake-up ends after it fires. A daily or weekly one moves to the next time. If the workspace is closed, the plugin starts and resumes it, but only when **Restart all saved workspaces** is on for that agent. A wake-up missed for more than six hours for another reason is skipped. The Activity tray says it was missed by more than 6 hours, so it was not sent. Wake-ups survive a server restart and a plugin upgrade.
 
-After **Continue now** succeeds, the page asks which overdue or near-term plans to clear. It lists plans that are overdue or due within 24 hours. It checks overdue one-time plans by default. It leaves future plans and repeating plans unchecked. Select **Clear selected** to remove checked plans, or **Keep all** to leave every plan in place. Escape or a click outside keeps all plans. A plan that fires before you clear it is already gone and does not cause an error.
+After **Continue now** succeeds, the page asks which overdue or near-term wake-ups to clear. It lists those that are overdue or due within 24 hours. It checks overdue one-time wake-ups by default. It leaves future and repeating ones unchecked. Select **Clear selected** to remove the checked ones, or **Keep all** to leave every one in place. Escape or a click outside keeps all. A wake-up that fires before you clear it is already gone and does not cause an error.
 
 #### The usage limit
 
@@ -356,11 +356,11 @@ Many agents stop at a usage limit. The plugin reads the message on the screen of
 
 | Agent | What the plugin does |
 | :-- | :-- |
-| Codex CLI | It reads the "try again at" time. Without a time, it uses 5 hours from now. It plans one continue for every running Codex workspace and shows the clock tag. When no workspace shows the limit message, it removes these schedules. |
-| Claude Code | Two cases. When Claude says it **will continue automatically**, Claude waits and continues by itself: the row shows a **native** tag, the plugin makes no schedule and types nothing, and a schedule in that state is refused (cancel the wait in Claude first). When Claude shows **"You've hit your weekly limit · resets …"** (or your limit), Claude stops until someone types: the plugin plans one continue for the reset time, only for that workspace, and shows the clock tag. |
-| OpenCode and Kilo Code | It reads "Free usage exceeded … [retry in 1h 21m …]". It plans one continue for that workspace, 2 minutes after the retry time. It types nothing while the countdown shows. |
-| OpenCode 2 and OpenCode on the OpenCode Go plan | When the **weekly limit** of OpenCode Go is reached, OpenCode stops the message and puts it back in the input box. The plugin shows a notice in the Activity pop-up: "<workspace>: OpenCode Go weekly limit reached. Its last message did not run. Switch to another model in the workspace, then send the message in the input box again." It plans no continue, because a continue cannot help. For one hour it types no automatic message into that workspace. |
-| Other agents | The plugin does not read a limit. You can set a schedule by hand. |
+| Codex CLI | It reads the "try again at" time. Without a time, it uses 5 hours from now. It sets one wake-up for every running Codex workspace and shows the clock. When no workspace shows the limit message, it removes these wake-ups. |
+| Claude Code | Two cases. When Claude says it **will continue automatically**, Claude waits and continues by itself: the row shows a **native** tag, the plugin sets no wake-up and types nothing, and a wake-up in that state is refused (cancel the wait in Claude first). When Claude shows **"You've hit your weekly limit · resets …"** (or your limit), Claude stops until someone types: the plugin sets one wake-up for the reset time, only for that workspace, and shows the clock. |
+| OpenCode and Kilo Code | It reads "Free usage exceeded … [retry in 1h 21m …]". It sets one wake-up for that workspace, 2 minutes after the retry time. It types nothing while the countdown shows. |
+| OpenCode 2 and OpenCode on the OpenCode Go plan | When the **weekly limit** of OpenCode Go is reached, OpenCode stops the message and puts it back in the input box. The plugin shows a notice in the Activity pop-up: "<workspace>: OpenCode Go weekly limit reached. Its last message did not run. Switch to another model in the workspace, then send the message in the input box again." It sets no wake-up, because a continue cannot help. For one hour it types no automatic message into that workspace. |
+| Other agents | The plugin does not read a limit. You can set a wake-up by hand. |
 
 #### Continue after a temporary model error
 
@@ -432,7 +432,7 @@ The plugin drops an expression that does not compile, and the built-in rule stay
 | **Continue after a restart** | Types a continue message after a restart, upgrade or reload. | On. | You want to read the screen first. |
 | **Continue after a model error** | Continues after a temporary model error. | Verified agents. | **All agents** to include others. **Off** to stop it. |
 | **Wait before each continue, and how many** | The waits in minutes and the number of continues. | 1,5,15 and 3. | Your provider needs longer pauses. |
-| **Continue later…** | Continues one workspace at a chosen time. | No schedule. | You know when a quota resets. |
+| **Set a wake-up…** | Tells the agent of one workspace to continue at a chosen time. | No wake-up. | You know when a quota resets. |
 | **Your patterns** (Automatic continue, Advanced) | Your own screen messages. | None. | An agent stops on a message the plugin does not know. |
 | **Let agents manage the plugin** | Lets agents use the plugin tools, including send input. | Off. | You want an agent to manage workspaces for you. |
 | **Terminal input safety rules** | Block and idle rules for typing into a terminal. | Built-in rules. | The plugin holds input at a safe prompt, or types at an unsafe one. |
@@ -486,6 +486,7 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — A scheduled continue is now called a wake-up. The clock says why it is planned and who set it. Spec `docs/specs/SCHEDULED_CONTINUE.md`, issue #1348.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-16** — Continue now asks whether to clear overdue or near-term plans. A plan held by a usage limit stays due until the limit clears; stale plans use a cause-neutral message. Spec `docs/specs/DRAWER_JOBS_AND_PLANNED_CONTINUES.md`, issue #1361.
 - **2026-12-14** — Added common tasks and clarified dialog controls, and corrected the tab names in Workspace settings to Variables, Terminal and Start options. Spec `docs/specs/SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md`, issue #1350.

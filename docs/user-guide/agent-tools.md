@@ -166,8 +166,8 @@ These tools run at once and leave a line in the Activity tray. The line reads li
 | Stop a running background job. | `aicli_stop_background_job` | `background-job stop` |
 | Turn **Hide credentials from sub-agents** on for this workspace or for a sub-agent that it started. An agent cannot turn it off. | `aicli_set_workspace_credentials_protection` | `set-credentials` |
 | Save the unsaved changes of a home to a new layer. It closes no session. | `aicli_persist_home` | `persist-home` |
-| Add a Continue nudge to a workspace (it can hold up to 20), or clear one or all of them. An agent adds one only for its own workspace and the sub-agents it started; its text starts with the tag that names the agent. | `aicli_set_scheduled_continue`, `aicli_clear_scheduled_continue` | `schedule-continue`, `clear-scheduled-continue` |
-| List the scheduled Continue nudges of a workspace, with their ids | `aicli_list_scheduled_continues` | `list-scheduled-continues` |
+| Set a wake-up for a workspace (it can hold up to 20), or cancel one or all of them. At that time the plugin tells the agent to continue. An agent adds one only for its own workspace and the sub-agents it started; its text starts with the tag that names the agent. | `aicli_set_scheduled_continue`, `aicli_clear_scheduled_continue`; second names `aicli_schedule_wakeup`, `aicli_clear_wakeup` | `schedule-continue`, `clear-scheduled-continue` |
+| List the wake-ups of a workspace, with their ids | `aicli_list_scheduled_continues`; second name `aicli_list_wakeups` | `list-scheduled-continues` |
 | Add one pattern to the auto-continue list | `aicli_propose_autocontinue_pattern` | `propose-pattern` |
 | Put a page in your Notebook, change it, move it, pin it, archive it, restore it, comment on it, copy it to another workspace, or add a line to the Agent journal | `aicli_create_artefact`, `aicli_update_artefact`, `aicli_move_artefact`, `aicli_pin_artefact`, `aicli_archive_artefact`, `aicli_restore_artefact`, `aicli_comment_artefact`, `aicli_share_artefact`, `aicli_journal_artefact` | `artefact-new`, `artefact-set`, `artefact-patch`, `artefact-move`, `artefact-pin`, `artefact-archive`, `artefact-restore`, `artefact-comment`, `artefact-share`, `artefact-journal` |
 | Store the secret of a connection card in the encrypted vault | `aicli_set_artefact_secret` | `artefact-secret` |
@@ -313,6 +313,7 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — The page says wake-up for a scheduled continue. The three tools have a second name with "wakeup"; the old names still work. Spec `docs/specs/SCHEDULED_CONTINUE.md`, issue #1348.
 - **2026-12-16** — The Settings page sets when Codex asks before plugin tools. A Codex workspace can use the server choice or set its own. Completion and Relay message tools do not ask, and the choice applies when Codex starts. Spec `docs/specs/CODEX_TOOL_QUESTIONS.md`, issue #1343.
 - **2026-12-14** — Added common tasks and documented missing tools: start and stop workspace, sub-agent start and task report, background jobs, secret request, and storage/session move proposals. Spec `docs/specs/ADMIN_AGENT.md`, issue #1350.
 - **2026-12-12** — A workspace may leave at most 5 requests waiting, an identical request joins the open one, and an unanswered request expires after 7 days. Both numbers can be changed for the server and for each workspace. Spec `docs/specs/APPROVAL_LIMITS.md`, issue #1321.

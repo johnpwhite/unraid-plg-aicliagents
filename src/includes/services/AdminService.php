@@ -770,7 +770,7 @@ class AdminService {
             'tray_agent_cross_workspace'  => ['group' => 'notices', 'description' => 'Which agent actions on a workspace that is not a helper of that agent (typing into it or stopping it) the Activity tray shows: show (default, always) or follow (use the choice of Changes made by agents). They stay in the event history in every case. A workspace can override it. Changes only on the Settings page — an agent cannot change it.'],
             'tray_notebook_updates'       => ['group' => 'notices', 'description' => 'Which Notebook updates by agents the Activity tray shows: follow (default, the Notebook notice setting), all, needs_you or none. A workspace can override it. Changes only on the Settings page — an agent cannot change it.'],
             'tray_background_jobs'        => ['group' => 'notices', 'description' => 'Which background jobs the Activity tray shows: show (default), problems (only a failed, timed out or interrupted job) or hide. A workspace can override it. Changes only on the Settings page — an agent cannot change it.'],
-            'tray_continues'              => ['group' => 'notices', 'description' => 'Which Continue and schedule rows the Activity tray shows: problems (default, a missed or dropped schedule and a workspace that stopped again), show or hide. A workspace can override it. Changes only on the Settings page — an agent cannot change it.'],
+            'tray_continues'              => ['group' => 'notices', 'description' => 'Which Continue and wake-up rows the Activity tray shows: problems (default, a missed or dropped wake-up and a workspace that stopped again), show or hide. A workspace can override it. Changes only on the Settings page — an agent cannot change it.'],
             'tray_quota_holds'            => ['group' => 'notices', 'description' => 'Which usage-limit hold rows the Activity tray shows: show (default), problems or hide. A workspace can override it. Changes only on the Settings page — an agent cannot change it.'],
             'tray_relay_waiting'          => ['group' => 'notices', 'description' => 'Whether the Activity tray shows a Relay message that waits for a busy workspace: show (default) or hide. The message is delivered as before. A workspace can override it. Changes only on the Settings page — an agent cannot change it.'],
             'tray_helpers'                => ['group' => 'notices', 'description' => 'Which helper workspace rows the Activity tray shows: show (default), problems (only a helper that passed its time limit) or hide. A workspace can override it. Changes only on the Settings page — an agent cannot change it.'],
@@ -1977,7 +1977,7 @@ class AdminService {
             $error = null;
             $entryId = ConfigService::addScheduledContinue($sessionId, $entry, $error);
             if ($entryId === null) return ['error' => $error ?? 'Write failed.'];
-            self::emitEvent('workspace.scheduled_continue', ['id' => $sessionId], "Scheduled continue set for '$sessionId'", ['at' => $at, 'repeat' => $repeat, 'entryId' => $entryId]);
+            self::emitEvent('workspace.scheduled_continue', ['id' => $sessionId], "Wake-up set for '$sessionId'", ['at' => $at, 'repeat' => $repeat, 'entryId' => $entryId]);
             return ['workspaceId' => $sessionId, 'entryId' => $entryId, 'at' => $at, 'at_local' => TimezoneService::localWords($at), 'repeat' => $repeat, 'scheduled' => true];
         } catch (\Throwable $e) {
             return self::failure('setScheduledContinue', $e);
@@ -2024,7 +2024,7 @@ class AdminService {
             $entryId = trim($entryId);
             if ($sessionId === '') return ['error' => 'A workspace id is required.'];
             $removed = ConfigService::clearScheduledContinue($sessionId, $entryId !== '' ? $entryId : null);
-            self::emitEvent('workspace.scheduled_continue', ['id' => $sessionId], "Scheduled continue cleared for '$sessionId'", ['cleared' => true, 'entryId' => $entryId, 'removed' => $removed]);
+            self::emitEvent('workspace.scheduled_continue', ['id' => $sessionId], "Wake-up cancelled for '$sessionId'", ['cleared' => true, 'entryId' => $entryId, 'removed' => $removed]);
             return ['workspaceId' => $sessionId, 'cleared' => true, 'removed' => $removed] + ($entryId !== '' ? ['entryId' => $entryId] : []);
         } catch (\Throwable $e) {
             return self::failure('clearScheduledContinue', $e);

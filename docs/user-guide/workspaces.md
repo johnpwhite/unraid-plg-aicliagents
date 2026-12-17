@@ -145,7 +145,7 @@ Each open workspace has one row in the drawer. Select a row to show that workspa
 | A speaker with a slash | You turned the voice of this workspace off. |
 | An envelope | The workspace keeps its messages as voice mail and does not speak them. |
 | A play triangle with a number | Unheard voice mail from this workspace. On a computer, one press plays the messages, oldest first. On a phone it is a mark only: use **Play N unheard** at the top of the row menu. |
-| A clock | The workspace will continue by itself at a set time. On a computer, press the clock to change or cancel the time. On a phone it is a mark only: use **Continue later…** in the row menu. |
+| A clock | A wake-up is set: the plugin tells the agent to continue at that time. On a computer, point at the clock to read the time, the reason and who set it, and press it to change or cancel the wake-up. On a phone it is a mark only: use **Set a wake-up…** in the row menu. |
 | The word **upgrading** | An upgrade of this agent is in progress. The row opens when the upgrade ends. |
 | The word **storage** | A merge of the home layers is in progress. The row opens when the merge ends. |
 
@@ -200,7 +200,7 @@ A side menu opens beside the menu on a wide screen. It opens to the right when t
 | Group | Item | When it shows | What it does |
 | :-- | :-- | :-- | :-- |
 | **Agent** | **Continue now** | The agent is running. | Types "continue" into the agent now. See [Workspace settings and automation](workspace-settings-and-automation.md). |
-| **Agent** | **Continue later…** | The agent is running. | Opens a dialog to continue at a time that you choose. See [Workspace settings and automation](workspace-settings-and-automation.md). |
+| **Agent** | **Set a wake-up…** | The agent is running. | Opens a dialog to set the time at which the plugin tells the agent to continue. See [Workspace settings and automation](workspace-settings-and-automation.md). |
 | **Agent** | **Restart and resume…** | The agent is running. | Closes the agent and starts it again in this workspace. The conversation continues. It asks first. |
 | **Agent** | **Switch to {version}…**, or **Switch to the installed version…** | The agent runs a version that differs from the installed version. | Restarts the agent on the installed version and resumes the conversation. See "Move a workspace onto the current version". |
 | **Agent** | **Reconnect terminal** | The terminal of the workspace runs an older plugin version. | The agent keeps running. Only this browser connects again. |
@@ -218,6 +218,7 @@ A side menu opens beside the menu on a wide screen. It opens to the right when t
 | **Files** | **Upload file…** | Upload is on. | Closes the drawer and opens the upload window for the folder of this workspace. See [The terminal](terminal.md). |
 | **Files** | **Export bundle…** | Export is on. | Saves the settings of this workspace in a file. See [Workspace settings and automation](workspace-settings-and-automation.md). |
 | **Settings** | **Workspace settings…** | Always. | Opens **Workspace settings** with the tabs **Variables**, **Terminal** and **Start options** for this workspace. See [Workspace settings and automation](workspace-settings-and-automation.md). |
+| **Settings** | **Activity tray notices…** | When person-only workspace overrides are available. | Chooses which messages about this workspace appear in the Activity tray. See [Notices and Unraid notifications](notices.md). |
 | **Settings** | **Rights and protections** ▸: **Share protections…** | When person-only protection controls are available. | Opens a dialog with one row for each share and secret protection. Each row is **Use the server default**, **On** or **Off** for this workspace. The row **Keep shared secrets from helpers** has the field **Secrets this helper may get** for the names of vault secrets that the helper may receive. Turning a protection Off asks first. Secret routing applies when the workspace starts; save and sweep choices apply at the next home save or timed sweep. A shared home keeps the strictest saved-workspace choice. If this agent cannot pass secrets in the safe way, the dialog shows a warning about shell access. See [The share guard](share-guard.md). |
 | **Settings** | **Rights and protections** ▸: **Agent rights and limits…** | When person-only workspace overrides are available. | Sets this workspace's plugin tools, access and limits. |
 | **Settings** | **Rights and protections** ▸: **Commands from parent…** | This is a sub-agent workspace. | Opens the list of commands that the workspace which started this sub-agent may type into it without asking. A person edits the list here. See [Plugin management tools for agents](agent-tools.md). |
@@ -433,6 +434,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — The menu has **Activity tray notices…** for the messages of one workspace, and **Continue later…** is now **Set a wake-up…**. Specs `docs/specs/NOTICE_TRAY_SETTINGS.md` and `docs/specs/SCHEDULED_CONTINUE.md`, issues #1342 and #1348.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-14** — Added common tasks, clarified controls and dialogs, and corrected menu names and action words to match the current screen. Spec `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, issue #1350.
 - **2026-12-11** — **Restart and resume**, **Restart with a new conversation** and **Close** stop and ask when Claude Code still has a background shell or task. The question gives its words and the button **Restart anyway** or **Close anyway**. An upgrade of the agent waits until no workspace of it has background work. Spec `docs/specs/CLOSE_CONFIRMATION_CHECK.md`, issue #1286.

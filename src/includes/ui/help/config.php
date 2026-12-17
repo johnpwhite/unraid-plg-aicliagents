@@ -201,7 +201,7 @@ HTML,
 <p><strong>What these protections do not stop.</strong> A normal workspace runs as root. These protections stop mistakes and agents that follow the rules. They do not stop an agent that tries to get past them. Such an agent can still change a file that the server runs later, read a disk directly, or stop programs and restart the server. The one real boundary is a restricted run (Script runs), which runs as a user without root.</p>
 HTML,
     'quota-injection-hold' => <<<'HTML'
-<p>While an agent is at its usage limit, the plugin types nothing on its own into its terminal. That covers Relay notices, background job notices, Notebook notices, scheduled continues and messages from other agents. Each one would start a turn that fails at once, and the notice would be lost.</p>
+<p>While an agent is at its usage limit, the plugin types nothing on its own into its terminal. That covers Relay notices, background job notices, Notebook notices, wake-ups and messages from other agents. Each one would start a turn that fails at once, and the notice would be lost.</p>
 <p>The input is kept. After the check at the reset time shows that the limit is gone, it is delivered in order. The Activity tray shows how many messages are held and until when.</p>
 <p>What you type yourself is never held, and neither is the check at the reset time. A workspace can set its own value in its menu, under "Rights and protections". On by default. Only a person can turn it off.</p>
 HTML,
@@ -401,10 +401,10 @@ HTML,
 <p>Uses the screen texts that you added to start an automatic continue or a quota wait. Off uses only the built-in texts. Your patterns stay and the pattern list is hidden.</p>
 HTML,
     'scheduled-continue-enabled' => <<<'HTML'
-<p>Lets the plugin type a Continue into a workspace at a time that you or an agent set. Off sends nothing and refuses new schedules. Saved schedules stay.</p>
+<p>Lets the plugin wake an agent at a time that you or the agent set: it tells the agent to continue. Off sends nothing and refuses new wake-ups. Saved wake-ups stay.</p>
 HTML,
     'quota-detection-enabled' => <<<'HTML'
-<p>Lets the plugin read each running terminal for a usage limit message, and plan a Continue for the reset time. Off stops the reading.</p>
+<p>Lets the plugin read each running terminal for a usage limit message, and set a wake-up for the reset time. Off stops the reading.</p>
 HTML,
     'ssh-links-enabled' => <<<'HTML'
 <p>Lets you connect to a workspace terminal from your own computer with an ssh key. Off hides the ssh link and refuses new keys. Saved keys are not removed.</p>

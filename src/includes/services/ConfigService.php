@@ -3702,7 +3702,7 @@ class ConfigService {
                 // #992: agent entries share the limit of a person's entries.
                 $users = count(array_filter($list, static fn(array $e): bool => in_array($e['source'] ?? 'user', ['user', 'agent'], true)));
                 if ($users >= self::SCHEDULED_CONTINUE_USER_CAP) {
-                    $failure = 'This workspace already has ' . self::SCHEDULED_CONTINUE_USER_CAP . ' scheduled continues. Remove one first.';
+                    $failure = 'This workspace already has ' . self::SCHEDULED_CONTINUE_USER_CAP . ' wake-ups. Remove one first.';
                     return null;
                 }
             } else {

@@ -184,7 +184,7 @@ class TerminalHandler {
         if ($source === 'user') {
             $when = date('D j M, H:i', (int)($r['at'] ?? $at));
             $every = ($r['repeat'] ?? 'none') === 'none' ? '' : 'repeats ' . (($r['repeat'] ?? '') === 'daily' ? 'every day' : 'every week');
-            self::recordScheduleActivity((string)$id, "Continue scheduled: {$when}", $every);
+            self::recordScheduleActivity((string)$id, "Wake-up set: {$when}", $every);
         }
         return array_merge(['status' => 'ok'], $r);
     }
@@ -194,7 +194,7 @@ class TerminalHandler {
         $entryId = (string)($_REQUEST['entry'] ?? '');
         $r = \AICliAgents\Services\AdminService::clearScheduledContinue((string)$id, $entryId);
         if (isset($r['error'])) return ['status' => 'error', 'message' => (string)$r['error']];
-        self::recordScheduleActivity((string)$id, 'Scheduled continue cleared');
+        self::recordScheduleActivity((string)$id, 'Wake-up cancelled');
         return array_merge(['status' => 'ok'], $r);
     }
 

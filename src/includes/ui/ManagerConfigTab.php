@@ -1067,9 +1067,9 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <?=aicli_help_panel('autocontinue-patterns-enabled')?>
                         </dd>
-                        <dt>Allow scheduled continues <?=aicli_help_btn('scheduled-continue-enabled', 'Allow scheduled continues')?></dt>
+                        <dt>Allow scheduled wake-ups <?=aicli_help_btn('scheduled-continue-enabled', 'Allow scheduled wake-ups')?></dt>
                         <dd>
-                            <select name="scheduled_continue_enabled" aria-label="Allow scheduled continues" style="width: 100%;" <?=$autoSave?>>
+                            <select name="scheduled_continue_enabled" aria-label="Allow scheduled wake-ups" style="width: 100%;" <?=$autoSave?>>
                                 <?=mk_option($config['scheduled_continue_enabled'] ?? '1', "1", _('On (default)'))?>
                                 <?=mk_option($config['scheduled_continue_enabled'] ?? '1', "0", _('Off'))?>
                             </select>

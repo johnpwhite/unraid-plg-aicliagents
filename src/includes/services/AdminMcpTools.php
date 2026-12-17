@@ -67,6 +67,12 @@ class AdminMcpTools {
      * has a documented sibling planned for this table (spec §Verification) —
      * every tool MUST have an entry here or CI must fail.
      */
+    /** #1348: a second name of a tool. call() replaces it first, so every check, limit and record sees the one real name. */
+    public const TOOL_ALIASES = [
+        'aicli_schedule_wakeup' => 'aicli_set_scheduled_continue',
+        'aicli_list_wakeups'    => 'aicli_list_scheduled_continues',
+        'aicli_clear_wakeup'    => 'aicli_clear_scheduled_continue',
+    ];
     /** AGENT_SELF_SERVICE.md R2: tool => the argument that may be left empty to mean "my own workspace". */
     private const SELF_ID_TOOLS = [
         'aicli_update_workspace'         => 'id',
@@ -111,6 +117,7 @@ class AdminMcpTools {
         'aicli_list_favourites'   => 'read',
         // SCHEDULED_CONTINUE.md (#831): the scheduled Continues of a workspace. 'read': it writes nothing.
         'aicli_list_scheduled_continues' => 'read',
+        'aicli_list_wakeups'       => 'read',
         // BOOT_DISK_SPACE.md R8 (#724): the card lines that can be archived or removed. 'read':
         // it answers from the last measurement and measures nothing.
         'aicli_get_boot_space'    => 'read',
@@ -168,6 +175,8 @@ class AdminMcpTools {
         // SCHEDULED_CONTINUE.md (#234): schedule / clear a timed Continue for a workspace.
         'aicli_set_scheduled_continue'   => 'change',
         'aicli_clear_scheduled_continue' => 'change',
+        'aicli_schedule_wakeup'          => 'change',
+        'aicli_clear_wakeup'             => 'change',
         // AUTO_CONTINUE_PATTERNS.md: add one auto-continue pattern (with its
         // sample) to the operator's list — the same validation as Settings.
         'aicli_propose_autocontinue_pattern' => 'change',
@@ -438,6 +447,10 @@ class AdminMcpTools {
             ['name'=>'aicli_propose_workspace_move','description'=>'Tier 3 (destructive proposal, does NOT move anything itself). WORKSPACE_MOVE_BETWEEN_SERVERS.md (#982). Proposes moving a top-level workspace, with its sub-agents, to another Unraid server that is linked to this one. It checks that workspaceId is a workspace that may move (not a sub-agent; moving is on for the server and for the workspace) and that targetBox is a linked box (its id, its box id or its name). Then it writes a pending item in the Manager UI Activity tray. When a person opens that item, the move dialog opens with the workspace and the server filled in. The person checks the chat history lines, sets the folder and presses Move. You cannot start a move, approve it or roll it back, and no tool or CLI verb does. Refused when moving workspaces is turned off in Settings (Move workspaces). Returns an opId; never poll for the outcome.','inputSchema'=>['type'=>'object','properties'=>['workspaceId'=>$str,'targetBox'=>$str],'required'=>['workspaceId','targetBox']]] + self::readOnly(false),
             ['name'=>'aicli_request_secret','description'=>'Tier 3 (a request, does NOT save anything). SECRET_REQUEST.md (#1284). Ask the person for a token or password. Never ask for it in chat and never make a placeholder file. Give `name` (an environment variable name such as HA_READONLY_TOKEN), `reason` (one sentence: why you need it) and `how_to` (up to 1000 characters: the steps to create it at the provider, with the page and the exact labels to click). Set `read_only` true when a read-only token is enough. `purpose` is create (default), refresh (the token ended or was rotated) or remove (you no longer need it; the person confirms). `how_to_refresh` and `how_to_remove` keep the steps for those cases beside the secret. The tool never takes a value. The person sees the request in the Activity tray and the Notebook, and saves the value there. You get a Relay notice when they answer. After a save, use the value at once WITHOUT a restart: run `$AICLI_ADMIN_COMMAND secret-env self -- <your command>`. It starts that one command with the usable secrets in its environment (only the names the person filled for a request, or switched on with "Agent may use this now"). You can read these values: never print or store them. `cancel` takes the id of your own open request and cancels it (no other field is needed). The same name again returns the open request. Refused when a person turned off Agents may ask for secrets for this workspace.','inputSchema'=>['type'=>'object','properties'=>['name'=>['type'=>'string','pattern'=>'^[A-Z][A-Z0-9_]{1,63}$'],'reason'=>['type'=>'string','maxLength'=>300],'how_to'=>['type'=>'string','maxLength'=>1000],'how_to_refresh'=>['type'=>'string','maxLength'=>1000],'how_to_remove'=>['type'=>'string','maxLength'=>1000],'read_only'=>['type'=>'boolean'],'purpose'=>['type'=>'string','enum'=>['create','refresh','remove']],'workspace'=>$str,'cancel'=>$str],'additionalProperties'=>false]] + self::readOnly(false),
         ];
+        foreach (self::TOOL_ALIASES as $alias => $real) {
+            $def = array_values(array_filter($tools, static fn(array $t): bool => $t["name"] === $real))[0];
+            $tools[] = ["name" => $alias, "description" => (self::tier($real) === "read" ? "Read-only. " : "Tier 2 (change). ") . "A wake-up is a scheduled Continue. This is the same tool as $real, with the same arguments and answer; its description has the details."] + $def;
+        }
         $tools = array_merge($tools, self::artefactDefinitions());
         if ($only === null) return $tools;
         return array_values(array_filter($tools, fn(array $t): bool => in_array($t['name'], $only, true)));
@@ -497,6 +510,7 @@ class AdminMcpTools {
      * @return array<string,mixed>
      */
     public static function call(string $name, array $args, ?string $surface = null): array {
+        $name = self::TOOL_ALIASES[$name] ?? $name;
         $surface = $surface ?? ((string)(getenv('AICLI_ACTION_SURFACE') ?: 'mcp'));
         $tier = self::tier($name) ?: 'unknown';
         $attemptFirst = $tier === 'destructive' || $name === 'aicli_spawn_workspace';
@@ -1344,8 +1358,8 @@ class AdminMcpTools {
         'set_agent_args' => 'Changed start options', 'check_updates' => 'Started a version check',
         'set_setting' => 'Changed a setting', 'mark_voicemail_heard' => 'Marked voice mail heard',
         'add_favourite' => 'Added a favourite', 'remove_favourite' => 'Removed a favourite', 'persist_home' => 'Asked to save a home',
-        'measure_boot_space' => 'Measured the boot disk', 'set_scheduled_continue' => 'Scheduled a continue',
-        'clear_scheduled_continue' => 'Cleared a scheduled continue', 'propose_autocontinue_pattern' => 'Proposed an auto-continue pattern',
+        'measure_boot_space' => 'Measured the boot disk', 'set_scheduled_continue' => 'Set a wake-up',
+        'clear_scheduled_continue' => 'Cancelled a wake-up', 'propose_autocontinue_pattern' => 'Proposed an auto-continue pattern',
         'spawn_workspace' => 'Started a sub-agent workspace', 'start_workspace' => 'Started a workspace',
         'stop_workspace' => 'Stopped a workspace', 'finish_task' => 'Reported a finished task',
         'start_background_job' => 'Started a background job', 'stop_background_job' => 'Stopped a background job',
@@ -1502,12 +1516,12 @@ class AdminMcpTools {
             case 'persist_home':     $title = $with('Home save requested', $s('user'), ' for '); break;
             case 'measure_boot_space': $title = 'Boot disk measurement started'; break;
             case 'set_scheduled_continue':
-                $title = $s('target') !== '' ? 'Continue scheduled for ' . $s('target') : 'Continue scheduled';
+                $title = $s('target') !== '' ? 'Wake-up set for ' . $s('target') : 'Wake-up set';
                 if ($s('when') !== '') $title .= ': ' . $s('when');
                 if ($s('repeat') === 'daily') $extra[] = 'repeats every day';
                 elseif ($s('repeat') === 'weekly') $extra[] = 'repeats every week';
                 break;
-            case 'clear_scheduled_continue': $title = $with('Scheduled continue cleared', $s('target'), ' for '); break;
+            case 'clear_scheduled_continue': $title = $with('Wake-up cancelled', $s('target'), ' for '); break;
             case 'propose_autocontinue_pattern': $title = 'Auto-continue pattern proposed'; break;
             case 'spawn_workspace':
                 // R15: one notice for the whole spawn. The grey line names the parent ("by <agent> in <workspace>"),

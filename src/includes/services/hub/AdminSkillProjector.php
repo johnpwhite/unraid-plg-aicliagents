@@ -190,6 +190,8 @@ Change tools (CHANGE tools: read "Confirm before you change" first):
   later. Give a short `reason` and the typed text starts with
   `[Scheduled: <reason>] `. The plugin fires every due entry through the same
   readiness gate as a manual Continue, never into a busy pane, one entry per tick.
+- `aicli_schedule_wakeup`, `aicli_list_wakeups` and `aicli_clear_wakeup` are second names of
+  the three scheduled Continue tools. A person sees a scheduled Continue as a "wake-up".
 - `aicli_list_scheduled_continues` — list the scheduled Continues of one
   workspace, or of all of them, with their ids.
 - `aicli_clear_scheduled_continue` — remove one scheduled Continue (pass its
