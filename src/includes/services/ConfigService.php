@@ -3272,11 +3272,38 @@ class ConfigService {
         return ['chat' => $chat, 'reason' => 'legacy_no_owner', 'verify' => true];
     }
 
+    /** OpenCode 2: true when session_v2 has the id, false when it has not, null when the database cannot be read. */
+    private static function opencode2SessionExists(string $db, string $chatId, string $path): ?bool {
+        if (!is_file($db) || !class_exists('SQLite3')) return null;
+        try {
+            $handle = new \SQLite3($db, SQLITE3_OPEN_READONLY);
+        } catch (\Throwable $e) {
+            return null;
+        }
+        try {
+            $handle->busyTimeout(500);
+            $forms = TerminalService::opencodeFolderForms($path);
+            $in = [];
+            foreach ($forms as $i => $_) $in[] = ":d$i";
+            $stmt = @$handle->prepare('SELECT 1 FROM session_v2 WHERE id = :id'
+                . ($in === [] ? '' : ' AND directory IN (' . implode(',', $in) . ')') . ' LIMIT 1');
+            if ($stmt === false) return null;
+            $stmt->bindValue(':id', $chatId, SQLITE3_TEXT);
+            foreach ($forms as $i => $form) $stmt->bindValue(":d$i", $form, SQLITE3_TEXT);
+            $res = @$stmt->execute();
+            if ($res === false) return null;
+            return is_array($res->fetchArray(SQLITE3_NUM));
+        } finally {
+            $handle->close();
+        }
+    }
+
     /**
      * Does the agent's OWN store still hold this conversation for this folder? (#988)
      * true = found; false = not found; null = this agent kind has no check here.
      * Agents with a check: Claude Code (<project>/<id>.jsonl), Codex (rollout file with the id),
-     * Antigravity (<id>.pb or <id>.db). A SQLite-row agent (OpenCode, Kilo, Goose) has none: null.
+     * Antigravity (<id>.pb or <id>.db), Muse Code, OpenCode 2 (a row of session_v2). Other SQLite-row agents
+     * (OpenCode, Kilo, Goose) have none: null.
      */
     public static function conversationExistsOnDisk(string $agentId, string $chatId, string $path, ?string $homeOverride = null): ?bool {
         if (!preg_match('/^[A-Za-z0-9_-]{8,128}$/D', $chatId)) return false;
@@ -3302,6 +3329,9 @@ class ConfigService {
             case 'muse-code':
                 // #1086: ~/.local/share/muse/sessions/YYYY/MM/DD/<uuid>/session.jsonl
                 return (glob("$home/.local/share/muse/sessions/[0-9]*/[0-9]*/[0-9]*/$chatId/session.jsonl") ?: []) !== [];
+            case 'opencode2':
+                // WEB_CHAT_VIEW.md "OpenCode 2 history": the session is a row of session_v2 in its own database.
+                return self::opencode2SessionExists("$home/.local/share/opencode2-xdg/data/opencode/opencode.db", $chatId, $path);
         }
         return null;
     }

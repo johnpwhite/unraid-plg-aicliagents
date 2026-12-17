@@ -15,7 +15,11 @@ final class WebChatService
     private const MAX_CLAUDE_ROW_BYTES = 131072;
     private const MAX_CLAUDE_READ_BYTES = 1048576;
     private const MAX_CLAUDE_ROWS = 5000;
+    /** The first read of a transcript reads only its last part (#1386); it fits in one read. */
+    private const CLAUDE_TAIL_BYTES = 786432;
     private const CLAUDE_LONG_ROW_NOTICE = 'A very long message was skipped.';
+    private const MAX_OPENCODE2_ROWS = 5000;
+    private const OPENCODE2_ERROR_NOTICE = 'The agent reply ended with an error. Open the terminal to see it.';
 
     private WorkspaceBindingService $bindings;
     /** @var Closure(array<string,mixed>):(?string) */
@@ -24,6 +28,8 @@ final class WebChatService
     private Closure $codexReader;
     /** @var Closure(string):array<string,mixed> */
     private Closure $screenReader;
+    /** @var Closure(array<string,mixed>):(?string) */
+    private Closure $opencode2DbResolver;
     private int $pageLimit;
 
     /** The callbacks keep tests on fixture files and away from live workspace state. */
@@ -32,7 +38,8 @@ final class WebChatService
         ?callable $claudePathResolver = null,
         ?callable $codexReader = null,
         ?callable $screenReader = null,
-        int $pageLimit = self::MAX_MESSAGES
+        int $pageLimit = self::MAX_MESSAGES,
+        ?callable $opencode2DbResolver = null
     ) {
         $this->bindings = $bindings ?? new WorkspaceBindingService();
         $this->claudePathResolver = $claudePathResolver !== null
@@ -48,6 +55,9 @@ final class WebChatService
                 $workspaceId, WorkspaceScreenService::MAX_LINES, 'Web chat', true, false
             );
         $this->pageLimit = max(1, min(self::MAX_MESSAGES, $pageLimit));
+        $this->opencode2DbResolver = $opencode2DbResolver !== null
+            ? Closure::fromCallable($opencode2DbResolver)
+            : static fn(array $binding): ?string => self::opencode2DatabasePath($binding);
     }
 
     /**
@@ -84,7 +94,7 @@ final class WebChatService
         }
 
         $agent = (string)($binding['agent'] ?? '');
-        $source = $agent === 'claude-code' ? 'claude' : ($agent === 'codex-cli' ? 'codex' : 'screen');
+        $source = $agent === 'claude-code' ? 'claude' : ($agent === 'codex-cli' ? 'codex' : ($agent === 'opencode2' ? 'opencode2' : 'screen'));
         $decoded = self::decodeCursor($cursor, $source, $binding);
         if ($decoded === false) {
             return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
@@ -95,7 +105,12 @@ final class WebChatService
             if (!is_string($file) || $file === '') {
                 return self::unavailableResult($binding, 'Claude history is not available because its file path is unsafe or missing.');
             }
-            return $this->readClaude($binding, $file, is_array($decoded) ? $decoded : null);
+            if (!is_array($decoded)) return $this->readClaudeNewest($binding, $file);
+            return $this->readClaude($binding, $file, $decoded);
+        }
+
+        if ($source === 'opencode2') {
+            return $this->readOpencode2($binding, is_array($decoded) ? $decoded : null);
         }
 
         if ($source === 'codex') {
@@ -106,6 +121,57 @@ final class WebChatService
     }
 
     /** @return array<string,mixed> */
+    /**
+     * The byte position of the first whole row in the last CLAUDE_TAIL_BYTES of a transcript, or null when the file
+     * cannot be read. A position at the end of the file means the last part has no whole row.
+     *
+     * @param resource $handle
+     */
+    private static function claudeTailStart($handle, int $size): ?int
+    {
+        $start = $size - self::CLAUDE_TAIL_BYTES;
+        if (@fseek($handle, $start - 1) !== 0) return null;
+        // Read on to the end of the row that the start falls in (the byte before the start is checked, so a start
+        // that is already at a row start is kept).
+        while (true) {
+            $part = fgets($handle, 65536);
+            if ($part === false) return $size;
+            if (str_ends_with($part, "\n")) break;
+        }
+        $position = ftell($handle);
+        return is_int($position) ? $position : null;
+    }
+
+    /**
+     * The first read of a Claude transcript (#1386): read forward from the last part of the file to its end, and
+     * return only the newest page (at most pageLimit messages and MAX_PAGE_BYTES of text) with the cursor at the end.
+     */
+    private function readClaudeNewest(array $binding, string $file): array
+    {
+        $result = $this->readClaude($binding, $file, null);
+        $messages = $result['messages'] ?? [];
+        for ($round = 0; $round < 64 && ($result['status'] ?? '') === 'ok' && is_string($result['nextCursor'] ?? null); $round++) {
+            $decoded = self::decodeCursor($result['nextCursor'], 'claude', $binding);
+            if (!is_array($decoded)) break;
+            $next = $this->readClaude($binding, $file, $decoded);
+            if (($next['status'] ?? '') !== 'ok') break;
+            $result = $next;
+            if (($next['messages'] ?? []) === []) break;
+            $messages = array_merge($messages, $next['messages']);
+            if (count($messages) > $this->pageLimit) $messages = array_slice($messages, -$this->pageLimit);
+        }
+        if (($result['status'] ?? '') !== 'ok') return $result;
+        $bytes = 0;
+        $kept = [];
+        foreach (array_reverse($messages) as $message) {
+            $bytes += strlen((string)($message['text'] ?? ''));
+            if ($bytes > self::MAX_PAGE_BYTES && $kept !== []) break;
+            array_unshift($kept, $message);
+        }
+        $result['messages'] = $kept;
+        return $result;
+    }
+
     private function readClaude(array $binding, string $file, ?array $cursor): array
     {
         if (is_link($file) || ($resolvedFile = realpath($file)) === false || $resolvedFile !== $file) {
@@ -122,6 +188,13 @@ final class WebChatService
                 || (is_array($cursor) && (string)($cursor['signature'] ?? '') !== $signature)
                 || $position > (int)($stat['size'] ?? 0)) {
                 return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
+            }
+            $size = (int)($stat['size'] ?? 0);
+            if (!is_array($cursor) && $size > self::CLAUDE_TAIL_BYTES) {
+                // #1386: the first read starts at the first whole row of the last part of the transcript, so a long
+                // conversation opens at its newest messages. Later reads go forward from the cursor as before.
+                $position = self::claudeTailStart($handle, $size);
+                if ($position === null) return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
             }
             if (@fseek($handle, $position) !== 0) {
                 return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
@@ -282,16 +355,20 @@ final class WebChatService
         if ($nextNativeCursor !== null && !is_string($nextNativeCursor)) {
             return self::unavailableResult($binding, 'Codex history is not available from the running workspace.');
         }
-        if ($nextNativeCursor === null && $lastItemId !== '' && $lastTurnId !== '') {
-            $nextNativeCursor = ['type' => 'item', 'itemId' => $lastItemId, 'turnId' => $lastTurnId];
-        } elseif ($nextNativeCursor === null && $lastItemId !== '') {
-            return self::unavailableResult($binding, 'Codex history does not provide a safe page cursor.');
-        }
-        if ($nextNativeCursor === null && $stoppedForPageBytes && $nativeCursor !== null) {
-            $nextNativeCursor = $nativeCursor;
-        }
-        if ($nextNativeCursor === null && is_array($cursor)) {
-            $nextNativeCursor = $nativeCursor;
+        if ($stoppedForPageBytes) {
+            // The page was cut: go on after the last item returned (an item anchor in its turn).
+            if ($lastItemId !== '' && $lastTurnId !== '') {
+                $nextNativeCursor = ['type' => 'item', 'itemId' => $lastItemId, 'turnId' => $lastTurnId];
+            } elseif ($lastItemId !== '') {
+                return self::unavailableResult($binding, 'Codex history does not provide a safe page cursor.');
+            } else {
+                $nextNativeCursor = $nativeCursor;
+            }
+        } elseif ($nextNativeCursor === null) {
+            // #1387: at the end of the items, never scope the next read to one turn (a turn anchor reads only that
+            // turn). Read the same opaque cursor again, or the newest items when there is none; the page merge drops
+            // the items that it has already.
+            $nextNativeCursor = is_string($nativeCursor) ? $nativeCursor : null;
         }
         return self::historyResult($binding, 'history', $messages, self::encodeCursor('codex', $binding, [
             'position' => $nextNativeCursor,
@@ -367,6 +444,157 @@ final class WebChatService
         return null;
     }
 
+    /** The OpenCode 2 database of the workspace's plugin home, or null when it is missing or a path part is a symlink. */
+    private static function opencode2DatabasePath(array $binding): ?string
+    {
+        $workspacePath = (string)($binding['workspacePath'] ?? '');
+        if ($workspacePath === '') return null;
+        try {
+            [$home] = ConversationListService::context($workspacePath);
+        } catch (\Throwable) {
+            return null;
+        }
+        $home = rtrim((string)$home, '/');
+        if ($home === '' || is_link($home) || ($homeReal = realpath($home)) === false) return null;
+        $path = rtrim($homeReal, '/');
+        foreach (['.local', 'share', 'opencode2-xdg', 'data', 'opencode', 'opencode.db'] as $part) {
+            $path .= '/' . $part;
+            if (is_link($path)) return null;
+        }
+        if (!is_file($path) || ($real = realpath($path)) === false || !self::pathIsWithin($real, $homeReal)) return null;
+        return $real;
+    }
+
+    /**
+     * Read the bound OpenCode 2 session from its own database, read-only (WEB_CHAT_VIEW.md "OpenCode 2 history").
+     * The cursor is the seq of the last message read. A reply that is still being written stops the page.
+     *
+     * @return array<string,mixed>
+     */
+    private function readOpencode2(array $binding, ?array $cursor): array
+    {
+        $unavailable = 'OpenCode 2 history is not available for this workspace.';
+        $sessionId = (string)($binding['conversationId'] ?? '');
+        $db = ($this->opencode2DbResolver)($binding);
+        if (!is_string($db) || $db === '' || $sessionId === '' || !class_exists('SQLite3')) {
+            return self::unavailableResult($binding, $unavailable);
+        }
+        $after = is_array($cursor) ? ($cursor['position'] ?? 0) : 0;
+        if (!is_int($after) || $after < 0) {
+            return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
+        }
+        try {
+            $handle = new \SQLite3($db, SQLITE3_OPEN_READONLY);
+        } catch (\Throwable) {
+            return self::unavailableResult($binding, $unavailable);
+        }
+        try {
+            $handle->busyTimeout(500);
+            $session = @$handle->prepare('SELECT directory, parent_id FROM session_v2 WHERE id = :id LIMIT 1');
+            if ($session === false) return self::unavailableResult($binding, $unavailable);
+            $session->bindValue(':id', $sessionId, SQLITE3_TEXT);
+            $sessionRows = @$session->execute();
+            $sessionRow = $sessionRows === false ? false : $sessionRows->fetchArray(SQLITE3_ASSOC);
+            if (!is_array($sessionRow)) return self::unavailableResult($binding, $unavailable);
+            $directory = self::normalisePath((string)($sessionRow['directory'] ?? ''));
+            $folders = array_map([self::class, 'normalisePath'],
+                TerminalService::opencodeFolderForms((string)($binding['workspacePath'] ?? '')));
+            $parent = $sessionRow['parent_id'] ?? null;
+            if (!in_array($directory, $folders, true) || (is_string($parent) && $parent !== '')) {
+                return self::changedResult($binding, 'The saved conversation does not match this workspace. Refresh the chat before reading it.');
+            }
+
+            if (!is_array($cursor)) {
+                // #1386: the first read starts before the newest messages that have text, so a long conversation opens at its end.
+                $tail = @$handle->prepare("SELECT m.seq FROM session_message m WHERE m.session_id = :id AND (m.type = 'user'"
+                    . " OR (m.type = 'assistant' AND EXISTS (SELECT 1 FROM session_part p WHERE p.message_id = m.id AND p.type = 'text')))"
+                    . " ORDER BY m.seq DESC LIMIT 1 OFFSET :skip");
+                if ($tail === false) return self::unavailableResult($binding, $unavailable);
+                $tail->bindValue(':id', $sessionId, SQLITE3_TEXT);
+                $tail->bindValue(':skip', $this->pageLimit - 1, SQLITE3_INTEGER);
+                $tailRows = @$tail->execute();
+                $tailRow = $tailRows === false ? false : $tailRows->fetchArray(SQLITE3_NUM);
+                $after = is_array($tailRow) && is_int($tailRow[0] ?? null) ? max(0, $tailRow[0] - 1) : 0;
+            }
+
+            $rows = @$handle->prepare('SELECT id, type, seq, time_created, data FROM session_message'
+                . ' WHERE session_id = :id AND seq > :after ORDER BY seq LIMIT :limit');
+            $parts = @$handle->prepare("SELECT data FROM session_part WHERE message_id = :message AND type = 'text' ORDER BY ordinal");
+            $later = @$handle->prepare("SELECT 1 FROM session_message WHERE session_id = :id AND seq > :seq AND type = 'user' LIMIT 1");
+            if ($rows === false || $parts === false || $later === false) return self::unavailableResult($binding, $unavailable);
+            $rows->bindValue(':id', $sessionId, SQLITE3_TEXT);
+            $rows->bindValue(':after', $after, SQLITE3_INTEGER);
+            $rows->bindValue(':limit', self::MAX_OPENCODE2_ROWS, SQLITE3_INTEGER);
+            $result = @$rows->execute();
+            if ($result === false) return self::unavailableResult($binding, $unavailable);
+
+            /** @var list<array<string,mixed>> $messages */
+            $messages = [];
+            $pageBytes = 0;
+            $position = $after;
+            while (count($messages) < $this->pageLimit && is_array($row = $result->fetchArray(SQLITE3_ASSOC))) {
+                $seq = $row['seq'] ?? null;
+                if (!is_int($seq)) continue;
+                $data = json_decode((string)($row['data'] ?? ''), true);
+                if (!is_array($data)) {
+                    $position = $seq;
+                    continue;
+                }
+                $type = (string)($row['type'] ?? '');
+                $text = '';
+                $role = '';
+                if ($type === 'user') {
+                    $role = 'user';
+                    $text = is_string($data['text'] ?? null) ? trim((string)$data['text']) : '';
+                } elseif ($type === 'assistant') {
+                    $finish = $data['finish'] ?? null;
+                    $failed = !empty($data['error']);
+                    if ((!is_string($finish) || $finish === '') && !$failed) {
+                        // Still being written, unless a later question shows that it was stopped and left.
+                        $later->reset();
+                        $later->bindValue(':id', $sessionId, SQLITE3_TEXT);
+                        $later->bindValue(':seq', $seq, SQLITE3_INTEGER);
+                        $laterRows = @$later->execute();
+                        if ($laterRows === false || !is_array($laterRows->fetchArray(SQLITE3_NUM))) break;
+                    }
+                    $role = 'assistant';
+                    $parts->reset();
+                    $parts->bindValue(':message', (string)($row['id'] ?? ''), SQLITE3_TEXT);
+                    $partRows = @$parts->execute();
+                    $chunks = [];
+                    while ($partRows !== false && is_array($part = $partRows->fetchArray(SQLITE3_ASSOC))) {
+                        $partData = json_decode((string)($part['data'] ?? ''), true);
+                        if (is_array($partData) && is_string($partData['text'] ?? null) && trim((string)$partData['text']) !== '') {
+                            $chunks[] = trim((string)$partData['text']);
+                        }
+                    }
+                    $text = implode("\n", $chunks);
+                    if ($text === '' && ($finish === 'error' || $failed)) {
+                        $role = 'system';
+                        $text = self::OPENCODE2_ERROR_NOTICE;
+                    }
+                }
+                $text = $text === '' ? '' : self::limitText($text);
+                if ($text !== '' && $pageBytes + strlen($text) > self::MAX_PAGE_BYTES && $messages !== []) break;
+                $position = $seq;
+                if ($text === '') continue;
+                $messages[] = [
+                    'id' => 'opencode2-' . (string)($row['id'] ?? $seq),
+                    'role' => $role,
+                    'format' => 'text',
+                    'text' => $text,
+                    'timestamp' => is_int($row['time_created'] ?? null) ? $row['time_created'] : null,
+                ];
+                $pageBytes += strlen($text);
+            }
+            return self::historyResult($binding, 'opencode2', $messages, self::encodeCursor('opencode2', $binding, [
+                'position' => $position,
+            ]));
+        } finally {
+            $handle->close();
+        }
+    }
+
     private static function pathIsWithin(string $path, string $directory): bool
     {
         $path = rtrim(str_replace('\\', '/', $path), '/');
@@ -432,6 +660,36 @@ final class WebChatService
     }
 
     /** Read the exact bound thread through its already-running workspace app-server. */
+    /**
+     * The thread/items/list parameters (#1386): the first read of a conversation (no cursor) asks for the newest items
+     * first, so the chat opens at the end of a long conversation. Later reads go forward.
+     *
+     * @return array<string,mixed>
+     */
+    public static function codexItemsListParams(string $threadId, int $limit, $cursor): array
+    {
+        return [
+            'threadId' => $threadId,
+            'limit' => max(1, min(self::MAX_MESSAGES, $limit)),
+            'sortDirection' => $cursor === null ? 'desc' : 'asc',
+        ];
+    }
+
+    /**
+     * One thread/items/list reply as oldest-first items and the cursor to read on with. A newest-first page is turned
+     * round, and its backwardsCursor (the cursor to read on in the other direction) continues after its newest item.
+     *
+     * @param array<string,mixed> $page
+     * @return array{items:list<mixed>,nextCursor:mixed}
+     */
+    public static function codexPageFromList(array $page, bool $newestFirst): array
+    {
+        $items = is_array($page['data'] ?? null) ? array_values($page['data']) : [];
+        if (!$newestFirst) return ['items' => $items, 'nextCursor' => $page['nextCursor'] ?? null];
+        $back = $page['backwardsCursor'] ?? null;
+        return ['items' => array_reverse($items), 'nextCursor' => is_string($back) && $back !== '' ? $back : null];
+    }
+
     private static function readCodexPage(string $workspaceId, string $threadId, string $workspacePath, $cursor, int $limit): array
     {
         if ($workspaceId === '' || $threadId === '' || $workspacePath === ''
@@ -532,11 +790,7 @@ final class WebChatService
                 return ['status' => 'refused'];
             }
 
-            $params = [
-                'threadId' => $threadId,
-                'limit' => max(1, min(self::MAX_MESSAGES, $limit)),
-                'sortDirection' => 'asc',
-            ];
+            $params = self::codexItemsListParams($threadId, $limit, $cursor);
             if (is_array($cursor)) {
                 if (($cursor['type'] ?? '') !== 'item'
                     || !is_string($cursor['itemId'] ?? null) || $cursor['itemId'] === ''
@@ -550,14 +804,12 @@ final class WebChatService
             }
             $itemsRead = $rpc('thread/items/list', $params);
             if (empty($itemsRead['ok'])) return ['status' => 'unavailable'];
-            $page = $itemsRead['result'];
+            $page = is_array($itemsRead['result'] ?? null) ? $itemsRead['result'] : [];
             return [
                 'status' => 'ok',
                 'threadId' => $threadId,
                 'cwd' => $workspacePath,
-                'items' => is_array($page['data'] ?? null) ? $page['data'] : [],
-                'nextCursor' => $page['nextCursor'] ?? null,
-            ];
+            ] + self::codexPageFromList($page, $cursor === null);
         } catch (\Throwable) {
             return ['status' => 'unavailable'];
         } finally {
@@ -605,6 +857,10 @@ final class WebChatService
             if (is_array($position) && (($position['type'] ?? '') !== 'item'
                 || !is_string($position['itemId'] ?? null) || $position['itemId'] === ''
                 || !is_string($position['turnId'] ?? null) || $position['turnId'] === '')) return false;
+        }
+        if ($source === 'opencode2') {
+            $position = $value['position'];
+            if ($position !== null && (!is_int($position) || $position < 0)) return false;
         }
         return $value;
     }

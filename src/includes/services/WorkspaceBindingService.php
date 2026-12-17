@@ -19,7 +19,7 @@ final class WorkspaceBindingService
     private Closure $liveLinkCapture;
 
     /** #1383: agents whose own files name the live conversation of a folder (TerminalHandler::discoverLatestSessionId). */
-    public const LIVE_LINK_AGENTS = ['claude-code', 'codex-cli'];
+    public const LIVE_LINK_AGENTS = ['claude-code', 'codex-cli', 'opencode2'];
 
     /**
      * Test callbacks provide workspace data without reading plugin state.

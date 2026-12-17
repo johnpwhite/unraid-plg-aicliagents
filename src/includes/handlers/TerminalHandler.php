@@ -1959,7 +1959,7 @@ class TerminalHandler {
 
         if ($agentId === 'opencode2') {
             // #822: OpenCode 2 keeps its sessions in a database of its own (XDG folder of the launch script).
-            return \AICliAgents\Services\TerminalService::opencode2ResumeId($homeDir, $workspacePath);
+            return \AICliAgents\Services\TerminalService::opencode2ResumeId($homeDir, $workspacePath, $modifiedSince);
         }
 
         if ($agentId === 'kilocode') {

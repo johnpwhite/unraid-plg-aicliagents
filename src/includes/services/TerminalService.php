@@ -1859,10 +1859,12 @@ class TerminalService {
      * the sessions of OpenCode 1. Not proven with a real session (needs a model): when the table or
      * a column differs the query fails and this returns null, then the launch uses --continue.
      */
-    public static function opencode2ResumeId(string $home, string $path): ?string {
+    public static function opencode2ResumeId(string $home, string $path, ?int $updatedSince = null): ?string {
         if ($home === '') return null;
         $db = "$home/.local/share/opencode2-xdg/data/opencode/opencode.db";
-        return is_file($db) ? self::newestOpencodeStyleSession([$db], $path, 'session_v2') : null;
+        // WEB_CHAT_VIEW.md "OpenCode 2 history": the live chat link takes only a session updated since the run started
+        // ($updatedSince in seconds; time_updated is in milliseconds).
+        return is_file($db) ? self::newestOpencodeStyleSession([$db], $path, 'session_v2', $updatedSince === null ? null : $updatedSince * 1000) : null;
     }
 
     /**
@@ -1887,7 +1889,7 @@ class TerminalService {
      * session whose `directory` matches $path, across all given dbs (dedup by max
      * time). Prepared read-only SQLite3 — no shell-out, no escaping.
      */
-    private static function newestOpencodeStyleSession(array $dbs, string $path, string $table = 'session'): ?string
+    private static function newestOpencodeStyleSession(array $dbs, string $path, string $table = 'session', ?int $minUpdated = null): ?string
     {
         if ($dbs === [] || !class_exists('SQLite3')) return null;
 
@@ -1897,7 +1899,7 @@ class TerminalService {
         // sessions under that name, so a lookup by only the configured name misses the
         // newest sessions and returns an old one from a stale store (2026-10-02, #387:
         // OpenCode "Session not found"). Match every name of the folder.
-        $dirs = self::equivalentWorkspacePaths($dir);
+        $dirs = self::opencodeFolderForms($dir);
         // Prepared statements (bound params) — no SQL escaping, no shell-out, and it
         // works from the sqlite3 PHP extension the host + runner already ship.
         // LIMIT 5 (not 1): a stray corrupt/foreign row at the top must not hide the
@@ -1931,6 +1933,7 @@ class TerminalService {
                     $id = (string)($row['id'] ?? '');
                     if (!preg_match('/^ses_[A-Za-z0-9_-]+$/D', $id)) continue;
                     $t = (int)($row['time_updated'] ?? 0);
+                    if ($minUpdated !== null && $t < $minUpdated) break;
                     if ($t > $bestTime) { $bestTime = $t; $bestId = $id; }
                     break;
                 }
@@ -1938,6 +1941,31 @@ class TerminalService {
             $db->close();
         }
         return $bestId;
+    }
+
+    /**
+     * Every folder name that an OpenCode-style agent may store for one workspace (WEB_CHAT_VIEW.md "OpenCode 2 history"):
+     * the path, its /mnt/user and /mnt/cache twin, and the pool folder that a cache-only share launches in
+     * (PoolPathService::resolvePoolPath, for example /mnt/datapool/<share>/...).
+     *
+     * @return list<string>
+     */
+    public static function opencodeFolderForms(string $path): array
+    {
+        $path = rtrim(str_replace('\\', '/', $path), '/');
+        if ($path === '') return [];
+        $forms = [$path];
+        try {
+            $pool = PoolPathService::resolvePoolPath($path);
+            if (is_string($pool) && $pool !== '') $forms[] = rtrim($pool, '/');
+        } catch (\Throwable $e) {
+            // The path and its twin are still valid names.
+        }
+        $out = [];
+        foreach ($forms as $form) {
+            foreach (self::equivalentWorkspacePaths($form) as $name) $out[$name] = true;
+        }
+        return array_keys($out);
     }
 
     /**
