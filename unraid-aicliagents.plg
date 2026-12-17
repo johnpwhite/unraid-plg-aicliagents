@@ -3,6 +3,29 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.17.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.17.01
+
+**New**
+
+- **Chat view for every workspace.** Open a workspace's **...** menu and press **Open chat**. The page shows your questions and the agent's finished replies, works well on a phone, and lets you send a message. It shows when your message is queued and when it reached the workspace. Claude Code, Codex and OpenCode 2 show the real conversation and open at the newest messages; other agents show the current terminal screen. **Open terminal** takes you back to the same workspace.
+- **You choose when Codex asks before it uses the plugin's own tools:** For changes only (the default), Always or Never. The setting is in Settings, Protections, and each Codex workspace can have its own value. With the default, a Codex helper no longer waits for hours on a question before it can report that it is done.
+- **Clearer backup and health cards.** The Activity cards say in plain words what is wrong, what it means and what to do, with the button that helps. One problem is one card.
+- **A window for the background jobs of a workspace,** where you can clear the finished ones.
+- After **Continue now**, the plugin asks which planned Continues you still need.
+
+**Fixed**
+
+- A helper workspace can no longer show a fake secret request in its parent's name.
+- A new Codex workspace no longer opens the conversation of another workspace; it continues only a conversation from its own folder.
+- The nightly backup of a large home now finishes: its secret check continues where it stopped, and the hourly check makes progress while an agent with many files runs. Backups leave out the undo copies of OpenCode, OpenCode 2 and Kilo.
+- Codex helpers continue after their usage limit resets, and a planned Continue that waits for a usage limit is no longer removed.
+- The Relay inbox stays fast when many messages are stored, and a Relay message gets an Activity row only after a delivery try failed.
+- A workspace that you remove takes its planned Continues and its waiting messages with it.
+- The help next to a workspace setting opens with a tap or a key, also on a phone.
+- Very long start options no longer break the terminal in the browser.
+- Background jobs: a job of a protected helper is no longer marked as interrupted while it runs, a job starts in the folder of its workspace, the workspace menu counts only the jobs that run now, and old lock files no longer collect on the boot drive.
+- Printing from the file window prints every page, and wide tables fit the paper.
+
 ## 2026.12.15.01
 
 **New**
