@@ -369,7 +369,7 @@ final class PersonPromptQueueService
         @chmod($lockPath, 0600);
         $lockStat = @fstat($lock);
         $pathStat = @lstat($lockPath);
-        if (!is_array($lockStat) || !is_array($pathStat) || is_link($lockPath)
+        if (!is_array($lockStat) || !is_array($pathStat) || self::isLinkNow($lockPath)
             || ($lockStat['mode'] & 0170000) !== 0100000
             || $lockStat['ino'] !== $pathStat['ino'] || $lockStat['dev'] !== $pathStat['dev']) {
             fclose($lock);
@@ -416,7 +416,7 @@ final class PersonPromptQueueService
         try {
             $opened = @fstat($handle);
             $after = @lstat($file);
-            if (!is_array($opened) || !is_array($after) || is_link($file)
+            if (!is_array($opened) || !is_array($after) || self::isLinkNow($file)
                 || $opened['ino'] !== $before['ino'] || $opened['dev'] !== $before['dev']
                 || $opened['ino'] !== $after['ino'] || $opened['dev'] !== $after['dev']) return null;
             $json = stream_get_contents($handle, self::MAX_QUEUE_BYTES + 1);
@@ -626,12 +626,12 @@ final class PersonPromptQueueService
         $parent = dirname($directory);
         if (is_link($parent) || is_link($directory)) return false;
         if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) return false;
-        if (is_link($directory) || !is_dir($directory)) return false;
+        if (self::isLinkNow($directory) || !is_dir($directory)) return false;
         @chmod($directory, 0700);
         $pending = $directory . '/pending';
         if (is_link($pending)) return false;
         if (!is_dir($pending) && !@mkdir($pending, 0700) && !is_dir($pending)) return false;
-        if (is_link($pending) || !is_dir($pending)) return false;
+        if (self::isLinkNow($pending) || !is_dir($pending)) return false;
         @chmod($pending, 0700);
         return true;
     }
@@ -724,6 +724,17 @@ final class PersonPromptQueueService
         return self::readAuthKey($path);
     }
 
+    /**
+     * Is the path a symbolic link now? The re-check after an open, mkdir or read must see the disk, not the stat
+     * cache of PHP or an earlier answer: the stat cache is cleared for the path first.
+     * @phpstan-impure
+     */
+    private static function isLinkNow(string $path): bool
+    {
+        clearstatcache(true, $path);
+        return is_link($path);
+    }
+
     private static function readAuthKey(string $path): ?string
     {
         if (is_link($path)) return null;
@@ -735,7 +746,7 @@ final class PersonPromptQueueService
         try {
             $opened = @fstat($handle);
             $after = @lstat($path);
-            if (!is_array($opened) || !is_array($after) || is_link($path)
+            if (!is_array($opened) || !is_array($after) || self::isLinkNow($path)
                 || $opened['ino'] !== $before['ino'] || $opened['dev'] !== $before['dev']
                 || $opened['ino'] !== $after['ino'] || $opened['dev'] !== $after['dev']) return null;
             $key = stream_get_contents($handle, 33);

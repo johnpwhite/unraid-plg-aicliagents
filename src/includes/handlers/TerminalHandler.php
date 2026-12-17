@@ -1943,7 +1943,7 @@ class TerminalHandler {
      *
      * Returns null if unavailable or unsupported for the agent.
      */
-    public static function discoverLatestSessionId(string $agentId, string $workspacePath = '', ?string $homeDirOverride = null): ?string {
+    public static function discoverLatestSessionId(string $agentId, string $workspacePath = '', ?string $homeDirOverride = null, ?int $modifiedSince = null): ?string {
         $config = getAICliConfig();
         $username = $config['user'] ?? 'root';
         if (empty($username)) $username = 'root';
@@ -2064,6 +2064,8 @@ class TerminalHandler {
                     if (strpos($base, 'agent-') === 0) continue;
                     if (strpos(str_replace('\\', '/', $file->getPathname()), '/subagents/') !== false) continue;
                     $mtime = $file->getMTime();
+                    // #1383: the live chat link takes only a conversation written since the run started.
+                    if ($modifiedSince !== null && $mtime < $modifiedSince) continue;
                     if ($mtime > $newestMtime) {
                         $newestMtime = $mtime;
                         $newestId    = $file->getBasename('.jsonl');
@@ -2104,6 +2106,8 @@ class TerminalHandler {
             );
             foreach ($it as $file) {
                 if ($file->getExtension() !== 'jsonl') continue;
+                // #1383: skip a conversation older than the run before the file is opened (the live chat link scans often).
+                if ($modifiedSince !== null && $file->getMTime() < $modifiedSince) continue;
                 $fh = @fopen($file->getPathname(), 'rb');
                 if ($fh === false) continue;
                 $line = fgets($fh);

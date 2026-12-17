@@ -52,6 +52,16 @@ If the browser blocks clipboard access, a **Paste into Terminal** box opens. Pas
 3. Press **Confirm Upload**.
 4. Expect: the file path is copied to the clipboard. Paste the path into the agent if you need it.
 
+### Chat view
+
+1. Open the workspace's **...** menu in the drawer and press **Open chat**. This opens the conversation for that workspace. It does not start the agent.
+2. Read the messages. The page shows messages in time order. Screen text uses the heading **Current terminal screen** and says that it is not the full conversation.
+3. To send a message, enter it under **Message** and press **Send**. The page shows **Queued** while it waits and **Sent to workspace** after delivery.
+4. If the page says **Not sure it was sent**, check the conversation before you send the message again.
+5. Press **Open terminal** or use the browser Back button to return to the same workspace terminal.
+
+The page shows permission choices only when **Allow permission answers from chat** is on and the request is still current. Otherwise, open the terminal to check the request.
+
 ## How to use it
 
 ### Open a file from a link in the terminal
@@ -259,6 +269,7 @@ When the plugin types a fixed notice into an agent (for example, a Relay notice)
 <details>
 <summary>Change history</summary>
 
+- **2026-12-17** — The workspace menu opens the new Chat view. Messages show delivery state, and **Open terminal** returns to the same workspace. Spec `docs/specs/WEB_CHAT_VIEW.md`, issues #1330–#1333.
 - **2026-12-16** — Print in the file window prints every page, and wide tables fit the paper. Spec `docs/specs/FILE_VIEWER_PRINT.md`, issue #1366.
 - **2026-12-14** — Added common tasks for copy, paste and upload. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-12** — A click on a link in a full-screen agent shows a bar with **Open link**, **Copy** and a close button, and no longer fails with "Executable not found: xdg-open". Spec `docs/specs/AGENT_OPEN_LINK.md`, issue #1324.

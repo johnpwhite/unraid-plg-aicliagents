@@ -3428,6 +3428,23 @@ class ConfigService {
      *
      * @return bool true when saved
      */
+    /**
+     * #1383: link a RUNNING Claude or Codex workspace to its own conversation, for the web chat. The newest
+     * conversation of the workspace folder that was written since the run started (`$since`, the tmux start time)
+     * is saved through saveDiskFallbackResumeId, which refuses a folder that another open workspace shares. A scan
+     * runs at most once in 20 seconds for each workspace, because the chat page reads every few seconds.
+     */
+    public static function captureLiveConversationLink(string $sessionId, string $agentId, string $path, int $since): bool {
+        if (preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId) !== 1 || $path === '' || $since <= 0) return false;
+        $stamp = self::getUserStatePath() . "/resumes/.live-link-$sessionId";
+        $last = @filemtime($stamp);
+        if ($last !== false && time() - $last < 20) return false;
+        @touch($stamp);
+        $chatId = \AICliAgents\Handlers\TerminalHandler::discoverLatestSessionId($agentId, $path, null, $since);
+        if ($chatId === null || $chatId === '') return false;
+        return self::saveDiskFallbackResumeId($path, $agentId, $chatId, $sessionId);
+    }
+
     public static function saveDiskFallbackResumeId($path, $agentId, $chatId, ?string $sessionId = null): bool {
         $sid = (string)($sessionId ?? '');
         if ($sid !== '' && self::isSharedFolder((string)$path, (string)$agentId, $sid)) {

@@ -127,6 +127,7 @@ final class WebChatService
                 return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
             }
 
+            /** @var list<array<string,mixed>> $messages */
             $messages = [];
             $pageBytes = 0;
             $readBytes = 0;
@@ -580,7 +581,7 @@ final class WebChatService
         return $offset === $length;
     }
 
-    /** @return array<string,mixed>|false */
+    /** @return array<string,mixed>|false|null (null: no cursor, read from the start) */
     private static function decodeCursor(?string $cursor, string $source, array $binding)
     {
         if ($cursor === null || $cursor === '') return null;

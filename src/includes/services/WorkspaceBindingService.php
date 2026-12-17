@@ -16,6 +16,10 @@ final class WorkspaceBindingService
     private Closure $runtimeEpochLookup;
     /** @var Closure(string,string,string):(?bool) */
     private Closure $conversationExistsLookup;
+    private Closure $liveLinkCapture;
+
+    /** #1383: agents whose own files name the live conversation of a folder (TerminalHandler::discoverLatestSessionId). */
+    public const LIVE_LINK_AGENTS = ['claude-code', 'codex-cli'];
 
     /**
      * Test callbacks provide workspace data without reading plugin state.
@@ -25,7 +29,8 @@ final class WorkspaceBindingService
         ?callable $workspaceLookup = null,
         ?callable $bindingLookup = null,
         ?callable $runtimeEpochLookup = null,
-        ?callable $conversationExistsLookup = null
+        ?callable $conversationExistsLookup = null,
+        ?callable $liveLinkCapture = null
     ) {
         $this->workspaceLookup = $workspaceLookup !== null
             ? Closure::fromCallable($workspaceLookup)
@@ -40,6 +45,10 @@ final class WorkspaceBindingService
             ? Closure::fromCallable($conversationExistsLookup)
             : static fn(string $agent, string $conversation, string $path): ?bool =>
                 ConfigService::conversationExistsOnDisk($agent, $conversation, $path);
+        $this->liveLinkCapture = $liveLinkCapture !== null
+            ? Closure::fromCallable($liveLinkCapture)
+            : static fn(string $id, string $agent, string $path, int $since): bool =>
+                ConfigService::captureLiveConversationLink($id, $agent, $path, $since);
     }
 
     /**
@@ -71,6 +80,15 @@ final class WorkspaceBindingService
         }
 
         $binding = ($this->bindingLookup)($routeWorkspaceId);
+        // #1383: the link of a fresh Claude or Codex run is saved only when it closes. With no record at all and a
+        // running agent, ask once for this workspace's own conversation since the run started, then read the record again.
+        // The capture refuses a folder that another open workspace shares, so it never takes a sibling's conversation.
+        if ($binding === null && in_array($agentId, self::LIVE_LINK_AGENTS, true)) {
+            $since = ($this->runtimeEpochLookup)($routeWorkspaceId, $agentId);
+            if ($since !== null && ($this->liveLinkCapture)($routeWorkspaceId, $agentId, $path, $since)) {
+                $binding = ($this->bindingLookup)($routeWorkspaceId);
+            }
+        }
         if (is_array($binding)
             && (self::normalisePath((string)($binding['path'] ?? '')) !== self::normalisePath($path)
                 || (string)($binding['agent'] ?? '') !== $agentId

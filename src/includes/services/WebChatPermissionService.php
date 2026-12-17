@@ -111,8 +111,7 @@ final class WebChatPermissionService
         if (($binding['state'] ?? '') === 'bound'
             && (($binding['conversationId'] ?? null) !== $threadId
                 || ($binding['bindingRevision'] ?? null) !== $revision
-                || ($binding['runtimeEpoch'] ?? null) !== $runtimeEpoch
-                || ($binding['runtimeEpoch'] ?? null) === null)) {
+                || ($binding['runtimeEpoch'] ?? null) !== $runtimeEpoch)) {
             return ['status' => 'refused', 'reason' => 'The conversation changed. Refresh the chat before answering.'];
         }
         return $binding;
