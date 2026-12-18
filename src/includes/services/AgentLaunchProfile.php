@@ -230,7 +230,7 @@ class AgentLaunchProfile
     {
         $profile = $profile ?? self::profileFor($agentId);
         $mode = (string)($profile['trust']['mode'] ?? '');
-        return in_array($mode, ['codex_toml', 'claude_json'], true) ? $mode : '';
+        return in_array($mode, ['codex_toml', 'claude_json', 'muse_json'], true) ? $mode : '';
     }
 
     /** True for 'none', 'positional' and 'flag:--name' (lower-case letters and dashes after the two dashes). */

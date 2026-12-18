@@ -1129,6 +1129,10 @@ PRIOEOF
     # user: the login (auth.json) is in the data folder. The Config Hub writes the global
     # config to the config folder below (Opencode2Projector::XDG_ROOT). Spec: OPENCODE_V2_AGENT.md.
     # OPENCODE2_XDG begin
+    # #1392: an OpenCode 2 workspace that starts a helper passes these four variables on to it. Another agent (Muse Code,
+    # Claude Code, ...) then reads its login, settings and folder trust list from the OpenCode 2 folders. So the run script of
+    # every agent first clears each one that points into them; the OpenCode 2 lines below set them again for OpenCode 2.
+    printf 'for _v in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME; do case "${!_v:-}" in *opencode2-xdg*) unset "$_v" ;; esac; done; unset _v\n' >> "$RUN_SCRIPT"
     if [ "$AGENT_ID" = "opencode2" ]; then
         _oc2_root="$HOME_DIR/.local/share/opencode2-xdg"
         printf 'mkdir -p %q %q %q %q %q 2>/dev/null\n' \

@@ -66,6 +66,8 @@ final class QuotaDetectionService
      */
     public const OPENCODE_GO_AGENTS = ['opencode', 'opencode2'];
     public const GO_LIMIT_HOLD_SECONDS = 3600;
+    /** #1388: the provider id of the OpenCode Go plan. Its limit does not hold a workspace that uses another provider. */
+    public const GO_PROVIDER = 'opencode-go';
     private const OPENCODE_GO_LIMIT = '~\bOpenCode[\s-]+Go\b.{0,40}?\busage\s+limit\s+reached\b|\bprovider\.go-limit\b~iu';
     /** Rows under the message that are screen chrome and not new work: the status line under the input box. */
     private const OPENCODE_GO_CHROME = '~\bctrl\+p\s+commands\b~iu';
@@ -503,7 +505,8 @@ final class QuotaDetectionService
                 'fingerprint' => (string)($detection['fingerprint'] ?? ''),
                 'matchCount' => (int)($detection['matchCount'] ?? 0),
                 // #908: the provider the screen shows ("provider: x"), or empty. activeLimit compares it with a new sub-agent's provider.
-                'provider' => strtolower((string)(WorkspaceScreenService::detectModel(preg_split('/\R/u', TmuxService::plainPaneText((string)($captures[$sid] ?? ''))) ?: [])['provider'] ?? '')),
+                // #1388: the Go limit belongs to the OpenCode Go provider only. A workspace on another provider (a free model) is not held by it.
+                'provider' => (string)($detection['notice'] ?? '') === 'go-limit' ? self::GO_PROVIDER : strtolower((string)(WorkspaceScreenService::detectModel(preg_split('/\R/u', TmuxService::plainPaneText((string)($captures[$sid] ?? ''))) ?: [])['provider'] ?? '')),
                 'seen_at' => (int)($detection['seen_at'] ?? $now),
             ];
         }

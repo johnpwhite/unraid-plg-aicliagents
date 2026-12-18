@@ -148,6 +148,12 @@ class SpawnService
     public static $quotaProbe = null;
     /** @var int|null Replaces PANE_WAIT_SECONDS. */
     public static ?int $paneWaitSeconds = null;
+    /** @var callable|null fn(string $agentId, string $id, string $action, string $arg): array. #1388: replaces one step of the model switch (list, text, key). */
+    public static $modelSwitchSender = null;
+    /** @var callable|null fn(string $id, string $text): bool. #1388: replaces the hold queue for a first line that the usage limit held. */
+    public static $heldQueue = null;
+    /** @var array<string,mixed>|null #1388: the refusal of the usage-limit hold when the last typeFirstLine() was held, else null. */
+    public static ?array $heldRefused = null;
 
     /**
      * The two seams that decide which agent and which folder a start may use. They count only under PHPUnit (the
@@ -1204,6 +1210,9 @@ class SpawnService
             } elseif ($trustMode === 'claude_json' && $runAs !== RunUserService::USER) {
                 // #967, #981: the overlay home's ~/.claude.json is the file the helper reads (HOME = AICLI_HOME).
                 $trust = !empty(ClaudeTrustService::trustWorktree($wtMeta)['ok']) ? 'trusted' : 'failed';
+            } elseif ($trustMode === 'muse_json' && $runAs !== RunUserService::USER) {
+                // #1391: Muse Code reads ~/.config/muse/trust.json of the overlay home.
+                $trust = !empty(MuseTrustService::trustWorktree($wtMeta)['ok']) ? 'trusted' : 'failed';
             }
             // A run as the run user has no Relay and no admin command (R18), so its command environment is not written.
             $relayEnv = $runAs === RunUserService::USER ? 'restricted_run_user' : AgentCommandEnvService::ensure($agentId, CodexTrustService::$homeForTests)['state'];
@@ -1243,6 +1252,7 @@ class SpawnService
                 'parentName' => $callerName, 'taskTitle' => $title, 'model' => $model, 'effort' => $effort,
                 'state' => (string)($created['spawn']['state'] ?? 'starting'),
                 'trust' => $trust, 'relayEnv' => $relayEnv, 'maxMinutes' => $maxMinutes,
+                'nextStep' => self::NEXT_STEP,
             ];
             if ($promptDecision['reason'] !== '') {
                 $result['capabilityNotes'] = [$promptDecision['reason'] . ' The task was sent through workspace input instead.'];
@@ -1392,6 +1402,16 @@ class SpawnService
                 $deliveryNote = $title . ' Choose the model in the workspace, then send: ' . $firstLine;
                 LogService::log("OpenCode 2 helper $id shows '" . self::$modelRefused . "' and not '$wanted'; the task was not typed.", LogService::LOG_WARN, 'SpawnService');
                 self::notify($title, 'Choose the model in the workspace, then send: ' . $firstLine, $id, '', self::NOTICE_ACTION, $name);
+            } elseif (!$typed && self::$heldRefused !== null) {
+                // #1388: the agent is at its usage limit. The first line waits in the hold queue and is typed by itself when the
+                // workspace has quota again: the limit clears, or (OpenCode 2) the helper is switched to a model of another provider.
+                $delivery = 'held_quota';
+                $name = ConfigService::workspaceName($id);
+                $label = $name !== '' ? $name : $id;
+                $queued = self::queueHeldFirstLine($id, $firstLine);
+                $deliveryNote = self::heldFirstLineNote($agentId, $label, $queued, $firstLine);
+                LogService::log("The first line for $id was not typed: the agent is at its usage limit. " . ($queued ? 'It waits in the hold queue.' : 'The hold queue did not take it.'), LogService::LOG_WARN, 'SpawnService');
+                self::notify($label . ': the task was not typed, because the agent is at its usage limit.', $deliveryNote, $id, '', self::NOTICE_ACTION, $name);
             } elseif (!$typed) {
                 $delivery = 'pane_input_pending';
                 $deliveryNote = 'The pane was not ready in time, so the first line was not typed. Use aicli_send_input to send: ' . $firstLine;
@@ -1400,11 +1420,40 @@ class SpawnService
                 if ($seen === false) {
                     $delivery = 'pane_input_lost';
                     $deliveryNote = 'The first line is not visible in the pane. A dialog may have taken it. Press Escape with aicli_send_input key:"Escape", then send: ' . $firstLine;
+                } elseif ($seen === true) {
+                    // #1390: the agent can reject the task at once (a wrong model name, no access, a usage limit). Watch the
+                    // screen for a short time, and say so in the reply: a weak parent model does not read the screen itself.
+                    $error = self::firstLineRejected($agentId, $id, $firstLine);
+                    if ($error !== null) {
+                        $delivery = 'task_failed';
+                        $name = ConfigService::workspaceName($id);
+                        $deliveryNote = self::taskFailedNote($name !== '' ? $name : $id, $error, $firstLine);
+                        LogService::log("The agent of $id rejected its first line: " . mb_substr($error, 0, 200), LogService::LOG_WARN, 'SpawnService');
+                        self::notify(($name !== '' ? $name : $id) . ': the agent rejected its task.', $deliveryNote, $id, '', self::NOTICE_ACTION, $name);
+                    }
                 }
             }
         } elseif (!$started['ok']) {
             $delivery = 'not_started';
             $deliveryNote = 'The ' . $noun . ' was saved but did not start (' . (string)($started['reason'] ?? 'unknown') . '). Use aicli_start_workspace to try again.';
+        } else {
+            // #1390 #1391: the agent took the task at launch. Check that it shows on the screen and that the agent did not reject it.
+            $check = self::launchPromptCheck($agentId, $id, $firstLine);
+            if ($check !== null) {
+                $name = ConfigService::workspaceName($id);
+                $label = $name !== '' ? $name : $id;
+                if ($check['kind'] === 'error') {
+                    $delivery = 'task_failed';
+                    $deliveryNote = self::taskFailedNote($label, $check['line'], $firstLine);
+                    $title = $label . ': the agent rejected its task.';
+                } else {
+                    $delivery = 'task_not_seen';
+                    $deliveryNote = self::taskNotSeenNote($label, $check['line'], $firstLine);
+                    $title = $label . ': the task is not on the screen.';
+                }
+                LogService::log("Start check of $id: $delivery (" . mb_substr($check['line'], 0, 200) . ')', LogService::LOG_WARN, 'SpawnService');
+                self::notify($title, $deliveryNote, $id, '', self::NOTICE_ACTION, $name);
+            }
         }
         return [$delivery, $deliveryNote];
     }
@@ -1485,7 +1534,7 @@ class SpawnService
                 ['createdVia' => (string)($record['createdVia'] ?? ''), 'delivery' => $delivery, 'topLevel' => true]);
             $out = ['id' => $id, 'workspaceId' => $id, 'name' => $name, 'path' => $folder, 'agentId' => $agentId,
                 'started' => !empty($started['ok']), 'taskDelivery' => $delivery, 'createdBy' => 'human',
-                'createdVia' => (string)($record['createdVia'] ?? ''), 'createdViaName' => $creatorName];
+                'createdVia' => (string)($record['createdVia'] ?? ''), 'createdViaName' => $creatorName, 'nextStep' => self::NEXT_STEP];
             if ($note !== '') $out['deliveryNote'] = $note;
             return $out;
         } catch (\Throwable $e) {
@@ -1510,6 +1559,101 @@ class SpawnService
      * #966: whether the first line shows in the pane now (after a short wait). null when the pane cannot be read, so
      * a missing capture never claims a loss. Only the start of the line is compared, with white space collapsed.
      */
+    /** #1390: how long the start watches the screen for an error after the first line. */
+    public const START_CHECK_SECONDS = 12;
+    /** #1390: an answer of the agent that means the task did not run. Kept narrow: a word in normal work must not match. */
+    public const START_ERROR_RE = '/\bmodel failed\b|\bdoes not exist or you lack access\b|\bmodel\b[^.\n]{0,40}\b(?:not found|does not exist|is unavailable|not available|not supported)\b|\b(?:invalid|unknown|unsupported) model\b|\bModel unavailable\b|\busage limit (?:reached|exceeded)\b|\bquota exceeded\b|\binsufficient (?:credits|balance|quota)\b|\b(?:401|403)\b[^\n]{0,20}\b(?:Unauthorized|Forbidden)\b|\bauthentication (?:failed|error)\b/iu';
+
+    /**
+     * #1390: the first error row after the typed first line, while the screen is watched for START_CHECK_SECONDS, or null.
+     * It stops at once when the first line is not on the screen.
+     */
+    private static function firstLineRejected(string $agentId, string $id, string $firstLine): ?string
+    {
+        $sleep = self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); };
+        $norm = static fn(string $s): string => trim((string)preg_replace('/[\s│|┃]+/u', ' ', $s));
+        $needle = mb_substr($norm($firstLine), 0, 24);
+        if ($needle === '') return null;
+        for ($round = 0; $round <= intdiv(self::START_CHECK_SECONDS, 2); $round++) {
+            if ($round > 0) $sleep(2000);
+            $screen = self::modelSwitchScreen($agentId, $id);
+            $rows = preg_split('/\R/u', $screen) ?: [];
+            $last = -1;
+            foreach ($rows as $i => $row) if (strpos($norm((string)$row), $needle) !== false) $last = $i;
+            if ($last < 0) return null;
+            for ($i = $last + 1, $n = count($rows); $i < $n; $i++) {
+                $row = $norm((string)$rows[$i]);
+                if ($row !== '' && preg_match(self::START_ERROR_RE, $row) === 1) return mb_substr($row, 0, 300);
+            }
+            // The failed line can also stand before a copy of the task that the agent put back into its input box.
+            for ($i = max(0, $last - 12); $i < $last; $i++) {
+                $row = $norm((string)$rows[$i]);
+                if ($row !== '' && preg_match(self::START_ERROR_RE, $row) === 1 && strpos(implode("\n", array_slice($rows, 0, $i)), $needle) !== false) return mb_substr($row, 0, 300);
+            }
+        }
+        return null;
+    }
+
+    /** #1391: how long the start waits for a task given at launch to show on the screen. */
+    public const START_WAIT_SECONDS = 30;
+
+    /**
+     * #1390 #1391: the check of a task that the agent took at launch. Wait until the task shows on the screen, then watch for an
+     * error. null when all is well or the screen cannot be read; else the kind ('error' or 'not_seen') and the row to quote.
+     *
+     * @return array{kind:string,line:string}|null
+     */
+    private static function launchPromptCheck(string $agentId, string $id, string $firstLine): ?array
+    {
+        $sleep = self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); };
+        $norm = static fn(string $s): string => trim((string)preg_replace('/[\s│|┃]+/u', ' ', $s));
+        $needle = mb_substr($norm($firstLine), 0, 24);
+        if ($needle === '') return null;
+        // Bounded by a count of reads, not by the clock: right after the start the screen is still empty, so an empty screen
+        // means "not drawn yet" and the start waits. A screen that stays empty the whole time gives no claim.
+        $screen = '';
+        $drawn = false;
+        for ($i = 0; $i <= intdiv(self::START_WAIT_SECONDS, 2); $i++) {
+            if ($i > 0) $sleep(2000);
+            $read = self::modelSwitchScreen($agentId, $id);
+            if (trim($read) === '') {
+                // No terminal session at all (not a blank one that is still starting): there is nothing to wait for.
+                if (self::$paneCapture === null && (string)(ProcessManager::findTmuxSessionForId($id)[0] ?? '') === '') return null;
+                continue;
+            }
+            $drawn = true;
+            $screen = $read;
+            if (strpos($norm($screen), $needle) !== false) {
+                $error = self::firstLineRejected($agentId, $id, $firstLine);
+                return $error === null ? null : ['kind' => 'error', 'line' => $error];
+            }
+        }
+        if (!$drawn) return null;
+        $rows = array_values(array_filter(array_map($norm, preg_split('/\R/u', $screen) ?: []), static fn(string $r): bool => $r !== ''));
+        $tail = implode(' / ', array_slice($rows, -3));
+        return ['kind' => 'not_seen', 'line' => mb_substr($tail !== '' ? $tail : '(an empty screen)', 0, 300)];
+    }
+
+    /** #1391: what the parent reads when the task does not show on the screen. Pure. */
+    public static function taskNotSeenNote(string $label, string $screenTail, string $firstLine): string
+    {
+        return $label . ': the task is not on the helper screen after ' . self::START_WAIT_SECONDS . ' seconds, so it does not run now. '
+            . 'The screen ends with: "' . $screenTail . '". It may wait for an answer to a question. '
+            . 'Read the screen with aicli_read_workspace_screen, answer or fix it with aicli_send_input, then send the task if it is not there: '
+            . $firstLine . ' Or close the helper with aicli_stop_workspace.';
+    }
+
+    /** #1390: what the parent reads when the agent rejected the first line. Plain words and the next step. Pure. */
+    public static function taskFailedNote(string $label, string $error, string $firstLine): string
+    {
+        return $label . ': the agent rejected its task, so the helper does not work now. It says: "' . $error . '". '
+            . 'Fix the cause first. A wrong model name is the usual cause: use the exact model id from the agent\'s own model list. '
+            . 'Then send the task again with aicli_send_input: ' . $firstLine . ' Or close the helper with aicli_stop_workspace and start a new one with the right model.';
+    }
+
+    /** #1390: the step that every start reply asks for. A parent must not report a helper as working before it did this. */
+    public const NEXT_STEP = 'In about one minute, read the screen of this workspace with aicli_read_workspace_screen. Check that it shows the model you chose and that it works on the task. If it shows an error, a question or an empty prompt, fix it or close it. Do not report it as working before you checked.';
+
     private static function firstLineVisible(string $agentId, string $id, string $firstLine): ?bool
     {
         (self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); })(1200);
@@ -1582,9 +1726,142 @@ class SpawnService
      * is ready. The wait is bounded; the call does not block longer than PANE_WAIT_SECONDS (or $waitSeconds, 0 for
      * one check). CommandApprovalService types an approved command line through this method too.
      */
+    /** #1388: keep a first line that the usage-limit hold refused, so the drain types it when the workspace has quota again. */
+    private static function queueHeldFirstLine(string $id, string $firstLine): bool
+    {
+        try {
+            if (self::$heldQueue !== null) return (bool)(self::$heldQueue)($id, $firstLine);
+            return !empty(QuotaHoldService::enqueue($id, $firstLine, true, 'agent', self::callerId())['queued']);
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /** #1388: what the caller of a start reads when the usage limit held the first line. Plain words, with the next step. Pure. */
+    public static function heldFirstLineNote(string $agentId, string $label, bool $queued, string $firstLine): string
+    {
+        $kept = $queued
+            ? 'The plugin keeps the task and types it by itself when the workspace has quota again.'
+            : 'The plugin could not keep the task. Send it again when the workspace has quota: ' . $firstLine;
+        if ($agentId !== 'opencode2') {
+            return $label . ': the agent is at its usage limit, so the task was not typed. ' . $kept;
+        }
+        return $label . ': the OpenCode Go usage limit is reached, so the task was not typed. ' . $kept
+            . ' To go on now, switch the helper to a model that has quota, for example a free one: call aicli_send_input with command:true and the text "'
+            . self::MODEL_SWITCH_EXAMPLE . '". The words after /models search the OpenCode 2 model list, and the first match is chosen.'
+            . ($queued ? ' The task is then typed within about a minute.' : '');
+    }
+
+    /** #1388: the example in the notes. The Free Models Router of OpenRouter is on another provider than OpenCode Go. */
+    public const MODEL_SWITCH_EXAMPLE = '/models Free Models Router';
+
+    /**
+     * #1388: switch an OpenCode 2 workspace to another model. Open the model list (ctrl+x m), type the search words, choose the first
+     * match with Enter, and check that the footer shows the new model. The usage-limit hold does not stop it, because a model of
+     * another provider is the way out of the limit. Text in the input box stays there.
+     *
+     * @return array{ok:bool,model?:string,before?:string,message:string}
+     */
+    public static function switchOpencode2Model(string $id, string $search): array
+    {
+        $agentId = 'opencode2';
+        $search = trim((string)preg_replace('/\s+/u', ' ', $search));
+        $words = array_values(array_filter(explode(' ', mb_strtolower($search)), static fn(string $w): bool => $w !== ''));
+        if ($words === []) return ['ok' => false, 'message' => 'Name the model to choose after /models, for example "' . self::MODEL_SWITCH_EXAMPLE . '".'];
+        $sleep = self::$sleeper ?? static function (int $ms): void { usleep($ms * 1000); };
+        $before = Opencode2ModelState::footerModel(self::modelSwitchScreen($agentId, $id));
+        if ($before === null) return ['ok' => false, 'message' => 'The OpenCode 2 status line is not on the screen, so the model was not changed. Try again in a few seconds.'];
+        if (self::modelListShown($agentId, $id)) return ['ok' => false, 'message' => 'A model list or dialog is already open in the workspace. Close it with aicli_send_input key:"Escape", then try again.'];
+        if ((self::modelSwitchStep($agentId, $id, 'list', '')['status'] ?? '') !== 'ok') return ['ok' => false, 'message' => 'The model list could not be opened.'];
+        $open = false;
+        for ($i = 0; $i < 5; $i++) {
+            $sleep(1000);
+            if (self::modelListShown($agentId, $id)) { $open = true; break; }
+        }
+        if (!$open) return ['ok' => false, 'message' => 'The model list did not open, so the model was not changed.'];
+        if ((self::modelSwitchStep($agentId, $id, 'text', $search)['status'] ?? '') !== 'ok') {
+            self::modelSwitchStep($agentId, $id, 'key', 'Escape');
+            return ['ok' => false, 'message' => 'The search words could not be typed, so the model was not changed.'];
+        }
+        $match = false;
+        for ($i = 0; $i < 3 && !$match; $i++) {
+            $sleep(1000);
+            foreach (preg_split('/\R/u', self::modelSwitchScreen($agentId, $id)) ?: [] as $row) {
+                $lower = mb_strtolower((string)$row);
+                if (preg_match('/\besc\s*$/u', $lower) === 1) continue;   // the search row itself
+                $all = true;
+                foreach ($words as $w) if (strpos($lower, $w) === false) { $all = false; break; }
+                if ($all) { $match = true; break; }
+            }
+        }
+        if (!$match) {
+            self::modelSwitchStep($agentId, $id, 'key', 'Escape');
+            return ['ok' => false, 'before' => $before, 'message' => 'No model in the OpenCode 2 list matches "' . $search . '". The model was not changed; it is still ' . $before . '.'];
+        }
+        self::modelSwitchStep($agentId, $id, 'key', 'Enter');
+        $after = null;
+        for ($i = 0; $i < 8; $i++) {
+            $sleep(1000);
+            $s = self::modelSwitchScreen($agentId, $id);
+            if (self::modelListIn($s)) continue;
+            $after = Opencode2ModelState::footerModel($s);
+            if ($after !== null && $after !== $before) break;
+        }
+        if ($after === null || self::modelListShown($agentId, $id)) {
+            return ['ok' => false, 'before' => $before, 'message' => 'The model list did not close after the choice. Check the workspace screen.'];
+        }
+        if (!Opencode2ModelState::footerUsable($after)) {
+            return ['ok' => false, 'before' => $before, 'model' => $after, 'message' => 'OpenCode 2 now shows "' . $after . '", which is not a usable model. Choose another one.'];
+        }
+        LogService::log("OpenCode 2 workspace $id switched its model from '$before' to '$after' (search '$search').", LogService::LOG_INFO, 'SpawnService');
+        return ['ok' => true, 'before' => $before, 'model' => $after, 'message' => 'The workspace now uses ' . $after . '.'];
+    }
+
+    /**
+     * #1388: the screen of the workspace now, as plain text. It changes between two calls.
+     *
+     * @phpstan-impure
+     */
+    private static function modelSwitchScreen(string $agentId, string $id): string
+    {
+        try {
+            return self::$paneCapture !== null ? (string)(self::$paneCapture)($agentId, $id) : TmuxService::plainPaneText(TmuxService::capturePaneRaw($agentId, $id));
+        } catch (\Throwable $e) {
+            return '';
+        }
+    }
+
+    /** #1388: true when the text shows the OpenCode 2 model list. Pure. */
+    private static function modelListIn(string $screen): bool
+    {
+        return preg_match('/\bSearch models\b|\bconnect\s+integration\b/iu', $screen) === 1;
+    }
+
+    /**
+     * #1388: true when the OpenCode 2 model list is on the screen now.
+     *
+     * @phpstan-impure
+     */
+    private static function modelListShown(string $agentId, string $id): bool
+    {
+        return self::modelListIn(self::modelSwitchScreen($agentId, $id));
+    }
+
+    /** #1388: one step of the model switch, with the origin that the usage-limit hold lets pass. */
+    private static function modelSwitchStep(string $agentId, string $id, string $action, string $arg): array
+    {
+        if (self::$modelSwitchSender !== null) return (array)(self::$modelSwitchSender)($agentId, $id, $action, $arg);
+        return TmuxService::asOrigin('model-switch', static function () use ($agentId, $id, $action, $arg): array {
+            if ($action === 'list') return TmuxService::openOpencode2ModelList($agentId, $id);
+            if ($action === 'text') return TmuxService::sendSpecialKey($agentId, $id, '', $arg);
+            return TmuxService::sendSpecialKey($agentId, $id, $arg);
+        });
+    }
+
     public static function typeFirstLine(string $agentId, string $id, string $firstLine = self::FIRST_LINE, ?int $waitSeconds = null, bool $closeReleaseNotes = false, ?array $expect = null): bool
     {
         self::$modelRefused = null;
+        self::$heldRefused = null;
         $wait = $waitSeconds ?? self::$paneWaitSeconds ?? self::PANE_WAIT_SECONDS;
         $start = self::now();
         // #1288: with an expected model, the pane may also wait for the footer to show it.
@@ -1645,6 +1922,8 @@ class SpawnService
                 $res = self::$paneTyper !== null
                     ? (self::$paneTyper)($agentId, $id, $firstLine, true)
                     : TmuxService::pasteAndConfirm($agentId, $id, $firstLine, true);
+                // #1388: the usage-limit hold refused the text. That is not "the pane was not ready": the caller says why.
+                if (($res['status'] ?? '') === 'held_quota' || ($res['reason'] ?? '') === 'quota-hold') self::$heldRefused = $res;
                 return ($res['status'] ?? '') === 'ok';
             }
             $sleep(1000);
@@ -2660,6 +2939,7 @@ class SpawnService
         $mode = AgentLaunchProfile::trustMode($agentId);
         if ($mode === 'codex_toml') CodexTrustService::untrustWorktree($wt);
         elseif ($mode === 'claude_json') ClaudeTrustService::untrustWorktree($wt);
+        elseif ($mode === 'muse_json') MuseTrustService::untrustWorktree($wt);
     }
 
     /**

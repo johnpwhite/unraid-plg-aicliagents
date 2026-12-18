@@ -164,6 +164,22 @@ final class Opencode2ModelState
     }
 
     /** #1341: whether a footer text names a model that can run. OpenCode 2 marks one it does not know "(unavailable)". */
+    /** #1388: the provider labels that the footer shows after the model name, longest first, and their provider ids. */
+    private const FOOTER_PROVIDERS = ['OpenCode Go' => 'opencode-go', 'OpenCode API' => 'opencode', 'OpenCode Zen' => 'opencode', 'OpenRouter' => 'openrouter', 'OpenCode' => 'opencode'];
+
+    /**
+     * #1388: the provider id of the model that the footer shows ("DeepSeek V4.1 Flash 1214 OpenCode Go · max" gives "opencode-go"), or ''
+     * when the label is not known. Pure.
+     */
+    public static function footerProvider(string $footer): string
+    {
+        $text = trim((string)preg_replace('/\s*·\s*\S+\s*$/u', '', trim($footer)));
+        foreach (self::FOOTER_PROVIDERS as $label => $id) {
+            if ($text === $label || str_ends_with($text, ' ' . $label)) return $id;
+        }
+        return '';
+    }
+
     public static function footerUsable(string $footer): bool
     {
         return preg_match('/\(unavailable\)|No (?:model|provider) selected|Connect a provider/i', $footer) !== 1;

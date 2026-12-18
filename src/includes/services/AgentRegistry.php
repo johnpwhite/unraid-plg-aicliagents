@@ -1399,6 +1399,9 @@ class AgentRegistry {
                     'effort'     => ['flag' => '--reasoning-effort {effort}', 'values' => ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
                     'unattended' => ['flags' => '--yolo', 'needs_setting' => 'spawn_allow_unattended'],
                     'prompt'     => ['mode' => 'positional'],
+                    // R20 (#1391): Muse Code asks "Do you trust this workspace?" for a new folder. The spawn tool sets
+                    // projects[<worktree>].decision = "trusted" in ~/.config/muse/trust.json (MuseTrustService) for a worktree it made.
+                    'trust'      => ['mode' => 'muse_json'],
                 ],
             ],
 

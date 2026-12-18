@@ -751,7 +751,27 @@ you started a sub-agent less than 10 seconds ago.
 The reply has `taskDelivery`. `initial_prompt` means the agent took the first
 prompt at launch. `pane_input` means the plugin typed it when the pane was
 ready. `pane_input_pending` means the pane was not ready in time: send the
-first line with `aicli_send_input`, as the reply says.
+first line with `aicli_send_input`, as the reply says. `held_quota` means the
+agent is at its usage limit: the plugin keeps the task and types it when the
+workspace has quota. For an OpenCode 2 helper at the OpenCode Go limit, switch
+it to a model with quota, for example a free one: `aicli_send_input` with
+`command:true` and the text `/models Free Models Router`. The words after
+`/models` search the model list; the first match is chosen. `task_failed`
+means the agent answered the task with an error (the note quotes it); a wrong
+model name is the usual cause. `task_not_seen` means the task is not on the
+helper screen after 30 seconds, for example behind a question; the note quotes
+the screen. Read it and answer.
+
+**After every start, check the helper yourself. This is required.**
+1. Wait about one minute.
+2. Read its screen with `aicli_read_workspace_screen`.
+3. Check the model in the status line. It must be the model you chose.
+4. Check that it works on the task: no error, no question, no empty prompt.
+5. If not, fix it (`aicli_send_input`) or close it (`aicli_stop_workspace`).
+6. Only then report the helper as working. The reply field `nextStep` says the same.
+
+Give a model id exactly as the agent's own model list writes it (for example
+`muse-spark-1.3`, not `spark-1.3`). Do not guess a model id.
 
 Start and stop: `aicli_start_workspace` (CLI: `start-workspace <id>`) starts a
 closed workspace, and `aicli_stop_workspace` (CLI: `stop-workspace <id>`) closes

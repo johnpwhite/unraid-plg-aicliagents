@@ -26,7 +26,8 @@ final class QuotaHoldService
     public const VERDICT_TIMEOUT_SECONDS = 600;       // 10 minutes
     public const VERDICT_MIN_WAIT_SECONDS = 20;       // the agent needs a moment to answer the probe
     public const STUCK_PROBE_HOLD_SECONDS = 900;      // 15 minutes
-    public const ORIGINS_THAT_PASS = ['person', 'probe', 'drain'];
+    /** #1388: 'model-switch' is the model switch of an OpenCode 2 helper. It is the way out of a usage limit, so the hold lets it pass. */
+    public const ORIGINS_THAT_PASS = ['person', 'probe', 'drain', 'model-switch'];
     public const MEMO_SECONDS = 3;
     public const DRAIN_MAX_TRIES = 5;
 
@@ -143,7 +144,10 @@ final class QuotaHoldService
                 if ($probed !== null) return $probed;
             } else {
                 if (!FeatureSwitches::enabled('quota')) return null;
-                $model = self::modelOf($workspaceId);
+                // #1388: the footer of an OpenCode 2 workspace shows the model it uses now. It comes first: the stored row of its
+                // own Go limit names the Go provider, and a workspace switched to another provider (a free model) is not held.
+                $model = $agentId === 'opencode2' ? self::footerProviderModel($workspaceId) : '';
+                if ($model === '') $model = self::modelOf($workspaceId);
                 $limit = QuotaDetectionService::activeLimit($agentId, $now, null, null, null, $model);
                 if ($limit !== null) return $limit;
                 $due = self::dueProbeLimit($agentId, $workspaceId, $now);
@@ -163,6 +167,23 @@ final class QuotaHoldService
     }
 
     /** The model (or "provider/") that scopes an OpenCode style limit to the provider of this workspace. */
+    /** @var callable|null fn(string $workspaceId): ?string. #1388: replaces the read of the OpenCode 2 footer. */
+    public static $footerProbe = null;
+
+    /** #1388: "<provider>/" for the model that the OpenCode 2 footer shows, or '' when it cannot be read or the provider is not known. */
+    private static function footerProviderModel(string $workspaceId): string
+    {
+        try {
+            $footer = self::$footerProbe !== null
+                ? (self::$footerProbe)($workspaceId)
+                : Opencode2ModelState::footerModel(TmuxService::plainPaneText(TmuxService::capturePaneRaw('opencode2', $workspaceId)));
+        } catch (\Throwable $e) {
+            return '';
+        }
+        $provider = $footer === null ? '' : Opencode2ModelState::footerProvider($footer);
+        return $provider === '' ? '' : $provider . '/';
+    }
+
     private static function modelOf(string $workspaceId): string
     {
         foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $s) {

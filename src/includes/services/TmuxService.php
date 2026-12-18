@@ -581,6 +581,21 @@ class TmuxService {
      *
      * @return array{status:string,message?:string,key?:string,count?:int}
      */
+    /**
+     * #1388: open the model list of OpenCode 2 with its own key pair, ctrl+x then m (the key that its usage-limit message names).
+     * It works when the input box holds text, and it keeps that text. Only for OpenCode 2; no other key pair is sent here.
+     *
+     * @return array{status:string,message?:string}
+     */
+    public static function openOpencode2ModelList(string $agentId, string $sessionId): array {
+        if ($agentId !== 'opencode2') return ['status' => 'error', 'message' => 'Only OpenCode 2 has this model list'];
+        [$name, $sock] = self::resolveSession($agentId, $sessionId);
+        if ($name === '') return ['status' => 'error', 'message' => 'Session not found'];
+        $r = self::runTmuxAt($sock, ['send-keys', '-t', $name, 'C-x', 'm']);
+        if (($r['rc'] ?? -1) !== 0) return ['status' => 'error', 'message' => 'tmux send-keys failed'];
+        return ['status' => 'ok'];
+    }
+
     public static function sendKey(string $agentId, string $sessionId, string $key, int $count = 1): array {
         if (!in_array($key, self::ALLOWED_SEND_KEYS, true)) {
             return ['status' => 'error', 'message' => "Key '$key' is not allowed"];

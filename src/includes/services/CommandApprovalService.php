@@ -68,6 +68,16 @@ class CommandApprovalService
         return ['line' => $line];
     }
 
+    /**
+     * #1388: "/models <words>" to an OpenCode 2 helper is a model switch: the plugin opens the model list, searches for the words and
+     * chooses the first match. The words, or null when the line is not a model switch. Pure.
+     */
+    public static function modelSwitchSearch(string $agentId, string $line): ?string
+    {
+        if ($agentId !== 'opencode2') return null;
+        return preg_match('~^/models?\s+(\S.{0,119})$~uD', trim($line), $m) === 1 ? trim($m[1]) : null;
+    }
+
     /** R2: the first word when the line starts with "/", else the whole line. */
     public static function commandKey(string $line): string
     {
@@ -115,6 +125,15 @@ class CommandApprovalService
             $rule = self::findRule($record, $caller, $key);
             if ($rule !== null) {
                 if (!$gapOpen()) return ['error' => "Typed into workspace '$name' too recently. Wait a few seconds and try again."];
+                // #1388: a model switch is the way out of a usage limit, so the hold does not stop it.
+                $switch = self::modelSwitchSearch($agentId, $line);
+                if ($switch !== null) {
+                    $r = SpawnService::switchOpencode2Model($targetId, $switch);
+                    self::record($r['ok'] ? 'typed' : 'failed', $targetId, $agentId, $name, $caller, $line, $key, ['viaRule' => true] + ($r['ok'] ? [] : ['reason' => $r['message']]));
+                    if ($r['ok']) self::markRuleUsed($targetId, $caller, $key);
+                    return ['workspaceId' => $targetId, 'delivered' => $r['ok'], 'deferred' => false, 'command' => true, 'viaRule' => true, 'modelSwitch' => true,
+                        'model' => $r['model'] ?? null, 'reason' => $r['message'] . ($r['ok'] ? ' A task that waited for the usage limit is typed by itself within about a minute.' : ''), 'chars' => mb_strlen($line)];
+                }
                 // QUOTA_INJECTION_HOLD.md: say that the gate held it, not that the pane was busy. The command is not kept.
                 $held = QuotaHoldService::refusal($targetId, $agentId);
                 if ($held !== null) {
@@ -279,6 +298,14 @@ class CommandApprovalService
             if ($mode === 'always' && !self::saveRule($targetId, $caller, $key)) {
                 self::record('failed', $targetId, $agentId, $name, $caller, $line, $key, ['reason' => 'The rule could not be saved.']);
                 return ['error' => 'The rule could not be saved, so nothing was typed. Try again.'];
+            }
+            $switch = self::modelSwitchSearch($agentId, $line);
+            if ($switch !== null) {
+                // #1388: the model switch of an OpenCode 2 helper, after a person allowed it.
+                $r = SpawnService::switchOpencode2Model($targetId, $switch);
+                self::record($r['ok'] ? 'typed' : 'failed', $targetId, $agentId, $name, $caller, $line, $key, ['mode' => $mode] + ($r['ok'] ? [] : ['reason' => $r['message']]));
+                if (!$r['ok']) return ['error' => $r['message'] . ($mode === 'always' ? ' The rule is saved.' : '')];
+                return ['typed' => true, 'mode' => $mode, 'finishText' => 'switched ' . $name . ' to ' . ($r['model'] ?? 'another model')];
             }
             if (!SpawnService::typeFirstLine($agentId, $targetId, $line)) {
                 self::record('failed', $targetId, $agentId, $name, $caller, $line, $key, ['reason' => 'The pane was not ready.']);
