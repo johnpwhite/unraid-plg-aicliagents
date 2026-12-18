@@ -482,6 +482,7 @@ Each feature that is not core has one switch on the Configuration tab. A switch 
 | **Watch for usage limit messages** | Automatic continue | On | No |
 | **Allow ssh launch links** | SSH keys | On | No |
 | **Open and edit files** | Workspace tools | On | No |
+| **Chat view** | Workspace tools | Off | No |
 | **Upload files and paste images** | Workspace tools | On | No |
 | **Keep favourite workspaces** | Workspace tools | On | No |
 | **Export and import workspaces** | Workspace tools | On | No |
@@ -841,6 +842,7 @@ For a Codex workspace, choose **Rights and protections**, then open **Agent righ
 <summary>Change history</summary>
 
 - **2026-12-18** — New setting **Commands a parent may send its sub-agents** (All, Safe commands only, Ask every time, None), with a choice for each workspace. Spec `docs/specs/HELPER_COMMAND_APPROVAL_LEVEL.md`, issue #1393.
+- **2026-12-18** — New switch **Chat view** (Workspace tools), Off by default. Spec `docs/specs/WEB_CHAT_VIEW.md`.
 - **2026-12-18** — **Allow permission answers from chat** now refers to the chat page, which is available from **Open chat** in the workspace menu. Spec `docs/specs/WEB_CHAT_VIEW.md`.
 - **2026-12-17** — The Activity tray choices of one workspace have their own menu entry, **Activity tray notices…**; they left **Agent rights and limits…**. Spec `docs/specs/NOTICE_TRAY_SETTINGS.md`, issue #1342.
 - **2026-12-17** — A scheduled continue is now called a wake-up: **Allow scheduled wake-ups** and **Set a wake-up…**. Spec `docs/specs/SCHEDULED_CONTINUE.md`, issue #1348.

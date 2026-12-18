@@ -420,6 +420,9 @@ HTML,
     'file-editor-enabled' => <<<'HTML'
 <p>Lets you open a file from a terminal link or the file list, and edit it. Off refuses the file editor and hides its buttons.</p>
 HTML,
+    'webchat-enabled' => <<<'HTML'
+<p>Lets you open a workspace as a chat page that works well on a phone. Choose <b>Open chat</b> in the workspace menu. Off hides Open chat and refuses the chat page. Messages that wait in the chat queue are kept and are not typed while it is off.</p>
+HTML,
     'upload-enabled' => <<<'HTML'
 <p>Lets you send a file to a workspace, or paste an image into it. Off refuses uploads and hides the upload buttons. The size limit is in General.</p>
 HTML,

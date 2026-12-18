@@ -208,6 +208,7 @@ final class ProtectionChangeRecorder {
         'ssh_links_enabled'             => 'Ssh launch links',
         'file_editor_enabled'           => 'File editor',
         'upload_enabled'                => 'Upload',
+        'webchat_enabled'               => 'Chat view',
         'favourites_enabled'            => 'Favourites',
         'workspace_bundle_enabled'      => 'Workspace export and import',
         'backup_enabled'                => 'Home backup',

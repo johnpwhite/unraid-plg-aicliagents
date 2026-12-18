@@ -151,6 +151,10 @@ final class PersonPromptQueueService
     /** Drain pending queues from the supervisor. This entry point is system-only. */
     public function drainAllPending(): array
     {
+        // WEB_CHAT_VIEW.md: the switch "Chat view" is off, so no queued chat message is typed (the queue is kept).
+        if (!FeatureSwitches::enabled('webchat')) {
+            return ['status' => 'off', 'checked' => 0];
+        }
         try {
             $actor = ($this->actorLookup)();
         } catch (\Throwable) {

@@ -54,6 +54,8 @@ If the browser blocks clipboard access, a **Paste into Terminal** box opens. Pas
 
 ### Chat view
 
+The chat view is off until you turn it on: Settings, **Workspace tools**, **Chat view**, On. While it is off, **Open chat** is hidden, and a chat link opens the terminal.
+
 1. Open the workspace's **...** menu in the drawer and press **Open chat**. This opens the conversation for that workspace. It does not start the agent.
 2. Read the messages. The page shows messages in time order. For Claude Code, Codex and OpenCode 2 it shows your questions and the agent's finished replies; a reply shows when the agent has finished writing it. A long conversation opens at its newest messages. For other agents the page shows screen text with the heading **Current terminal screen**, and says that it is not the full conversation.
 3. To send a message, enter it under **Message** and press **Send**. The page shows **Queued** while it waits and **Sent to workspace** after delivery.
@@ -269,6 +271,7 @@ When the plugin types a fixed notice into an agent (for example, a Relay notice)
 <details>
 <summary>Change history</summary>
 
+- **2026-12-18** — The chat view has its own switch, **Chat view** in Workspace tools, and it is Off by default. Spec `docs/specs/WEB_CHAT_VIEW.md`.
 - **2026-12-18** — A long conversation in the Chat view opens at its newest messages, and a Codex chat shows new replies after it has caught up. Spec `docs/specs/WEB_CHAT_VIEW.md`, issues #1386 and #1387.
 - **2026-12-17** — The Chat view shows the real conversation of an OpenCode 2 workspace, not only its terminal screen. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1385.
 - **2026-12-17** — The workspace menu opens the new Chat view. Messages show delivery state, and **Open terminal** returns to the same workspace. Spec `docs/specs/WEB_CHAT_VIEW.md`, issues #1330–#1333.

@@ -2191,6 +2191,14 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <?=aicli_help_panel('file-editor-enabled')?>
                         </dd>
+                        <dt>Chat view <?=aicli_help_btn('webchat-enabled', 'Chat view')?></dt>
+                        <dd>
+                            <select name="webchat_enabled" aria-label="Chat view" data-testid="webchat-enabled" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['webchat_enabled'] ?? '0', "1", _('On'))?>
+                                <?=mk_option($config['webchat_enabled'] ?? '0', "0", _('Off (default)'))?>
+                            </select>
+                            <?=aicli_help_panel('webchat-enabled')?>
+                        </dd>
                         <dt>Upload files and paste images <?=aicli_help_btn('upload-enabled', 'Upload files and paste images')?></dt>
                         <dd>
                             <select name="upload_enabled" aria-label="Upload files and paste images" style="width: 100%;" <?=$autoSave?>>
