@@ -334,6 +334,14 @@ HTML,
     'spawn-unattended' => <<<'HTML'
 <p>Lets a sub-agent run without asking you for permission, for example Codex without its sandbox. This works only in a worktree that the plugin made. Off by default, because it lowers the protection of the agent.</p>
 HTML,
+    'spawn-command-level' => <<<'HTML'
+<p>What a parent workspace may send its own sub-agents as a command without asking you. A command is a line that the sub-agent's agent runs itself, for example <code>/models Free Models Router</code>. An answer to a question on the sub-agent's screen is also a command. Normal messages from a parent never ask.</p>
+<ul><li><b>All</b>: every command is typed at once.</li>
+<li><b>Safe commands only</b> (recommended): three kinds of command are typed at once. A model or effort switch: <code>/models</code>, <code>/model</code>, <code>/effort</code>. A view that only reads: <code>/help</code>, <code>/status</code>, <code>/usage</code>, <code>/cost</code>, <code>/context</code>. The answer "trust" to the folder question of Muse Code, Codex or Claude Code, for a folder that the plugin made. Every other command asks you in the Activity tray.</li>
+<li><b>Ask every time</b>: every command asks you, unless you chose Always allow for it before.</li>
+<li><b>None</b>: every command is refused at once.</li></ul>
+<p>A workspace can have its own choice in its menu, Rights and protections; it covers every sub-agent it starts. A sub-agent that starts its own sub-agents never gets more than its parent. Only a person can change it, on this page or in the workspace menu.</p>
+HTML,
     'notebook-enabled' => <<<'HTML'
 <p>The Notebook is the drawer beside the terminal where an agent puts pages for you. Off hides the drawer and refuses the tools. Nothing is deleted.</p>
 HTML,

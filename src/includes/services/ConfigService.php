@@ -350,6 +350,8 @@ class ConfigService {
             // SETTINGS_2026_11.md S7: automatic continue for a workspace, S11: sub-agent kinds, S12: extra guard folders.
             'spawn_allowed_agents'                 => '',
             'spawn_allow_nested'                   => '0',
+            // HELPER_COMMAND_APPROVAL_LEVEL.md (#1393): all, safe, ask or none.
+            'spawn_command_level'                  => 'safe',
             'guard_extra_folders'                  => '',
             'guard_ignore_folders'                 => '',
             // HUMAN_ACTOR_IDENTITY.md: the name shown after the Unraid login in the records of who acted,
@@ -1023,6 +1025,7 @@ class ConfigService {
             if (array_key_exists($k, $newConfig)) $newConfig[$k] = ((string)$newConfig[$k] === '0') ? '0' : '1';
         }
         if (array_key_exists('spawn_allow_nested', $newConfig)) $newConfig['spawn_allow_nested'] = ((string)$newConfig['spawn_allow_nested'] === '1') ? '1' : '0';
+        if (array_key_exists(HelperCommandLevel::CONFIG_KEY, $newConfig)) $newConfig[HelperCommandLevel::CONFIG_KEY] = HelperCommandLevel::normalize($newConfig[HelperCommandLevel::CONFIG_KEY]);
         if (array_key_exists('relay_retention_days', $newConfig)) {
             $newConfig['relay_retention_days'] = in_array((string)$newConfig['relay_retention_days'], ['0', '7', '30', '60', '180'], true) ? (string)$newConfig['relay_retention_days'] : '60';
         }

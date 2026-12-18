@@ -794,6 +794,7 @@ class AdminService {
             'spawn_on_timeout'             => ['group' => 'spawn', 'description' => 'What happens when a sub-agent passes its time limit: notify (default) tells the parent, stop closes it and keeps its worktree, close closes it. Changes only on the Settings page.'],
             'spawn_allowed_agents'         => ['group' => 'spawn', 'description' => 'The agent kinds that may run as sub-agents, as a comma list of agent ids. Empty (default) allows every installed agent. Changes only on the Settings page.'],
             'spawn_allow_nested'           => ['group' => 'spawn', 'description' => 'Let a sub-agent start its own sub-agents: 1 allows it, 0 is off (default). Changes only on the Settings page.'],
+            'spawn_command_level'          => ['group' => 'spawn', 'description' => 'Commands a parent may send its sub-agents without asking the person: all, safe (default: a model or effort switch, a read-only view, or the trust answer for a folder the plugin made), ask (every command asks) or none (every command is refused). Changes only on the Settings page.'],
         ] + FeatureSwitches::settingDescriptions(); // FEATURE_SWITCHES.md (#1010): the switches of the non-core features
     }
 
@@ -2189,6 +2190,7 @@ class AdminService {
         'relay_gate_sampling_enabled'     => ['kind' => 'flag_off'],
         'auto_continue_on_restart'        => ['kind' => 'flag_off'],
         'quota_injection_hold'            => ['kind' => 'rank', 'order' => ['0', '1']],
+        // #1393 (HELPER_COMMAND_APPROVAL_LEVEL.md): from the loosest to the strictest.
         'upload_max_bytes'                => ['kind' => 'lower', 'zero_is_unlimited' => true],
         'transient_error_max_continues'   => ['kind' => 'lower'],
         'transient_error_continue'        => ['kind' => 'rank', 'order' => ['all', 'recommended', 'off']],

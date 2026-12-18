@@ -87,6 +87,8 @@ class SpawnService
         'spawn_on_timeout' => 'notify',
         'spawn_allowed_agents' => '',
         'spawn_allow_nested' => '0',
+        // HELPER_COMMAND_APPROVAL_LEVEL.md (#1393): how much a parent may send its sub-agents as a command without asking.
+        'spawn_command_level' => 'safe',
     ];
 
     /** Pane reasons (PaneInputRules ids) that mean "the agent waits for an answer to a question". */
@@ -1822,6 +1824,15 @@ class SpawnService
      *
      * @phpstan-impure
      */
+    /**
+     * #1393: the plain text of a workspace screen now ('' when it cannot be read).
+     * @phpstan-impure
+     */
+    public static function screenOf(string $agentId, string $id): string
+    {
+        return self::modelSwitchScreen($agentId, $id);
+    }
+
     private static function modelSwitchScreen(string $agentId, string $id): string
     {
         try {

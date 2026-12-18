@@ -2131,6 +2131,18 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <select name="spawn_allow_nested" aria-label="Let a sub-agent start its own sub-agents" data-testid="spawn-allow-nested" style="width: 100%;" <?=$autoSave?>><?=mk_option($config['spawn_allow_nested'] ?? '0', '1', _('On'))?><?=mk_option($config['spawn_allow_nested'] ?? '0', '0', _('Off (default)'))?></select>
                             <?=aicli_help_panel('spawn-allow-nested')?>
                         </dd>
+
+                        <?php /* HELPER_COMMAND_APPROVAL_LEVEL.md (#1393): the server default; a workspace may choose its own in its menu, Rights and protections. All asks first (a weaker protection). */ ?>
+                        <dt>Commands a parent may send its sub-agents <?=aicli_help_btn('spawn-command-level', 'Commands a parent may send its sub-agents')?></dt>
+                        <dd>
+                            <select name="spawn_command_level" data-aicli-weaker="all" data-aicli-protection="Commands a parent may send its sub-agents" data-aicli-confirm-text="A parent workspace can then send every command to its sub-agents without asking you, also commands that clear a sub-agent's conversation or change its settings." aria-label="Commands a parent may send its sub-agents" data-testid="spawn-command-level" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['spawn_command_level'] ?? 'safe', 'all', _('All'))?>
+                                <?=mk_option($config['spawn_command_level'] ?? 'safe', 'safe', _('Safe commands only (recommended)'))?>
+                                <?=mk_option($config['spawn_command_level'] ?? 'safe', 'ask', _('Ask every time'))?>
+                                <?=mk_option($config['spawn_command_level'] ?? 'safe', 'none', _('None'))?>
+                            </select>
+                            <?=aicli_help_panel('spawn-command-level')?>
+                        </dd>
                     </dl>
             <?=aicli_card_close()?>
 

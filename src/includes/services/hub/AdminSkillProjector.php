@@ -614,8 +614,14 @@ in OpenCode 2, pass `command:true` (CLI: `--command`). The plugin types the line
 it is, with NO parent tag, so the agent reads it as its own command. A command is
 one line of up to 300 characters, and it cannot use `force`, `enter:false` or
 `answerPrompt`. Send a command only because the person in this session asked for
-it. Nothing is typed at once, unless the person saved an Always allow rule for you
-and that command. The call returns `status:"pending_approval"` with an `opId`; the
+it. The person's setting "Commands a parent may send its sub-agents" decides what
+happens: with All, every command is typed at once; with Safe commands only (the
+default), a model or effort switch (`/models`, `/model`, `/effort`), a read-only view
+(`/help`, `/status`, `/usage`, `/cost`, `/context`) or the trust answer for a folder the
+plugin made is typed at once; with None, every command is refused. The reply says
+which (`viaLevel`, `reason`). Otherwise nothing is typed at once, unless the person
+saved an Always allow rule for you and that command. The call returns
+`status:"pending_approval"` with an `opId`; the
 person then sees Allow once, Always allow and Block in the Activity tray, and has 30
 minutes to answer. Do not poll the tray: the answer arrives in the event ledger as
 `workspace.command` with an `outcome` of typed, blocked, failed or expired.

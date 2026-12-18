@@ -122,38 +122,75 @@ class CommandApprovalService
             }
 
             $key = self::commandKey($line);
-            $rule = self::findRule($record, $caller, $key);
-            if ($rule !== null) {
-                if (!$gapOpen()) return ['error' => "Typed into workspace '$name' too recently. Wait a few seconds and try again."];
-                // #1388: a model switch is the way out of a usage limit, so the hold does not stop it.
-                $switch = self::modelSwitchSearch($agentId, $line);
-                if ($switch !== null) {
-                    $r = SpawnService::switchOpencode2Model($targetId, $switch);
-                    self::record($r['ok'] ? 'typed' : 'failed', $targetId, $agentId, $name, $caller, $line, $key, ['viaRule' => true] + ($r['ok'] ? [] : ['reason' => $r['message']]));
-                    if ($r['ok']) self::markRuleUsed($targetId, $caller, $key);
-                    return ['workspaceId' => $targetId, 'delivered' => $r['ok'], 'deferred' => false, 'command' => true, 'viaRule' => true, 'modelSwitch' => true,
-                        'model' => $r['model'] ?? null, 'reason' => $r['message'] . ($r['ok'] ? ' A task that waited for the usage limit is typed by itself within about a minute.' : ''), 'chars' => mb_strlen($line)];
-                }
-                // QUOTA_INJECTION_HOLD.md: say that the gate held it, not that the pane was busy. The command is not kept.
-                $held = QuotaHoldService::refusal($targetId, $agentId);
-                if ($held !== null) {
-                    return ['workspaceId' => $targetId, 'delivered' => false, 'deferred' => true, 'held' => true, 'command' => true, 'reset_at' => $held['reset_at'],
-                        'reason' => 'The agent is at its usage limit, so nothing was typed. The command is not kept. Send it again after the limit clears.', 'chars' => mb_strlen($line)];
-                }
-                if (!SpawnService::typeFirstLine($agentId, $targetId, $line, 0)) {
-                    self::record('failed', $targetId, $agentId, $name, $caller, $line, $key, ['viaRule' => true, 'reason' => 'The pane was not ready.']);
-                    return ['workspaceId' => $targetId, 'delivered' => false, 'deferred' => true, 'command' => true,
-                        'reason' => 'The workspace is not ready for input now. Nothing was typed. Try again later.', 'chars' => mb_strlen($line)];
-                }
-                self::markRuleUsed($targetId, $caller, $key);
-                self::record('typed', $targetId, $agentId, $name, $caller, $line, $key, ['viaRule' => true]);
-                return ['workspaceId' => $targetId, 'delivered' => true, 'deferred' => false, 'forced' => false, 'command' => true,
-                    'viaRule' => true, 'chars' => mb_strlen($line)];
+            // HELPER_COMMAND_APPROVAL_LEVEL.md (#1393): the level of the parent decides first. None refuses, All types,
+            // Safe types a command on the safe list; everything else goes on to the saved rules and the person.
+            $level = HelperCommandLevel::levelFor($caller, static fn(string $id): ?array => SpawnService::findRecord($id), SpawnService::settings());
+            if ($level === 'none') {
+                self::record('blocked', $targetId, $agentId, $name, $caller, $line, $key, ['by' => 'level-none']);
+                return ['error' => 'Refused: the setting "Commands a parent may send its sub-agents" is None for your workspace, so you cannot send a command to '
+                    . "'$name'. Nothing was typed. Send a normal message without command, or ask the person to change the setting."];
             }
-            return self::propose($targetId, $record, $caller, $line, $key);
+            $safeWhy = null;
+            if ($level === 'safe') $safeWhy = HelperCommandLevel::safeReason($agentId, $line, $record, SpawnService::screenOf($agentId, $targetId));
+            if ($level === 'all' || $safeWhy !== null) {
+                $why = $level === 'all' ? 'the level All lets you send every command to your helpers' : "the level Safe commands only allows it: $safeWhy";
+                return self::typeNow($targetId, $agentId, $name, $caller, $line, $key, ['by' => 'level-' . $level], $gapOpen, 'Typed without asking the person: ' . $why . '.');
+            }
+            $rule = self::findRule($record, $caller, $key);
+            if ($rule !== null) return self::typeNow($targetId, $agentId, $name, $caller, $line, $key, ['viaRule' => true], $gapOpen, '');
+            $pending = self::propose($targetId, $record, $caller, $line, $key);
+            if (($pending['status'] ?? '') === 'pending_approval') {
+                $pending['reason'] = $level === 'safe'
+                    ? "Waits for the person: \"$key\" is not a safe command (the setting \"Commands a parent may send its sub-agents\" is Safe commands only)."
+                    : 'Waits for the person: the setting "Commands a parent may send its sub-agents" is Ask every time.';
+            }
+            return $pending;
         } catch (\Throwable $e) {
             return ['error' => 'The command could not be sent: ' . SpawnService::safeText($e->getMessage(), 300)];
         }
+    }
+
+    /**
+     * Type one command now, without a person: because of a saved rule (`viaRule`) or the parent's level (`by`). The
+     * model switch, the usage-limit hold and the pane readiness apply the same way to both.
+     *
+     * @param array<string,mixed> $via ['viaRule' => true] or ['by' => 'level-all' | 'level-safe']
+     * @param callable():bool $gapOpen
+     * @return array<string,mixed>
+     */
+    private static function typeNow(string $targetId, string $agentId, string $name, string $caller, string $line, string $key, array $via, callable $gapOpen, string $why): array
+    {
+        $viaRule = !empty($via['viaRule']);
+        $tail = $viaRule ? ['viaRule' => true] : ['viaLevel' => substr((string)$via['by'], 6)];
+        $done = function (bool $ok) use ($viaRule, $targetId, $caller, $key): void {
+            if ($ok && $viaRule) self::markRuleUsed($targetId, $caller, $key);
+        };
+        if (!$gapOpen()) return ['error' => "Typed into workspace '$name' too recently. Wait a few seconds and try again."];
+        $extra = $via + ($why !== '' ? ['why' => $why] : []);
+        // #1388: a model switch is the way out of a usage limit, so the hold does not stop it.
+        $switch = self::modelSwitchSearch($agentId, $line);
+        if ($switch !== null) {
+            $r = SpawnService::switchOpencode2Model($targetId, $switch);
+            self::record($r['ok'] ? 'typed' : 'failed', $targetId, $agentId, $name, $caller, $line, $key, $extra + ($r['ok'] ? [] : ['reason' => $r['message']]));
+            $done($r['ok']);
+            return ['workspaceId' => $targetId, 'delivered' => $r['ok'], 'deferred' => false, 'command' => true] + $tail + ['modelSwitch' => true,
+                'model' => $r['model'] ?? null, 'reason' => trim($why . ' ' . $r['message'] . ($r['ok'] ? ' A task that waited for the usage limit is typed by itself within about a minute.' : '')), 'chars' => mb_strlen($line)];
+        }
+        // QUOTA_INJECTION_HOLD.md: say that the gate held it, not that the pane was busy. The command is not kept.
+        $held = QuotaHoldService::refusal($targetId, $agentId);
+        if ($held !== null) {
+            return ['workspaceId' => $targetId, 'delivered' => false, 'deferred' => true, 'held' => true, 'command' => true, 'reset_at' => $held['reset_at'],
+                'reason' => 'The agent is at its usage limit, so nothing was typed. The command is not kept. Send it again after the limit clears.', 'chars' => mb_strlen($line)];
+        }
+        if (!SpawnService::typeFirstLine($agentId, $targetId, $line, 0)) {
+            self::record('failed', $targetId, $agentId, $name, $caller, $line, $key, $extra + ['reason' => 'The pane was not ready.']);
+            return ['workspaceId' => $targetId, 'delivered' => false, 'deferred' => true, 'command' => true,
+                'reason' => 'The workspace is not ready for input now. Nothing was typed. Try again later.', 'chars' => mb_strlen($line)];
+        }
+        $done(true);
+        self::record('typed', $targetId, $agentId, $name, $caller, $line, $key, $extra);
+        return ['workspaceId' => $targetId, 'delivered' => true, 'deferred' => false, 'forced' => false, 'command' => true] + $tail
+            + ($why !== '' ? ['reason' => $why] : []) + ['chars' => mb_strlen($line)];
     }
 
     // ======================================================================
@@ -561,6 +598,7 @@ class CommandApprovalService
     private static function notifyCaller(string $outcome, string $targetId, string $name, string $callerId, string $line, array $extra): void
     {
         if ($callerId === '' || $targetId === '') return;
+        if (isset($extra['by'])) return;                                  // #1393: the parent's level decided; the tool call answered
         if ($outcome === 'typed' && !isset($extra['mode'])) return;      // a rule match: the tool call answered "delivered"
         if ($outcome === 'failed' && !empty($extra['viaRule'])) return;  // a rule match: the tool call answered the error
         $cmd = '"' . self::excerpt($line) . '"';
