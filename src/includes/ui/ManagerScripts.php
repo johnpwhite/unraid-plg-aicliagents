@@ -987,9 +987,14 @@ function openPathPicker(id, opts) {
             $.each(data.items || [], function(i, item) {
                 const icon = item.name === '..' ? 'fa-level-up' : 'fa-folder';
                 const iconColor = item.name === '..' ? 'inherit' : 'var(--orange, #e68a00)';
-                html += '<div class="pp-dir-item" data-path="' + $('<div>').text(item.path).html() + '">' +
+                // "Up one level" and a folder that only leads to allowed ones open on one click or tap.
+                const openOnly = item.name === '..' || item.selectable === false;
+                const nameAttr = $('<div>').text(item.name).html().replace(/"/g, '&quot;');
+                html += '<div class="pp-dir-item" data-path="' + $('<div>').text(item.path).html() + '"' + (openOnly ? ' data-open-only="1"' : '') + '>' +
                     '<i class="fa ' + icon + '" style="color:' + iconColor + '; opacity:0.7;"></i>' +
-                    '<span>' + $('<div>').text(item.name).html() + '</span></div>';
+                    '<span>' + $('<div>').text(item.name).html() + '</span>' +
+                    (item.name === '..' ? '' : '<button type="button" class="pp-dir-open" title="Open" aria-label="Open ' + nameAttr + '"><i class="fa fa-angle-right"></i></button>') +
+                    '</div>';
             });
             if (!html) html = '<div style="padding:30px; text-align:center; opacity:0.4;"><i class="fa fa-folder-open-o" style="font-size:24px; display:block; margin-bottom:8px;"></i>Empty directory</div>';
             $('#pp-dir-list').html(html);
@@ -997,11 +1002,17 @@ function openPathPicker(id, opts) {
             $('.pp-dir-item').removeClass('selected');
 
             // Bind click handlers
+            // The row arrow opens the folder with one click or tap (a double tap is unreliable on touch screens).
+            $('.pp-dir-open').on('click', function(e) {
+                e.stopPropagation();
+                browse($(this).closest('.pp-dir-item').data('path'));
+                lastClick = { time: 0, path: '' };
+            });
             $('.pp-dir-item').on('click', function() {
                 const itemPath = $(this).data('path');
                 const now = Date.now();
-                if (lastClick.path === itemPath && (now - lastClick.time) < 350) {
-                    // Double click: drill in
+                if ($(this).data('open-only') || (lastClick.path === itemPath && (now - lastClick.time) < 350)) {
+                    // Double click, "Up one level" or a folder that only leads to allowed ones: drill in
                     browse(itemPath);
                     lastClick = { time: 0, path: '' };
                 } else {
