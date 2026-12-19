@@ -269,6 +269,7 @@ if ($hubCmpVer === '0') { $hubCmpVer = (string) \AICliAgents\Services\ConfigServ
                         <input type="text" id="hub-f-url" placeholder="https://example.com/mcp" style="width:100%; max-width:520px;">
                     </label>
                     <p style="margin:2px 0 8px;opacity:.7;font-size:12px;">The full web address of the remote MCP server, including https://.</p>
+                    <label class="hb-check-label" style="margin:0 0 8px;"><input type="checkbox" id="hub-f-allowplain"><span>Allow plain http for this server <span style="opacity:.7;">(its token is sent unencrypted: only for a server on your own trusted network that has no https)</span></span></label>
                     <div style="margin-top:8px;">
                         <span style="font-size:11px;">Authentication</span>
                         <p style="margin:2px 0 8px;opacity:.7;font-size:12px;">How the server checks who you are. Most servers (Home Assistant, GitHub, ...) use a bearer token. Choose None if the server needs no login. A token is never stored as typed text: store it under Secrets and use its key in braces.</p>
