@@ -26,6 +26,7 @@ something looks wrong. You do not need to read code.
 - [The wiki](wiki.md): the living documentation of a workspace, built from linked pages.
 - [Run an agent from a script](script-runs.md): let a script on your server start an agent with
   the command `aicli-run`, the list of Authorised scripts, and the approval of a run.
+- [The chat page](web-chat.md): read a conversation as messages, stop the agent, change its model, send slash commands and see the changed files.
 - [ChatGPT Remote for Codex](chatgpt-remote.md): direct Codex on your server from the ChatGPT app on your iPhone,
   with one revocable key for each phone.
 

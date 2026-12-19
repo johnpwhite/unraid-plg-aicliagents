@@ -56,6 +56,8 @@ If the browser blocks clipboard access, a **Paste into Terminal** box opens. Pas
 
 The chat view shows the conversation of a workspace as a page that you read and answer. It is behind the setting **Chat view**, which is Off by default. To turn it on, open Settings, **Workspace tools**, **Chat view**, On. While it is Off, **Open chat** is hidden, there is no **Chat | Terminal** switch, and a chat link opens the terminal.
 
+For Stop, the model chip, slash commands, the task list and the changed files, see [The chat page](web-chat.md).
+
 1. Open the workspace's **...** menu in the drawer and press **Open chat**. This opens the conversation for that workspace. It does not start the agent. If the workspace is stopped, the page shows **Start workspace**. Press it to start the agent.
 2. Use the **Chat | Terminal** switch at the left of the top line to change views. The same switch shows above the terminal, so you can go back and forth. The top line also shows the workspace name, the agent name and a status chip.
 3. Read the messages. The page shows messages in time order. For Claude Code, Codex and OpenCode 2 it shows your questions and the agent's finished replies. A reply shows when the agent has finished writing it. Replies are easy to read: headings, lists, bold text, tables and links. A code block has a language label and a **Copy** button. After you press **Copy**, the button says **Copied** for 2 seconds. A link opens in a new tab.
