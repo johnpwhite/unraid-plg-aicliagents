@@ -40,6 +40,16 @@ final class ChatEventLog
         return preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) === 1;
     }
 
+    /**
+     * Is the path a symbolic link now? The re-check after a mkdir must see the disk, not the stat cache or an earlier answer.
+     * @phpstan-impure
+     */
+    private static function isLinkNow(string $path): bool
+    {
+        clearstatcache(true, $path);
+        return is_link($path);
+    }
+
     /** The event file of one workspace, or null for an id that is not plain. */
     public static function path(string $workspaceId, ?string $root = null): ?string
     {
@@ -81,7 +91,7 @@ final class ChatEventLog
             $dir = dirname($file);
             if (is_link($dir)) return false;
             if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) return false;
-            if (is_link($dir) || !is_dir($dir)) return false;
+            if (self::isLinkNow($dir) || !is_dir($dir)) return false;
             @chmod($dir, 0700);
             // Look at the name first, without following it: only a missing path or a regular file may be opened.
             // A FIFO would block the hook (and Claude Code) until a reader came, and a link could point anywhere.

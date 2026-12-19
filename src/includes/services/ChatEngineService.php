@@ -84,10 +84,20 @@ final class ChatEngineService
         foreach ([self::baseDir(), $dir] as $path) {
             if (is_link($path)) return null;
             if (!is_dir($path) && !@mkdir($path, 0700, true) && !is_dir($path)) return null;
-            if (is_link($path)) return null;
+            if (self::isLinkNow($path)) return null;
             @chmod($path, 0700);
         }
         return $dir;
+    }
+
+    /**
+     * Is the path a symbolic link now? The re-check after a mkdir must see the disk, not the stat cache or an earlier answer.
+     * @phpstan-impure
+     */
+    private static function isLinkNow(string $path): bool
+    {
+        clearstatcache(true, $path);
+        return is_link($path);
     }
 
     /** Write a private file with a temporary file and a rename. A link at the target is refused. */
@@ -574,8 +584,12 @@ final class ChatEngineService
             case 'saveEngine': return ConfigService::setWorkspaceChatEngine((string)$args[0], (string)$args[1]);
             case 'currentChoice': return ConfigService::getWorkspaceChatEngine((string)$args[0]);
             case 'serverDefault': return ((string)(ConfigService::getConfig()['chat_engine_default'] ?? 'terminal')) === 'acp' ? 'acp' : 'terminal';
-            case 'record': return $this->recordActivity((string)$args[0], (string)$args[1], (string)$args[2]);
-            case 'card': return $this->showCard((string)$args[0], (string)$args[1], (string)$args[2], (string)$args[3], (string)$args[4]);
+            case 'record':
+                $this->recordActivity((string)$args[0], (string)$args[1], (string)$args[2]);
+                return null;
+            case 'card':
+                $this->showCard((string)$args[0], (string)$args[1], (string)$args[2], (string)$args[3], (string)$args[4]);
+                return null;
             case 'lock': return self::withLock((string)$args[0], $args[1]);
             case 'activity': return 'stopped';
         }

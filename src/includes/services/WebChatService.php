@@ -37,7 +37,7 @@ final class WebChatService
     private bool $opencode2ToolRows;
     /** @var Closure(string):bool */
     private Closure $acpChecker;
-    /** @var Closure(array<string,mixed>,?int,int,int):array<string,mixed> */
+    /** @var Closure(array<string,mixed>,?int,int,int,bool):array<string,mixed> */
     private Closure $acpReader;
 
     /**
@@ -63,8 +63,8 @@ final class WebChatService
                 && call_user_func([__NAMESPACE__ . '\\ChatEngineService', 'isAcp'], $workspaceId) === true;
         $this->acpReader = $acpReader !== null
             ? Closure::fromCallable($acpReader)
-            : static fn(array $binding, ?int $offset, int $limit, int $maxBytes): array => class_exists(__NAMESPACE__ . '\\AcpJournal')
-                ? (array)call_user_func([__NAMESPACE__ . '\\AcpJournal', 'readPage'], $binding, $offset, $limit, $maxBytes)
+            : static fn(array $binding, ?int $offset, int $limit, int $maxBytes, bool $older = false): array => class_exists(__NAMESPACE__ . '\\AcpJournal')
+                ? (array)call_user_func([__NAMESPACE__ . '\\AcpJournal', 'readPage'], $binding, $offset, $limit, $maxBytes, $older)
                 : ['status' => 'unavailable'];
         $this->bindings = $bindings ?? new WorkspaceBindingService();
         $this->claudePathResolver = $claudePathResolver !== null
@@ -285,15 +285,14 @@ final class WebChatService
                 if (@fseek($handle, max(0, $start - 1)) !== 0) {
                     return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
                 }
-                if ($start > 0) {
-                    while (true) {
-                        $part = fgets($handle, 65536);
-                        if ($part === false) { $start = $before; break; }
-                        if (str_ends_with($part, "\n")) break;
-                    }
-                    $pos = ftell($handle);
-                    if (is_int($pos)) $start = min($pos, $before);
+                // Here $before is above the tail size, so $start is at least 1: skip to the next whole line.
+                while (true) {
+                    $part = fgets($handle, 65536);
+                    if ($part === false) { $start = $before; break; }
+                    if (str_ends_with($part, "\n")) break;
                 }
+                $pos = ftell($handle);
+                if (is_int($pos)) $start = min($pos, $before);
             }
             if (@fseek($handle, $start) !== 0) {
                 return self::unavailableResult($binding, 'Claude history is not available for this workspace.');

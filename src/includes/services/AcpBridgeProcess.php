@@ -174,8 +174,19 @@ final class AcpBridgeProcess
         $dir = self::socketDir();
         if (is_link($dir)) return false;
         if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) return false;
+        if (self::isLinkNow($dir)) return false;
         @chmod($dir, 0700);
-        return !is_link($dir);
+        return true;
+    }
+
+    /**
+     * Is the path a symbolic link now? The re-check after a mkdir must see the disk, not the stat cache or an earlier answer.
+     * @phpstan-impure
+     */
+    private static function isLinkNow(string $path): bool
+    {
+        clearstatcache(true, $path);
+        return is_link($path);
     }
 
     /**

@@ -116,7 +116,11 @@ final class ScreenChatChannel implements ChatChannel
         return null;
     }
 
-    /** One Escape. True when the key went in. */
+    /**
+     * One Escape. True when the key went in.
+     *
+     * @phpstan-impure Each call sends a key to the live pane, and the answer can differ between two calls.
+     */
     private function press(string $agent, string $workspace): bool
     {
         try {

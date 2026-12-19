@@ -205,10 +205,16 @@ final class Opencode2ServerClient
         $opts = ['method' => $method, 'timeout' => self::TIMEOUT, 'ignore_errors' => true, 'header' => $header];
         if ($body !== null) $opts['content'] = $body;
         $ctx = stream_context_create(['http' => $opts]);
-        $text = @file_get_contents('http://127.0.0.1:' . $port . $path, false, $ctx);
+        // A stream keeps the answer headers in its metadata, so no magic variable is needed.
+        $stream = @fopen('http://127.0.0.1:' . $port . $path, 'rb', false, $ctx);
+        if (!is_resource($stream)) return null;
+        $text = @stream_get_contents($stream);
+        $meta = stream_get_meta_data($stream);
+        fclose($stream);
         if (!is_string($text)) return null;
         $status = 0;
-        foreach ($http_response_header ?? [] as $line) {
+        $headers = $meta['wrapper_data'] ?? [];
+        foreach (is_array($headers) ? $headers : [] as $line) {
             if (preg_match('#^HTTP/\S+\s+(\d{3})#', (string)$line, $m) === 1) $status = (int)$m[1];
         }
         return ['status' => $status, 'body' => $text];
