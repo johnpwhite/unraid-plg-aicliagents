@@ -478,6 +478,8 @@
         border-bottom: 1px solid var(--border-color, rgba(0,0,0,0.06));
     }
     .pp-dir-item:hover { background: var(--title-header-background-color, rgba(0,0,0,0.06)); }
+    .pp-dir-item { touch-action: manipulation; }
+    .pp-dir-item .pp-dir-open { margin: -8px -12px -8px auto; padding: 0 14px; align-self: stretch; min-width: 40px; border: none; border-left: 1px solid rgba(128,128,128,0.15); border-radius: 0; background: transparent; box-shadow: none; color: inherit; font-size: 14px; cursor: pointer; touch-action: manipulation; }
     .pp-dir-item.selected {
         background: var(--title-header-background-color, rgba(0,0,0,0.12));
         border-left: 3px solid var(--orange, #e68a00); font-weight: 700;
@@ -1991,6 +1993,7 @@
         .pp-modal { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
         .pp-dir-list { height: auto; min-height: 160px; max-height: 50dvh; }
         .pp-dir-item { min-height: 44px; box-sizing: border-box; }
+        .pp-dir-item .pp-dir-open { min-width: 44px; }
         .pp-btn-cancel, .pp-btn-confirm { min-height: 44px; min-width: 44px; padding-left: 16px; padding-right: 16px; }
         .pp-path-bar input { min-height: 32px; font-size: 16px !important; }
         .pp-modal input.pp-new-name { min-height: 44px; font-size: 16px !important; flex-basis: 100%; }
