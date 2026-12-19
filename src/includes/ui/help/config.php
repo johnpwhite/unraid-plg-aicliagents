@@ -72,6 +72,9 @@ HTML,
     'root-path' => <<<'HTML'
 <p>The folder a new terminal or file browser opens in.</p>
 HTML,
+    'extra-allowed-paths' => <<<'HTML'
+<p>Folders outside /mnt, /home and /root that workspaces and the folder picker may also use, one full path on each line (for example /boot/config). Everything below a listed folder is allowed. A folder that does not exist is ignored. System folders (/, /proc, /sys, /dev, /run) are never allowed. Sub-agents still cannot use the boot disk or the plugin's own folders, and "New folder" in the picker still works only under /mnt, /home and /root.</p>
+HTML,
     'agent-timezone' => <<<'HTML'
 <p>The time zone that every agent and every command of an agent uses. The plugin sets the TZ variable for each agent when it starts. The default follows the time zone of Unraid, so a later change in Unraid applies at the next start of an agent. Choose a zone name to use another zone for all agents. A running agent keeps its zone until it restarts. If you set a TZ variable in the environment variables of an agent or of a workspace, that value wins.</p>
 HTML,
