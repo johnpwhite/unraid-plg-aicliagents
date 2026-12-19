@@ -257,13 +257,24 @@ class ValidationService {
      * cannot add a base.
      */
     public static function allowedPathBases(): array {
-        return [
+        $bases = [
             '/mnt',
             '/home',
             '/root',
             SecretPaths::flashRoot(),
             SecretPaths::stateRoot(),
         ];
+        // "Extra allowed folders" (Config tab), resolved through links. A missing or system folder is skipped.
+        foreach (explode(',', (string)(ConfigService::getConfig()['extra_allowed_paths'] ?? '')) as $extra) {
+            $real = ($extra !== '' && $extra[0] === '/') ? realpath($extra) : false;
+            if ($real !== false && is_dir($real) && !self::isRefusedExtraBase($real) && !in_array($real, $bases, true)) $bases[] = $real;
+        }
+        return $bases;
+    }
+
+    /** A system folder that can never be an extra allowed folder, whatever the setting says. */
+    public static function isRefusedExtraBase(string $path): bool {
+        return $path === '/' || preg_match('#^/(proc|sys|dev|run)(/|$)#', $path) === 1;
     }
 
     /**

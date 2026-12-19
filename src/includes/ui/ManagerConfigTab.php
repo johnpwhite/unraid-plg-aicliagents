@@ -126,6 +126,12 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('root-path')?>
                         </dd>
 
+                        <dt>Extra allowed folders <?=aicli_help_btn('extra-allowed-paths', 'Extra allowed folders')?></dt>
+                        <dd>
+                            <textarea name="extra_allowed_paths" aria-label="Extra allowed folders, one folder on each line" rows="3" placeholder="/boot/config" spellcheck="false" style="width: 100%;" <?=$autoSave?>><?=htmlspecialchars(str_replace(',', "\n", (string)($config['extra_allowed_paths'] ?? '')), ENT_QUOTES, 'UTF-8')?></textarea>
+                            <?=aicli_help_panel('extra-allowed-paths')?>
+                        </dd>
+
                         <?php /* AGENT_TIMEZONE.md: the setting agent_timezone. */
                         $tzNow = \AICliAgents\Services\TimezoneService::unraidZone();
                         $tzCfg = \AICliAgents\Services\TimezoneService::configured(); ?>

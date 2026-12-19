@@ -346,6 +346,7 @@ class ConfigService {
             'spawn_allowed_agents'                 => '',
             'spawn_allow_nested'                   => '0',
             'guard_extra_folders'                  => '',
+            'extra_allowed_paths'                  => '',
             'guard_ignore_folders'                 => '',
             // HUMAN_ACTOR_IDENTITY.md: the name shown after the Unraid login in the records of who acted,
             // for example "root (John)". Empty shows the login only. Attribution only, never a right.
@@ -1040,6 +1041,16 @@ class ConfigService {
                 // One line, comma separated: the shell guard reads the file line by line.
                 $newConfig[$k] = implode(',', array_values($lines));
             }
+        }
+        // Extra allowed folders for workspaces and the picker: the same line rules, and never a system folder.
+        if (array_key_exists('extra_allowed_paths', $newConfig)) {
+            $lines = [];
+            foreach (preg_split('/[\r\n,]+/', is_scalar($newConfig['extra_allowed_paths']) ? (string)$newConfig['extra_allowed_paths'] : '') ?: [] as $line) {
+                $line = rtrim(trim($line), '/');
+                if ($line !== '' && $line[0] === '/' && strlen($line) <= 300 && strpos($line, '..') === false && preg_match('/[\x00-\x1F\x7F]/', $line) !== 1
+                    && !ValidationService::isRefusedExtraBase($line)) $lines[$line] = $line;
+            }
+            $newConfig['extra_allowed_paths'] = implode(',', array_values($lines));
         }
 
         // AGENT_RUN_ENTRY_POINT.md R19: the root of the temporary run folders is empty (the appdata pool path) or a full path
