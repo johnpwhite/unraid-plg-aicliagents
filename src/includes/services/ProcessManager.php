@@ -709,6 +709,8 @@ class ProcessManager {
         'scripts/ensure-command-env.php', // AGENT_SPAWN_WORKSPACE.md R21: runs before each agent launch
         'scripts/codex-remote-ctl.php',   // CODEX_REMOTE_APP.md R38/R39: the run loop maps the policy and marks local or joined
         'scripts/user/resume-id-discover.php', // #1127: the run loop asks it for the conversation id after each agent exit
+        'scripts/acp-bridge.php',         // WEB_CHAT_VIEW.md: the run loop runs the chat bridge in place of the terminal agent
+        'scripts/chat-engine-ctl.php', // WEB_CHAT_VIEW.md: seeds the chat engine record while the new session is made
     ];
 
     /**

@@ -1998,7 +1998,11 @@ _aicli_clear_fresh_mark() {
 # <state root>/acp/<sha256 of the workspace id, first 24 hex>/engine. When it says "acp", the launch runs the ACP bridge in this pane in place
 # of the agent's terminal program. Any other content, a missing file, or a link at the file or its folder means the terminal agent, as always.
 _aicli_acp_state_root() {
-    local _live="/tmp/unraid-aicliagents" _e="${AICLI_STATE_ROOT:-}" _real _live_real
+    local _live _e="${AICLI_STATE_ROOT:-}" _real _live_real
+    # The live folder is the default of the shared resolver. A subshell reads it with the variables cleared, so no path is spelled out here.
+    _live=$(unset AICLI_STATE_ROOT AICLI_FLASH_ROOT; . "$PLUGIN_SRC/scripts/storage/resolve_paths.sh" >/dev/null 2>&1 && printf %s "$MOUNT_ROOT")
+    # No live folder means the resolver could not load: refuse, so the caller keeps the terminal agent.
+    [ -n "$_live" ] || return 1
     # The same rule as SecretPaths::stateRoot(): a dot-dot step, or a path that is the live folder (by real path), is the live folder.
     if [ -z "$_e" ]; then printf '%s' "$_live"; return 0; fi
     case "/$_e/" in */../*) printf '%s' "$_live"; return 0 ;; esac

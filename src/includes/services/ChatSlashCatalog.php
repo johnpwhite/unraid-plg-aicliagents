@@ -16,7 +16,7 @@ namespace AICliAgents\Services;
 
 final class ChatSlashCatalog
 {
-    private const NAME_RE = '/^[A-Za-z0-9_-]{1,64}$/';
+    private const NAME_RE = '/^[A-Za-z0-9_-]{1,64}$/D';
 
     /** The commands that every agent kind has. */
     private const COMMON = [
