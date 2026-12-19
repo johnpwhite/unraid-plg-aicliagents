@@ -29,11 +29,7 @@ $version = \AICliAgents\Services\ConfigService::getVersion();
 $asset_dir = '/usr/local/emhttp/plugins/unraid-aicliagents/assets/ui';
 $css_files = glob("$asset_dir/index*.css") ?: [];
 sort($css_files);
-$asset_ver = (string) max(array_merge(
-    [@filemtime("$asset_dir/index.js") ?: 0],
-    array_map(static fn($f) => @filemtime($f) ?: 0, $css_files)
-));
-if ($asset_ver === '0') { $asset_ver = $version; }
+$asset_ver = \AICliAgents\Services\AssetVersion::tag(array_merge(["$asset_dir/index.js"], $css_files), $version);
 $var = @parse_ini_file("/var/local/emhttp/var.ini");
 $csrf_token = $var['csrf_token'] ?? '';
 $wiki_on = (string)(\AICliAgents\Services\ConfigService::getConfig()['wiki_page_enabled'] ?? '0') === '1';

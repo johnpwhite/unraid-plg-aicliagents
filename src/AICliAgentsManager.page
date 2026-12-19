@@ -23,25 +23,21 @@ $version = \AICliAgents\Services\ConfigService::getVersion();
 // Cache-buster for the tray: a session-safe overlay deploy replaces the file
 // WITHOUT bumping the plugin version, so a version-only ?v= serves the stale
 // cached tray here while the AICliAgents tab (which busts on mtime) shows the
-// new one. mtime changes on every copy.
-$tray_ver = (string) (@filemtime("/usr/local/emhttp/plugins/unraid-aicliagents/assets/ui/activity-tray.js") ?: 0);
-if ($tray_ver === "0") { $tray_ver = $version; }
+// new one. AssetVersion gives the file time, or a hash of the file contents when the
+// file time is 0 (a read-only generation), so the tag always changes with the content (#1427).
+$ui_assets = "/usr/local/emhttp/plugins/unraid-aicliagents/assets/ui";
+$tray_ver = \AICliAgents\Services\AssetVersion::tag(["$ui_assets/activity-tray.js"], $version);
 // AGENT_VOICE.md: same reasoning as the tray — voice.js can change without a
-// version bump, so it busts cache on its own mtime, not the plugin version.
-$voice_ver = (string) (@filemtime("/usr/local/emhttp/plugins/unraid-aicliagents/assets/ui/voice.js") ?: 0);
-if ($voice_ver === "0") { $voice_ver = $version; }
-// SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md: the (i) help script busts the cache on its own mtime too.
-$help_ver = (string) (@filemtime("/usr/local/emhttp/plugins/unraid-aicliagents/assets/ui/settings-help.js") ?: 0);
-if ($help_ver === "0") { $help_ver = $version; }
-// Phase 3: the collapsible cards script busts the cache on its own mtime as well.
-$cards_ver = (string) (@filemtime("/usr/local/emhttp/plugins/unraid-aicliagents/assets/ui/settings-cards.js") ?: 0);
-if ($cards_ver === "0") { $cards_ver = $version; }
+// version bump, so it has its own tag.
+$voice_ver = \AICliAgents\Services\AssetVersion::tag(["$ui_assets/voice.js"], $version);
+// SETTINGS_PAGE_FIRST_CLASS_REDESIGN.md: the (i) help script has its own tag too.
+$help_ver = \AICliAgents\Services\AssetVersion::tag(["$ui_assets/settings-help.js"], $version);
+// Phase 3: the collapsible cards script has its own tag as well.
+$cards_ver = \AICliAgents\Services\AssetVersion::tag(["$ui_assets/settings-cards.js"], $version);
 // UX_SAFETY_AND_RECOVERY.md R5: the question before a protection turns Off.
-$prot_ver = (string) (@filemtime("/usr/local/emhttp/plugins/unraid-aicliagents/assets/ui/protection-confirm.js") ?: 0);
-if ($prot_ver === "0") { $prot_ver = $version; }
-// UX_POLISH_2026_11.md R13: the Search settings field busts the cache on its own mtime too.
-$search_ver = (string) (@filemtime("/usr/local/emhttp/plugins/unraid-aicliagents/assets/ui/settings-search.js") ?: 0);
-if ($search_ver === "0") { $search_ver = $version; }
+$prot_ver = \AICliAgents\Services\AssetVersion::tag(["$ui_assets/protection-confirm.js"], $version);
+// UX_POLISH_2026_11.md R13: the Search settings field has its own tag too.
+$search_ver = \AICliAgents\Services\AssetVersion::tag(["$ui_assets/settings-search.js"], $version);
 $var = @parse_ini_file("/var/local/emhttp/var.ini");
 $csrf_token = $var['csrf_token'] ?? '';
 $users = getUnraidUsers();
