@@ -278,6 +278,7 @@ class HubStore {
 
         // Switched off as a whole: kept in the store with its targets, but never projected.
         if (!empty($def['disabled'])) $out['disabled'] = true;
+        if (!empty($def['allowPlainHttp'])) $out['allowPlainHttp'] = true;
 
         return empty($errors) ? $out : null;
     }

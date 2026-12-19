@@ -146,6 +146,7 @@ class McpLaunchService {
         if (self::placeholderKeysOf($def) === []) return null;
         $host = strtolower(trim((string)($p['host'] ?? ''), '[]'));
         if (in_array($host, ['localhost', '127.0.0.1', '::1'], true)) return null;
+        if (!empty($def['allowPlainHttp'])) return null;
         return "a secret would be sent over plain http to $host; use an https address, or the secret stays unused";
     }
 

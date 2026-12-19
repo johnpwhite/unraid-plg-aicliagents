@@ -191,6 +191,7 @@ class HubHandler
         $out = [
             'transport' => $def['transport'] ?? 'stdio',
             'disabled' => !empty($def['disabled']),
+            'allowPlainHttp' => !empty($def['allowPlainHttp']),
             'command' => $def['command'] ?? '',
             'args' => $def['args'] ?? [],
             // #588: a legacy URL can still hold a raw credential in its query part.

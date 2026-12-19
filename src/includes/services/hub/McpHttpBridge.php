@@ -132,6 +132,7 @@ class McpHttpBridge {
 
     private function postTo(string $url, string $line): void {
         $msgs = json_decode($line, true);
+        if (is_array($msgs) && ($msgs['method'] ?? null) === 'initialize') $this->session = '';
         $ids = [];
         if (is_array($msgs)) {
             $list = array_keys($msgs) === range(0, count($msgs) - 1) ? $msgs : [$msgs];
@@ -153,7 +154,7 @@ class McpHttpBridge {
                 $st['ct'] = strtolower((string)($h['content-type'] ?? ''));
                 $st['loc'] = (string)($h['location'] ?? '');
                 $sid = (string)($h['mcp-session-id'] ?? '');
-                if ($sid !== '' && preg_match('/^[\x21-\x7E]{1,256}$/D', $sid) === 1) $this->session = $sid;
+                if ($sid !== '' && $status >= 200 && $status < 300 && preg_match('/^[\x21-\x7E]{1,256}$/D', $sid) === 1) $this->session = $sid;
             },
             function (string $chunk) use (&$st, $ids): bool {
                 if ($st['status'] < 200 || $st['status'] >= 300) return true;
