@@ -1,0 +1,340 @@
+<?php
+declare(strict_types=1);
+
+namespace AICliAgents\Services;
+
+use Closure;
+
+/** Reads one plain activity state for a chat workspace. */
+final class WebChatActivityService
+{
+    private WorkspaceBindingService $bindings;
+    /** @var Closure():array<string,mixed> */
+    private Closure $actorLookup;
+    /** @var Closure(string,string):array<string,mixed> */
+    private Closure $readinessLookup;
+    /** @var Closure(string,?int,?string):?array<string,mixed> */
+    private Closure $limitLookup;
+    /** @var Closure(array<string,mixed>):string the "provider/model" of the workspace, or "" when it is not known */
+    private Closure $modelLookup;
+    /** @var Closure(string,string):?bool true when the screen shows a running turn ("esc to interrupt", a retry), false when it does not, null when it cannot be read */
+    private Closure $runningLookup;
+    /** @var Closure(array<string,mixed>):?array<string,mixed> */
+    private Closure $channelLookup;
+    /** @var Closure():int */
+    private Closure $clock;
+
+    /** The newest channel event may be at most this old (seconds); an older one falls back to the screen (W2-2). */
+    private const CHANNEL_STALE_SECONDS = 600;
+    /** An idle screen ends a Working or Waiting channel state when the newest event is older than this (seconds). */
+    private const CHANNEL_IDLE_GRACE_SECONDS = 5;
+    /** An open turn (the channel says so) is believed this long (seconds) although the screen reads idle (#1416). */
+    private const CHANNEL_OPEN_TURN_SECONDS = 1800;
+
+    /** Callbacks keep tests on fixture state and away from live workspaces. */
+    public function __construct(
+        ?WorkspaceBindingService $bindings = null,
+        ?callable $actorLookup = null,
+        ?callable $readinessLookup = null,
+        ?callable $limitLookup = null,
+        ?callable $channelLookup = null,
+        ?callable $clock = null,
+        ?callable $modelLookup = null,
+        ?callable $runningLookup = null
+    ) {
+        $this->runningLookup = $runningLookup !== null
+            ? Closure::fromCallable($runningLookup)
+            : static fn(string $agent, string $workspace): ?bool => self::screenShowsATurn($agent, $workspace);
+        $this->modelLookup = $modelLookup !== null
+            ? Closure::fromCallable($modelLookup)
+            : static fn(array $binding): string => self::workspaceModel($binding);
+        // W2-2: the agent's own channel says what the agent does now, from its events. Null means "no event source".
+        $this->channelLookup = $channelLookup !== null
+            ? Closure::fromCallable($channelLookup)
+            : static fn(array $binding): ?array => ChatChannels::forWorkspace((string)($binding['workspaceId'] ?? ''), (string)($binding['agent'] ?? ''))->activity($binding);
+        $this->clock = $clock !== null ? Closure::fromCallable($clock) : static fn(): int => time();
+        $this->bindings = $bindings ?? new WorkspaceBindingService();
+        $this->actorLookup = $actorLookup !== null
+            ? Closure::fromCallable($actorLookup)
+            : static fn(): array => EventActor::current();
+        $this->readinessLookup = $readinessLookup !== null
+            ? Closure::fromCallable($readinessLookup)
+            : static fn(string $agent, string $workspace): array => TmuxService::paneAcceptsInput($agent, $workspace);
+        $this->limitLookup = $limitLookup !== null
+            ? Closure::fromCallable($limitLookup)
+            : static fn(string $agent, ?int $now = null, ?string $model = null): ?array => QuotaDetectionService::activeLimit($agent, $now, null, null, null, $model);
+    }
+
+    /**
+     * Return the current activity state for one checked workspace.
+     *
+     * @return array<string,mixed>
+     */
+    public function read(
+        string $routeWorkspaceId,
+        string $requestedWorkspaceId,
+        ?string $expectedConversationId = null,
+        ?int $expectedBindingRevision = null,
+        ?int $expectedRuntimeEpoch = null
+    ): array {
+        if (!$this->isPerson()) {
+            return self::error('Only a person can check workspace activity.');
+        }
+
+        $binding = $this->bindings->read(
+            $routeWorkspaceId,
+            $requestedWorkspaceId,
+            $expectedConversationId,
+            $expectedBindingRevision,
+            $expectedRuntimeEpoch,
+            true
+        );
+        if (($binding['status'] ?? '') !== 'ok') {
+            return self::error((string)($binding['reason'] ?? 'This workspace is not available.'));
+        }
+
+        $agent = (string)($binding['agent'] ?? '');
+        $workspaceId = (string)($binding['workspaceId'] ?? $routeWorkspaceId);
+        $runtimeEpoch = $binding['runtimeEpoch'] ?? null;
+
+        $state = $this->resolveState($agent, $workspaceId, $runtimeEpoch, [
+            'workspaceId' => $workspaceId,
+            'agent' => $agent,
+            'workspacePath' => (string)($binding['workspacePath'] ?? ''),
+            'conversationId' => (string)($binding['conversationId'] ?? ''),
+            'bindingRevision' => (int)($binding['bindingRevision'] ?? 0),
+            'runtimeEpoch' => is_int($runtimeEpoch) ? $runtimeEpoch : 0,
+        ]);
+        return [
+            'status' => 'ok',
+            'workspaceId' => $workspaceId,
+            'state' => $state['state'],
+            'label' => $state['label'],
+            'resetAt' => $state['resetAt'],
+        ];
+    }
+
+    /**
+     * Decide the one activity state the page should show.
+     *
+     * @return array{state:string,label:string,resetAt:?int}
+     */
+    private function resolveState(string $agent, string $workspaceId, $runtimeEpoch, array $binding = []): array
+    {
+        if ($agent === '' || !is_int($runtimeEpoch) || $runtimeEpoch < 1) {
+            return self::state('stopped', 'Stopped', null);
+        }
+
+        // #1419: the limit is looked up for the model of this workspace (a workspace on a free model is not held by the limit of the paid plan),
+        // and the agent kind alone decides only when no model is known. A turn that the agent itself reports as running now (a live status such as the Codex app-server, not an inference from Claude events) means it is not blocked.
+        $channel = $this->channelStateSafe($binding);
+        $limit = $this->limitLookupSafe($agent, $binding);
+        if (is_array($limit) && !($channel !== null && $channel['state'] === 'working' && $channel['live'])) {
+            $resetAt = self::limitResetAt($limit);
+            return self::state('usage_limit', self::usageLimitLabel($resetAt), $resetAt);
+        }
+
+        $ready = $this->readinessLookupSafe($agent, $workspaceId);
+        $isReady = is_array($ready) && ($ready['ready'] ?? false) === true;
+        $reason = is_array($ready) ? (string)($ready['reason'] ?? '') : '';
+
+        // The agent's own events come first (W2-2). The screen still has two say-so rules: a stopped agent is Stopped, and a
+        // question on the screen always beats Ready (and Working: the person has to answer it).
+        if ($channel !== null && !self::isStoppedReason($reason)) {
+            // Claude Code sends no Stop event after an Escape, an API error or a crash. An idle screen, with no event for more than a few
+            // seconds, means the turn is over, so Working (or the idle reminder, read as Waiting) must not stay on.
+            if ($channel['state'] !== 'ready' && $isReady && $channel['age'] > self::CHANNEL_IDLE_GRACE_SECONDS
+                && !($channel['state'] === 'working' && $this->runningSafe($agent, $workspaceId) === true)) {
+                return self::state('ready', 'Ready', null);
+            }
+            if ($channel['state'] === 'ready' && self::isWaitingReason($reason)) {
+                return self::state('waiting', 'Waiting for you', null);
+            }
+            if ($channel['state'] === 'working' && self::isWaitingReason($reason)) {
+                return self::state('waiting', 'Waiting for you', null);
+            }
+            return self::state($channel['state'], $channel['label'], null);
+        }
+
+        if ($isReady) {
+            return self::state('ready', 'Ready', null);
+        }
+
+        if (self::isStoppedReason($reason)) {
+            return self::state('stopped', 'Stopped', null);
+        }
+
+        if (self::isWaitingReason($reason)) {
+            return self::state('waiting', 'Waiting for you', null);
+        }
+
+        return self::state('working', 'Working', null);
+    }
+
+    /**
+     * The state that the channel reports, or null when it has none, it is too old, it is not one of the three, or it fails.
+     * @param array<string,mixed> $binding
+     * @return ?array{state:string,label:string,age:int,open:bool,live:bool}
+     */
+    private function channelStateSafe(array $binding): ?array
+    {
+        if ($binding === []) return null;
+        try {
+            $r = ($this->channelLookup)($binding);
+        } catch (\Throwable) {
+            return null;
+        }
+        if (!is_array($r)) return null;
+        $labels = ['working' => 'Working', 'ready' => 'Ready', 'waiting' => 'Waiting for you'];
+        $state = (string)($r['state'] ?? '');
+        if (!isset($labels[$state])) return null;
+        // The age is the time of the newest event when the channel says it, else the time that the state began.
+        $at = $r['last'] ?? ($r['since'] ?? null);
+        $age = is_int($at) ? ($this->clock)() - $at : null;
+        $open = ($r['open'] ?? false) === true && $state === 'working';
+        $live = ($r['live'] ?? false) === true && $state === 'working';
+        if ($age === null || $age > ($open ? self::CHANNEL_OPEN_TURN_SECONDS : self::CHANNEL_STALE_SECONDS)) return null;
+        return ['state' => $state, 'label' => $labels[$state], 'age' => $age, 'open' => $open, 'live' => $live];
+    }
+
+    private function runningSafe(string $agent, string $workspaceId): ?bool
+    {
+        try {
+            $r = ($this->runningLookup)($agent, $workspaceId);
+            return is_bool($r) ? $r : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** True when the last rows of the screen show a running turn, false when they do not, null when the screen cannot be read. */
+    private static function screenShowsATurn(string $agent, string $workspaceId): ?bool
+    {
+        $raw = TmuxService::capturePaneTail($agent, $workspaceId, 40);
+        if (!is_string($raw) || $raw === '') return null;
+        $screen = TmuxService::plainPaneText($raw, $agent);
+        if ($screen === '') return null;
+        return (TransientErrorService::analyse($agent, $screen)['busy'] ?? false) === true;
+    }
+
+    /** @return ?array<string,mixed> */
+    private function limitLookupSafe(string $agent, array $binding = []): ?array
+    {
+        // The cheap lookup by agent kind first. The model is read (the screen and the catalog) only when a limit exists.
+        try {
+            $limit = ($this->limitLookup)($agent, time(), null);
+            if (!is_array($limit)) return null;
+            if ($binding === []) return $limit;
+            try {
+                $model = trim((string)($this->modelLookup)($binding));
+            } catch (\Throwable) {
+                $model = '';
+            }
+            if ($model === '') return $limit;
+            $forModel = ($this->limitLookup)($agent, time(), $model);
+            return is_array($forModel) ? $forModel : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * The "provider/model" of the workspace for the usage limit, or "" when it is not known. Only OpenCode-style agents have a limit
+     * for each provider and model. The chat channel reads the model from the screen and the model catalog.
+     * @param array<string,mixed> $binding
+     */
+    private static function workspaceModel(array $binding): string
+    {
+        $agent = (string)($binding['agent'] ?? '');
+        if (!in_array($agent, array_merge(QuotaDetectionService::OPENCODE_AGENTS, QuotaDetectionService::OPENCODE_GO_AGENTS), true)) return '';
+        try {
+            $state = ChatChannels::forWorkspace((string)($binding['workspaceId'] ?? ''), $agent)->modelState($binding);
+        } catch (\Throwable) {
+            return '';
+        }
+        $model = is_array($state['current'] ?? null) ? (string)($state['current']['model'] ?? '') : '';
+        return preg_match('~^[A-Za-z0-9._-]+/\S+$~D', $model) === 1 ? $model : '';
+    }
+
+    /** @return ?array<string,mixed> */
+    private function readinessLookupSafe(string $agent, string $workspaceId): ?array
+    {
+        try {
+            $ready = ($this->readinessLookup)($agent, $workspaceId);
+            return is_array($ready) ? $ready : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private static function limitResetAt(array $limit): ?int
+    {
+        $resetAt = $limit['reset_at'] ?? ($limit['at'] ?? null);
+        if (is_int($resetAt) && $resetAt > 0) return $resetAt;
+        if (is_string($resetAt) && preg_match('/^[0-9]{1,12}$/D', $resetAt) === 1) {
+            $value = (int)$resetAt;
+            return $value > 0 ? $value : null;
+        }
+        return null;
+    }
+
+    private static function usageLimitLabel(?int $resetAt): string
+    {
+        if (!is_int($resetAt) || $resetAt <= 0) {
+            return 'Usage limit reached';
+        }
+        return 'Usage limit (resets ' . date('H:i T', $resetAt) . ')';
+    }
+
+    private static function isStoppedReason(string $reason): bool
+    {
+        return in_array($reason, ['no-session', 'no-live-agent', 'agent-exited'], true);
+    }
+
+    /**
+     * These reasons mean the agent is asking the person to answer or choose.
+     */
+    private static function isWaitingReason(string $reason): bool
+    {
+        if ($reason === '') return false;
+        $waiting = [
+            'selector-cursor',
+            'task-list-selection',
+            'option-selector',
+            'menu-nav-hint',
+            'opencode-question',
+            'opencode-permission',
+            'yes-no',
+            'do-you-want',
+            'proceed',
+            'pager',
+            'modal-overlay',
+            'auth-pending',
+        ];
+        if (in_array($reason, $waiting, true)) return true;
+        return strpos($reason, 'question') !== false
+            || strpos($reason, 'permission') !== false;
+    }
+
+    /** @return array{state:string,label:string,resetAt:?int} */
+    private static function state(string $state, string $label, ?int $resetAt): array
+    {
+        return ['state' => $state, 'label' => $label, 'resetAt' => $resetAt];
+    }
+
+    private function isPerson(): bool
+    {
+        try {
+            $actor = ($this->actorLookup)();
+        } catch (\Throwable) {
+            return false;
+        }
+        return is_array($actor) && ($actor['type'] ?? '') === 'human';
+    }
+
+    /** @return array{status:string,message:string} */
+    private static function error(string $message): array
+    {
+        return ['status' => 'error', 'message' => $message];
+    }
+}

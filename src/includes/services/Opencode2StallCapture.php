@@ -36,7 +36,7 @@ final class Opencode2StallCapture
      */
     public static function serverBusy(string $sid): ?bool
     {
-        $server = is_callable(self::$serverFinder) ? call_user_func(self::$serverFinder, $sid) : self::findServer($sid);
+        $server = is_callable(self::$serverFinder) ? call_user_func(self::$serverFinder, $sid) : Opencode2ServerClient::find($sid);
         if (!is_array($server)) return null;
         $body = is_callable(self::$httpGet)
             ? call_user_func(self::$httpGet, (int)$server['port'], (string)$server['password'], '/api/session/active')
@@ -127,7 +127,7 @@ final class Opencode2StallCapture
     /** Save one bundle for a stalled workspace. Returns its path, or null. */
     public static function capture(string $sid, int $since, int $now): ?string
     {
-        $server = is_callable(self::$serverFinder) ? call_user_func(self::$serverFinder, $sid) : self::findServer($sid);
+        $server = is_callable(self::$serverFinder) ? call_user_func(self::$serverFinder, $sid) : Opencode2ServerClient::find($sid);
         $name = ConfigService::workspaceName($sid) ?: $sid;
         $bundle = [
             'workspace' => $name, 'workspaceId' => $sid,
@@ -252,6 +252,8 @@ final class Opencode2StallCapture
     private static function tail(string $file, int $n): string
     {
         if ($file === '' || !is_file($file)) return '(no server log found)';
+        // W2-4: a log that is a link may point at any file. It is not read.
+        if (is_link($file) || is_link(dirname($file))) return '(the server log was not read because it is a link)';
         $size = (int)@filesize($file);
         $fh = @fopen($file, 'rb');
         if ($fh === false) return '(the server log could not be read)';
@@ -262,53 +264,11 @@ final class Opencode2StallCapture
         return implode("\n", array_slice($lines, -$n));
     }
 
-    /**
-     * The `opencode.exe serve` process of this workspace (its environment holds AICLI_SESSION_ID; each workspace has its
-     * own server since #1263), its listening port, its OPENCODE_PASSWORD and its log file.
-     * @return ?array{pid:int,port:int,password:string,logFile:string}
-     */
-    private static function findServer(string $sid): ?array
-    {
-        $proc = RunUserService::procRoot();
-        foreach (glob($proc . '/[0-9]*', GLOB_ONLYDIR) ?: [] as $p) {
-            $cmd = (string)@file_get_contents($p . '/cmdline');
-            if (strpos($cmd, 'opencode') === false || strpos($cmd, "\0serve\0") === false) continue;
-            $env = [];
-            foreach (explode("\0", (string)@file_get_contents($p . '/environ')) as $kv) {
-                $i = strpos($kv, '=');
-                if ($i !== false) $env[substr($kv, 0, $i)] = substr($kv, $i + 1);
-            }
-            if (($env['AICLI_SESSION_ID'] ?? '') !== $sid || ($env['OPENCODE_PASSWORD'] ?? '') === '') continue;
-            $pid = (int)basename($p);
-            $port = self::listenPort($pid);
-            if ($port === null) continue;
-            $data = (string)($env['XDG_DATA_HOME'] ?? '');
-            $log = $data !== '' ? $p . '/root' . rtrim($data, '/') . '/opencode/log/opencode.log' : '';
-            return ['pid' => $pid, 'port' => $port, 'password' => (string)$env['OPENCODE_PASSWORD'], 'logFile' => $log];
-        }
-        return null;
-    }
-
-    /** The loopback TCP port that $pid listens on (ss names the pid). */
-    private static function listenPort(int $pid): ?int
-    {
-        $out = [];
-        @exec('ss -ltnpH 2>/dev/null', $out);
-        foreach ($out as $line) {
-            if (strpos($line, 'pid=' . $pid . ',') === false) continue;
-            if (preg_match('/127\.0\.0\.1:(\d+)\s/', $line, $m) === 1) return (int)$m[1];
-        }
-        return null;
-    }
-
     /** A GET on the loopback server with its basic login. */
     private static function httpGet(int $port, string $password, string $path): ?string
     {
-        $ctx = stream_context_create(['http' => [
-            'method' => 'GET', 'timeout' => 5, 'ignore_errors' => true,
-            'header' => 'Authorization: Basic ' . base64_encode('opencode:' . $password),
-        ]]);
-        $body = @file_get_contents('http://127.0.0.1:' . $port . $path, false, $ctx);
-        return is_string($body) ? $body : null;
+        // W2-4: the shared client holds the login handling and the 5 second limit.
+        $r = Opencode2ServerClient::fetch('GET', $port, $password, $path, null);
+        return $r === null ? null : $r['body'];
     }
 }

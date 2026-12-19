@@ -33,6 +33,7 @@ namespace AICliAgents\Services\Hub;
 
 use AICliAgents\Services\ConfigService;
 use AICliAgents\Services\LogService;
+use AICliAgents\Services\ProtectionChangeRecorder;
 use AICliAgents\Services\SecretService;
 
 class GitHomeService {
@@ -184,7 +185,7 @@ class GitHomeService {
         // an agent can write to .git/config and to ~/.gitconfig. Pin every setting that
         // can run a program (above), ignore the system and global config files here,
         // and never inherit GIT_* variables from the web context.
-        $hard = ['GIT_CONFIG_NOSYSTEM' => '1', 'GIT_CONFIG_GLOBAL' => '/dev/null', 'GIT_ATTR_NOSYSTEM' => '1'];
+        $hard = self::programFreeEnv();
         if ($extraEnv !== null) {
             // proc_open's env REPLACES the environment — rebuild a minimal one.
             $env = array_merge([
@@ -250,6 +251,23 @@ class GitHomeService {
         $cmd = escapeshellarg(\AICliAgents\Services\UtilityService::cliPhpBinary()) . ' ' . escapeshellarg(self::filterScriptPath());
         $f = 'filter.' . self::SECRET_FILTER;
         $c = 'filter.' . self::SECRET_FILTER_CLEAN_ONLY;
+        return array_merge(self::programFreeArgs(), [
+            '-c', "$f.clean=$cmd clean",
+            '-c', "$f.smudge=cat", // #1126: a checkout never resolves {KEY}
+            '-c', "$f.required=true",
+            '-c', "$c.clean=$cmd clean",
+            '-c', "$c.smudge=cat",
+            '-c', "$c.required=true",
+        ]);
+    }
+
+    /**
+     * The `-c` pins that switch off every git setting that can start a program (hooks, file-system monitor, ssh
+     * command, pager, askpass, editor, credential helper, the ext:: transport). Any code that runs git as root in a
+     * folder an agent can write (the Hub home, the chat's Files tab) starts from this one list.
+     * @return string[]
+     */
+    public static function programFreeArgs(): array {
         return [
             '-c', 'core.hooksPath=/dev/null',
             '-c', 'core.fsmonitor=false',
@@ -259,13 +277,31 @@ class GitHomeService {
             '-c', 'core.editor=true',
             '-c', 'credential.helper=',
             '-c', 'protocol.ext.allow=never',
-            '-c', "$f.clean=$cmd clean",
-            '-c', "$f.smudge=cat", // #1126: a checkout never resolves {KEY}
-            '-c', "$f.required=true",
-            '-c', "$c.clean=$cmd clean",
-            '-c', "$c.smudge=cat",
-            '-c', "$c.required=true",
         ];
+    }
+
+    /**
+     * The git variables that ignore the system and global config files. Callers add a minimal environment of
+     * their own and never pass a GIT_* variable of the web request.
+     * @return array<string,string>
+     */
+    public static function programFreeEnv(): array {
+        return ['GIT_CONFIG_NOSYSTEM' => '1', 'GIT_CONFIG_GLOBAL' => '/dev/null', 'GIT_ATTR_NOSYSTEM' => '1'];
+    }
+
+    /**
+     * Lines of a .gitattributes file that name a filter, diff or merge driver (a name that git looks up in the config).
+     * A comment line and an unset attribute (-filter) are not flagged.
+     * @return string[] the offending lines, trimmed
+     */
+    public static function unsafeAttributeEntries(string $attributesText): array {
+        $bad = [];
+        foreach (preg_split('/\R/', $attributesText) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '' || $line[0] === '#') continue;
+            if (preg_match('/(?:^|\s)(?:filter|diff|merge)=/', $line) === 1) $bad[] = $line;
+        }
+        return $bad;
     }
 
     /**
@@ -664,6 +700,43 @@ class GitHomeService {
         }
     }
 
+    /** #1413: read the backed-up settings file and save it through ConfigService::saveConfig(). True when it was saved. */
+    private static function restoreSettingsFile(string $file): bool {
+        $values = @parse_ini_file($file);
+        if (!is_array($values)) {
+            LogService::log('hub git: the backed-up plugin settings cannot be read; they were not restored', LogService::LOG_WARN, 'GitHomeService');
+            return false;
+        }
+        unset($values['csrf_token']);
+        $clean = [];
+        foreach ($values as $k => $v) {
+            if (is_scalar($v)) $clean[(string)$k] = (string)$v;
+        }
+        // The stored form of the extra folders is one line with commas; the save path wants one folder on each line.
+        if (isset($clean['extra_allowed_paths'])) {
+            $clean['extra_allowed_paths'] = implode("\n", ConfigService::splitExtraAllowedPaths($clean['extra_allowed_paths']));
+        }
+        // A protection or limit that the backup does not hold goes back to its default: it may have been changed after the backup was
+        // made, and the restore must bring the settings to the state of the backup. Storage and Config Hub backup keys are not touched.
+        $defaults = ConfigService::defaultSettings();
+        // GuardPolicy::restoreFallback: the default, unless the stored value is stricter (a restore never loosens a protection that
+        // the backup does not mention).
+        $stored = ConfigService::getConfig();
+        foreach (array_keys(ProtectionChangeRecorder::KEYS) as $key) {
+            if (array_key_exists($key, $clean) || !array_key_exists($key, $defaults) || !is_scalar($defaults[$key])) continue;
+            if (preg_match('/_path$|^storage_|^hub_git_/', $key) === 1) continue;
+            $current = (isset($stored[$key]) && is_scalar($stored[$key])) ? (string)$stored[$key] : (string)$defaults[$key];
+            $clean[$key] = \AICliAgents\Services\GuardPolicy::restoreFallback($key, $current, (string)$defaults[$key]);
+        }
+        $prev = ProtectionChangeRecorder::$sourceNote;
+        ProtectionChangeRecorder::$sourceNote = 'restore of the plugin settings from the Config Hub backup';
+        try {
+            return (bool)ConfigService::saveConfig($clean, false);
+        } finally {
+            ProtectionChangeRecorder::$sourceNote = $prev;
+        }
+    }
+
     /**
      * Restore the snapshotted plugin settings back to flash — a DELIBERATE, user-confirmed
      * action (never automatic on pull: writing live plugin config mid-operation is a
@@ -685,6 +758,14 @@ class GitHomeService {
             // #1009: the flash data folder is writable by a helper: never copy through a link that it planted there.
             if (\AICliAgents\Services\SecretPaths::linkInFlashDataPath($to) || is_link($to)) {
                 LogService::log("hub git: refused to restore $f: the target is a link (#1009)", LogService::LOG_WARN, 'GitHomeService');
+                continue;
+            }
+            if ($f === 'unraid-aicliagents.cfg' && is_file("$src/$f")) {
+                // #1413: the plugin settings go through the one save path, so a restored value gets the same checks as a typed one
+                // (a refused folder is dropped, a bad value is replaced), and each protection that changes is written to the
+                // Activity log with the restore named as the source. A protection that the backup does not hold goes back to its default.
+                $saved = self::restoreSettingsFile("$src/$f");
+                if ($saved) $restored[] = $f;
                 continue;
             }
             if (is_file("$src/$f") && @copy("$src/$f", $to)) { @chmod($to, 0600); $restored[] = $f; }
@@ -1211,6 +1292,7 @@ class GitHomeService {
                 $s = self::git(['commit', '-m', "hub: save pending edits to $path before restore", '--', $path]);
                 if ($s['rc'] !== 0) return ['status' => 'error', 'message' => 'could not save your pending edits before the restore: ' . $s['err']];
             }
+            $plainBefore = HubStore::plainHttpMap();
             $co = self::git(['checkout', $ref, '--', $path]);
             if ($co['rc'] !== 0) return ['status' => 'error', 'message' => 'git checkout failed: ' . $co['err']];
             $short = substr($ref, 0, 12);
@@ -1222,6 +1304,8 @@ class GitHomeService {
                 if ($c['rc'] !== 0) return ['status' => 'error', 'message' => 'restored but commit failed: ' . $c['err']];
             }
             self::fixOwnership(rtrim((string)self::home(), '/') . '/' . $path);
+            // A restored server list can turn plain http on or off for a server: the Activity log says so.
+            if ($path === self::HUB_MCP_REL) HubStore::recordPlainHttpChanges($plainBefore, "restore of $path from $short in the Config Hub backup");
             LogService::log("hub git: restored $path from $short", LogService::LOG_INFO, 'GitHomeService');
             return ['status' => 'ok'];
         } finally {
@@ -1271,7 +1355,10 @@ class GitHomeService {
 
     /** Fast-forward-only pull (service-level capability; no auto consumer). */
     public static function pull(): array {
-        return self::remoteOp(['pull', '--ff-only', 'origin', self::BRANCH]);
+        $plainBefore = HubStore::plainHttpMap();
+        $r = self::remoteOp(['pull', '--ff-only', 'origin', self::BRANCH]);
+        if (($r['status'] ?? '') === 'ok') HubStore::recordPlainHttpChanges($plainBefore, 'pull from the Config Hub backup remote');
+        return $r;
     }
 
     private static function remoteOp(array $args): array {

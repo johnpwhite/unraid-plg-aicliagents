@@ -175,67 +175,16 @@ class UtilityHandler {
         if (!self::isHumanActor() && array_key_exists('chat_permission_answers', $_POST)) {
             return ['status' => 'error', 'message' => 'Only a person can change Allow permission answers from chat.'];
         }
-        // ARTEFACTS.md: normalise the five Notebook settings (a person's form post).
-        // A bad folder name keeps the stored one; the rest of the form still saves.
-        foreach (['notebook_enabled', 'wiki_page_enabled', 'notebook_auto_open', 'notebook_allow_prod_secrets', 'notebook_spoken_notice', 'notebook_journal', 'notebook_notify_agent', 'notebook_draft_expiry_enabled', 'notebook_saved_searches_enabled', 'notebook_share_enabled', 'notebook_history_diff_enabled'] as $nbKey) {
-            if (array_key_exists($nbKey, $_POST)) $_POST[$nbKey] = ((string)$_POST[$nbKey] === '1') ? '1' : '0';
-        }
-        // NOTEBOOK_CHANGE_NOTICES.md: the notice level posts all, needs_you or none. A person changes it in the UI; ConfigService::saveConfig records the change (ProtectionChangeRecorder).
-        if (array_key_exists('notebook_change_notices', $_POST)) {
-            $_POST['notebook_change_notices'] = \AICliAgents\Services\NotebookService::normaliseNoticeLevel(is_array($_POST['notebook_change_notices']) ? '' : (string)$_POST['notebook_change_notices']);
-        }
-        // NOTEBOOK_HANG_OBSERVABILITY.md R12: the Debug Console switch posts only 1 or 0.
-        if (array_key_exists('perf_trace', $_POST)) $_POST['perf_trace'] = ((string)$_POST['perf_trace'] === '1') ? '1' : '0';
-        // QUOTA_INJECTION_HOLD.md: the hold posts only 1 or 0.
-        if (array_key_exists('quota_injection_hold', $_POST)) $_POST['quota_injection_hold'] = ((string)$_POST['quota_injection_hold'] === '0') ? '0' : '1';
-        // SHFS_RECURSIVE_READ_GUARD.md R13: the guard switch posts only 1 or 0.
-        if (array_key_exists('shfs_guard', $_POST)) $_POST['shfs_guard'] = ((string)$_POST['shfs_guard'] === '0') ? '0' : '1';
-        // WEB_CHAT_VIEW.md (#1329): malformed chat permission values fail closed.
-        if (array_key_exists('chat_permission_answers', $_POST)) $_POST['chat_permission_answers'] = ((string)$_POST['chat_permission_answers'] === '1') ? '1' : '0';
-        // R18: each protection default posts only 1 or 0 (a missing value keeps the stored one).
-        foreach (\AICliAgents\Services\GuardPolicy::serverKeys() as $guardKey) {
-            if (array_key_exists($guardKey, $_POST)) $_POST[$guardKey] = ((string)$_POST[$guardKey] === '0') ? '0' : '1';
-        }
-        // NOTEBOOK_BACKEND_2026_11.md: draft expiry days (0-365), web-preview mode (lan|list|off) and allow-list. A bad allow-list keeps the stored one.
-        if (array_key_exists('notebook_draft_expiry_days', $_POST)) $_POST['notebook_draft_expiry_days'] = (string)\AICliAgents\Services\NotebookService::normaliseExpiryDays(is_array($_POST['notebook_draft_expiry_days']) ? '' : $_POST['notebook_draft_expiry_days']);
-        if (array_key_exists('notebook_preview_mode', $_POST)) $_POST['notebook_preview_mode'] = \AICliAgents\Services\NotebookService::normalisePreviewMode(is_array($_POST['notebook_preview_mode']) ? '' : $_POST['notebook_preview_mode']);
-        if (array_key_exists('notebook_preview_allow', $_POST)) {
-            $nbAllow = \AICliAgents\Services\NotebookService::parsePreviewAllow(is_array($_POST['notebook_preview_allow']) ? '' : (string)$_POST['notebook_preview_allow']);
-            $_POST['notebook_preview_allow'] = $nbAllow['bad'] === [] ? implode(',', $nbAllow['list']) : (string)(\AICliAgents\Services\ConfigService::getConfig()['notebook_preview_allow'] ?? '');
-        }
-        // Quiet hours: HH:MM-HH:MM (may wrap midnight) or empty. A bad value keeps the stored one.
-        if (array_key_exists('notebook_quiet_hours', $_POST)) {
-            $nbQuiet = trim((string)$_POST['notebook_quiet_hours']);
-            if ($nbQuiet === '' || preg_match('/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/D', $nbQuiet) === 1) {
-                $_POST['notebook_quiet_hours'] = $nbQuiet;
-            } else {
-                $_POST['notebook_quiet_hours'] = (string)(\AICliAgents\Services\ConfigService::getConfig()['notebook_quiet_hours'] ?? '');
+        // The shared typed-value checks (ConfigService::normaliseTypedValues); saveConfig() runs them again, so a restore gets them too.
+        $_POST = \AICliAgents\Services\ConfigService::normaliseTypedValues($_POST);
+        // WEB_CHAT_VIEW.md wave 2 (#1405): these settings are the person's. An agent-facing request cannot write any of them,
+        // and cannot write the chat engine either (the workspace field `chatEngine` is refused in save_workspaces and the merge keeps it).
+        if (!self::isHumanActor()) {
+            foreach (['chat_allow_stop', 'chat_confirm_stop', 'chat_allow_model', 'chat_command_level', 'chat_confirm_commands', 'chat_claude_events', 'chat_engine_default'] as $chatKey) {
+                if (array_key_exists($chatKey, $_POST)) {
+                    return ['status' => 'error', 'message' => 'Only a person can change the chat settings.'];
+                }
             }
-        }
-        if (array_key_exists('notebook_folder', $_POST)) {
-            $nbFolder = is_array($_POST['notebook_folder']) ? '' : trim((string)$_POST['notebook_folder']);
-            $nbOk = preg_match('/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,39}$/D', $nbFolder) === 1 && strtolower($nbFolder) !== 'assets' && strpos($nbFolder, '..') === false;
-            if ($nbOk) {
-                $_POST['notebook_folder'] = $nbFolder;
-            } else {
-                $stored = (string)(\AICliAgents\Services\ConfigService::getConfig()['notebook_folder'] ?? 'notebook');
-                $_POST['notebook_folder'] = $stored !== '' ? $stored : 'notebook';
-            }
-        }
-        // #496: "Work folder for storage jobs" is empty (automatic) or an absolute folder
-        // that is not the boot disk, RAM or /tmp. A bad value keeps the stored one.
-        if (array_key_exists('consolidate_stage_path', $_POST)) {
-            $stage = is_array($_POST['consolidate_stage_path']) ? '' : (string)$_POST['consolidate_stage_path'];
-            $_POST['consolidate_stage_path'] = self::normaliseStagePath(
-                $stage, (string)(\AICliAgents\Services\ConfigService::getConfig()['consolidate_stage_path'] ?? ''));
-        }
-        // BOOT_DISK_SPACE.md R6: "Folder for moved sessions" is empty or a folder under
-        // /mnt/<pool>. A bad value keeps the stored one.
-        if (array_key_exists('history_move_path', $_POST)) {
-            require_once __DIR__ . '/../services/HistoryMoveService.php';
-            $hist = is_array($_POST['history_move_path']) ? '' : (string)$_POST['history_move_path'];
-            $_POST['history_move_path'] = \AICliAgents\Services\HistoryMoveService::normaliseSetting(
-                $hist, (string)(\AICliAgents\Services\ConfigService::getConfig()['history_move_path'] ?? ''));
         }
         // AGENT_TEMP_FOLDER.md R2: a refused Agent temporary folder is not saved. The rest of the form still
         // saves, and the answer carries the plain reason for the person.
@@ -250,6 +199,13 @@ class UtilityHandler {
                 unset($_POST['agent_tmp_location'], $_POST['agent_tmp_path']);
             }
         }
+        // Extra allowed folders: each refused line gets one plain message in the answer. The rest of the form still saves.
+        $extraNotes = [];
+        if (array_key_exists('extra_allowed_paths', $_POST)) {
+            $extraCheck = \AICliAgents\Services\ConfigService::checkExtraAllowedPaths($_POST['extra_allowed_paths']);
+            $extraNotes = $extraCheck['notes'];
+            $_POST['extra_allowed_paths'] = implode("\n", $extraCheck['kept']);
+        }
         saveAICliConfig($_POST);
         // HOME_BACKUP.md: the Manager UI no longer posts backup_* fields here
         // (#287: each home saves its own settings through
@@ -260,7 +216,8 @@ class UtilityHandler {
         if (array_key_exists('backup_schedule', $_POST)) {
             \AICliAgents\Services\BackupCronService::sync(getAICliConfig());
         }
-        if ($tmpRefusal !== '') return ['status' => 'error', 'message' => $tmpRefusal, 'field' => 'agent_tmp'];
+        if ($tmpRefusal !== '') return ['status' => 'error', 'message' => $tmpRefusal, 'field' => 'agent_tmp'] + ($extraNotes !== [] ? ['notes' => $extraNotes] : []);
+        if ($extraNotes !== []) return ['status' => 'ok', 'notes' => $extraNotes];
         return ['status' => 'ok'];
     }
 
@@ -272,16 +229,7 @@ class UtilityHandler {
      * again that the folder exists, is writable and is not RAM.
      */
     public static function normaliseStagePath(string $value, string $stored): string {
-        $v = trim($value);
-        if ($v === '') return '';
-        $v = rtrim($v, '/');
-        if ($v === ''
-            || preg_match('#^/[A-Za-z0-9._ /+-]+$#D', $v) !== 1
-            || strpos($v, '..') !== false
-            || preg_match('#^/(boot|tmp|dev/shm|run|var/run)(/|$)#', $v) === 1) {
-            return $stored;
-        }
-        return $v;
+        return \AICliAgents\Services\ConfigService::normaliseStagePath($value, $stored);
     }
 
     /**
@@ -366,6 +314,8 @@ class UtilityHandler {
 
     private static function saveWorkspaces() {
         $data = json_decode($_POST['workspaces'] ?? '[]', true);
+        // WEB_CHAT_VIEW.md (Chat engine): a workspace list from the browser or an agent never carries the field `chatEngine`: the merge keeps the stored value.
+        if (is_array($data)) { foreach ($data as $k => $w) { if (is_array($w)) unset($data[$k]["chatEngine"]); } }
         $removedIds = json_decode($_POST['removed_ids'] ?? '[]', true);
         if (is_array($data)) {
             // AGENT_SPAWN_WORKSPACE.md (gap 5): read the helper records among the closed workspaces BEFORE the save
@@ -475,7 +425,18 @@ class UtilityHandler {
         }
         $before = \AICliAgents\Services\ConfigService::getWorkspaceProtections($id);
         $new = $requested;
-        if ($isAgent) {
+        // WEB_CHAT_VIEW.md wave 2 (#1405): an actor that is not a person (an agent, or the system, such as the CLI) may change the chat
+        // rows only to a stricter value. A system actor that names one of them gets the same patch and the same check as an agent.
+        // A system actor that names none of them keeps the stored chat rows as they are, so a full map cannot clear one.
+        $chatRows = ['chatStop', 'chatStopConfirm', 'chatModel', 'chatCommandConfirm', 'chatClaudeEvents'];
+        $namesChatRow = array_intersect($namedKeys, $chatRows) !== [];
+        $strictPatch = $isAgent || (!$isHuman && $namesChatRow);
+        if (!$isHuman && !$strictPatch) {
+            foreach ($chatRows as $chatRow) {
+                if (isset($before[$chatRow]) && !array_key_exists($chatRow, $requested)) $new[$chatRow] = $before[$chatRow];
+            }
+        }
+        if ($strictPatch) {
             // An agent patch keeps every unnamed override. `default` is still a named choice and clears that one override.
             $new = $before;
             foreach ($namedKeys as $name) {
@@ -637,6 +598,20 @@ class UtilityHandler {
         if ($err !== null) return ['status' => 'error', 'message' => $err];
         if (self::workspaceRecordById($id) === null) return ['status' => 'error', 'message' => 'Workspace not found'];
         $before = \AICliAgents\Services\ConfigService::getWorkspaceOverrides($id);
+        // WEB_CHAT_VIEW.md wave 2 (#1405): an agent may only make the chat command level stricter (all, then safe, then none).
+        if (!self::isHumanActor()) {
+            $levelBefore = $before['chatCommandLevel'] ?? 'default';
+            $levelAfter = $new['chatCommandLevel'] ?? 'default';
+            if ($levelBefore !== $levelAfter) {
+                $cfg = \AICliAgents\Services\ConfigService::getConfig();
+                $server = \AICliAgents\Services\ChatCommandPolicy::serverLevel($cfg);
+                $effBefore = $levelBefore === 'default' ? $server : $levelBefore;
+                $effAfter = $levelAfter === 'default' ? $server : $levelAfter;
+                if (!\AICliAgents\Services\ChatCommandPolicy::agentMayChange($effBefore, $effAfter)) {
+                    return ['status' => 'error', 'message' => 'Only a person can allow more chat commands. An agent can only make the setting stricter.'];
+                }
+            }
+        }
         $changed = [];
         foreach (\AICliAgents\Services\WorkspaceOverrides::names() as $name) {
             if (($before[$name] ?? 'default') !== ($new[$name] ?? 'default')) $changed[] = $name;

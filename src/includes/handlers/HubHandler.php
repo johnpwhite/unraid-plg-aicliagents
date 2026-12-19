@@ -191,6 +191,7 @@ class HubHandler
         $out = [
             'transport' => $def['transport'] ?? 'stdio',
             'disabled' => !empty($def['disabled']),
+            'allowPlainHttp' => !empty($def['allowPlainHttp']),
             'command' => $def['command'] ?? '',
             'args' => $def['args'] ?? [],
             // #588: a legacy URL can still hold a raw credential in its query part.
@@ -239,6 +240,12 @@ class HubHandler
         $errors = [];
         if (!HubStore::saveServer($name, $raw, $errors)) {
             return self::saveFailure($name, $errors);
+        }
+        // Plain http for a server's secret is a loosened protection: each change goes to the Activity log (server name and On or Off).
+        $wasPlain = !empty($existing['allowPlainHttp']);
+        $isPlain = !empty((HubStore::getServer($name) ?? [])['allowPlainHttp']);
+        if ($wasPlain !== $isPlain) {
+            \AICliAgents\Services\ProtectionChangeRecorder::recordChangeLabelled('hub_allow_plain_http', 'Plain http for the Config Hub server "' . $name . '"', $wasPlain ? 'On' : 'Off', $isPlain ? 'On' : 'Off');
         }
         return ['status' => 'ok', 'name' => $name, 'hint' => 'Run "Apply to agents" to project the change.',
                 'unresolved' => HubProjector::unresolvedPlaceholders(HubStore::getServer($name) ?? [])];

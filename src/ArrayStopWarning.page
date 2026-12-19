@@ -1,8 +1,11 @@
 Menu="Buttons"
 Link='nav-user'
+Cond="basename(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH)) == 'Main'"
 ---
+<!-- This hides the button from appearing in the header menu.  The class is the filename of the .page file -->
+<style>.ArrayStopWarning { display:none !important; }</style>
 <?php
-// R-172: this page runs on EVERY Unraid page load, so it runs no process and reads no file.
+// R-172: this page runs on every load of the Main page, so it runs no process and reads no file.
 // Whether the home or agent storage sits on the array is asked from the plugin (the action
 // get_array_stop_impact) when the person presses "Stop array".
 ?>

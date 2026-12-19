@@ -54,22 +54,34 @@ If the browser blocks clipboard access, a **Paste into Terminal** box opens. Pas
 
 ### Chat view
 
-The chat view is off until you turn it on: Settings, **Workspace tools**, **Chat view**, On. While it is off, **Open chat** is hidden, and a chat link opens the terminal.
+The chat view shows the conversation of a workspace as a page that you read and answer. It is behind the setting **Chat view**, which is Off by default. To turn it on, open Settings, **Workspace tools**, **Chat view**, On. While it is Off, **Open chat** is hidden, there is no **Chat | Terminal** switch, and a chat link opens the terminal.
 
-1. Open the workspace's **...** menu in the drawer and press **Open chat**. This opens the conversation for that workspace. It does not start the agent.
-2. Read the messages. The page shows messages in time order. For Claude Code, Codex and OpenCode 2 it shows your questions and the agent's finished replies; a reply shows when the agent has finished writing it. A long conversation opens at its newest messages. For other agents the page shows screen text with the heading **Current terminal screen**, and says that it is not the full conversation.
-3. To send a message, enter it under **Message** and press **Send**. The page shows **Queued** while it waits and **Sent to workspace** after delivery.
-4. If the page says **Not sure it was sent**, check the conversation before you send the message again.
-5. Press **Open terminal** or use the browser Back button to return to the same workspace terminal.
+1. Open the workspace's **...** menu in the drawer and press **Open chat**. This opens the conversation for that workspace. It does not start the agent. If the workspace is stopped, the page shows **Start workspace**. Press it to start the agent.
+2. Use the **Chat | Terminal** switch at the left of the top line to change views. The same switch shows above the terminal, so you can go back and forth. The top line also shows the workspace name, the agent name and a status chip.
+3. Read the messages. The page shows messages in time order. For Claude Code, Codex and OpenCode 2 it shows your questions and the agent's finished replies. A reply shows when the agent has finished writing it. Replies are easy to read: headings, lists, bold text, tables and links. A code block has a language label and a **Copy** button. After you press **Copy**, the button says **Copied** for 2 seconds. A link opens in a new tab.
+4. A long conversation opens at its newest messages. Press **Show earlier messages** at the top to load older ones.
+5. For other agents the page shows the screen text, in a block that keeps its columns and scrolls sideways. It has the heading **Current terminal screen** and says that it is not the full conversation. It shows the screen as soon as the workspace runs.
+6. Watch the status chip. It says what the agent does now:
+   - **Working**: the agent is busy.
+   - **Waiting for you**: a question or a permission request is on the screen.
+   - **Ready**: the agent accepts your next message.
+   - **Usage limit**: the agent reached its limit. The chip shows when it resets, if the agent says so.
+   - **Stopped**: the workspace is not running.
+7. When you work in another browser tab, the tab title shows a number in brackets before the page name, and the tab icon shows a dot. This happens when the agent becomes **Ready** or **Waiting for you**. The count goes away when you look at the tab again.
+8. Open the side panel for more about the workspace. On a wide screen it sits at the right and you can close it. On a smaller screen press **Details** to open it. It has three tabs: **Notebook** (pages of this workspace), **Helpers** (the sub-agents that this workspace started, with their state) and **Usage** (the usage state of the agent).
+9. To send a message, type it in the message box and press **Send**. The box starts with one line and grows to 8 lines. Near the limit of 4,000 characters, a counter shows, for example **3,600 of 4,000 characters**. The page shows **Queued** while the message waits and **Sent to workspace** after delivery. The page shows a sent message once.
+10. A message that waits and is not delivered yet has **Edit** and **Cancel**. Press **Edit**, change the text and press **Save** (or **Keep as is**). Press **Cancel** and confirm to remove the message. A delivered message has neither button.
+11. If the page says **Not sure it was sent**, check the conversation before you send the message again.
+12. Press **Terminal** in the switch or use the browser Back button to return to the same workspace terminal.
 
-The page shows permission choices only when **Allow permission answers from chat** is on and the request is still current. Otherwise, open the terminal to check the request.
-
+When an agent asks for a permission and **Allow permission answers from chat** is on, the permission card shows above the message box and stays there until you answer. Otherwise, switch to the terminal to check the request.
 ## How to use it
 
 ### Open a file from a link in the terminal
 
 When an agent prints a file path, the terminal makes it a link. Point at the path to see the underline.
 On a phone, tap the path to open the file.
+In a full-screen agent such as OpenCode 2, click a path to open it; Shift+click also works.
 
 1. Click the path.
 2. Expect: a text file opens in an editor window on top of the terminal. The window has a **Save** button, a button that copies the file contents, and a button that copies a bookmark link to the file. A Markdown file also has **Edit**, **Split** and **Preview** buttons.
@@ -271,6 +283,7 @@ When the plugin types a fixed notice into an agent (for example, a Relay notice)
 <details>
 <summary>Change history</summary>
 
+- **2026-12-18** — The chat view has the **Chat | Terminal** switch, readable replies with **Copy** on code, **Show earlier messages**, a status chip and a tab title count, a side panel, **Start workspace**, a message box that grows to 8 lines, and **Edit** and **Cancel** for a waiting message. Spec `docs/specs/WEB_CHAT_VIEW.md`, issues #1394 to #1404.
 - **2026-12-18** — The chat view has its own switch, **Chat view** in Workspace tools, and it is Off by default. Spec `docs/specs/WEB_CHAT_VIEW.md`.
 - **2026-12-18** — A long conversation in the Chat view opens at its newest messages, and a Codex chat shows new replies after it has caught up. Spec `docs/specs/WEB_CHAT_VIEW.md`, issues #1386 and #1387.
 - **2026-12-17** — The Chat view shows the real conversation of an OpenCode 2 workspace, not only its terminal screen. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1385.

@@ -138,15 +138,128 @@ class McpLaunchService {
 
     /**
      * B5: a secret from a header or from the URL must not go over plain http, except to the machine itself (localhost, 127.0.0.1, ::1).
-     * Returns the plain refusal text, or null.
+     * Returns the plain refusal text, or null. $url is the address AFTER the secret placeholders are filled in (a placeholder in the
+     * scheme, the user name or the host is refused before that, see plan()). $pin gets the checked addresses of a host name, so the
+     * connection can be held to them (McpHttpBridge pins them with CURLOPT_RESOLVE).
+     * @param ?array{host:string,port:int,addresses:list<string>} $pin
      */
-    private static function plainHttpProblem(string $url, array $def): ?string {
+    private static function plainHttpProblem(string $url, array $def, ?array &$pin = null): ?string {
+        $pin = null;
         $p = parse_url($url);
         if (!is_array($p) || strtolower((string)($p['scheme'] ?? '')) !== 'http') return null;
         if (self::placeholderKeysOf($def) === []) return null;
         $host = strtolower(trim((string)($p['host'] ?? ''), '[]'));
         if (in_array($host, ['localhost', '127.0.0.1', '::1'], true)) return null;
+        // Opt-in for this one server (PR #50 by Joly0), and only for a host on the local network. A public host never gets a secret over http.
+        if (!empty($def['allowPlainHttp'])) {
+            $addresses = self::localNetworkAddresses($host);
+            if ($addresses !== null) {
+                // A name is held to the addresses that were just checked: a changed DNS answer cannot lead the secret to a public host.
+                if (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) === false) {
+                    $pin = ['host' => $host, 'port' => (int)($p['port'] ?? 80), 'addresses' => $addresses];
+                }
+                return null;
+            }
+            if (self::$lookupEmptyFor === $host) {
+                self::$lookupEmptyFor = null;
+                return "the name $host could not be looked up, so the secret stays unused; check the name, or use the IP address of the server";
+            }
+            return "a secret would be sent over plain http to $host; the plain http choice works only for a server on your own local network (an address such as 192.168.1.5, or a name that points to one), so use an https address, or the secret stays unused";
+        }
         return "a secret would be sent over plain http to $host; use an https address, or the secret stays unused";
+    }
+
+    /**
+     * True when a {SECRET} placeholder sits in the user name, the host or the port of a plain http address (before the first / ? or #).
+     * An https address may hold a secret there (https://user:{PASS}@host, https://{TENANT}.example.com): its scheme is fixed, and the
+     * plain http check runs on the filled address anyway.
+     */
+    private static function placeholderInAddressStart(string $url): bool {
+        if (strpos($url, '{') === false || preg_match('#^http://#i', $url) !== 1) return false;
+        $start = preg_match('#^[^/?\#]*(//[^/?\#]*)?#', $url, $m) === 1 ? $m[0] : $url;
+        return preg_match('/\{[A-Z][A-Z0-9_]{1,127}\}/', $start) === 1;
+    }
+
+    /** @var ?string the last name that had no address at the lookup (so the refusal can say that) */
+    private static ?string $lookupEmptyFor = null;
+    /** Seconds after which the lookup of a name stops asking for more addresses. */
+    private const LOOKUP_BUDGET_SECONDS = 4.0;
+
+    /** One trailing dot of the host is the same name: the plan, the check and the pin all use the host without it. */
+    private static function withoutHostDot(string $url): string {
+        return (string)preg_replace('#^(http://(?:[^/?\#@]*@)?[^/?\#:@\[]+)\.((?::\d+)?(?:[/?\#]|$))#i', '$1$2', $url);
+    }
+
+    /** @var ?callable test seam: fn(string $host): list<string> replaces the name lookup (counts only when seamsAllowed()) */
+    public static $resolverForTests = null;
+
+    /**
+     * True when $host is an address or a name that belongs to the local network. See localNetworkAddresses().
+     */
+    public static function isLocalNetworkHost(string $host): bool {
+        return self::localNetworkAddresses($host) !== null;
+    }
+
+    /**
+     * The addresses of a local-network host, or null when the host is not on the local network.
+     * An IP address is on the local network when it is IPv4 10/8, 172.16/12, 192.168/16 or 169.254/16 (also as IPv4-mapped IPv6,
+     * ::ffff:192.168.1.5), or IPv6 fc00::/7 or fe80::/10. A host written as a number (134744072, 0x08080808, 010.8.8.8, 8.8.2056) is
+     * refused: only a dotted address of four plain numbers counts. A name counts only when it has one label (no dot) or ends in .local,
+     * .lan or .home.arpa, AND the name is looked up and EVERY address it has is on the local network. A name that has no address is refused.
+     * @return ?list<string>
+     */
+    public static function localNetworkAddresses(string $host): ?array {
+        $host = strtolower(trim($host, "[] \t"));
+        if ($host !== '' && substr($host, -1) === '.') $host = substr($host, 0, -1); // one trailing dot is the same name
+        if ($host === '' || substr($host, -1) === '.') return null;
+        if (strpos($host, ':') !== false) {
+            return (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false && self::isLocalAddress($host)) ? [$host] : null;
+        }
+        // Every label a number (decimal, octal or 0x hex): an address in a short or odd form, which a connection may read as a public one.
+        if (preg_match('/^(0x[0-9a-f]*|[0-9]+)(\.(0x[0-9a-f]*|[0-9]+))*$/D', $host) === 1) {
+            return (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && self::isLocalAddress($host)) ? [$host] : null;
+        }
+        if (!preg_match('/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/D', $host)) return null;
+        if (strpos($host, '.') !== false && preg_match('/\.(local|lan)$|\.home\.arpa$/D', $host) !== 1) return null;
+        $found = self::lookupAddresses($host);
+        self::$lookupEmptyFor = null;
+        if ($found === []) { self::$lookupEmptyFor = $host; return null; }
+        foreach ($found as $address) {
+            if (!self::isLocalAddress($address)) return null;
+        }
+        return $found;
+    }
+
+    /** True when one IP address (not a name) is on the local network. */
+    private static function isLocalAddress(string $ip): bool {
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            $o = array_map('intval', explode('.', $ip));
+            return $o[0] === 10 || ($o[0] === 172 && $o[1] >= 16 && $o[1] <= 31) || ($o[0] === 192 && $o[1] === 168) || ($o[0] === 169 && $o[1] === 254);
+        }
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) return false;
+        $bin = @inet_pton($ip);
+        if ($bin === false || strlen($bin) !== 16) return false;
+        // IPv4-mapped IPv6 (::ffff:a.b.c.d): the address is the IPv4 one.
+        if (substr($bin, 0, 12) === "\0\0\0\0\0\0\0\0\0\0\xff\xff") return self::isLocalAddress((string)inet_ntop(substr($bin, 12)));
+        $b0 = ord($bin[0]);
+        $b1 = ord($bin[1]);
+        if (($b0 & 0xFE) === 0xFC) return true;                  // fc00::/7
+        return $b0 === 0xFE && ($b1 & 0xC0) === 0x80;            // fe80::/10
+    }
+
+    /** @return list<string> every IPv4 and IPv6 address of a name; empty when it has none */
+    private static function lookupAddresses(string $host): array {
+        if (self::$resolverForTests !== null && self::seamsAllowed()) return array_values(array_map('strval', (self::$resolverForTests)($host)));
+        $out = [];
+        // Time budget: the launcher runs once, so the resolver reads these limits at its first use (2 seconds, one try for each server).
+        // The second lookup (IPv6) is skipped when the first one used up the budget.
+        if (getenv('RES_OPTIONS') === false) putenv('RES_OPTIONS=timeout:2 attempts:1');
+        $started = microtime(true);
+        $v4 = function_exists('gethostbynamel') ? @gethostbynamel($host) : false;
+        if (is_array($v4)) foreach ($v4 as $a) $out[$a] = true;
+        $v6 = (function_exists('dns_get_record') && microtime(true) - $started < self::LOOKUP_BUDGET_SECONDS) ? @dns_get_record($host, DNS_AAAA) : false;
+        if (is_array($v6)) foreach ($v6 as $row) if (is_string($row['ipv6'] ?? null)) $out[$row['ipv6']] = true;
+        return array_map('strval', array_keys($out));
     }
 
     /** Find the command: an absolute path, a path with a slash (relative to the folder), or a search of PATH. */
@@ -203,16 +316,25 @@ class McpLaunchService {
         $transport = (string)($def['transport'] ?? 'stdio');
         if ($transport === 'http' || $transport === 'sse') {
             $url = (string)($def['url'] ?? '');
-            $plain = self::plainHttpProblem($url, $def);
-            if ($plain !== null) return $stop($plain);
+            // A secret never makes up the scheme, the user name or the host name of the address: the plain http check below
+            // judges the address AFTER the secrets are filled in, and a secret value must not choose the host.
+            if (self::placeholderInAddressStart($url)) {
+                return $stop('a secret cannot be part of the user name, the host name or the port of a plain http address; use an https address, or use the secret in the path or in the query');
+            }
             $r = self::resolve(['url' => $url], $vault);
             if ($r['missing'] !== []) {
                 return $stop('the URL needs secret ' . $r['missing'][0] . ', which this workspace does not have');
             }
+            $filled = self::withoutHostDot((string)($r['values']['url'] ?? $url));
+            $pin = null;
+            $plain = self::plainHttpProblem($filled, $def, $pin);
+            if ($plain !== null) return $stop($plain);
             $headers = is_array($def['headers'] ?? null) ? $def['headers'] : [];
             $h = self::resolve($headers, $vault);
             foreach ($h['missing'] as $key) $warn("secret $key is not available to this workspace");
-            return ['kind' => $transport, 'url' => $r['values']['url'] ?? $url, 'headers' => $h['values'], 'dropped' => $h['missing']];
+            $plan = ['kind' => $transport, 'url' => $filled, 'headers' => $h['values'], 'dropped' => $h['missing']];
+            if ($pin !== null) $plan['pin'] = $pin;
+            return $plan;
         }
 
         $envDef = is_array($def['env'] ?? null) ? $def['env'] : [];

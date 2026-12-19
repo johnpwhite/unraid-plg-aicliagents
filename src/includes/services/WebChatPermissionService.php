@@ -17,6 +17,14 @@ final class WebChatPermissionService
     private Closure $approvalAnswer;
     /** @var Closure():array<string,mixed> */
     private Closure $actor;
+    /** @var Closure(string):bool W2-8: true when the workspace runs in chat mode (ACP) */
+    private Closure $acpChecker;
+    /** @var Closure(string,string,int,int):array<string,mixed> the pending requests of the bridge */
+    private Closure $acpReader;
+    /** @var Closure(string,string,array<string,mixed>):array<string,mixed> */
+    private Closure $acpAnswer;
+    /** @var Closure(string):int answers every waiting request with cancelled and says how many */
+    private Closure $acpCancel;
 
     /** Callbacks keep tests on fixtures and do not use the live workspace store. */
     public function __construct(
@@ -24,7 +32,11 @@ final class WebChatPermissionService
         ?callable $permissionEnabled = null,
         ?callable $approvalReader = null,
         ?callable $approvalAnswer = null,
-        ?callable $actor = null
+        ?callable $actor = null,
+        ?callable $acpChecker = null,
+        ?callable $acpReader = null,
+        ?callable $acpAnswer = null,
+        ?callable $acpCancel = null
     ) {
         $this->bindings = $bindings ?? new WorkspaceBindingService();
         $this->permissionEnabled = $permissionEnabled !== null
@@ -41,6 +53,26 @@ final class WebChatPermissionService
         $this->actor = $actor !== null
             ? Closure::fromCallable($actor)
             : static fn(): array => EventActor::current();
+        // W2-8 (docs/specs/WEB_CHAT_VIEW.md, "Permission questions"): a workspace in chat mode has no terminal, so its questions come from the bridge.
+        $this->acpChecker = $acpChecker !== null ? Closure::fromCallable($acpChecker) : static fn(string $id): bool => ChatEngineService::isAcp($id);
+        $this->acpReader = $acpReader !== null
+            ? Closure::fromCallable($acpReader)
+            : static function (string $id, string $thread, int $revision, int $epoch): array {
+                $answer = AcpBridgeProcess::request($id, ['op' => 'permissions'], 3.0);
+                return is_array($answer['reply']) ? $answer['reply'] : ['status' => 'unavailable'];
+            };
+        $this->acpAnswer = $acpAnswer !== null
+            ? Closure::fromCallable($acpAnswer)
+            : static function (string $id, string $token, array $outcome): array {
+                $answer = AcpBridgeProcess::request($id, ['op' => 'answer', 'token' => $token, 'outcome' => $outcome], 3.0);
+                return is_array($answer['reply']) ? $answer['reply'] : ['status' => 'error', 'message' => 'The permission answer could not reach the chat agent.'];
+            };
+        $this->acpCancel = $acpCancel !== null
+            ? Closure::fromCallable($acpCancel)
+            : static function (string $id): int {
+                $answer = AcpBridgeProcess::request($id, ['op' => 'cancelAll'], 3.0);
+                return is_array($answer['reply']) ? (int)($answer['reply']['cancelled'] ?? 0) : 0;
+            };
     }
 
     /** @return array<string,mixed> */
@@ -51,6 +83,7 @@ final class WebChatPermissionService
         if (($binding['state'] ?? '') !== 'bound') {
             return self::fallback((string)($binding['reason'] ?? 'No conversation is linked to this workspace.'));
         }
+        if (($this->acpChecker)($workspaceId)) return $this->acpRequests($workspaceId, $threadId, $revision, $runtimeEpoch);
         if (($binding['agent'] ?? '') !== 'codex-cli') {
             return self::fallback('Permission answers from chat are not available for this agent.');
         }
@@ -90,6 +123,9 @@ final class WebChatPermissionService
 
         $binding = $this->checkedBinding($routeWorkspaceId, $workspaceId, $threadId, $revision, $runtimeEpoch);
         if (($binding['status'] ?? '') !== 'ok') return self::refused((string)($binding['reason'] ?? 'Refresh the chat before answering.'));
+        if (($binding['state'] ?? '') === 'bound' && ($this->acpChecker)($workspaceId)) {
+            return $this->acpAnswer($workspaceId, $threadId, $revision, $runtimeEpoch, $requestId, $decision);
+        }
         if (($binding['state'] ?? '') !== 'bound' || ($binding['agent'] ?? '') !== 'codex-cli') {
             return self::refused('This permission request is no longer linked to this Codex conversation. Open terminal.');
         }
@@ -98,6 +134,99 @@ final class WebChatPermissionService
         }
 
         return ($this->approvalAnswer)($workspaceId, $threadId, $revision, $runtimeEpoch, $requestId, $decision);
+    }
+
+    /**
+     * Chat mode (ACP): the cards of the questions that wait in the bridge. A card offers only the non-persistent choices: the option of kind
+     * allow_once as "accept" and reject_once as "decline", each with the agent's own name for it. An "always" option is never shown. A request
+     * with neither says to answer in the terminal and offers "Cancel request" only.
+     *
+     * @return array<string,mixed>
+     */
+    private function acpRequests(string $workspaceId, string $threadId, int $revision, int $runtimeEpoch): array
+    {
+        if (!(($this->permissionEnabled)($workspaceId))) {
+            // The person turned the setting Off while a question waited: the bridge answers "cancelled" and the card says so.
+            $cancelled = (int)(($this->acpCancel)($workspaceId));
+            return self::fallback($cancelled > 0
+                ? 'Permission answers were turned off. The request was cancelled.'
+                : 'Allow permission answers from chat is Off.');
+        }
+        $result = ($this->acpReader)($workspaceId, $threadId, $revision, $runtimeEpoch);
+        if (($result['status'] ?? '') !== 'ok') return self::fallback('Permission requests are not available.');
+        $cards = [];
+        foreach (is_array($result['requests'] ?? null) ? $result['requests'] : [] as $request) {
+            $card = is_array($request) ? self::acpCard($request) : null;
+            if ($card !== null) $cards[] = $card;
+            if (count($cards) >= 10) break;
+        }
+        return ['status' => 'ok', 'permissionAnswersEnabled' => true, 'permissionRequests' => $cards, 'fallbackAction' => null];
+    }
+
+    /** @return array<string,mixed> */
+    private function acpAnswer(string $workspaceId, string $threadId, int $revision, int $runtimeEpoch, string $requestId, string $decision): array
+    {
+        if (!(($this->permissionEnabled)($workspaceId))) {
+            ($this->acpCancel)($workspaceId);
+            return self::refused('Allow permission answers from chat is Off. Open terminal.');
+        }
+        $stale = 'This permission request is no longer open. Refresh the chat.';
+        $pending = ($this->acpReader)($workspaceId, $threadId, $revision, $runtimeEpoch);
+        if (($pending['status'] ?? '') !== 'ok') return self::refused($stale);
+        foreach (is_array($pending['requests'] ?? null) ? $pending['requests'] : [] as $request) {
+            if (!is_array($request) || (string)($request['token'] ?? '') !== $requestId) continue;
+            $card = self::acpCard($request);
+            $advertised = $card === null ? [] : array_column($card['decisions'], 'value');
+            if (!in_array($decision, $advertised, true)) return self::refused('That permission answer is not available for this request. Open terminal.');
+            $outcome = ['outcome' => 'cancelled'];
+            if ($decision !== 'cancel') {
+                $kind = $decision === 'accept' ? 'allow_once' : 'reject_once';
+                foreach ((array)($request['options'] ?? []) as $option) {
+                    if (is_array($option) && ($option['kind'] ?? '') === $kind) {
+                        $outcome = ['outcome' => 'selected', 'optionId' => (string)$option['optionId']];
+                        break;
+                    }
+                }
+            }
+            $answer = ($this->acpAnswer)($workspaceId, $requestId, $outcome);
+            if (($answer['status'] ?? '') !== 'ok') return self::refused((string)($answer['message'] ?? $stale));
+            return ['status' => 'ok', 'resolved' => true, 'requestId' => $requestId];
+        }
+        return self::refused($stale);
+    }
+
+    /**
+     * @param array<string,mixed> $request {token, title, detail, options}
+     * @return ?array{requestId:string,method:string,title:string,detail:string,cwd:string,grantRoot:string,decisions:list<array{value:string,label:string}>}
+     */
+    private static function acpCard(array $request): ?array
+    {
+        $token = (string)($request['token'] ?? '');
+        if (preg_match('/^[a-f0-9]{32}$/D', $token) !== 1) return null;
+        $once = null;
+        $reject = null;
+        foreach ((array)($request['options'] ?? []) as $option) {
+            if (!is_array($option)) continue;
+            if (($option['kind'] ?? '') === 'allow_once' && $once === null) $once = (string)($option['name'] ?? '');
+            if (($option['kind'] ?? '') === 'reject_once' && $reject === null) $reject = (string)($option['name'] ?? '');
+        }
+        $decisions = [];
+        if ($once !== null) $decisions[] = ['value' => 'accept', 'label' => $once !== '' ? $once : 'Allow once'];
+        if ($reject !== null) $decisions[] = ['value' => 'decline', 'label' => $reject !== '' ? $reject : 'Reject'];
+        $detail = (string)($request['detail'] ?? '');
+        if ($decisions === []) {
+            $decisions[] = ['value' => 'cancel', 'label' => 'Cancel request'];
+            $detail = trim($detail . ' This question needs an answer the chat cannot give. Stop the turn or switch to the terminal.');
+        }
+        return [
+            'requestId' => $token,
+            'method' => 'session/request_permission',
+            'title' => (string)($request['title'] ?? ''),
+            'detail' => $detail,
+            'cwd' => '',
+            'grantRoot' => '',
+            'decisions' => $decisions,
+        ];
     }
 
     /** @return array<string,mixed> */
@@ -115,6 +244,12 @@ final class WebChatPermissionService
             return ['status' => 'refused', 'reason' => 'The conversation changed. Refresh the chat before answering.'];
         }
         return $binding;
+    }
+
+    /** The effective setting "Allow permission answers from chat" of one workspace, read from the saved settings (the bridge asks it every few seconds). */
+    public static function answersEnabledFor(string $workspaceId): bool
+    {
+        return self::permissionAnswersEnabled($workspaceId);
     }
 
     private static function permissionAnswersEnabled(string $workspaceId): bool

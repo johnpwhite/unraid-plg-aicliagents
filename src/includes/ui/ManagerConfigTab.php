@@ -126,6 +126,12 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('root-path')?>
                         </dd>
 
+                        <dt>Extra allowed folders <?=aicli_help_btn('extra-allowed-paths', 'Extra allowed folders')?></dt>
+                        <dd>
+                            <textarea name="extra_allowed_paths" aria-label="Extra allowed folders, one folder on each line" rows="3" placeholder="/srv/projects" spellcheck="false" style="width: 100%;" <?=$autoSave?>><?=htmlspecialchars(implode("\n", \AICliAgents\Services\ConfigService::splitExtraAllowedPaths((string)($config['extra_allowed_paths'] ?? ''))), ENT_QUOTES, 'UTF-8')?></textarea>
+                            <?=aicli_help_panel('extra-allowed-paths')?>
+                        </dd>
+
                         <?php /* AGENT_TIMEZONE.md: the setting agent_timezone. */
                         $tzNow = \AICliAgents\Services\TimezoneService::unraidZone();
                         $tzCfg = \AICliAgents\Services\TimezoneService::configured(); ?>
@@ -597,6 +603,64 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['chat_permission_answers'] ?? '0', "0", _('Off (default)'))?>
                             </select>
                             <?=aicli_help_panel('chat-permission-answers')?>
+                        </dd>
+                        <?php /* WEB_CHAT_VIEW.md wave 2 (#1405): the chat controls. John's defaults are On, with confirms. A person changes them here; no agent tool can. */ ?>
+                        <dt>Allow Stop from chat <?=aicli_help_btn('chat-allow-stop', 'Allow Stop from chat')?></dt>
+                        <dd>
+                            <select name="chat_allow_stop" data-aicli-weaker="1" data-aicli-protection="Allow Stop from chat" data-aicli-confirm-title="Allow Stop from chat?" data-aicli-confirm-text="A person can then stop the agent from the chat page. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Allow Stop from chat" data-testid="chat-allow-stop" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_allow_stop'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_allow_stop'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-allow-stop')?>
+                        </dd>
+                        <dt>Confirm Stop in chat <?=aicli_help_btn('chat-confirm-stop', 'Confirm Stop in chat')?></dt>
+                        <dd>
+                            <select name="chat_confirm_stop" data-aicli-weaker="0" data-aicli-protection="Confirm Stop in chat" data-aicli-confirm-text="Stop then works at one tap, with no question first." aria-label="Confirm Stop in chat" data-testid="chat-confirm-stop" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_confirm_stop'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_confirm_stop'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-confirm-stop')?>
+                        </dd>
+                        <dt>Allow model change from chat <?=aicli_help_btn('chat-allow-model', 'Allow model change from chat')?></dt>
+                        <dd>
+                            <select name="chat_allow_model" data-aicli-weaker="1" data-aicli-protection="Allow model change from chat" data-aicli-confirm-title="Allow model change from chat?" data-aicli-confirm-text="A person can then change the model and the effort of an agent from the chat page. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Allow model change from chat" data-testid="chat-allow-model" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_allow_model'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_allow_model'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-allow-model')?>
+                        </dd>
+                        <dt>Slash commands from chat <?=aicli_help_btn('chat-command-level', 'Slash commands from chat')?></dt>
+                        <dd>
+                            <select name="chat_command_level" data-aicli-weaker="all" data-aicli-protection="Slash commands from chat" data-aicli-confirm-title="Allow every slash command from chat?" data-aicli-confirm-text="A person can then send any command that starts with a slash from the chat page. This applies at once." data-aicli-confirm-button="Allow all" aria-label="Slash commands from chat" data-testid="chat-command-level" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_command_level'] ?? 'all', "all", _('All (default)'))?>
+                                <?=mk_option($config['chat_command_level'] ?? 'all', "safe", _('Safe commands only'))?>
+                                <?=mk_option($config['chat_command_level'] ?? 'all', "none", _('None'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-command-level')?>
+                        </dd>
+                        <dt>Confirm commands that clear or end a conversation <?=aicli_help_btn('chat-confirm-commands', 'Confirm commands that clear or end a conversation')?></dt>
+                        <dd>
+                            <select name="chat_confirm_commands" data-aicli-weaker="0" data-aicli-protection="Confirm commands that clear or end a conversation" data-aicli-confirm-text="A command such as /clear or /exit then runs from chat with no question first." aria-label="Confirm commands that clear or end a conversation" data-testid="chat-confirm-commands" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_confirm_commands'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_confirm_commands'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-confirm-commands')?>
+                        </dd>
+                        <dt>Live activity from Claude Code hooks <?=aicli_help_btn('chat-claude-events', 'Live activity from Claude Code hooks')?></dt>
+                        <dd>
+                            <select name="chat_claude_events" data-aicli-weaker="1" data-aicli-protection="Live activity from Claude Code hooks" data-aicli-confirm-title="Allow live activity from Claude Code hooks?" data-aicli-confirm-text="The plugin then adds hooks to Claude Code in new workspaces, so the chat can show what the agent does now. This applies when a workspace starts." data-aicli-confirm-button="Turn on" aria-label="Live activity from Claude Code hooks" data-testid="chat-claude-events" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_claude_events'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_claude_events'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-claude-events')?>
+                        </dd>
+                        <dt>Chat engine <?=aicli_help_btn('chat-engine-default', 'Chat engine')?></dt>
+                        <dd>
+                            <select name="chat_engine_default" aria-label="Chat engine" data-testid="chat-engine-default" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['chat_engine_default'] ?? 'terminal', "terminal", _('Terminal (default)'))?>
+                                <?=mk_option($config['chat_engine_default'] ?? 'terminal', "acp", _('Chat mode (ACP)'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-engine-default')?>
                         </dd>
                         <?php /* SUBAGENT_CREDENTIAL_HIDING.md (#1032): independent of the share-view master switch. */ ?>
                         <dt>Hide credentials from sub-agents <?=aicli_help_btn('guard-hide-credentials', 'Hide credentials from sub-agents')?></dt>

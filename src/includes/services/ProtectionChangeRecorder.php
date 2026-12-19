@@ -36,6 +36,13 @@ final class ProtectionChangeRecorder {
         'guard_hide_credentials_helpers' => 'Hide credentials from sub-agents',
         'guard_helper_secrets'          => 'Keep shared secrets from helpers',
         'chat_permission_answers'       => 'Allow permission answers from chat',
+        'chat_allow_stop'               => 'Allow Stop from chat',
+        'chat_confirm_stop'             => 'Confirm Stop in chat',
+        'chat_allow_model'              => 'Allow model change from chat',
+        'chat_command_level'            => 'Slash commands from chat',
+        'chat_confirm_commands'         => 'Confirm commands that clear or end a conversation',
+        'chat_claude_events'            => 'Live activity from Claude Code hooks',
+        'chat_engine_default'           => 'Chat engine',
         'hub_secret_launcher'           => 'Keep Config Hub secrets out of shared agent files',
         'guard_allow_git_index'         => 'Allow git index reads through the guard',
         // BOOT_DISK_SPACE.md R8 (#1203).
@@ -43,6 +50,8 @@ final class ProtectionChangeRecorder {
         // APPROVAL_LIMITS.md (#1321).
         'approval_max_open_per_workspace' => 'Open approval requests for each workspace',
         'approval_expiry_days'          => 'Days before an unanswered approval request expires',
+        'oc2_model_wait_minutes'        => 'Warn when a model gives no answer (minutes)',
+        'oc2_failed_runs_notice'        => 'Notice after this many failed scheduled runs',
         // RELAY_NOTICE_WORDING.md (#1082): a direct message mode and custom typed notice.
         'relay_dm_mode'                 => 'Relay direct-message handling',
         'relay_dm_act_custom'           => 'Relay direct-message notice text',
@@ -187,6 +196,7 @@ final class ProtectionChangeRecorder {
         'spawn_allow_nested'            => 'Let a sub-agent start its own sub-agents',
         'spawn_command_level'           => 'Commands a parent may send its sub-agents',
         'guard_extra_folders'           => 'Extra folders for the share guard',
+        'extra_allowed_paths'           => 'Extra allowed folders for workspaces',
         'guard_ignore_folders'          => 'Folders the share guard leaves alone',
         'notebook_draft_expiry_enabled' => 'Draft expiry in the Notebook',
         'notebook_saved_searches_enabled' => 'Saved searches in the Notebook',
@@ -238,9 +248,13 @@ final class ProtectionChangeRecorder {
         'relay_dm_mode' => ['act' => 'Act if it fits', 'data' => 'Information only'],
         'quota_injection_hold' => ['0' => 'Off', '1' => 'On'],
         'spawn_command_level' => HelperCommandLevel::WORDS,
+        'chat_command_level' => ['all' => 'All', 'safe' => 'Safe commands only', 'none' => 'None'],
+        'chat_engine_default' => ['terminal' => 'Terminal', 'acp' => 'Chat mode (ACP)'],
         'codex_tool_questions' => ['changes' => 'For changes only', 'always' => 'Always', 'never' => 'Never'],
         'approval_max_open_per_workspace' => ['0' => 'No limit'],
         'approval_expiry_days' => ['0' => 'Never expires'],
+        'oc2_model_wait_minutes' => ['0' => 'Off'],
+        'oc2_failed_runs_notice' => ['0' => 'Off'],
         'notebook_change_notices' => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
         'notice_push_level' => ['urgent_and_needs_me' => 'Urgent and items that need me', 'urgent_only' => 'Urgent only', 'everything' => 'Everything', 'none' => 'None'],
         'tray_agent_changes' => ['show' => 'Show', 'settings' => 'Only settings and protections', 'hide' => 'Hide'],
@@ -271,6 +285,9 @@ final class ProtectionChangeRecorder {
 
     /** Set by a test: replaces EventActor::current(). */
     public static ?array $actorForTests = null;
+
+    /** Set around a bulk change that has a known source (for example a restore from the Config Hub backup). Named in each record. */
+    public static ?string $sourceNote = null;
 
     /**
      * Record each real change between $old and $new (both are full config arrays; $new holds the stored values).
@@ -357,7 +374,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|hub_secret_launcher|chat_permission_answers|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|auto_update_script_agents|notice_push_approvals|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|hub_secret_launcher|chat_permission_answers|chat_(allow_stop|confirm_stop|allow_model|confirm_commands|claude_events)|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|auto_update_script_agents|notice_push_approvals|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */
@@ -382,10 +399,12 @@ final class ProtectionChangeRecorder {
         $who = self::who();
         $title = $label . ' changed';
         $detail = $label . ' is now ' . $toShown . ' (was ' . $fromShown . '). Changed by ' . $who['who'] . '.';
+        $source = self::$sourceNote !== null && self::$sourceNote !== '' ? self::$sourceNote : null;
+        if ($source !== null) $detail .= ' Source: ' . $source . '.';
         if (class_exists(EventLedger::class)) {
             EventLedger::append('setting.changed', [], $title, [
                 'setting' => $key, 'from' => $fromShown, 'to' => $toShown, 'by' => $who['who'],
-            ]);
+            ] + ($source !== null ? ['source' => $source] : []));
         }
         if (class_exists(ActivityService::class)) {
             $opId = 'setting_' . preg_replace('/[^A-Za-z0-9_]/', '', $key) . '_' . bin2hex(random_bytes(3));

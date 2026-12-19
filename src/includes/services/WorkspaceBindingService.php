@@ -62,7 +62,8 @@ final class WorkspaceBindingService
         string $requestedWorkspaceId,
         ?string $expectedConversationId = null,
         ?int $expectedBindingRevision = null,
-        ?int $expectedRuntimeEpoch = null
+        ?int $expectedRuntimeEpoch = null,
+        bool $allowScreen = false
     ): array {
         if (!self::validWorkspaceId($routeWorkspaceId) || $requestedWorkspaceId !== $routeWorkspaceId) {
             return self::refused($routeWorkspaceId, '', 'This workspace cannot read another workspace\'s conversation.');
@@ -99,6 +100,20 @@ final class WorkspaceBindingService
         $runtimeEpoch = ($this->runtimeEpochLookup)($routeWorkspaceId, $agentId);
         $conversationId = is_array($binding) ? trim((string)($binding['chat_id'] ?? '')) : '';
         $bindingRevision = $conversationId === '' ? null : self::bindingRevision($binding);
+
+        // #1417: an agent with no linked conversation shows its screen under the page id "screen:<workspace id>". The chat controls
+        // (Stop, model, commands, activity) ask for it with $allowScreen. Only the own id of this workspace counts, and only while
+        // nothing is linked. The answer is a bound screen binding with revision 1, as the history read gives it.
+        $unlinked = $conversationId === '' || in_array(is_array($binding) ? (string)($binding['state'] ?? '') : '', ['unbound', 'not_linked'], true);
+        // L3: only an agent kind that reads its chat from the screen (the rule of WebChatService::read) takes this id.
+        $screenKind = !in_array($agentId, ['claude-code', 'codex-cli', 'opencode2'], true);
+        if ($allowScreen && $screenKind && $unlinked && $expectedConversationId === 'screen:' . $routeWorkspaceId
+            && ($expectedBindingRevision === null || $expectedBindingRevision === 1)) {
+            if ($expectedRuntimeEpoch !== null && $expectedRuntimeEpoch !== $runtimeEpoch) {
+                return self::refused($routeWorkspaceId, $agentId, 'This workspace has restarted. Refresh the chat before reading it.');
+            }
+            return self::result($routeWorkspaceId, $agentId, $path, 'screen:' . $routeWorkspaceId, 1, $runtimeEpoch, 'bound', '');
+        }
 
         if ($expectedConversationId !== null && $expectedConversationId !== $conversationId) {
             return self::refused($routeWorkspaceId, $agentId, 'The conversation changed. Refresh the chat before reading it.');

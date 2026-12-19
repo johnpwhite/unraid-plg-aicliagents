@@ -200,6 +200,10 @@ _aicli_guard_setup() {
     printf 'unset AICLI_GUARD AICLI_GUARD_FILE\n' >> "$RUN_SCRIPT"
     printf 'unset AICLI_GUARD_HOOKS\n' >> "$RUN_SCRIPT"
     printf 'unset AICLI_GUARD_GIT_INDEX\n' >> "$RUN_SCRIPT"
+    # The Claude event hook variable of an outer session must not leak either. This launch's own value (1 only for Claude Code
+    # with the setting on, set by TerminalService) is put back.
+    printf 'unset AICLI_CHAT_EVENTS\n' >> "$RUN_SCRIPT"
+    [ "${AICLI_CHAT_EVENTS:-0}" = "1" ] && printf 'export AICLI_CHAT_EVENTS=1\n' >> "$RUN_SCRIPT"
     # R18: the plugin decides each protection for this workspace at launch (GuardPolicy): AICLI_GUARD_SHELL and
     # AICLI_GUARD_HOOKS are 1 or 0. A launch without them (an older caller) keeps both on. AICLI_GUARD_EXEMPT=1 is the
     # old single exemption: both off. It is honoured for one more release.
@@ -1990,6 +1994,53 @@ _aicli_clear_fresh_mark() {
     fi
 }
 
+# Chat engine (docs/specs/WEB_CHAT_VIEW.md, W2-8, "Process ownership"). The engine file of this workspace is
+# <state root>/acp/<sha256 of the workspace id, first 24 hex>/engine. When it says "acp", the launch runs the ACP bridge in this pane in place
+# of the agent's terminal program. Any other content, a missing file, or a link at the file or its folder means the terminal agent, as always.
+_aicli_acp_state_root() {
+    local _live="/tmp/unraid-aicliagents" _e="${AICLI_STATE_ROOT:-}" _real _live_real
+    # The same rule as SecretPaths::stateRoot(): a dot-dot step, or a path that is the live folder (by real path), is the live folder.
+    if [ -z "$_e" ]; then printf '%s' "$_live"; return 0; fi
+    case "/$_e/" in */../*) printf '%s' "$_live"; return 0 ;; esac
+    _real=$(readlink -m -- "$_e" 2>/dev/null) || _real="$_e"
+    _live_real=$(readlink -m -- "$_live" 2>/dev/null) || _live_real="$_live"
+    case "$_real/" in "$_live/"*|"$_live_real/"*) printf '%s' "$_live"; return 0 ;; esac
+    printf '%s' "${_e%/}"
+}
+_aicli_acp_engine_file() {
+    local _root _hash
+    _root=$(_aicli_acp_state_root)
+    _hash=$(printf '%s' "$ID" | sha256sum | cut -c1-24)
+    printf '%s/acp/%s/engine' "$_root" "$_hash"
+}
+_aicli_acp_wanted() {
+    local _file
+    _file=$(_aicli_acp_engine_file)
+    [ -f "$_file" ] && [ ! -L "$_file" ] && [ ! -L "$(dirname "$_file")" ] || return 1
+    grep -q '"engine":"acp"' "$_file" 2>/dev/null
+}
+# A start with no engine file asks PHP to seed it from the saved choice of the workspace (else the server default). PHP writes "acp" only when
+# chat mode may run. A file that is there is never changed. The plain terminal workspace has no chat mode.
+_aicli_acp_seed() {
+    [ "${AGENT_ID:-}" = "terminal" ] && return 0
+    # Chat mode is for root runs only, for now: a restricted run and a run that is not root never ask.
+    [ "${AICLI_RESTRICTED_RUN:-}" = "1" ] && return 0
+    [ "$(id -u)" = "0" ] || return 0
+    local _file
+    _file=$(_aicli_acp_engine_file)
+    [ -e "$_file" ] || [ -L "$_file" ] && return 0
+    # The step is bounded: a slow PHP call must never hold the launch.
+    timeout 10 php "$PLUGIN_SRC/scripts/chat-engine-ctl.php" seed --workspace "$ID" --agent "$AGENT_ID" --conversation "${frozen_chat_id:-}" >/dev/null 2>&1 || true
+    return 0
+}
+# The bridge keeps the environment of this launch: the mount view, the protections, the run user, default_envs and the Relay variables
+# are already exported. It starts the agent's acp command itself and loads the saved conversation. The plugin arguments of the launch
+# (for example --standalone for OpenCode 2) go along, as the terminal command gets them.
+_aicli_acp_run() {
+    log_aicli "INFO" 2 "Starting the chat bridge (ACP) for $AGENT_ID"
+    php "$PLUGIN_SRC/scripts/acp-bridge.php" --workspace "$ID" --agent "$AGENT_ID" --binary "$frozen_binary" --cwd "$PWD" --conversation "${frozen_chat_id:-}" --plugin-args "${launch_plugin_args:-}"
+}
+
 # Build a resume command from a registry template: $1 template, $2 chat id
 # (empty for resume-latest), $3 binary, $4 args. The chat id is shell-escaped
 # with printf %q because a renamed Claude chat prints its name, which can hold
@@ -2591,7 +2642,20 @@ while true; do
         fi
         continue
     fi
-    if [ "$AGENT_ID" == "terminal" ]; then
+    _aicli_acp_seed
+    if _aicli_acp_wanted; then
+        # Chat mode (W2-8): the bridge replaces the terminal agent. Its exit is not a failed launch: the bridge says why in the pane, and a
+        # conversation that could not be opened has already put the engine file back to "terminal" for the next pass of this loop.
+        _attempt_started=$(date +%s)
+        _aicli_acp_run
+        _attempt_rc=$?
+        _aicli_record_agent_exit "acp-bridge" "$_attempt_rc" "$_attempt_started"
+        if [ "$_attempt_rc" -eq 3 ] && ! _aicli_acp_wanted; then
+            # Exit code 3 and the engine file is back to terminal: start the terminal agent now, with no fast-exit wait that would eat a paste.
+            continue
+        fi
+        status="ok"
+    elif [ "$AGENT_ID" == "terminal" ]; then
         /bin/bash
         status="ok"
     elif [ "$can_resume" == "1" ] && [ -n "$frozen_chat_id" ] && [ "$frozen_chat_id" != "none" ]; then

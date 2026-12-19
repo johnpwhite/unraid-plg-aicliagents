@@ -1375,6 +1375,7 @@ class AdminMcpTools {
         'backup_schedule' => 'Backup schedule', 'backup_excludes' => 'Backup exclusions',
         'backup_nudge_working' => 'Continue after backup', 'upload_max_bytes' => 'Upload size limit',
         'approval_max_open_per_workspace' => 'Open approval requests for each workspace', 'approval_expiry_days' => 'Days before an approval request expires',
+        'oc2_model_wait_minutes' => 'Warn when a model gives no answer', 'oc2_failed_runs_notice' => 'Notice after this many failed scheduled runs',
     ];
 
     /** One line of text, whitespace collapsed, cut at $max characters with an ellipsis. */

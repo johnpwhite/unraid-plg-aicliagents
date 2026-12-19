@@ -123,6 +123,11 @@ class GuardEventService
         'credentials' => 'hide credentials from sub-agents',
         'helperSecrets' => 'keep shared secrets from helpers',
         'permissionAnswers' => 'allow permission answers from chat',
+        'chatStop' => 'allow Stop from chat',
+        'chatStopConfirm' => 'confirm Stop in chat',
+        'chatModel' => 'allow model change from chat',
+        'chatCommandConfirm' => 'confirm commands that clear or end a conversation',
+        'chatClaudeEvents' => 'live activity from Claude Code hooks',
         'secretAllow' => 'shared secrets this helper may get',
         'relay_dm_mode' => 'direct-message handling',
     ];
@@ -141,7 +146,7 @@ class GuardEventService
             $title = ucfirst($label) . ' changed for a workspace';
             $when = $protection === 'relay_dm_mode'
                 ? ' It applies to the next Relay notice or inbox read.'
-                : ($protection === 'permissionAnswers'
+                : (in_array($protection, ['permissionAnswers', 'chatStop', 'chatStopConfirm', 'chatModel', 'chatCommandConfirm'], true)
                     ? ' It applies at once.'
                     : ' It applies when the workspace starts again.');
             $detail = ucfirst($label) . ' is now ' . ($word[$to] ?? $to) . ' for this workspace (was ' . ($word[$from] ?? $from) . ').' . $when;

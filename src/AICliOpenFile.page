@@ -1,6 +1,9 @@
 Menu="Buttons"
 Link='nav-user'
+Cond="basename(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH)) == 'Browse'"
 ---
+<!-- This hides the button from appearing in the header menu.  The class is the filename of the .page file -->
+<style>.AICliOpenFile { display:none !important; }</style>
 <script>
 /**
  * AI CLI Agents: Browse editor deep link (#40, docs/specs/TMUX_PATH_LINKS.md).
@@ -8,8 +11,8 @@ Link='nav-user'
  * The stock file manager has no URL that opens a specific file in its editor —
  * the Browse page's global fileEdit('name_N') reads the absolute path from the
  * row proxy <i id="row_N" data="<path>" type="f"> after loadList() populates
- * the table. This Menu="Buttons" fragment loads on every page but self-gates:
- * it only acts on a Browse page whose location.hash carries #aicli_edit=<path>
+ * the table. This Menu="Buttons" fragment loads only on Browse pages, and
+ * it only acts when the location.hash carries #aicli_edit=<path>
  * (hash → never in server access logs). It polls for the matching row (the
  * list loads async), invokes the native editor dialog, and clears the hash so
  * back/reload doesn't re-open it. Timeout leaves the user in the right

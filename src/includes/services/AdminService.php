@@ -674,6 +674,8 @@ class AdminService {
             'boot_write_limit_pct'              => ['group' => 'storage', 'description' => 'Boot disk write limit, in percent full (80 to 99, default 95): the plugin starts no large write to the boot disk, such as an agent upgrade, that would push the use above this. An agent may lower it to be stricter, but only a person can raise it.'],
             'approval_max_open_per_workspace'   => ['group' => 'general', 'description' => 'The most approval requests that one agent workspace may have open at the same time, 0 to 50 (default 5; 0 means no limit). The next request is refused. An identical request joins the open one. An agent may lower it, but only a person can raise it or set 0. A workspace can override it.'],
             'approval_expiry_days'              => ['group' => 'general', 'description' => 'Days after which an approval request that nobody answered ends as Expired and nothing is done, 0 to 365 (default 7; 0 means never). Only a person can change it: an agent cannot, not even to a shorter time. A workspace can override it.'],
+            'oc2_model_wait_minutes'            => ['group' => 'general', 'description' => 'Minutes that an OpenCode 2 model may give no answer before the Activity tray shows a notice, 0 to 240 (default 5; 0 turns the notice off). Only a person can change it, in the Settings page.'],
+            'oc2_failed_runs_notice'            => ['group' => 'general', 'description' => 'Failed scheduled OpenCode 2 runs in a row before the Activity tray shows a notice about the job, 0 to 20 (default 3; 0 turns the notice off). Only a person can change it, in the Settings page.'],
             'boot_fill_warn_hours'              => ['group' => 'storage', 'description' => 'Warn when the boot drive may fill within this many hours (0 to 72, default 12; 0 turns the warning off). An agent may raise the value but cannot turn the warning off.'],
 
             // RESPONSIVE_PRIORITY.md
@@ -1225,6 +1227,8 @@ class AdminService {
         // APPROVAL_LIMITS.md (#1321): 0 turns the rule off, so only a person may set it (see SETTING_DIRECTION).
         'approval_max_open_per_workspace' => ['min' => 0, 'max' => 50],
         'approval_expiry_days'            => ['min' => 0, 'max' => 365],
+        'oc2_model_wait_minutes'          => ['min' => 0, 'max' => 240],
+        'oc2_failed_runs_notice'          => ['min' => 0, 'max' => 20],
         // SECRET_GUARD.md "Sweep speed" (#1214): a smaller budget reads fewer files per run.
         'secret_sweep_file_budget'        => ['min' => 50, 'max' => 10000],
     ];
@@ -2200,6 +2204,8 @@ class AdminService {
         'backup_schedule'                 => ['kind' => 'schedule'],
         'backup_excludes'                 => ['kind' => 'subset'],
         'backup_target'                   => ['kind' => 'person_only'],
+        // PR #51 port: extra folders that workspaces may use widen what a workspace can reach. A person sets them on the Config tab.
+        'extra_allowed_paths'             => ['kind' => 'person_only'],
         // GitHub #37: fewer writes to the boot flash is stricter. An agent may move the copy of the system log
         // away from the flash, or make it less often. Only a person moves it back to the flash.
         'syslog_keep_location'            => ['kind' => 'rank', 'order' => ['flash', 'auto', 'pool', 'off']],
@@ -2227,6 +2233,9 @@ class AdminService {
         // John, 12 Dec 2026: no tool may change the expiry, not even shorter. A shorter server expiry would end requests
         // of other workspaces that no person has decided yet.
         'approval_expiry_days'            => ['kind' => 'person_only'],
+        // #1406, #1407: 0 turns the notice off, and a notice is a protection of the person's attention: only a person changes it.
+        'oc2_model_wait_minutes'          => ['kind' => 'person_only'],
+        'oc2_failed_runs_notice'          => ['kind' => 'person_only'],
     ];
 
     /**

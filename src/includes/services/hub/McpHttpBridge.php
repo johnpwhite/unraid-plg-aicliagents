@@ -44,6 +44,10 @@ class McpHttpBridge {
     private array $dropped;
 
     private string $session = '';
+    /** @var int counts the sessions: a new initialize adds one. An answer of an older one does not set the session id. */
+    private int $generation = 0;
+    /** @var array{host:string,port:int,addresses:list<string>}|array{} the checked addresses of the server's host name */
+    private array $pin = [];
     private string $version = '';
     private bool $getStarted = false;
     private ?string $fatal = null;
@@ -66,7 +70,8 @@ class McpHttpBridge {
      * @param callable $err fn(string $line): void, one plain line for STDERR
      * @param list<string> $dropped keys of secrets that this workspace does not have
      */
-    public function __construct(string $transport, string $url, array $headers, object $http, callable $out, callable $err, array $dropped = []) {
+    public function __construct(string $transport, string $url, array $headers, object $http, callable $out, callable $err, array $dropped = [], array $pin = []) {
+        $this->pin = $pin;
         $this->transport = $transport === 'sse' ? 'sse' : 'http';
         $this->url = $url;
         $this->headers = $headers;
@@ -111,7 +116,7 @@ class McpHttpBridge {
         $deadline = microtime(true) + self::WAIT_AT_END_SECONDS;
         while ($this->pending > 0 && microtime(true) < $deadline) $this->http->poll(50);
         if ($this->transport === 'http' && $this->session !== '') {
-            $this->http->start(['method' => 'DELETE', 'url' => $this->url, 'headers' => $this->requestHeaders(false), 'body' => null],
+            $this->http->start($this->pinned(['method' => 'DELETE', 'url' => $this->url, 'headers' => $this->requestHeaders(false), 'body' => null]),
                 static function (int $s, array $h): void {}, static function (string $c): void {}, static function (?int $e): void {});
             $until = microtime(true) + 3;
             while ($this->http->busy() > 0 && microtime(true) < $until) $this->http->poll(50);
@@ -119,6 +124,20 @@ class McpHttpBridge {
     }
 
     // ---------- requests ----------
+
+    /**
+     * Hold a request to the checked addresses of a pinned host name (plain http to a name on the local network).
+     * @param array<string,mixed> $req
+     * @return array<string,mixed>
+     */
+    private function pinned(array $req): array {
+        if ($this->pin === []) return $req;
+        $p = parse_url((string)$req['url']);
+        if (!is_array($p) || strtolower((string)($p['host'] ?? '')) !== strtolower((string)$this->pin['host'])) return $req;
+        $port = (int)($p['port'] ?? (strtolower((string)($p['scheme'] ?? '')) === 'https' ? 443 : 80));
+        $req['resolve'] = [$this->pin['host'] . ':' . $port . ':' . implode(',', $this->pin['addresses'])];
+        return $req;
+    }
 
     /** @return array<string,string> */
     private function requestHeaders(bool $json): array {
@@ -132,6 +151,20 @@ class McpHttpBridge {
 
     private function postTo(string $url, string $line): void {
         $msgs = json_decode($line, true);
+        // A new initialize starts a new session: the old Mcp-Session-Id must not go with it. The old session is closed
+        // (best effort), and an answer to a request of the old session cannot set the id any more (generation).
+        if (is_array($msgs) && ($msgs['method'] ?? null) === 'initialize') {
+            if ($this->transport === 'http' && $this->session !== '') {
+                try {
+                    $this->http->start($this->pinned(['method' => 'DELETE', 'url' => $url, 'headers' => $this->requestHeaders(false), 'body' => null]),
+                        static function (int $s, array $h): void {}, static function (string $c): void {}, static function (?int $e): void {});
+                } catch (\Throwable $e) {
+                    // Best effort: a failed close of the old session changes nothing.
+                }
+            }
+            $this->session = '';
+            $this->generation++;
+        }
         $ids = [];
         if (is_array($msgs)) {
             $list = array_keys($msgs) === range(0, count($msgs) - 1) ? $msgs : [$msgs];
@@ -144,16 +177,17 @@ class McpHttpBridge {
      * @param array<string,mixed> $req
      * @param list<mixed> $ids JSON-RPC ids that wait for an answer to this request
      */
-    private function send(array $req, array $ids, int $hops): void {
+    private function send(array $req, array $ids, int $hops, ?int $gen = null): void {
+        $gen = $gen ?? $this->generation;
         $st = ['status' => 0, 'ct' => '', 'buf' => '', 'sse' => ['buf' => '', 'event' => '', 'data' => [], 'size' => 0], 'loc' => '', 'handled' => false];
         $this->pending++;
-        $this->http->start($req,
-            function (int $status, array $h) use (&$st): void {
+        $this->http->start($this->pinned($req),
+            function (int $status, array $h) use (&$st, $gen): void {
                 $st['status'] = $status;
                 $st['ct'] = strtolower((string)($h['content-type'] ?? ''));
                 $st['loc'] = (string)($h['location'] ?? '');
                 $sid = (string)($h['mcp-session-id'] ?? '');
-                if ($sid !== '' && preg_match('/^[\x21-\x7E]{1,256}$/D', $sid) === 1) $this->session = $sid;
+                if ($sid !== '' && $gen === $this->generation && $status >= 200 && $status < 300 && preg_match('/^[\x21-\x7E]{1,256}$/D', $sid) === 1) $this->session = $sid;
             },
             function (string $chunk) use (&$st, $ids): bool {
                 if ($st['status'] < 200 || $st['status'] >= 300) return true;
@@ -171,15 +205,15 @@ class McpHttpBridge {
                 $this->note('an answer of more than ' . (int)($this->maxMessage / 1048576) . ' MiB was refused');
                 return false;
             },
-            function (?int $errno) use (&$st, $req, $ids, $hops): void {
+            function (?int $errno) use (&$st, $req, $ids, $hops, $gen): void {
                 $this->pending--;
                 if ($st['handled']) return;
-                $this->done($st, $errno, $req, $ids, $hops);
+                $this->done($st, $errno, $req, $ids, $hops, $gen);
             });
     }
 
     /** @param array<string,mixed> $st */
-    private function done(array $st, ?int $errno, array $req, array $ids, int $hops): void {
+    private function done(array $st, ?int $errno, array $req, array $ids, int $hops, int $gen = 0): void {
         if ($errno !== null) {
             $why = self::curlReason($errno);
             $this->failAll($ids, 'remote server: ' . $why);
@@ -201,7 +235,7 @@ class McpHttpBridge {
                 $req['body'] = null;
                 unset($req['headers']['Content-Type']);
             }
-            $this->send($req, $ids, $hops + 1);
+            $this->send($req, $ids, $hops + 1, $gen);
             return;
         }
         if ($status < 200 || $status >= 300) {
@@ -249,7 +283,7 @@ class McpHttpBridge {
         $st = ['status' => 0, 'ok' => false, 'sse' => ['buf' => '', 'event' => '', 'data' => [], 'size' => 0], 'loc' => '', 'over' => false];
         $req = ['method' => 'GET', 'url' => $url, 'headers' => $this->requestHeaders(false), 'body' => null];
         $legacy = $this->transport === 'sse';
-        $this->http->start($req,
+        $this->http->start($this->pinned($req),
             function (int $status, array $h) use (&$st): void {
                 $st['status'] = $status;
                 $st['ok'] = $status >= 200 && $status < 300 && strpos(strtolower((string)($h['content-type'] ?? '')), 'text/event-stream') !== false;
@@ -429,7 +463,7 @@ class McpHttpBridge {
         $http = new McpCurlMulti();
         $bridge = new self((string)$plan['kind'], (string)$plan['url'], (array)$plan['headers'], $http,
             static function (string $line): void { fwrite(STDOUT, $line . "\n"); },
-            $say, array_values((array)($plan['dropped'] ?? [])));
+            $say, array_values((array)($plan['dropped'] ?? [])), (array)($plan['pin'] ?? []));
         $bridge->open();
         stream_set_blocking(STDIN, false);
         $buf = '';

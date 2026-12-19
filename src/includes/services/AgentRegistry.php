@@ -647,6 +647,8 @@ class AgentRegistry {
             ],
             'claude-code' => [
                 'id' => 'claude-code',
+                // W2-8 (docs/specs/WEB_CHAT_VIEW.md, "Chat engine"): `claude --help` (2.1.347, prod01, 19 Dec 2026) lists no acp command or flag.
+                'acp' => ['unsupported' => 'Claude Code has no chat mode (ACP) in this version.'],
                 'name' => 'Claude Code',
                 'description' => 'Anthropic\'s specialized agent for deep architectural reasoning and logic.',
                 'npm_package' => '@anthropic-ai/claude-code',
@@ -794,6 +796,11 @@ class AgentRegistry {
             //   (data, state, config, cache) and a RAM TMPDIR. v2 honours all of them.
             'opencode2' => [
                 'id' => 'opencode2',
+                // W2-8: a chat mode (ACP) candidate. The command is from the binary strings ("Start an Agent Client Protocol server").
+                // `checked` stays EMPTY until the four live checks pass on the installed version (keys: version, initialize, load_session,
+                // round_trip, same_store). ChatEngineService::capability() reads it: an empty record keeps the switch disabled.
+                // #1418: `acp` takes no `--standalone` ("Unrecognized flag: --standalone in command opencode acp", 2.5.1); plain `acp` works.
+                'acp' => ['command' => '{binary} acp', 'env' => [], 'checked' => []],
                 'name' => 'OpenCode 2',
                 'description' => 'The new OpenCode 2. It can run beside OpenCode and keeps its own data, settings and sessions, so you can try it without touching OpenCode. To move a workspace, change its agent.',
                 'npm_package' => '@opencode/cli',
@@ -833,6 +840,10 @@ class AgentRegistry {
             ],
             'kilocode' => [
                 'id' => 'kilocode',
+                // W2-8: a chat mode (ACP) candidate: `kilo acp` (`kilo acp --help`: --cwd, --port default 0, --hostname default 127.0.0.1).
+                // The bridge passes no --port, --hostname or --mdns. `checked` stays EMPTY until the four live checks pass (see opencode2).
+                // #1418: Kilo is an OpenCode fork. A plugin argument of the terminal launch (a top-level flag) is not passed to `acp`: the subcommand refuses an unknown flag.
+                'acp' => ['command' => '{binary} acp --cwd {cwd}', 'env' => [], 'checked' => []],
                 'name' => 'Kilo Code',
                 'description' => 'Ultra-fast, lightweight coding assistant for rapid prototyping.',
                 'npm_package' => '@kilocode/cli',
@@ -860,6 +871,8 @@ class AgentRegistry {
             ],
             'pi-coder' => [
                 'id' => 'pi-coder',
+                // W2-8: pi documents no ACP (`--mode rpc` is a different protocol).
+                'acp' => ['unsupported' => 'This agent has no chat mode (ACP).'],
                 'data_dir_env' => ['PI_CODING_AGENT_DIR' => 'Relocates ALL pi-coder state away from ~/.pi/agent. Leave unset: a path outside the plugin home is not saved by the persistent storage of the plugin, so sessions and keys vanish on reboot.'],
                 'name' => 'Pi Coder',
                 'description' => 'Specialized Python and Data Science agent with deep tool integration.',
@@ -934,6 +947,8 @@ class AgentRegistry {
             ],
             'codex-cli' => [
                 'id' => 'codex-cli',
+                // W2-8: `codex --help` (0.177.4) lists no acp command. Codex already runs the chat and the terminal together (app-server, W2-3).
+                'acp' => ['unsupported' => 'Codex already runs the chat and the terminal together.'],
                 'data_dir_env' => ['CODEX_HOME' => 'Relocates ALL Codex state (sessions, config, auth) away from ~/.codex. Leave unset: a path outside the plugin home is not saved by the persistent storage of the plugin, so history and logins vanish on reboot.'],
                 'name' => 'Codex CLI',
                 'description' => 'OpenAI Codex-powered agent for translating natural language to code and shell commands.',

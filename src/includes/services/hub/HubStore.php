@@ -189,6 +189,38 @@ class HubStore {
         return $ok;
     }
 
+    /**
+     * Which servers have the plain http choice on (allowPlainHttp). Name => true. A server with the choice off is not listed.
+     * @return array<string,bool>
+     */
+    public static function plainHttpMap(): array {
+        $out = [];
+        foreach (self::getMcp()['servers'] as $name => $def) {
+            if (is_array($def) && !empty($def['allowPlainHttp'])) $out[(string)$name] = true;
+        }
+        return $out;
+    }
+
+    /**
+     * Write one Activity log record for each server whose plain http choice changed since $before (a map of plainHttpMap()).
+     * For a change that does not come from the editor: a restore, a pull, a hand edit that the plugin takes over. $source names it.
+     */
+    public static function recordPlainHttpChanges(array $before, string $source): void {
+        $after = self::plainHttpMap();
+        foreach (array_unique(array_merge(array_keys($before), array_keys($after))) as $name) {
+            $was = isset($before[$name]);
+            $is = isset($after[$name]);
+            if ($was === $is) continue;
+            $prev = \AICliAgents\Services\ProtectionChangeRecorder::$sourceNote;
+            \AICliAgents\Services\ProtectionChangeRecorder::$sourceNote = $source;
+            try {
+                \AICliAgents\Services\ProtectionChangeRecorder::recordChangeLabelled('hub_allow_plain_http', 'Plain http for the Config Hub server "' . $name . '"', $was ? 'On' : 'Off', $is ? 'On' : 'Off');
+            } finally {
+                \AICliAgents\Services\ProtectionChangeRecorder::$sourceNote = $prev;
+            }
+        }
+    }
+
     public static function getServer(string $name): ?array {
         $mcp = self::getMcp();
         return $mcp['servers'][$name] ?? null;
@@ -278,6 +310,8 @@ class HubStore {
 
         // Switched off as a whole: kept in the store with its targets, but never projected.
         if (!empty($def['disabled'])) $out['disabled'] = true;
+        // Opt-in, one server: a secret may go over plain http, but only to a host on the local network (McpLaunchService).
+        if (!empty($def['allowPlainHttp'])) $out['allowPlainHttp'] = true;
 
         return empty($errors) ? $out : null;
     }

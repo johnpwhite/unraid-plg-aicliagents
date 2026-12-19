@@ -100,6 +100,15 @@ Expect: the workspace starts a new OpenCode 2 session. The old sessions of OpenC
 
 Limits: OpenCode 2 sees only the instructions, skills and commands that the Config Hub projects. Tools that the agent starts can find their own settings files (for example `~/.config/git`) in a different place, because OpenCode 2 uses its own config folder. Git still reads `~/.gitconfig`.
 
+#### Notices from OpenCode 2
+
+The plugin watches two things in a running OpenCode 2 workspace and tells you in the Activity tray. Each notice shows once.
+
+- A model gives no answer. After 5 minutes of silence, the notice says which model waits, that the provider may be slow or at a limit, and what to do: wait, or press **Esc** and switch to another model. The notice goes away when the model answers.
+- A scheduled job fails on every run. After 3 failed runs in a row, the notice names the workspace and the job, gives the cause in words (for example that a model is retired), and says to choose another model for that session in OpenCode 2, or to pause the job. The notice goes away when a run works, or when you pause or remove the job.
+
+Change the numbers in **Settings**, card **Notices and Activity tray**, part **OpenCode 2 notices**. 0 turns a notice off. One workspace can have its own wait time in **Agent rights and limits…**. See [Settings reference](settings-reference.md).
+
 ## How to use it
 
 ### Find an agent
@@ -538,6 +547,7 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-18** — OpenCode 2 shows a notice when a model gives no answer for 5 minutes, and when a scheduled job fails 3 runs in a row. Spec `docs/specs/OPENCODE_V2_AGENT.md`, issues #1406 and #1407.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-14** — Added common tasks and clarified install, update and key controls in plain language. Spec `docs/specs/AGENT_STORE_CARD_HEADER.md`, issue #1350.
 

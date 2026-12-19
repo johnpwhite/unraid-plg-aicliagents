@@ -257,13 +257,69 @@ class ValidationService {
      * cannot add a base.
      */
     public static function allowedPathBases(): array {
-        return [
+        $bases = [
             '/mnt',
             '/home',
             '/root',
             SecretPaths::flashRoot(),
             SecretPaths::stateRoot(),
         ];
+        // "Extra allowed folders" (Config tab, set by a person only): each folder is resolved through links, and a
+        // missing folder or a refused system folder is skipped. A hand-edited config file gets the same check.
+        try {
+            $setting = (string)(ConfigService::getConfig()['extra_allowed_paths'] ?? '');
+        } catch (\Throwable $e) {
+            $setting = '';
+        }
+        foreach (ConfigService::splitExtraAllowedPaths($setting) as $extra) {
+            $extra = trim($extra);
+            if ($extra === '' || $extra[0] !== '/' || self::containsNulByte($extra)) continue;
+            $real = realpath($extra);
+            if ($real !== false && is_dir($real) && !self::isRefusedExtraBase($real) && !in_array($real, $bases, true)) $bases[] = $real;
+        }
+        return $bases;
+    }
+
+    /** System folders that can never be an extra allowed folder: each folder here with all that is below it (and "/" itself). */
+    public const REFUSED_SYSTEM_TREES = ['/proc', '/sys', '/dev', '/run', '/etc', '/bin', '/sbin', '/lib', '/lib64', '/usr', '/var', '/boot'];
+
+    /**
+     * Folders that a helper (sub-agent) may never use as a workspace folder, and that an extra allowed folder may never be, equal to,
+     * inside or above: the system trees, and the plugin's own flash and state folders. One list for both (SpawnService uses it).
+     * @return list<string>
+     */
+    public static function refusedTrees(): array {
+        $trees = self::REFUSED_SYSTEM_TREES;
+        foreach ([SecretPaths::flashRoot(), SecretPaths::liveFlashRoot(), SecretPaths::stateRoot(), SecretPaths::liveStateRoot()] as $root) {
+            $root = rtrim($root, '/');
+            if ($root === '') continue;
+            $trees[] = $root;
+            $real = SecretPaths::resolveReal($root);
+            if ($real !== $root && $real !== '') $trees[] = $real;
+        }
+        return array_values(array_unique($trees));
+    }
+
+    /**
+     * A folder that can never be an extra allowed folder, whatever the setting says. A folder is refused when it is equal to, inside,
+     * or above a refused tree: "/", the system trees in REFUSED_SYSTEM_TREES (so also /usr/local and /usr/local/emhttp/plugins, and
+     * a folder that holds /usr/local/bin), "/tmp" itself, and the plugin's own flash and state folders with each folder above them
+     * (a base lets a workspace reach all below it). The path is checked as written AND after links are resolved, so a link to /etc is refused.
+     */
+    public static function isRefusedExtraBase(string $path): bool {
+        if (self::containsNulByte($path)) return true;
+        $candidates = [rtrim($path, '/')];
+        $real = SecretPaths::resolveReal($candidates[0]);
+        if ($real !== $candidates[0]) $candidates[] = $real;
+        $trees = self::refusedTrees();
+        foreach ($candidates as $p) {
+            if ($p === '' || $p === '/' || $p === '/tmp') return true;
+            foreach ($trees as $tree) {
+                // Equal, inside, or above the tree.
+                if ($p === $tree || strpos($p, $tree . '/') === 0 || strpos($tree . '/', $p . '/') === 0) return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -72,6 +72,9 @@ HTML,
     'root-path' => <<<'HTML'
 <p>The folder a new terminal or file browser opens in.</p>
 HTML,
+    'extra-allowed-paths' => <<<'HTML'
+<p>Folders outside /mnt, /home and /root that workspaces and the folder picker may also use. Type one full path on each line. Everything below a listed folder is allowed. A folder that does not exist is ignored. The plugin refuses these folders: the root folder (/), /tmp itself, and the whole of /proc, /sys, /dev, /run, /etc, /bin, /sbin, /lib, /lib64, /usr (with /usr/local), /var and /boot. It also refuses the plugin's own folders and any folder that holds one of these folders, and a link that leads to one of them. After you save, the page names each line that was not added and says why. Only a person can change this list, here. An agent cannot. Sub-agents still cannot use the boot disk, and "New folder" in the picker still works only under /mnt, /home and /root. Each change shows in the Activity tray.</p>
+HTML,
     'agent-timezone' => <<<'HTML'
 <p>The time zone that every agent and every command of an agent uses. The plugin sets the TZ variable for each agent when it starts. The default follows the time zone of Unraid, so a later change in Unraid applies at the next start of an agent. Choose a zone name to use another zone for all agents. A running agent keeps its zone until it restarts. If you set a TZ variable in the environment variables of an agent or of a workspace, that value wins.</p>
 HTML,
@@ -537,6 +540,27 @@ HTML,
 HTML,
     'chat-permission-answers' => <<<'HTML'
 <p>Off by default. When web chat is available, On lets you answer supported Codex permission questions there. Other agents show Open terminal. You can set a choice for one workspace in Rights and protections. The choice applies at once. An agent can turn it Off, but only you can turn it On. This does not change what Codex can do or the safety rules it uses.</p>
+HTML,
+    'chat-allow-stop' => <<<'HTML'
+<p>On by default. On shows a Stop button on the chat page. It presses Esc in the agent, only while the agent works on its own turn. It never answers a question of the agent. You can set a choice for one workspace in Rights and protections. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
+    'chat-confirm-stop' => <<<'HTML'
+<p>On by default. On asks you once before Stop is sent from the chat page. Turn it Off to stop at one tap. You can set a choice for one workspace in Rights and protections. An agent can turn it On, but only you can turn it Off.</p>
+HTML,
+    'chat-allow-model' => <<<'HTML'
+<p>On by default. On lets you change the model and the effort of an agent from the chat page, for the agents that support it. Other agents show the model and say how to change it in the terminal. You can set a choice for one workspace in Rights and protections. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
+    'chat-command-level' => <<<'HTML'
+<p>Sets which commands that start with a slash you may send from the chat page. All sends every command. Safe commands only sends a model switch or a read-only view. None sends no command. You can set a choice for one workspace in its menu. An agent can make the choice stricter, but only you can allow more.</p>
+HTML,
+    'chat-confirm-commands' => <<<'HTML'
+<p>On by default. On asks you before a command that clears, ends or replaces a conversation, for example /clear or /exit, is sent from the chat page. Turn it Off to send these commands with no question. You can set a choice for one workspace in Rights and protections.</p>
+HTML,
+    'chat-claude-events' => <<<'HTML'
+<p>On by default. On lets the plugin add hooks to Claude Code in a new workspace, so the chat can show what the agent does now, for example that it runs a tool. The hooks send events to this server only. Off keeps the chat on the terminal screen. The choice applies when a workspace starts. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
+    'chat-engine-default' => <<<'HTML'
+<p>Chooses how an agent runs by default. Terminal runs the agent in the terminal, as before. Chat mode (ACP) runs the agent for the chat page only, on the same conversation. Chat mode works only for agents that the plugin has checked, and it needs Allow permission answers from chat, because the terminal cannot answer questions then. To switch one running workspace, use Chat engine in its menu. Only you can change this setting. An agent cannot.</p>
 HTML,
     'secret-mcp-only' => <<<'HTML'
 <p>For agents with a supported MCP environment, vault values go only to the selected server. Other agents keep the old shell access and show a warning. Turn this off only when you accept that agent shells can receive vault values.</p>

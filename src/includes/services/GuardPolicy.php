@@ -16,14 +16,40 @@ class GuardPolicy
     public const SHARE_NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewPidns', 'viewParentCheckout'];
     public const SECRET_NAMES = ['secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets'];
     /** GitHub #46: `gitIndex` is an ALLOWANCE (on lets git ls-files and git grep through the guard), not a protection. It follows the same rules: a server default, an override for each workspace, only a person loosens it. It is not a share protection, so the master switch does not change it. */
-    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewPidns', 'viewParentCheckout', 'gitIndex', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets', 'permissionAnswers'];
+    public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewPidns', 'viewParentCheckout', 'gitIndex', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets', 'permissionAnswers',
+        // WEB_CHAT_VIEW.md, "Wave 2 settings" (W2-1): what a person may do from the chat page. None is a share protection.
+        'chatStop', 'chatStopConfirm', 'chatModel', 'chatCommandConfirm', 'chatClaudeEvents'];
     /** GitHub #46: the names whose On LOOSENS the guard (an allowance). Their stricter value is Off, so a value from a store that a workspace can edit may only switch them Off. */
-    public const ALLOWANCE_NAMES = ['gitIndex', 'permissionAnswers'];
+    public const ALLOWANCE_NAMES = ['gitIndex', 'permissionAnswers', 'chatStop', 'chatModel', 'chatClaudeEvents'];
+    /** The allowances whose server value must be exactly '1' to be On: a malformed value reads as Off, never as On. */
+    private const STRICT_ALLOWANCES = ['permissionAnswers', 'chatStop', 'chatModel', 'chatClaudeEvents'];
 
     /** The value that makes a name stricter: On for a protection, Off for an allowance. */
     public static function stricterValue(string $name): string
     {
         return in_array($name, self::ALLOWANCE_NAMES, true) ? 'off' : 'on';
+    }
+
+    /**
+     * A settings restore: the value to use for a protection key that the backup does NOT hold. It is the shipped default, unless
+     * that default is looser than the value now (a restore never loosens a protection that the backup does not mention). Covers
+     * every server key of the guard (flags, allowances, confirms) and the chat command level. Any other key gets the default.
+     */
+    public static function restoreFallback(string $configKey, string $current, string $default): string
+    {
+        if ($configKey === ChatCommandPolicy::CONFIG_KEY) {
+            if (!in_array($current, ChatCommandPolicy::LEVELS, true)) return $default;
+            return ChatCommandPolicy::stricter($current, $default) === $current ? $current : $default;
+        }
+        $name = array_search($configKey, self::SERVER_KEYS, true);
+        if (!is_string($name)) return $default;
+        $strictIsOn = self::stricterValue($name) === 'on';
+        $currentOn = $current === '1';
+        $defaultOn = $default === '1';
+        $currentStricter = $strictIsOn ? $currentOn : !$currentOn;
+        $defaultStricter = $strictIsOn ? $defaultOn : !$defaultOn;
+        // Keep the current value only when it is strictly stricter than the default.
+        return ($currentStricter && !$defaultStricter) ? $current : $default;
     }
 
     /**
@@ -61,6 +87,11 @@ class GuardPolicy
         'credentials' => 'guard_hide_credentials_helpers',
         'helperSecrets' => 'guard_helper_secrets',
         'permissionAnswers' => 'chat_permission_answers',
+        'chatStop' => 'chat_allow_stop',
+        'chatStopConfirm' => 'chat_confirm_stop',
+        'chatModel' => 'chat_allow_model',
+        'chatCommandConfirm' => 'chat_confirm_commands',
+        'chatClaudeEvents' => 'chat_claude_events',
     ];
     public const KEY_VIEW_HELPERS = 'guard_view_helpers';
     public const KEY_VIEW_PARENTS = 'guard_view_parents';
@@ -84,6 +115,12 @@ class GuardPolicy
         'guard_helper_secrets' => '1',
         // WEB_CHAT_VIEW.md (#1329): chat approval answers are an allowance, so the default is Off.
         'chat_permission_answers' => '0',
+        // WEB_CHAT_VIEW.md, "Wave 2 settings" (John, 19 Dec 2026: "On, with confirms").
+        'chat_allow_stop'       => '1',
+        'chat_confirm_stop'     => '1',
+        'chat_allow_model'      => '1',
+        'chat_confirm_commands' => '1',
+        'chat_claude_events'    => '1',
     ];
 
     /** @return array<string,mixed> the plugin config (the ShfsView seam first, for tests) */
@@ -138,8 +175,8 @@ class GuardPolicy
                 $out[$name] = false;
                 continue;
             }
-            // A malformed chat setting must not enable chat answers.
-            $out[$name] = $name === 'permissionAnswers'
+            // A malformed chat allowance must not turn it On. A missing key uses the default.
+            $out[$name] = in_array($name, self::STRICT_ALLOWANCES, true)
                 ? (string)($config[$key] ?? self::DEFAULTS[$key]) === '1'
                 : self::flag($config[$key] ?? null, self::DEFAULTS[$key] === '1');
         }

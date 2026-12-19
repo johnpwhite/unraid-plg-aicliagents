@@ -40,6 +40,9 @@ final class WorkspaceOverrides {
         // HELPER_COMMAND_APPROVAL_LEVEL.md (#1393): set on the PARENT; it covers every helper that the workspace starts.
         'commandLevel'    => ['label' => 'Commands this workspace may send its sub-agents', 'values' => ['all', 'safe', 'ask', 'none'], 'server' => 'spawn_command_level',
             'text' => 'What this workspace may send its own helpers as a command (for example /models, or an answer to a question on the helper screen) without asking you. All: every command. Safe commands only: a model switch, a read-only view, or the trust answer for a folder that the plugin made; every other command asks you. Ask every time: every command asks you. None: every command is refused. Normal messages never ask.'],
+        // WEB_CHAT_VIEW.md wave 2 (#1405): the chat command level follows the pattern of the helper command level.
+        'chatCommandLevel' => ['label' => 'Slash commands from chat', 'values' => ['all', 'safe', 'none'], 'server' => 'chat_command_level',
+            'text' => 'Which commands that start with a slash a person may send from the chat of this workspace. All: every command. Safe commands only: a model switch or a read-only view. None: no command. A command that clears or ends a conversation asks you first unless the server setting turns that off.'],
         'spawnMax'        => ['label' => 'Sub-agents this workspace may run at once', 'values' => ['int:1-10'], 'server' => 'spawn_max_children',
             'text' => 'The most sub-agents that this workspace may run at the same time. It can never be more than the server limit for the whole server.'],
         'continueRestart' => ['label' => 'Continue after a restart', 'values' => ['off'], 'server' => 'auto_continue_on_restart',
@@ -100,6 +103,9 @@ final class WorkspaceOverrides {
             'text' => 'The most requests that an agent in this workspace may leave waiting for your answer. The next one is refused. No limit turns the rule off for this workspace.'],
         'approvalExpiry'  => ['label' => 'Days before a request expires', 'values' => ['int:0-365'], 'server' => 'approval_expiry_days',
             'text' => 'A request that nobody answers for this many days ends as Expired and nothing is done. Zero means it never expires.'],
+        // OPENCODE_V2_AGENT.md (#1406). Shown only for an OpenCode 2 workspace (rows()). 0 turns the notice off for this workspace.
+        'modelWaitWarn'   => ['label' => 'Warn when a model gives no answer', 'values' => ['int:0-240'], 'server' => 'oc2_model_wait_minutes',
+            'text' => 'How many minutes an OpenCode 2 model may give no answer before the Activity tray shows a notice. Off turns the notice off for this workspace.'],
         // NOTICE_TRAY_SETTINGS.md (#1311): what the Activity tray shows for this workspace. Person-only. They form the section "Activity tray" of the dialog.
         // A hidden row is still stored and in the event ledger. A helper follows the workspace that started it unless it has its own value.
         'trayAgentChanges' => ['label' => 'Changes made by agents', 'values' => ['show', 'settings', 'hide'], 'server' => 'tray_agent_changes',
@@ -339,6 +345,7 @@ final class WorkspaceOverrides {
         'screenType'      => ['on' => 'On', 'parent' => 'Only the workspace that started it', 'off' => 'Off'],
         'spawn'           => ['on' => 'On', 'off' => 'Off'],
         'commandLevel'    => HelperCommandLevel::WORDS,
+        'chatCommandLevel' => ChatCommandPolicy::WORDS,
         'opencode2SessionTabs' => ['on' => 'On', 'off' => 'Off'],
         'continueRestart' => ['off' => 'Never'],
         'continueError'   => ['off' => 'Never'],
@@ -347,6 +354,7 @@ final class WorkspaceOverrides {
         'quotaHold'       => ['on' => 'On', 'off' => 'Off'],
         'approvalMax'     => ['0' => 'No limit'],
         'approvalExpiry'  => ['0' => 'Never expires'],
+        'modelWaitWarn'   => ['0' => 'Off'],
         'trayAgentChanges' => ['show' => 'Show', 'settings' => 'Only settings and protections', 'hide' => 'Hide'],
         'trayCross'       => ['show' => 'Show', 'follow' => 'Same as Changes made by agents'],
         'trayNotebook'    => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
@@ -377,6 +385,7 @@ final class WorkspaceOverrides {
             'spawn' => $cfgNum('spawn_enabled', '0') === '1' ? 'On' : 'Off',
             'spawnMax' => $cfgNum('spawn_max_children', '8'),
             'commandLevel' => HelperCommandLevel::WORDS[HelperCommandLevel::serverLevel($config)],
+            'chatCommandLevel' => ChatCommandPolicy::WORDS[ChatCommandPolicy::serverLevel($config)],
             'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
             'move' => $cfgNum('move_enabled', '1') === '0' ? 'Off' : 'On',
             'secretRequest' => $cfgNum('secret_request_enabled', '1') === '0' ? 'Off' : 'On',
@@ -402,6 +411,7 @@ final class WorkspaceOverrides {
             'backgroundJobsCiLockDeadline' => $cfgNum('background_jobs_ci_lock_deadline_minutes', '30'),
             'opencode2SessionTabs' => $cfgNum('opencode2_session_tabs', 'off') === 'on' ? 'On' : 'Off',
             'approvalMax' => $cfgNum('approval_max_open_per_workspace', '5') === '0' ? 'No limit' : $cfgNum('approval_max_open_per_workspace', '5'),
+            'modelWaitWarn' => $cfgNum('oc2_model_wait_minutes', '5') === '0' ? 'Off' : $cfgNum('oc2_model_wait_minutes', '5') . ' minutes',
             'approvalExpiry' => $cfgNum('approval_expiry_days', '7') === '0' ? 'Never expires' : $cfgNum('approval_expiry_days', '7') . ' days',
         ];
         // NOTICE_TRAY_SETTINGS.md (#1311): the words of the server default of each Activity tray row, and, for a helper, of the value
@@ -415,7 +425,7 @@ final class WorkspaceOverrides {
         }
         $rows = [];
         foreach (self::SPEC as $name => $spec) {
-            if ($name === 'opencode2SessionTabs' && (string)($record['agentId'] ?? '') !== 'opencode2') continue;
+            if (in_array($name, ['opencode2SessionTabs', 'modelWaitWarn'], true) && (string)($record['agentId'] ?? '') !== 'opencode2') continue;
             if ($name === 'codexToolQuestions' && (string)($record['agentId'] ?? '') !== 'codex-cli') continue;
             $options = []; $range = null;
             foreach ($spec['values'] as $v) {

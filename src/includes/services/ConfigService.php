@@ -44,6 +44,56 @@ class ConfigService {
         'spawn_max_per_agent' => ['2', '8'],
     ];
 
+
+    /**
+     * The folders of the stored value of extra_allowed_paths. Stored form: one line, folders joined by a comma. A comma ends a
+     * folder only when a "/" follows it, so a comma inside a folder name stays in the name (checkExtraAllowedPaths() refuses a name
+     * that has a comma followed by a slash).
+     * @return list<string>
+     */
+    public static function splitExtraAllowedPaths(string $stored): array {
+        $out = [];
+        foreach (preg_split('/,(?=\/)|[\r\n]+/', $stored) ?: [] as $part) {
+            $part = trim($part);
+            if ($part !== '') $out[] = $part;
+        }
+        return $out;
+    }
+
+    /**
+     * Check what a person typed in "Extra allowed folders": one folder on each line (only a line break ends a folder). Returns the
+     * folders to keep and one plain message for each entry that was not added.
+     * @param mixed $raw
+     * @return array{kept:list<string>,notes:list<string>}
+     */
+    public static function checkExtraAllowedPaths($raw): array {
+        $kept = [];
+        $notes = [];
+        foreach (preg_split('/\r\n|\r|\n/', is_scalar($raw) ? (string)$raw : '') ?: [] as $line) {
+            $entry = rtrim(trim($line), '/');
+            if (trim($line) === '') continue;
+            $shown = (string)preg_replace('/[\x00-\x1F\x7F]/', '?', strlen(trim($line)) > 80 ? substr(trim($line), 0, 77) . '...' : trim($line));
+            if ($entry === '') {
+                $notes[] = "$shown was not added: it is the root folder of the server.";
+            } elseif ($entry[0] !== '/') {
+                $notes[] = "$shown was not added: it is not a full path. A full path starts with /.";
+            } elseif (strlen($entry) > 300) {
+                $notes[] = "$shown was not added: the path is too long.";
+            } elseif (preg_match('/[\x00-\x1F\x7F]/', $entry) === 1) {
+                $notes[] = "$shown was not added: the path has a control character.";
+            } elseif (preg_match('#(^|/)\.\.(/|$)#', $entry) === 1) {
+                $notes[] = "$shown was not added: a path may not use \"..\".";
+            } elseif (strpos($entry, ',/') !== false) {
+                $notes[] = "$shown was not added: a comma followed by a slash cannot be part of a folder name.";
+            } elseif (ValidationService::isRefusedExtraBase($entry)) {
+                $notes[] = "$shown was not added: it is a system folder, a folder above one, or a folder of this plugin.";
+            } else {
+                $kept[$entry] = $entry;
+            }
+        }
+        return ['kept' => array_values($kept), 'notes' => $notes];
+    }
+
     /**
      * The plugin config file. Production: flash root plus unraid-aicliagents.cfg. The env AICLI_FLASH_ROOT redirects the
      * flash folder (SecretPaths::flashRoot); tests/bootstrap.php points it at a temp folder,
@@ -68,8 +118,8 @@ class ConfigService {
         return FileMemo::get($path . "\0" . SecretPaths::stateRoot(), $raw ?? "\0absent", static fn(string $_): array => self::buildConfig());
     }
 
-    /** The settings, built from the defaults and the config file. getConfig() memoises it. */
-    private static function buildConfig() {
+    /** The shipped default of every setting (no config file read). A restore uses it to put back a key that a backup does not hold. */
+    public static function defaultSettings(): array {
         $defaults = [
             'root_path' => '/mnt/user',
             'user' => 'root',
@@ -100,6 +150,9 @@ class ConfigService {
             // and an unanswered proposal ends "Expired" after this many days (0 = never). Person-only to loosen.
             'approval_max_open_per_workspace' => '5',
             'approval_expiry_days' => '7',
+            // OPENCODE_V2_AGENT.md (#1406, #1407): minutes without an answer from a model before a notice (0 = off), and failed scheduled runs in a row before a notice (0 = off). Person-only.
+            'oc2_model_wait_minutes' => '5',
+            'oc2_failed_runs_notice' => '3',
             // BOOT_DISK_SPACE.md R4: 1 = each agent keeps its previous version for rollback;
             // 0 = only the version in use stays (saves space on the boot disk).
             'keep_previous_version' => '1',
@@ -215,6 +268,14 @@ class ConfigService {
             // WEB_CHAT_VIEW.md (#1329): chat permission answers are an allowance and start Off.
             // No agent setting tool may change this server default.
             'chat_permission_answers'              => '0',
+            // WEB_CHAT_VIEW.md wave 2 (#1405): John's defaults are On with confirms. Only a person changes them, on Settings.
+            'chat_allow_stop'                      => '1',
+            'chat_confirm_stop'                    => '1',
+            'chat_allow_model'                     => '1',
+            'chat_command_level'                   => 'all',
+            'chat_confirm_commands'                => '1',
+            'chat_claude_events'                   => '1',
+            'chat_engine_default'                  => 'terminal',
             // HUB_SECRET_LAUNCHER.md (#1126): a Config Hub server that uses a vault secret starts through the plugin launcher, so the
             // secret is not written into the shared agent files. A person turns it off on Settings only.
             'hub_secret_launcher'                  => '1',
@@ -353,6 +414,9 @@ class ConfigService {
             // HELPER_COMMAND_APPROVAL_LEVEL.md (#1393): all, safe, ask or none.
             'spawn_command_level'                  => 'safe',
             'guard_extra_folders'                  => '',
+            // Extra folders (outside /mnt, /home, /root) that workspaces and the folder picker may use. Empty = none.
+            // A person sets it on the Config tab only; no agent tool may change it (AdminService::SETTING_DIRECTION).
+            'extra_allowed_paths'                  => '',
             'guard_ignore_folders'                 => '',
             // HUMAN_ACTOR_IDENTITY.md: the name shown after the Unraid login in the records of who acted,
             // for example "root (John)". Empty shows the login only. Attribution only, never a right.
@@ -499,6 +563,12 @@ class ConfigService {
         ];
         // FEATURE_SWITCHES.md (#1010): one on/off switch for each non-core feature. A feature that is on today has default 1.
         $defaults = array_merge($defaults, ['hub_git_enabled' => '0'], FeatureSwitches::newDefaults());
+        return $defaults;
+    }
+
+    /** The settings, built from the defaults and the config file. getConfig() memoises it. */
+    private static function buildConfig() {
+        $defaults = self::defaultSettings();
 
         if (!file_exists(self::configPath())) {
             return self::withStorageKinds($defaults, []);
@@ -779,12 +849,119 @@ class ConfigService {
     }
 
     /**
+     * The checks of typed values that every save path shares: the Settings form (UtilityHandler::save) and a restore from the
+     * Config Hub backup (GitHomeService) both go through saveConfig(), which calls this. A switch becomes 0 or 1, a bad folder
+     * name or path keeps the stored value, and a boot, RAM or /tmp folder is refused. The function is safe to run twice.
+     * @param array<string,mixed> $newConfig
+     * @return array<string,mixed>
+     */
+    public static function normaliseTypedValues(array $newConfig): array {
+        // ARTEFACTS.md: normalise the five Notebook settings (a person's form post).
+        // A bad folder name keeps the stored one; the rest of the form still saves.
+        foreach (['notebook_enabled', 'wiki_page_enabled', 'notebook_auto_open', 'notebook_allow_prod_secrets', 'notebook_spoken_notice', 'notebook_journal', 'notebook_notify_agent', 'notebook_draft_expiry_enabled', 'notebook_saved_searches_enabled', 'notebook_share_enabled', 'notebook_history_diff_enabled'] as $nbKey) {
+            if (array_key_exists($nbKey, $newConfig)) $newConfig[$nbKey] = ((string)$newConfig[$nbKey] === '1') ? '1' : '0';
+        }
+        // NOTEBOOK_CHANGE_NOTICES.md: the notice level posts all, needs_you or none. A person changes it in the UI; ConfigService::saveConfig records the change (ProtectionChangeRecorder).
+        if (array_key_exists('notebook_change_notices', $newConfig)) {
+            $newConfig['notebook_change_notices'] = \AICliAgents\Services\NotebookService::normaliseNoticeLevel(is_array($newConfig['notebook_change_notices']) ? '' : (string)$newConfig['notebook_change_notices']);
+        }
+        // NOTEBOOK_HANG_OBSERVABILITY.md R12: the Debug Console switch posts only 1 or 0.
+        if (array_key_exists('perf_trace', $newConfig)) $newConfig['perf_trace'] = ((string)$newConfig['perf_trace'] === '1') ? '1' : '0';
+        // QUOTA_INJECTION_HOLD.md: the hold posts only 1 or 0.
+        if (array_key_exists('quota_injection_hold', $newConfig)) $newConfig['quota_injection_hold'] = ((string)$newConfig['quota_injection_hold'] === '0') ? '0' : '1';
+        // SHFS_RECURSIVE_READ_GUARD.md R13: the guard switch posts only 1 or 0.
+        if (array_key_exists('shfs_guard', $newConfig)) $newConfig['shfs_guard'] = ((string)$newConfig['shfs_guard'] === '0') ? '0' : '1';
+        // WEB_CHAT_VIEW.md (#1329): malformed chat permission values fail closed.
+        if (array_key_exists('chat_permission_answers', $newConfig)) $newConfig['chat_permission_answers'] = ((string)$newConfig['chat_permission_answers'] === '1') ? '1' : '0';
+        // R18: each protection default posts only 1 or 0 (a missing value keeps the stored one).
+        foreach (\AICliAgents\Services\GuardPolicy::serverKeys() as $guardKey) {
+            // The chat allowances read as On only for exactly '1' (just below); the generic rule would turn a bad value into On.
+            if (in_array($guardKey, ['chat_allow_stop', 'chat_allow_model', 'chat_claude_events'], true)) continue;
+            if (array_key_exists($guardKey, $newConfig)) $newConfig[$guardKey] = ((string)$newConfig[$guardKey] === '0') ? '0' : '1';
+        }
+        // WEB_CHAT_VIEW.md wave 2 (#1405): an allowance is On only for exactly '1' (a bad value fails closed); the level and the
+        // engine take only their listed values. A restore and the Settings form both pass here before saveConfig() runs its own copy.
+        foreach (['chat_allow_stop', 'chat_allow_model', 'chat_claude_events'] as $chatAllow) {
+            if (array_key_exists($chatAllow, $newConfig)) $newConfig[$chatAllow] = ((string)$newConfig[$chatAllow] === '1') ? '1' : '0';
+        }
+        if (array_key_exists('chat_command_level', $newConfig)) {
+            $chatLevel = is_array($newConfig['chat_command_level']) ? '' : strtolower(trim((string)$newConfig['chat_command_level']));
+            $newConfig['chat_command_level'] = in_array($chatLevel, ['all', 'safe', 'none'], true) ? $chatLevel : 'safe';
+        }
+        if (array_key_exists('chat_engine_default', $newConfig)) {
+            $newConfig['chat_engine_default'] = (!is_array($newConfig['chat_engine_default']) && strtolower(trim((string)$newConfig['chat_engine_default'])) === 'acp') ? 'acp' : 'terminal';
+        }
+        // NOTEBOOK_BACKEND_2026_11.md: draft expiry days (0-365), web-preview mode (lan|list|off) and allow-list. A bad allow-list keeps the stored one.
+        if (array_key_exists('notebook_draft_expiry_days', $newConfig)) $newConfig['notebook_draft_expiry_days'] = (string)\AICliAgents\Services\NotebookService::normaliseExpiryDays(is_array($newConfig['notebook_draft_expiry_days']) ? '' : $newConfig['notebook_draft_expiry_days']);
+        if (array_key_exists('notebook_preview_mode', $newConfig)) $newConfig['notebook_preview_mode'] = \AICliAgents\Services\NotebookService::normalisePreviewMode(is_array($newConfig['notebook_preview_mode']) ? '' : $newConfig['notebook_preview_mode']);
+        if (array_key_exists('notebook_preview_allow', $newConfig)) {
+            $nbAllow = \AICliAgents\Services\NotebookService::parsePreviewAllow(is_array($newConfig['notebook_preview_allow']) ? '' : (string)$newConfig['notebook_preview_allow']);
+            $newConfig['notebook_preview_allow'] = $nbAllow['bad'] === [] ? implode(',', $nbAllow['list']) : (string)(\AICliAgents\Services\ConfigService::getConfig()['notebook_preview_allow'] ?? '');
+        }
+        // Quiet hours: HH:MM-HH:MM (may wrap midnight) or empty. A bad value keeps the stored one.
+        if (array_key_exists('notebook_quiet_hours', $newConfig)) {
+            $nbQuiet = trim((string)$newConfig['notebook_quiet_hours']);
+            if ($nbQuiet === '' || preg_match('/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/D', $nbQuiet) === 1) {
+                $newConfig['notebook_quiet_hours'] = $nbQuiet;
+            } else {
+                $newConfig['notebook_quiet_hours'] = (string)(\AICliAgents\Services\ConfigService::getConfig()['notebook_quiet_hours'] ?? '');
+            }
+        }
+        if (array_key_exists('notebook_folder', $newConfig)) {
+            $nbFolder = is_array($newConfig['notebook_folder']) ? '' : trim((string)$newConfig['notebook_folder']);
+            $nbOk = preg_match('/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,39}$/D', $nbFolder) === 1 && strtolower($nbFolder) !== 'assets' && strpos($nbFolder, '..') === false;
+            if ($nbOk) {
+                $newConfig['notebook_folder'] = $nbFolder;
+            } else {
+                $stored = (string)(\AICliAgents\Services\ConfigService::getConfig()['notebook_folder'] ?? 'notebook');
+                $newConfig['notebook_folder'] = $stored !== '' ? $stored : 'notebook';
+            }
+        }
+        // #496: "Work folder for storage jobs" is empty (automatic) or an absolute folder
+        // that is not the boot disk, RAM or /tmp. A bad value keeps the stored one.
+        if (array_key_exists('consolidate_stage_path', $newConfig)) {
+            $stage = is_array($newConfig['consolidate_stage_path']) ? '' : (string)$newConfig['consolidate_stage_path'];
+            $newConfig['consolidate_stage_path'] = self::normaliseStagePath(
+                $stage, (string)(\AICliAgents\Services\ConfigService::getConfig()['consolidate_stage_path'] ?? ''));
+        }
+        // BOOT_DISK_SPACE.md R6: "Folder for moved sessions" is empty or a folder under
+        // /mnt/<pool>. A bad value keeps the stored one.
+        if (array_key_exists('history_move_path', $newConfig)) {
+            require_once __DIR__ . '/../services/HistoryMoveService.php';
+            $hist = is_array($newConfig['history_move_path']) ? '' : (string)$newConfig['history_move_path'];
+            $newConfig['history_move_path'] = \AICliAgents\Services\HistoryMoveService::normaliseSetting(
+                $hist, (string)(\AICliAgents\Services\ConfigService::getConfig()['history_move_path'] ?? ''));
+        }
+        return $newConfig;
+    }
+
+    /**
+     * #496 (CONVERT_LAYERED_TO_PLAIN_FOLDERS.md R6): the value stored for "Work folder for storage jobs". '' = automatic. Otherwise an
+     * absolute path of plain characters, with no `..`, that is not under /boot, /tmp, /dev/shm, /run or /var/run. A bad value returns $stored.
+     */
+    public static function normaliseStagePath(string $value, string $stored): string {
+        $v = trim($value);
+        if ($v === '') return '';
+        $v = rtrim($v, '/');
+        if ($v === ''
+            || preg_match('#^/[A-Za-z0-9._ /+-]+$#D', $v) !== 1
+            || strpos($v, '..') !== false
+            || preg_match('#^/(boot|tmp|dev/shm|run|var/run)(/|$)#', $v) === 1) {
+            return $stored;
+        }
+        return $v;
+    }
+
+    /**
      * Saves the plugin configuration.
      * @param array $newConfig The configuration array to save.
      * @param bool $notify Whether to notify the user of the change.
      */
     public static function saveConfig($newConfig, $notify = true) {
         LogService::log("Initiating plugin configuration update...", LogService::LOG_INFO, "ConfigService");
+
+        // The typed-value checks that the Settings form also uses: every save path, a restore included, gets them.
+        $newConfig = self::normaliseTypedValues($newConfig);
 
         // The two storage settings (homes and agents). A bad value is replaced, never stored.
         // An old caller that sends storage_backend_mode sets the homes setting.
@@ -875,6 +1052,21 @@ class ConfigService {
         if (array_key_exists('chat_permission_answers', $newConfig)) {
             $newConfig['chat_permission_answers'] = ((string)$newConfig['chat_permission_answers'] === '1') ? '1' : '0';
         }
+        // WEB_CHAT_VIEW.md wave 2 (#1405): an allowance reads as On only for exactly '1'. A bad level or engine keeps the safe value.
+        foreach (['chat_allow_stop', 'chat_allow_model', 'chat_claude_events'] as $chatFlag) {
+            if (array_key_exists($chatFlag, $newConfig)) $newConfig[$chatFlag] = ((string)$newConfig[$chatFlag] === '1') ? '1' : '0';
+        }
+        // A confirm is the stricter side when On: a bad value keeps the confirm On.
+        foreach (['chat_confirm_stop', 'chat_confirm_commands'] as $chatConfirm) {
+            if (array_key_exists($chatConfirm, $newConfig)) $newConfig[$chatConfirm] = ((string)$newConfig[$chatConfirm] === '0') ? '0' : '1';
+        }
+        if (array_key_exists('chat_command_level', $newConfig)) {
+            $level = strtolower(trim((string)$newConfig['chat_command_level']));
+            $newConfig['chat_command_level'] = in_array($level, ['all', 'safe', 'none'], true) ? $level : 'safe';
+        }
+        if (array_key_exists('chat_engine_default', $newConfig)) {
+            $newConfig['chat_engine_default'] = strtolower(trim((string)$newConfig['chat_engine_default'])) === 'acp' ? 'acp' : 'terminal';
+        }
 
         // SECRET_GUARD.md (#1017): protections are binary, and a bad sweep interval keeps the safe default.
         foreach (['secret_mcp_only', 'secret_snapshot_redaction', 'secret_live_sweep', 'guard_hide_credentials_helpers', 'guard_helper_secrets', 'hub_secret_launcher'] as $secretGuardKey) {
@@ -918,7 +1110,7 @@ class ConfigService {
         }
         // #982 slice 5: the days to keep the source copy (1 to 90) and the move rate limit (0 to 10000 MB per second, 0 = no limit). A bad value becomes the default.
         // APPROVAL_LIMITS.md (#1321): the open-proposal limit (0 to 50) and the expiry in days (0 to 365); 0 turns the rule off.
-        foreach (['move_keep_days' => [1, 90, 14], 'move_bandwidth_mbps' => [0, 10000, 0], 'approval_max_open_per_workspace' => [0, 50, 5], 'approval_expiry_days' => [0, 365, 7]] as $moveKey => [$moveMin, $moveMax, $moveDefault]) {
+        foreach (['move_keep_days' => [1, 90, 14], 'move_bandwidth_mbps' => [0, 10000, 0], 'approval_max_open_per_workspace' => [0, 50, 5], 'approval_expiry_days' => [0, 365, 7], 'oc2_model_wait_minutes' => [0, 240, 5], 'oc2_failed_runs_notice' => [0, 20, 3]] as $moveKey => [$moveMin, $moveMax, $moveDefault]) {
             if (array_key_exists($moveKey, $newConfig)) {
                 $moveRaw = $newConfig[$moveKey];
                 $moveOk = is_scalar($moveRaw) && preg_match('/^\\d{1,5}$/D', (string)$moveRaw) === 1 && (int)$moveRaw >= $moveMin && (int)$moveRaw <= $moveMax;
@@ -1056,6 +1248,12 @@ class ConfigService {
                 // One line, comma separated: the shell guard reads the file line by line.
                 $newConfig[$k] = implode(',', array_values($lines));
             }
+        }
+
+        // Extra allowed folders for workspaces and the picker: the same line rules, and never a system or plugin folder
+        // (ValidationService::isRefusedExtraBase). Stored on one line, comma separated.
+        if (array_key_exists('extra_allowed_paths', $newConfig)) {
+            $newConfig['extra_allowed_paths'] = implode(',', self::checkExtraAllowedPaths($newConfig['extra_allowed_paths'])['kept']);
         }
 
         // AGENT_RUN_ENTRY_POINT.md R19: the root of the temporary run folders is empty (the appdata pool path) or a full path
@@ -2221,6 +2419,8 @@ class ConfigService {
 
     /** True only while an approved protection writer saves. See the merge in saveWorkspacesLocked(). */
     private static bool $guardExemptWriter = false;
+    /** True only while setWorkspaceChatEngine() saves: `chatEngine` is server-owned (WEB_CHAT_VIEW.md, Chat engine). */
+    private static bool $chatEngineWriter = false;
     /** True only while the person or the strict-mode agent writer changes a workspace Relay mode. */
     private static bool $relayDmModeWriter = false;
 
@@ -2476,6 +2676,41 @@ class ConfigService {
             }
         }, $busy);
         return $ok === true && !$busy;
+    }
+
+    /**
+     * The ONLY way to change the chat engine of one workspace (`terminal` or `acp`; empty removes it, so the server default applies).
+     * Every other save keeps the value on disk (see the merge in saveWorkspacesLocked()). Only a person's action may call it.
+     */
+    public static function setWorkspaceChatEngine(string $id, string $engine): bool {
+        if ($engine !== '' && !in_array($engine, ['terminal', 'acp'], true)) return false;
+        $busy = false;
+        $ok = self::withWorkspacesLock(static function () use ($id, $engine): bool {
+            $record = null;
+            foreach ((self::getWorkspaces()['sessions'] ?? []) as $w) {
+                if (is_array($w) && (string)($w['id'] ?? '') === $id) { $record = $w; break; }
+            }
+            if ($record === null) return false;
+            if ($engine === '') unset($record['chatEngine']); else $record['chatEngine'] = $engine;
+            self::$chatEngineWriter = true;
+            try {
+                return (bool)self::saveWorkspaces(['sessions' => [$record]], []);
+            } finally {
+                self::$chatEngineWriter = false;
+            }
+        }, $busy);
+        return $ok === true && !$busy;
+    }
+
+    /** The chat engine saved for one workspace: `terminal`, `acp`, or '' when the server default applies. */
+    public static function getWorkspaceChatEngine(string $id): string {
+        foreach ((self::getWorkspaces()['sessions'] ?? []) as $w) {
+            if (is_array($w) && (string)($w['id'] ?? '') === $id) {
+                $v = (string)($w['chatEngine'] ?? '');
+                return in_array($v, ['terminal', 'acp'], true) ? $v : '';
+            }
+        }
+        return '';
     }
 
     /**
@@ -2904,6 +3139,11 @@ class ConfigService {
                         else unset($session[$guardField]);
                     }
                 }
+                // WEB_CHAT_VIEW.md (Chat engine): `chatEngine` is server-owned. Only setWorkspaceChatEngine() may change it.
+                if (!self::$chatEngineWriter) {
+                    if (array_key_exists('chatEngine', $prior)) $session['chatEngine'] = $prior['chatEngine'];
+                    else unset($session['chatEngine']);
+                }
                 // RELAY_NOTICE_WORDING.md #1082: a generic workspace save cannot change the direct-message policy.
                 if (!self::$relayDmModeWriter) {
                     if (array_key_exists('relayDmMode', $prior)) $session['relayDmMode'] = $prior['relayDmMode'];
@@ -2948,6 +3188,7 @@ class ConfigService {
                 if (!self::$commandAllowWriter) unset($session['commandAllow']);
                 if (!self::$guardExemptWriter) { unset($session['guardExempt']); unset($session['protections']); unset($session['overrides']); }
                 if (!self::$relayDmModeWriter) unset($session['relayDmMode']);
+                if (!self::$chatEngineWriter) unset($session['chatEngine']);
                 if (!array_key_exists('createdAt', $session)) $session['createdAt'] = $now;
                 if (!array_key_exists('createdBy', $session)) $session['createdBy'] = self::currentActorSessionId();
             }

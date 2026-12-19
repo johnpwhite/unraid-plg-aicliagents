@@ -14,6 +14,10 @@ info:
     The Activity action list_activities leaves out the rows that a person hid in
     the Settings card "Notices and Activity tray" (#1311). The rows stay in the
     store. Approvals and notices are never left out.
+    The chat actions below belong to the web chat view (switch "Chat view").
+    Each one is POST-only and person-only. Each one names the workspace and
+    its checked binding (workspaceId, expectedConversationId, bindingRevision,
+    runtimeEpoch). An agent tool cannot call them.
 servers:
   - url: /
 paths:
@@ -41,6 +45,18 @@ paths:
               - run_always_close
               - run_extend_time_limit
               - run_close_time_limit
+              - chat_history
+              - chat_queue_edit
+              - chat_queue_cancel
+              - chat_activity
+              - chat_stop
+              - chat_queue_release
+              - chat_model_state
+              - chat_model_set
+              - chat_commands
+              - chat_changes
+              - chat_engine_state
+              - chat_engine_switch
       requestBody:
         required: true
         content:
@@ -106,6 +122,139 @@ paths:
                     opId:
                       type: string
                       pattern: '^runlimit_[A-Za-z0-9]{6,32}_[1-9][0-9]*$'
+                - type: object
+                  required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_history }
+                    workspaceId: { type: string }
+                    expectedConversationId: { type: string, description: The checked conversation. A screen-source agent with no saved conversation uses a synthetic id that starts with screen. }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
+                    cursor:
+                      type: string
+                      description: >-
+                        Optional opaque cursor. Send the nextCursor value of an earlier reply to read newer
+                        messages. Send the beforeCursor value of an earlier reply to read older messages
+                        (Show earlier messages).
+                - type: object
+                  required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch, itemId, text]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_queue_edit }
+                    workspaceId: { type: string }
+                    expectedConversationId: { type: string }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
+                    itemId: { type: string, description: A queued message that is not delivered yet. }
+                    text: { type: string, description: The new text. The same limits as a new message apply. }
+                - type: object
+                  required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch, itemId]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_queue_cancel }
+                    workspaceId: { type: string }
+                    expectedConversationId: { type: string }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
+                    itemId: { type: string, description: A queued message that is not delivered yet. }
+                - type: object
+                  required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_activity }
+                    workspaceId: { type: string }
+                    expectedConversationId: { type: string }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
+                - type: object
+                  required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch, clientRequestId]
+                  description: >-
+                    Stop the current turn. Person only. It needs the setting Allow Stop from chat. After a Stop, the
+                    queued messages of the workspace are held. A repeated clientRequestId returns the first result.
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_stop }
+                    workspaceId: { type: string }
+                    expectedConversationId: { type: string }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
+                    clientRequestId: { type: string }
+                - type: object
+                  required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch, itemId]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_queue_release }
+                    workspaceId: { type: string }
+                    expectedConversationId: { type: string }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
+                    itemId: { type: string, description: A message that a Stop holds. This sends it now. }
+                - type: object
+                  required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_model_state }
+                    workspaceId: { type: string }
+                    expectedConversationId: { type: string }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
+                - type: object
+                  required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch, clientRequestId, model]
+                  description: Change the model and effort. Person only. It needs the setting Allow model change from chat.
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_model_set }
+                    workspaceId: { type: string }
+                    expectedConversationId: { type: string }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
+                    clientRequestId: { type: string }
+                    model: { type: string }
+                    effort: { type: string }
+                - type: object
+                  required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch]
+                  description: List the slash commands for the workspace. The level of the workspace (all, safe, none) filters the list.
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_commands }
+                    workspaceId: { type: string }
+                    expectedConversationId: { type: string }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
+                - type: object
+                  required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch]
+                  description: List the changes in the workspace folder that are not committed yet, or read the diff of one file. Read only.
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_changes }
+                    workspaceId: { type: string }
+                    expectedConversationId: { type: string }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
+                    file: { type: string, description: Optional. A path from the list. The reply then holds the diff of that file. }
+                - type: object
+                  required: [csrf_token, workspaceId]
+                  description: Read the chat engine of a workspace (Terminal or chat mode), the options and why an option is off. Person only.
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_engine_state }
+                    workspaceId: { type: string }
+                - type: object
+                  required: [csrf_token, workspaceId, engine, bindingRevision, runtimeEpoch]
+                  description: >-
+                    Switch the workspace between its terminal agent and a chat-only ACP agent on the same
+                    conversation. Person only. It starts a detached worker and answers at once. A refusal has
+                    status refused.
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_engine_switch }
+                    workspaceId: { type: string }
+                    engine: { type: string, enum: [terminal, acp] }
+                    confirmed: { type: string, enum: ['1'] }
+                    expectedConversationId: { type: string }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
       responses:
         '200':
           description: Action result. A denied job access returns status error.
@@ -114,7 +263,16 @@ paths:
               schema:
                 type: object
                 properties:
-                  status: { type: string, enum: [ok, error] }
+                  status: { type: string, enum: [ok, error, refused] }
+                  result: { type: string, description: chat_stop only. One of stopped, sent, not_running, waiting, off, unavailable, refused. }
+                  commands:
+                    type: array
+                    description: chat_commands only. Command names from the plugin's own catalog.
+                    items: { type: object, additionalProperties: true }
+                  options:
+                    type: array
+                    description: chat_engine_state only. One entry for each engine, with enabled and the reason it is off.
+                    items: { type: object, additionalProperties: true }
                   jobs:
                     type: array
                     items: { type: object, additionalProperties: true }
@@ -125,6 +283,22 @@ paths:
                   offset: { type: integer }
                   nextOffset: { type: integer }
                   text: { type: string, description: Bounded and redacted log output. }
+                  messages:
+                    type: array
+                    description: chat_history only. At most 50 plain-text messages.
+                    items: { type: object, additionalProperties: true }
+                  nextCursor: { type: string, description: chat_history only. Reads newer messages. }
+                  beforeCursor: { type: string, description: chat_history only. Present when older messages may exist. Send it as cursor to read them. }
+                  items:
+                    type: array
+                    description: chat_queue_edit and chat_queue_cancel. The queue after the change.
+                    items: { type: object, additionalProperties: true }
+                  state:
+                    type: string
+                    enum: [working, waiting, ready, usage_limit, stopped]
+                    description: chat_activity only.
+                  label: { type: string, description: chat_activity only. The plain label that the chip shows. }
+                  resetAt: { type: integer, description: chat_activity only. Unix time at which a usage limit ends, when known. }
                   message: { type: string }
         '403':
           description: The request failed POST or CSRF validation.

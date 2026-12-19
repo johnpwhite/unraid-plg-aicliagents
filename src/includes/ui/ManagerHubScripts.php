@@ -637,6 +637,7 @@
         document.getElementById('hub-f-command').value = s ? (s.command || '') : '';
         document.getElementById('hub-f-args').value = s && s.args ? s.args.join('\n') : '';
         document.getElementById('hub-f-url').value = s ? (s.url || '') : '';
+        var hubAllowPlain = document.getElementById('hub-f-allowplain'); if (hubAllowPlain) hubAllowPlain.checked = !!(s && s.allowPlainHttp);
         clearNode(document.getElementById('hub-env-rows'));
         if (s && s.env) s.env.forEach(function (e) { window.hubAddEnvRow(e.key, e.set); });
         hubLoadAuth(s);
@@ -854,6 +855,7 @@
             command: document.getElementById('hub-f-command').value.trim(),
             args: document.getElementById('hub-f-args').value.split('\n').map(function (a) { return a.trim(); }).filter(Boolean),
             url: document.getElementById('hub-f-url').value.trim(),
+            allowPlainHttp: !!(document.getElementById('hub-f-allowplain') || {}).checked,
             env: hubCollectMaskedRows('env'),
             headers: auth.headers,
             authHeader: auth.authHeader,

@@ -31,7 +31,7 @@ class McpCurlMulti {
      * A plain http address is refused by the launcher for a secret, except to the machine itself, which is never sent to a proxy (NOPROXY).
      * Stall rule: `stall` seconds without one received byte end a request (LOW_SPEED_LIMIT 1 byte/s). There is no overall time limit, so
      * a long tool call that sends data still runs. The long event stream has no stall limit: a server may keep it quiet.
-     * @param array{method:string,url:string,headers:array<string,string>,body:?string,stall?:?int} $req
+     * @param array{method:string,url:string,headers:array<string,string>,body:?string,stall?:?int,resolve?:list<string>} $req
      * @return array<int,mixed>
      */
     public static function options(array $req): array {
@@ -57,11 +57,23 @@ class McpCurlMulti {
             $o[CURLOPT_LOW_SPEED_TIME] = $stall;
         }
         if ($req['body'] !== null) $o[CURLOPT_POSTFIELDS] = $req['body'];
+        // Plain http is allowed only to the machine itself or, by the person's choice, to a host on the local network. That host never goes
+        // through a proxy (a proxy would see the secret and could lead it elsewhere), whether it is a name or a typed address.
+        // Pin: a name is held to the addresses that the launcher checked ("host:port:address,address"), so a changed DNS answer between
+        // the check and the connection cannot lead the request to another host.
+        $noProxy = [];
+        $uh = parse_url((string)$req["url"]);
+        if (is_array($uh) && strtolower((string)($uh["scheme"] ?? "")) === "http" && ($uh["host"] ?? "") !== "") $noProxy[] = trim((string)$uh["host"], "[]");
+        if (!empty($req["resolve"]) && is_array($req["resolve"])) {
+            $o[CURLOPT_RESOLVE] = array_values(array_map("strval", $req["resolve"]));
+            foreach ($req["resolve"] as $entry) $noProxy[] = explode(":", (string)$entry, 2)[0];
+        }
+        if ($noProxy !== []) $o[CURLOPT_NOPROXY] = "localhost,127.0.0.1,::1," . implode(",", array_unique($noProxy));
         return $o;
     }
 
     /**
-     * @param array{method:string,url:string,headers:array<string,string>,body:?string,stall?:?int} $req
+     * @param array{method:string,url:string,headers:array<string,string>,body:?string,stall?:?int,resolve?:list<string>} $req
      * @param callable $onData fn(string): ?bool; false ends the transfer (curl error 23 reaches $onDone)
      */
     public function start(array $req, callable $onHead, callable $onData, callable $onDone): void {

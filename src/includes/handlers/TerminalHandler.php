@@ -2148,6 +2148,31 @@ class TerminalHandler {
         return false;
     }
 
+    /**
+     * The chat engine switch (docs/specs/WEB_CHAT_VIEW.md, W2-8, "Switching"): the existing restart with resume, for one workspace, called by
+     * ChatEngineService after it wrote the engine file. It closes the running agent, waits for the close and starts the workspace again on the
+     * same conversation. The launch reads the engine file, so the new process is the terminal agent or the ACP bridge. It takes the same launch
+     * lock as Restart, so a Restart and a switch never run together. The folder and the agent come from the caller, not from the browser.
+     *
+     * @return array<string,mixed> {status:'ok'} or {status:'error',message}
+     */
+    public static function restartForEngineSwitch(string $id, string $path, string $agentId): array {
+        $previous = ['GET' => $_GET, 'REQUEST' => $_REQUEST];
+        // restart() reads the folder and the agent from the request: give it exactly these two and nothing the browser sent.
+        $_GET = ['path' => $path, 'agentId' => $agentId];
+        try {
+            $result = self::restart($id);
+        } catch (\Throwable $e) {
+            return ['status' => 'error', 'message' => 'The workspace could not restart.'];
+        } finally {
+            $_GET = $previous['GET'];
+            $_REQUEST = $previous['REQUEST'];
+        }
+        return is_array($result) && ($result['status'] ?? '') === 'ok'
+            ? ['status' => 'ok']
+            : ['status' => 'error', 'message' => is_array($result) && is_string($result['message'] ?? null) ? (string)$result['message'] : 'The workspace could not restart.'];
+    }
+
     private static function restart($id) {
         $finishedRun = self::finishedScriptRunRefusal((string)$id);
         if ($finishedRun !== null) return $finishedRun;

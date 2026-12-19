@@ -16,6 +16,9 @@ final class PersonPromptQueueService
     private const MAX_QUEUE_BYTES = 512000;
     private const LOCK_WAIT_SECONDS = 1.0;
     private const ATTEMPT_STALE_SECONDS = 60;
+    private const HELD_REASON_TEXT = 'Held after Stop. Send now or Cancel.';
+    private const BEHIND_HELD_TEXT = 'Waiting: an earlier message is held after Stop. Send or cancel it first.';
+    private const CHANNEL_UNCERTAIN_TEXT = 'Not sure this message arrived. Check the terminal, then send it again or cancel it.';
 
     private WorkspaceBindingService $bindings;
     /** @var Closure():array<string,mixed> */
@@ -28,6 +31,8 @@ final class PersonPromptQueueService
     private Closure $stateDirectory;
     /** @var Closure():?string */
     private Closure $authKeyLookup;
+    /** @var Closure(string,string):ChatChannel */
+    private Closure $channelLookup;
 
     /** Callbacks keep tests on fixture state and away from live workspaces. */
     public function __construct(
@@ -36,8 +41,13 @@ final class PersonPromptQueueService
         ?callable $readinessLookup = null,
         ?callable $pastePrompt = null,
         ?callable $stateDirectory = null,
-        ?callable $authKeyLookup = null
+        ?callable $authKeyLookup = null,
+        ?callable $channelLookup = null
     ) {
+        // WEB_CHAT_VIEW.md, "Backend: the channel seam" (W2-1): the agent's own channel may deliver before the guarded paste.
+        $this->channelLookup = $channelLookup !== null
+            ? Closure::fromCallable($channelLookup)
+            : static fn(string $agent, string $workspace): ChatChannel => ChatChannels::forWorkspace($workspace, $agent);
         $this->bindings = $bindings ?? new WorkspaceBindingService();
         $this->actorLookup = $actorLookup !== null
             ? Closure::fromCallable($actorLookup)
@@ -67,6 +77,36 @@ final class PersonPromptQueueService
         ?int $expectedBindingRevision,
         ?int $expectedRuntimeEpoch
     ): array {
+        return $this->enqueue($routeWorkspaceId, $requestedWorkspaceId, $clientRequestId, $text, $expectedConversationId, $expectedBindingRevision, $expectedRuntimeEpoch, 'message');
+    }
+
+    /**
+     * W2-1: add one command that the plugin made for a person's action (for example `/model <id>` after a model change from
+     * chat). It uses the same queue, the same readiness gate and the same binding checks as a message. The caller checked the
+     * person's setting; the text is never taken from an agent.
+     */
+    public function submitCommand(
+        string $routeWorkspaceId,
+        string $requestedWorkspaceId,
+        string $clientRequestId,
+        string $text,
+        string $expectedConversationId,
+        ?int $expectedBindingRevision,
+        ?int $expectedRuntimeEpoch
+    ): array {
+        return $this->enqueue($routeWorkspaceId, $requestedWorkspaceId, $clientRequestId, $text, $expectedConversationId, $expectedBindingRevision, $expectedRuntimeEpoch, 'command');
+    }
+
+    private function enqueue(
+        string $routeWorkspaceId,
+        string $requestedWorkspaceId,
+        string $clientRequestId,
+        string $text,
+        string $expectedConversationId,
+        ?int $expectedBindingRevision,
+        ?int $expectedRuntimeEpoch,
+        string $kind
+    ): array {
         if (!$this->isPerson()) return self::error('Only a person can send a chat message.');
         if (!self::validRequestId($clientRequestId)) return self::error('Refresh chat before sending this message.');
         $textError = self::textError($text);
@@ -82,7 +122,7 @@ final class PersonPromptQueueService
         if (isset($binding['error'])) return self::error((string)$binding['error']);
 
         $created = $this->mutate($routeWorkspaceId, function (array &$queue) use (
-            $clientRequestId, $text, $binding
+            $clientRequestId, $text, $binding, $kind
         ): array {
             foreach ($queue['items'] as $item) {
                 if (($item['clientRequestId'] ?? '') !== $clientRequestId) continue;
@@ -112,6 +152,8 @@ final class PersonPromptQueueService
                 'bindingRevision' => (int)$binding['bindingRevision'],
                 'runtimeEpoch' => (int)$binding['runtimeEpoch'],
             ];
+            // Only a command carries a kind, so the saved items of older versions keep the same signature.
+            if ($kind === 'command') $item['kind'] = 'command';
             $auth = $this->itemAuth((string)$binding['workspaceId'], $item);
             if ($auth === null) return ['status' => 'error', 'message' => 'The chat queue is not available. Your message was not accepted.'];
             $item['auth'] = $auth;
@@ -146,6 +188,216 @@ final class PersonPromptQueueService
 
         $this->drainOne($routeWorkspaceId);
         return $this->queueResult($routeWorkspaceId);
+    }
+
+    /** Cancel one queued message that is not delivered yet. Person only. */
+    public function cancel(
+        string $routeWorkspaceId,
+        string $requestedWorkspaceId,
+        string $itemId,
+        string $expectedConversationId,
+        ?int $expectedBindingRevision,
+        ?int $expectedRuntimeEpoch
+    ): array {
+        if (!$this->isPerson()) return self::error('Only a person can cancel a chat message.');
+        if (!self::validRequestId($itemId) && !preg_match('/^[a-f0-9]{32}$/D', $itemId)) {
+            return self::error('This message could not be found. Refresh chat and try again.');
+        }
+        $binding = $this->checkedBinding(
+            $routeWorkspaceId,
+            $requestedWorkspaceId,
+            $expectedConversationId,
+            $expectedBindingRevision,
+            $expectedRuntimeEpoch
+        );
+        if (isset($binding['error'])) return self::error((string)$binding['error']);
+
+        $result = $this->mutate($routeWorkspaceId, static function (array &$queue) use ($itemId): array {
+            foreach ($queue['items'] as $index => $item) {
+                if (($item['id'] ?? '') !== $itemId) continue;
+                $status = (string)($item['status'] ?? '');
+                // W2-1: a message that a Stop is holding can be cancelled like a queued one.
+                if ($status !== 'queued' && $status !== 'held' && $status !== 'uncertain' && $status !== 'blocked') {
+                    return ['status' => 'error', 'message' => 'This message was already sent or is no longer waiting. Refresh chat.'];
+                }
+                array_splice($queue['items'], $index, 1);
+                return ['status' => 'ok', '_save' => true];
+            }
+            return ['status' => 'error', 'message' => 'This message could not be found. Refresh chat and try again.'];
+        });
+        if (($result['status'] ?? '') !== 'ok') return self::error((string)($result['message'] ?? 'The chat queue is not available.'));
+
+        $this->recordQueueActivity($routeWorkspaceId, 'chat_queue_cancel', 'Queued chat message cancelled', 'A queued chat message was cancelled.');
+        return $this->queueResult($routeWorkspaceId);
+    }
+
+    /**
+     * WEB_CHAT_VIEW.md, "Stop" (W2-1): after a Stop, every queued message of the workspace waits as `held`. A held message is never
+     * sent by the supervisor or a poll: only release() makes it queued again. Person only. Returns how many messages it held.
+     */
+    public function holdAfterStop(string $workspaceId): int
+    {
+        return count($this->holdForStop($workspaceId));
+    }
+
+    /**
+     * The same hold, for the order "hold first, then press Escape": under the queue lock, each queued message becomes held, so a
+     * drain between the key and the hold cannot send one. Returns the ids that THIS call held (an earlier hold stays as it is).
+     * @return list<string>
+     */
+    public function holdForStop(string $workspaceId): array
+    {
+        if (!$this->isPerson()) return [];
+        $result = $this->mutate($workspaceId, static function (array &$queue): array {
+            $ids = [];
+            foreach ($queue['items'] as &$item) {
+                if (($item['status'] ?? '') !== 'queued') continue;
+                $item['status'] = 'held';
+                $item['heldReason'] = 'stopped';
+                $item['reason'] = self::HELD_REASON_TEXT;
+                $ids[] = (string)($item['id'] ?? '');
+            }
+            unset($item);
+            return ['status' => 'ok', 'ids' => $ids, '_save' => $ids !== []];
+        });
+        return array_values(array_filter((array)($result['ids'] ?? []), 'is_string'));
+    }
+
+    /**
+     * Put back to queued the messages that holdForStop() held, when the Stop did nothing (the agent was not running, waited for an
+     * answer, or could not be reached). Only the named ids, and only while they are still held by a Stop. Returns how many.
+     * @param list<string> $ids
+     */
+    public function restoreHeld(string $workspaceId, array $ids): int
+    {
+        if (!$this->isPerson() || $ids === []) return 0;
+        $result = $this->mutate($workspaceId, static function (array &$queue) use ($ids): array {
+            $n = 0;
+            foreach ($queue['items'] as &$item) {
+                if (($item['status'] ?? '') !== 'held' || ($item['heldReason'] ?? '') !== 'stopped' || !in_array((string)($item['id'] ?? ''), $ids, true)) continue;
+                $item['status'] = 'queued';
+                unset($item['heldReason']);
+                $item['reason'] = 'Your message is waiting for a safe time to send.';
+                $n++;
+            }
+            unset($item);
+            return ['status' => 'ok', 'restored' => $n, '_save' => $n > 0];
+        });
+        return (int)($result['restored'] ?? 0);
+    }
+
+    /**
+     * W2-1: "Send now" on one held message. Only the first held message can be released, so the order of the person's messages
+     * is kept (a later one waits behind it). It becomes queued and the queue makes one safe attempt at once. Person only.
+     */
+    public function release(
+        string $routeWorkspaceId,
+        string $requestedWorkspaceId,
+        string $itemId,
+        string $expectedConversationId,
+        ?int $expectedBindingRevision,
+        ?int $expectedRuntimeEpoch
+    ): array {
+        if (!$this->isPerson()) return self::error('Only a person can send a held chat message.');
+        if (!self::validRequestId($itemId) && !preg_match('/^[a-f0-9]{32}$/D', $itemId)) {
+            return self::error('This message could not be found. Refresh chat and try again.');
+        }
+        $binding = $this->checkedBinding(
+            $routeWorkspaceId,
+            $requestedWorkspaceId,
+            $expectedConversationId,
+            $expectedBindingRevision,
+            $expectedRuntimeEpoch
+        );
+        if (isset($binding['error'])) return self::error((string)$binding['error']);
+
+        $result = $this->mutate($routeWorkspaceId, static function (array &$queue) use ($itemId): array {
+            $firstHeld = null;
+            foreach ($queue['items'] as $index => $item) {
+                if (($item['status'] ?? '') === 'held') { $firstHeld = $index; break; }
+            }
+            foreach ($queue['items'] as $index => $item) {
+                if (($item['id'] ?? '') !== $itemId) continue;
+                if (($item['status'] ?? '') !== 'held') {
+                    return ['status' => 'error', 'message' => 'This message is not held. Refresh chat.'];
+                }
+                if ($firstHeld !== $index) {
+                    return ['status' => 'error', 'message' => 'Send or cancel the held message before it first. The messages go in the order you wrote them.'];
+                }
+                $queue['items'][$index]['status'] = 'queued';
+                unset($queue['items'][$index]['heldReason']);
+                $queue['items'][$index]['reason'] = 'Your message is waiting for a safe time to send.';
+                return ['status' => 'ok', '_save' => true];
+            }
+            return ['status' => 'error', 'message' => 'This message could not be found. Refresh chat and try again.'];
+        });
+        if (($result['status'] ?? '') !== 'ok') return self::error((string)($result['message'] ?? 'The chat queue is not available.'));
+
+        $this->recordQueueActivity($routeWorkspaceId, 'chat_queue_release', 'Held chat message sent now', 'A held chat message was released for sending.');
+        $this->drainOne($routeWorkspaceId);
+        return $this->queueResult($routeWorkspaceId, $itemId);
+    }
+
+    /** Edit one queued message that is not delivered yet. Person only. */
+    public function edit(
+        string $routeWorkspaceId,
+        string $requestedWorkspaceId,
+        string $itemId,
+        string $text,
+        string $expectedConversationId,
+        ?int $expectedBindingRevision,
+        ?int $expectedRuntimeEpoch
+    ): array {
+        if (!$this->isPerson()) return self::error('Only a person can edit a chat message.');
+        if (!self::validRequestId($itemId) && !preg_match('/^[a-f0-9]{32}$/D', $itemId)) {
+            return self::error('This message could not be found. Refresh chat and try again.');
+        }
+        $textError = self::textError($text);
+        if ($textError !== null) return self::error($textError);
+        $binding = $this->checkedBinding(
+            $routeWorkspaceId,
+            $requestedWorkspaceId,
+            $expectedConversationId,
+            $expectedBindingRevision,
+            $expectedRuntimeEpoch
+        );
+        if (isset($binding['error'])) return self::error((string)$binding['error']);
+
+        $result = $this->mutate($routeWorkspaceId, static function (array &$queue) use ($itemId, $text): array {
+            foreach ($queue['items'] as $index => $item) {
+                if (($item['id'] ?? '') !== $itemId) continue;
+                $status = (string)($item['status'] ?? '');
+                if ($status !== 'queued') {
+                    return ['status' => 'error', 'message' => 'This message was already sent or is no longer waiting. Refresh chat.'];
+                }
+                // A command that the plugin made (for example /model <id>) is not a message of the person: it cannot be edited.
+                if (($item['kind'] ?? '') === 'command') {
+                    return ['status' => 'error', 'message' => 'A command cannot be changed. Cancel it and send a new one.'];
+                }
+                $queue['items'][$index]['text'] = $text;
+                $queue['items'][$index]['reason'] = 'Your message is waiting for a safe time to send.';
+                return ['status' => 'ok', '_save' => true];
+            }
+            return ['status' => 'error', 'message' => 'This message could not be found. Refresh chat and try again.'];
+        });
+        if (($result['status'] ?? '') !== 'ok') return self::error((string)($result['message'] ?? 'The chat queue is not available.'));
+
+        $this->recordQueueActivity($routeWorkspaceId, 'chat_queue_edit', 'Queued chat message changed', 'A queued chat message was changed.');
+        return $this->queueResult($routeWorkspaceId);
+    }
+
+    /** Record a person queue action in the Activity log. Never include prompt text. */
+    private function recordQueueActivity(string $workspaceId, string $tool, string $title, string $result): void
+    {
+        try {
+            $opId = 'chat_queue_' . preg_replace('/[^A-Za-z0-9_.-]/', '_', $workspaceId) . '_' . substr(hash('sha256', $tool . ':' . microtime(true) . ':' . random_int(0, PHP_INT_MAX)), 0, 12);
+            ActivityService::register($opId, 'admin', $title, [
+                'meta' => ['tool' => $tool, 'kind' => 'record', 'workspaceId' => $workspaceId],
+            ]);
+            ActivityService::finish($opId, $result);
+        } catch (\Throwable) {
+            // Activity tracking must not break the queue action.
+        }
     }
 
     /** Drain pending queues from the supervisor. This entry point is system-only. */
@@ -214,9 +466,57 @@ final class PersonPromptQueueService
         return $binding;
     }
 
+    /**
+     * An `uncertain` delivery is never retried. When the channel of the agent can say whether the message arrived (a method
+     * `wasSent(binding, clientMessageId)`, checked with method_exists so this class does not depend on it), the next pass asks it
+     * and marks the message submitted on true. Otherwise the message stays uncertain.
+     */
+    private function settleUncertain(string $workspaceId): void
+    {
+        $snapshot = $this->mutate($workspaceId, static function (array &$queue): array {
+            $out = [];
+            foreach ($queue['items'] as $item) {
+                if (($item['status'] ?? '') === 'uncertain') $out[] = $item;
+            }
+            return ['status' => 'ok', 'items' => $out];
+        });
+        $confirmed = [];
+        foreach ((array)($snapshot['items'] ?? []) as $item) {
+            if (!is_array($item)) continue;
+            try {
+                $channel = ($this->channelLookup)((string)($item['agent'] ?? ''), $workspaceId);
+                if (!is_object($channel) || !method_exists($channel, 'wasSent')) continue;
+                $sent = $channel->wasSent([
+                    'workspaceId' => $workspaceId,
+                    'agent' => (string)($item['agent'] ?? ''),
+                    'workspacePath' => (string)($item['workspacePath'] ?? ''),
+                    'conversationId' => (string)($item['conversationId'] ?? ''),
+                    'bindingRevision' => (int)($item['bindingRevision'] ?? 0),
+                    'runtimeEpoch' => (int)($item['runtimeEpoch'] ?? 0),
+                ], (string)($item['clientRequestId'] ?? ''));
+            } catch (\Throwable) {
+                continue;
+            }
+            if ($sent === true) $confirmed[] = (string)($item['id'] ?? '');
+        }
+        if ($confirmed === []) return;
+        $this->mutate($workspaceId, static function (array &$queue) use ($confirmed): array {
+            $n = 0;
+            foreach ($queue['items'] as &$item) {
+                if (($item['status'] ?? '') !== 'uncertain' || !in_array((string)($item['id'] ?? ''), $confirmed, true)) continue;
+                $item['status'] = 'submitted';
+                $item['reason'] = 'The plugin sent your message to the workspace.';
+                $n++;
+            }
+            unset($item);
+            return ['status' => 'ok', '_save' => $n > 0];
+        });
+    }
+
     /** Reserve one queued prompt, send it, and save the result. */
     private function drainOne(string $workspaceId): void
     {
+        $this->settleUncertain($workspaceId);
         $reservation = $this->mutate($workspaceId, function (array &$queue) use ($workspaceId): array {
             $changed = false;
             $now = time();
@@ -239,6 +539,8 @@ final class PersonPromptQueueService
             $current = $this->bindings->read($workspaceId, $workspaceId);
             $candidateIndex = null;
             foreach ($queue['items'] as $index => &$item) {
+                // W2-1: a message that a Stop holds is never sent here, and the messages behind it wait for it (the order is kept).
+                if (($item['status'] ?? '') === 'held') break;
                 if (($item['status'] ?? '') !== 'queued') continue;
                 if (!self::itemMatchesBinding($item, $current)) {
                     $item['status'] = 'blocked';
@@ -293,16 +595,49 @@ final class PersonPromptQueueService
             return;
         }
 
+        // WEB_CHAT_VIEW.md, "Backend: the channel seam" (W2-1): the agent's own channel gets the first try, under the same
+        // reservation and after the same binding check. `supported: false` means the guarded paste of today. An answer of
+        // `uncertain` is never retried, as for the paste.
+        $delivery = ['supported' => false];
         try {
-            $result = ($this->pastePrompt)(
-                (string)$reservation['item']['agent'],
-                $workspaceId,
-                (string)$reservation['item']['text'],
-                (int)$reservation['item']['bindingRevision'],
-                (int)$reservation['item']['runtimeEpoch']
-            );
+            $channel = ($this->channelLookup)((string)$reservation['item']['agent'], $workspaceId);
         } catch (\Throwable) {
-            $result = ['status' => 'uncertain'];
+            $channel = null;
+        }
+        if ($channel instanceof ChatChannel) {
+            try {
+                $delivery = $channel->deliver([
+                    'workspaceId' => $workspaceId,
+                    'agent' => (string)$reservation['item']['agent'],
+                    'workspacePath' => (string)$reservation['item']['workspacePath'],
+                    'conversationId' => (string)$reservation['item']['conversationId'],
+                    'bindingRevision' => (int)$reservation['item']['bindingRevision'],
+                    'runtimeEpoch' => (int)$reservation['item']['runtimeEpoch'],
+                ], $reservation['item']);
+            } catch (\Throwable) {
+                $delivery = ['supported' => true, 'result' => 'uncertain'];
+            }
+        }
+
+        if (is_array($delivery) && ($delivery['supported'] ?? false) === true) {
+            $answer = (string)($delivery['result'] ?? '');
+            if ($answer === 'submitted') $result = ['status' => 'ok', 'confirmed' => true];
+            elseif ($answer === 'not_ready') $result = ['status' => 'deferred', 'reason' => (string)($delivery['reason'] ?? 'agent-busy')];
+            // W2-3: the conversation changed. The channel's own text stops the item for good: no retry and no paste.
+            elseif ($answer === 'blocked') $result = ['status' => 'blocked_by_channel', 'message' => trim((string)($delivery['message'] ?? ''))];
+            else $result = ['status' => 'uncertain', 'reason' => 'channel'];
+        } else {
+            try {
+                $result = ($this->pastePrompt)(
+                    (string)$reservation['item']['agent'],
+                    $workspaceId,
+                    (string)$reservation['item']['text'],
+                    (int)$reservation['item']['bindingRevision'],
+                    (int)$reservation['item']['runtimeEpoch']
+                );
+            } catch (\Throwable) {
+                $result = ['status' => 'uncertain'];
+            }
         }
 
         $this->mutate($workspaceId, function (array &$queue) use ($attemptId, $result): array {
@@ -311,6 +646,10 @@ final class PersonPromptQueueService
                 if (($result['status'] ?? '') === 'deferred') {
                     $item['status'] = 'queued';
                     $item['reason'] = self::readinessReason((string)($result['reason'] ?? ''));
+                } elseif (($result['status'] ?? '') === 'blocked_by_channel') {
+                    $item['status'] = 'blocked';
+                    $item['reason'] = (string)($result['message'] ?? '') !== '' ? (string)$result['message']
+                        : 'Not sent: the conversation changed. Refresh chat before sending it again.';
                 } elseif (($result['status'] ?? '') === 'not_sent') {
                     $item['status'] = 'queued';
                     $item['reason'] = 'The plugin did not paste the message. It is still waiting.';
@@ -437,7 +776,7 @@ final class PersonPromptQueueService
             if (!is_array($item) || !is_string($item['id'] ?? null) || !is_string($item['text'] ?? null)
                 || self::textError($item['text']) !== null
                 || !self::validQueueItem($item, $workspaceId)
-                || !in_array($item['status'] ?? '', ['queued', 'attempting', 'submitted', 'uncertain', 'blocked'], true)) return null;
+                || !in_array($item['status'] ?? '', ['queued', 'attempting', 'submitted', 'uncertain', 'blocked', 'held'], true)) return null;
             $expected = hash_hmac('sha256', self::authPayload($workspaceId, $item), $key);
             if (!is_string($item['auth'] ?? null) || preg_match('/^[a-f0-9]{64}$/D', $item['auth']) !== 1
                 || !hash_equals($expected, $item['auth'])) return null;
@@ -510,16 +849,21 @@ final class PersonPromptQueueService
     /** @return list<array<string,mixed>> */
     private static function publicItems(array $items): array
     {
-        return array_map(static function (array $item): array {
+        $behindHeld = false;
+        return array_map(static function (array $item) use (&$behindHeld): array {
             $status = (string)($item['status'] ?? 'blocked');
-            return [
+            $public = [
                 'id' => (string)($item['id'] ?? ''),
                 'clientRequestId' => (string)($item['clientRequestId'] ?? ''),
                 'text' => (string)($item['text'] ?? ''),
                 'status' => $status === 'attempting' ? 'queued' : $status,
                 'reason' => $status === 'attempting' ? 'The plugin is sending your message.' : (string)($item['reason'] ?? ''),
                 'createdAt' => (int)($item['createdAt'] ?? 0),
+                'kind' => ($item['kind'] ?? '') === 'command' ? 'command' : 'message',
             ];
+            if ($status === 'held') { $public['heldReason'] = 'stopped'; $behindHeld = true; }
+            elseif ($status === 'queued' && $behindHeld) $public['reason'] = self::BEHIND_HELD_TEXT;
+            return $public;
         }, array_values(array_filter($items, 'is_array')));
     }
 
@@ -588,14 +932,16 @@ final class PersonPromptQueueService
             return 'Text is in the workspace input box. Your message is waiting.';
         }
         if (in_array($reason, ['agent-busy', 'turn-active'], true)) {
-            return 'The agent is working. Your message is waiting.';
+            return 'The agent is working. The message waits.';
         }
+        if ($reason === 'read-timeout') return 'The agent did not answer in time. The message waits.';
         if ($reason === 'capture-failed') return 'The plugin cannot read the workspace screen. Your message is waiting.';
         return 'The workspace is not ready for a safe send. Your message is waiting.';
     }
 
     private static function uncertainReason(string $cause = ''): string
     {
+        if ($cause === 'channel') return self::CHANNEL_UNCERTAIN_TEXT;
         if ($cause === 'paste-timeout') {
             return 'The send timed out after the plugin started pasting. Check the conversation before you try again.';
         }
@@ -668,6 +1014,7 @@ final class PersonPromptQueueService
             && is_string($item['id'] ?? null) && preg_match('/^[a-f0-9]{32}$/D', $item['id']) === 1
             && is_string($item['clientRequestId'] ?? null) && self::validRequestId($item['clientRequestId'])
             && is_string($item['text'] ?? null)
+            && (!array_key_exists('kind', $item) || $item['kind'] === 'command')
             && is_string($item['agent'] ?? null) && $item['agent'] !== ''
             && is_string($item['workspacePath'] ?? null) && $item['workspacePath'] !== ''
             && is_string($item['conversationId'] ?? null) && $item['conversationId'] !== ''
@@ -678,7 +1025,7 @@ final class PersonPromptQueueService
 
     private static function authPayload(string $workspaceId, array $item): string
     {
-        return json_encode([
+        $payload = [
             'format' => 'aicli-person-prompt-v2',
             'workspaceId' => $workspaceId,
             'bindingRevision' => $item['bindingRevision'] ?? null,
@@ -694,7 +1041,10 @@ final class PersonPromptQueueService
             'reason' => $item['reason'] ?? null,
             'attemptId' => $item['attemptId'] ?? null,
             'attemptStartedAt' => $item['attemptStartedAt'] ?? null,
-        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        ];
+        // A command signs its kind. A message adds nothing, so the saved items of older versions keep their signature.
+        if (($item['kind'] ?? '') === 'command') $payload['kind'] = 'command';
+        return json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     }
 
     private static function readOrCreateAuthKey(): ?string

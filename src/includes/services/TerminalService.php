@@ -174,6 +174,20 @@ class TerminalService {
     }
 
     /**
+     * The launch variable AICLI_CHAT_EVENTS of one workspace (WEB_CHAT_VIEW.md, "Backend: the Claude event hook", W2-2). The Claude Code
+     * event hook acts only when it is 1. It is 1 only for a Claude Code workspace, with Chat view on and the effective setting
+     * "Live activity from Claude Code hooks" on. Every other launch gets 0, so a value from an outer session never stays on.
+     * @param array<string,bool> $guardOn the launch policy of the workspace (GuardPolicy::effectiveForLaunch)
+     * @param array<string,mixed>|null $config the plugin config (null reads it)
+     */
+    public static function chatEventsLaunchValue(string $agentId, array $guardOn, ?array $config = null): string
+    {
+        if ($agentId !== 'claude-code') return '0';
+        if (empty($guardOn['chatClaudeEvents'])) return '0';
+        return FeatureSwitches::enabled('webchat', $config) ? '1' : '0';
+    }
+
+    /**
      * The environment of the shared Codex workspace app-server. The normal terminal start and the supervisor recovery both
      * call this one function, so the identity and guard keys cannot differ between the two (#1098, review round 2, item 5).
      * Commands that Codex runs inside the app-server see these keys: the shell and hook guard marks, the shared-folder
@@ -1359,6 +1373,8 @@ class TerminalService {
         $env['AICLI_GUARD_SHELL'] = $guardOn['shell'] ? '1' : '0';
         $env['AICLI_GUARD_HOOKS'] = $guardOn['hooks'] ? '1' : '0';
         $env['AICLI_GUARD_GIT_INDEX'] = !empty($guardOn['gitIndex']) ? '1' : '0';
+        // W2-2: the Claude Code event hook records events only for a workspace that has this on (the AICLI_ prefix is reserved).
+        $env['AICLI_CHAT_EVENTS'] = self::chatEventsLaunchValue((string)$agentId, $guardOn);
 
         // Merge the full 5-tier effective env from EnvService — single source
         // of truth shared with aicli-shell.sh (which also re-reads it per loop

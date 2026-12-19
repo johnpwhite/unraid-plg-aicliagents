@@ -139,6 +139,42 @@ class HubProjector {
         return (string)($cfg['shfs_guard'] ?? '1') !== '0';
     }
 
+    /** @var VendorProjector[]|null */
+    private static $chatEventHookVendors = null;
+
+    /**
+     * The Claude Code chat event hook (WEB_CHAT_VIEW.md, W2-2). It is NOT in hookVendors(): that list is the share-filesystem guard and
+     * has one entry for each agent. This hook has its own setting and its own ledger row. @return VendorProjector[]
+     */
+    public static function chatEventHookVendors(): array {
+        if (self::$chatEventHookVendors === null) {
+            self::$chatEventHookVendors = [new ClaudeChatEventHookProjector()];
+        }
+        return self::$chatEventHookVendors;
+    }
+
+    /**
+     * Is the Claude chat event hook wanted right now? Chat view must be on, and "Live activity from Claude Code hooks" must be on as
+     * the server default or as an override of at least one workspace. The hook itself acts only for a workspace whose launch variable
+     * AICLI_CHAT_EVENTS is 1, so a hook that stays installed does nothing for the others. One helper for the write, drift and resolve passes.
+     * @param array<int,array<string,mixed>>|null $sessions the workspace records (null reads the store)
+     */
+    public static function chatEventsWanted(?array $sessions = null): bool {
+        try {
+            if (!FeatureSwitches::enabled('webchat')) return false;
+            $cfg = ConfigService::getConfig();
+            if ((string)($cfg['chat_claude_events'] ?? '1') === '1') return true;
+            if ($sessions === null) $sessions = ConfigService::getWorkspaces()['sessions'] ?? [];
+            foreach ($sessions as $record) {
+                if (!is_array($record)) continue;
+                if ((\AICliAgents\Services\GuardPolicy::overrides($record)['chatClaudeEvents'] ?? '') === 'on') return true;
+            }
+        } catch (\Throwable $e) {
+            return false;
+        }
+        return false;
+    }
+
     /** All per-vendor projectors, keyed by agent id. @return array<string,VendorProjector> */
     public static function supportedVendors(): array {
         if (defined('AICLI_TEST_TMP') && self::$vendorsForTests !== null) return self::$vendorsForTests;
@@ -933,6 +969,15 @@ class HubProjector {
             foreach ($r['drift'] as $d) $driftAll[] = $d;
             if ((!empty($r['written']) || !empty($r['removed'])) && !in_array($projector->agentId(), $writtenAgents, true)) $writtenAgents[] = $projector->agentId();
         }
+        // The Claude chat event hook (W2-2): its own setting. Off, or Chat view off, removes only its groups.
+        $chatEventsWanted = !$restrictedRunUser && self::chatEventsWanted();
+        foreach (self::chatEventHookVendors() as $projector) {
+            if (!in_array($projector->agentId(), $targets, true)) continue;
+            $r = self::reconcileVendor($projector, $home, $chatEventsWanted ? $projector->desired([]) : [], $state, true, true);
+            $results[$projector->ledgerKey()] = ['agentId' => $projector->agentId(), 'written' => $r['written'], 'removed' => $r['removed'], 'drift' => $r['drift']];
+            foreach ($r['drift'] as $d) $driftAll[] = $d;
+            if ((!empty($r['written']) || !empty($r['removed'])) && !in_array($projector->agentId(), $writtenAgents, true)) $writtenAgents[] = $projector->agentId();
+        }
 
         // Skills/commands tree pass (H-03) — same ledger/drift surface, third
         // set of vendor surfaces (mirrored file trees per agent dir).
@@ -1078,6 +1123,14 @@ class HubProjector {
             foreach ($r['drift'] as $d) $driftAll[] = $d;
             if ((!empty($r['written']) || !empty($r['removed'])) && !in_array($projector->agentId(), $writtenAgents, true)) $writtenAgents[] = $projector->agentId();
         }
+        $chatEventsWanted = self::chatEventsWanted();
+        foreach (self::chatEventHookVendors() as $projector) {
+            if (!in_array($projector->agentId(), $targets, true)) continue;
+            $r = self::reconcileVendor($projector, $home, $chatEventsWanted ? $projector->desired([]) : [], $state, true, true);
+            $results[$projector->ledgerKey()] = ['agentId' => $projector->agentId(), 'written' => $r['written'], 'removed' => $r['removed'], 'drift' => $r['drift']];
+            foreach ($r['drift'] as $d) $driftAll[] = $d;
+            if ((!empty($r['written']) || !empty($r['removed'])) && !in_array($projector->agentId(), $writtenAgents, true)) $writtenAgents[] = $projector->agentId();
+        }
 
         HubStore::saveLedger($state);
         LogService::log('hub policy project: agents=[' . implode(',', $targets) . '] changed=[' . implode(',', $writtenAgents) . '] drift=' . count($driftAll), LogService::LOG_INFO, 'HubProjector');
@@ -1163,6 +1216,12 @@ class HubProjector {
         foreach (self::hookVendors() as $projector) {
             if (!in_array($projector->agentId(), $installed, true)) continue;
             $r = self::reconcileVendor($projector, $home, $hookWanted ? $projector->desired([]) : [], $state, false);
+            foreach ($r['drift'] as $d) $driftAll[] = $d;
+        }
+        $chatEventsWanted = self::chatEventsWanted();
+        foreach (self::chatEventHookVendors() as $projector) {
+            if (!in_array($projector->agentId(), $installed, true)) continue;
+            $r = self::reconcileVendor($projector, $home, $chatEventsWanted ? $projector->desired([]) : [], $state, false);
             foreach ($r['drift'] as $d) $driftAll[] = $d;
         }
 
@@ -1254,7 +1313,7 @@ class HubProjector {
         // the overwrite branch treats null as "remove" — so Overwrite reported
         // success while deleting the guidance it was asked to restore.
         $projector = null; $isRelay = false; $isPolicy = false; $isAdmin = false;
-        foreach (array_merge(array_values(self::relayInstructionVendors()), self::relaySkillVendors(), self::hookVendors()) as $p) {
+        foreach (array_merge(array_values(self::relayInstructionVendors()), self::relaySkillVendors(), self::hookVendors(), self::chatEventHookVendors()) as $p) {
             if ($p->ledgerKey() === $file && array_key_exists($key, $p->desired([]))) { $projector = $p; $isRelay = true; break; }
         }
         // The Admin skill is plugin-owned like the Relay guidance: its row must never
@@ -1301,7 +1360,9 @@ class HubProjector {
             $serverName = null;
             // A guard hook follows the setting shfs_guard: off gives an empty set, so Overwrite removes ours.
             $isHook = $projector instanceof ClaudeHookProjector || $projector instanceof OpencodeHookProjector;
-            $desired = ($isHook && !self::hookWanted()) ? [] : $projector->desired([]);
+            // The chat event hook (W2-2) follows its own setting, not the share guard switch.
+            if ($projector instanceof ClaudeChatEventHookProjector) $desired = self::chatEventsWanted() ? $projector->desired([]) : [];
+            else $desired = ($isHook && !self::hookWanted()) ? [] : $projector->desired([]);
         } elseif ($isAdmin) {
             // Empty while the feature is off: Overwrite then removes the copy.
             $serverName = null;
@@ -1461,13 +1522,16 @@ class HubProjector {
                 }
                 $canonical = self::canonicalFromVendor($theirs, $mcp['servers'][$serverName] ?? null, $projector->agentId());
                 if ($canonical !== null && !empty($mcp['servers'][$serverName]['disabled'])) $canonical['disabled'] = true;
+                if ($canonical !== null && !empty($mcp['servers'][$serverName]['allowPlainHttp'])) $canonical['allowPlainHttp'] = true;
                 if ($canonical === null) {
                     return ['status' => 'error', 'message' => 'on-disk value could not be mapped back to a canonical server definition — use overwrite or release'];
                 }
                 $errors = [];
+                $plainBefore = HubStore::plainHttpMap();
                 if (!HubStore::saveServer($serverName, $canonical, $errors)) {
                     return ['status' => 'error', 'message' => 'adopt failed: ' . implode('; ', $errors)];
                 }
+                HubStore::recordPlainHttpChanges($plainBefore, "keeping the version found in the agent file of $serverName");
                 $entry['lastProjectedHash'][$key] = VendorProjector::valueHash($theirs);
                 if (!in_array($key, $entry['managedKeys'] ?? [], true)) $entry['managedKeys'][] = $key;
                 $entry['lastRun'] = gmdate('c');
@@ -1503,6 +1567,7 @@ class HubProjector {
         $p = $row['projector'];
         if ($row['isClaudeCompat']) return 'Claude instruction link "' . (strncmp($key, 'instructions:', 13) === 0 ? substr($key, 13) : $key) . '"';
         if ($row['isAdmin']) return 'Plugin management skill (' . $key . ')';
+        if ($row['isRelay'] && $p instanceof ClaudeChatEventHookProjector) return 'Claude Code chat activity hook';
         if ($row['isRelay'] && ($p instanceof ClaudeHookProjector || $p instanceof OpencodeHookProjector)) return 'Share filesystem guard hook';
         if ($row['isRelay']) return $p instanceof TreeProjector ? 'Relay skill (' . $key . ')' : 'Relay guidance block';
         if ($row['isPolicy']) return 'File links block';
@@ -2037,6 +2102,8 @@ class HubProjector {
         foreach (['transport', 'command', 'args', 'env', 'url', 'headers'] as $k) {
             if (array_key_exists($k, $def)) $canon[$k] = $def[$k];
         }
+        // The plain http choice changes what the launcher accepts, so it is part of the revision. Only when it is on: a server without it keeps its old revision.
+        if (!empty($def['allowPlainHttp'])) $canon['allowPlainHttp'] = true;
         $sort = static function ($v) use (&$sort) {
             if (!is_array($v)) return $v;
             if ($v !== [] && array_keys($v) !== range(0, count($v) - 1)) ksort($v);

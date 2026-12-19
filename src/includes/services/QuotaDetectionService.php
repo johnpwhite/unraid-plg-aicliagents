@@ -507,6 +507,8 @@ final class QuotaDetectionService
                 // #908: the provider the screen shows ("provider: x"), or empty. activeLimit compares it with a new sub-agent's provider.
                 // #1388: the Go limit belongs to the OpenCode Go provider only. A workspace on another provider (a free model) is not held by it.
                 'provider' => (string)($detection['notice'] ?? '') === 'go-limit' ? self::GO_PROVIDER : strtolower((string)(WorkspaceScreenService::detectModel(preg_split('/\R/u', TmuxService::plainPaneText((string)($captures[$sid] ?? ''))) ?: [])['provider'] ?? '')),
+                // M2: the model that the screen shows (a name or an id), so a limit can be told from the limit of another model.
+                'model' => strtolower((string)(WorkspaceScreenService::detectModel(preg_split('/\R/u', TmuxService::plainPaneText((string)($captures[$sid] ?? ''))) ?: [])['model'] ?? '')),
                 'seen_at' => (int)($detection['seen_at'] ?? $now),
             ];
         }
@@ -744,6 +746,12 @@ final class QuotaDetectionService
         } catch (\Throwable $e) {
             // Advisory: never disturb the quota result.
         }
+        // OPENCODE_V2_AGENT.md (#1406, #1407): a model that gives no answer, and a scheduled job that fails on every run.
+        try {
+            $result['oc2_notices'] = Opencode2Notices::tick($sessions, $now);
+        } catch (\Throwable $e) {
+            // Advisory: never disturb the quota result.
+        }
         $result['interval'] = $interval;
         return $result;
     }
@@ -779,11 +787,18 @@ final class QuotaDetectionService
         $newProvider = in_array($agentId, array_merge(self::OPENCODE_AGENTS, self::OPENCODE_GO_AGENTS), true) ? self::providerOfModel((string)$newModel) : '';
         if ($newProvider !== '') $providerBySession ??= self::spawnProviders();
         $providerBySession ??= [];
-        $differs = static function (string $sid) use ($newProvider, $providerBySession, $stateSessions): bool {
-            if ($newProvider === '') return false;
+        // M2 of the review of #1419: the full model id decides when both sides know it. The Go plan limit holds every model of the plan, but
+        // not a free one; a limit with no recorded provider holds only the model that hit it.
+        $isOpencodeStyle = in_array($agentId, array_merge(self::OPENCODE_AGENTS, self::OPENCODE_GO_AGENTS), true);
+        $newModelKey = $isOpencodeStyle ? self::modelKey((string)$newModel) : '';
+        $differs = static function (string $sid) use ($newProvider, $providerBySession, $stateSessions, $newModel, $newModelKey): bool {
+            if ($newProvider === '' && $newModelKey === '') return false;
             $seen = strtolower(trim((string)($stateSessions[$sid]['provider'] ?? '')));
             if ($seen === '') $seen = (string)($providerBySession[$sid] ?? '');
-            return $seen !== '' && $seen !== $newProvider;
+            if ($newProvider !== '' && $seen !== '' && $seen !== $newProvider) return true;
+            if ($seen === self::GO_PROVIDER) return self::looksFree((string)$newModel);
+            $seenKey = self::modelKey((string)($stateSessions[$sid]['model'] ?? ''));
+            return $newModelKey !== '' && $seenKey !== '' && $newModelKey !== $seenKey;
         };
 
         $best = null;
@@ -819,6 +834,21 @@ final class QuotaDetectionService
     public static function launchesClosedWorkspace(array $entry, bool $closedOnPurpose): bool
     {
         return !$closedOnPurpose || (string)($entry['source'] ?? 'user') === 'user';
+    }
+
+    /** M2: a model name or id as one comparable key: the part after the provider, lower case, letters and digits only. "opencode/big-pickle" and "Big Pickle" give the same key. */
+    public static function modelKey(string $model): string
+    {
+        $model = trim($model);
+        $p = strpos($model, '/');
+        if ($p !== false) $model = substr($model, $p + 1);
+        return (string)preg_replace('/[^a-z0-9]+/', '', strtolower($model));
+    }
+
+    /** M2: true when the model id or name marks a free model ("opencode-go/glm-5-free", "Nemotron 3 Ultra Free"). */
+    public static function looksFree(string $model): bool
+    {
+        return preg_match('/(?:^|[\s\/:_-])free$/i', trim($model)) === 1;
     }
 
     /** #908: the provider part of a model name such as "litellm/gpt-5", lower case, or "" when the name has none. */

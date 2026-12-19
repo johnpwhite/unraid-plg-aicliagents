@@ -398,7 +398,8 @@ class SpawnService
     private static function blockedPrefixes(): array
     {
         if (self::$blockedPrefixes !== null) return self::$blockedPrefixes;
-        return ['/boot', '/usr/local/emhttp', SecretPaths::flashRoot(), SecretPaths::stateRoot()];
+        // One list with the extra allowed folders (ValidationService::refusedTrees): the system trees and the plugin's own folders.
+        return ValidationService::refusedTrees();
     }
 
     private static function pathIsBlocked(string $path): bool
@@ -426,7 +427,7 @@ class SpawnService
             return ['error' => "$what '$path' does not resolve to an existing, readable folder inside an allowed location."];
         }
         if (self::pathIsBlocked($resolved)) {
-            return ['error' => "$what '$path' is a plugin state folder or the boot disk. A sub-agent workspace can never use it."];
+            return ['error' => "$what '$path' is a system folder, the boot disk or one of the plugin's own folders. A sub-agent workspace can never use it."];
         }
         return ['path' => $resolved];
     }

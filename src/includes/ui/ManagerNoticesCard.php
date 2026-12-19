@@ -87,6 +87,15 @@ $ntTrayRows = [
                             'A request that nobody answers for this many days ends as Expired, and nothing is done. 0 means it never expires. One workspace can have its own number (workspace menu, Agent rights and limits).')?>
                     </dl>
 
+                    <h4 class="aicli-notices-head" data-testid="notices-head-opencode2">OpenCode 2 notices</h4>
+                    <p class="aicli-notices-intro">Get a notice when an OpenCode 2 model does not answer, or when a scheduled job keeps failing.</p>
+                    <dl>
+                        <?=$ntNumberRow('Warn when a model gives no answer', 'oc2_model_wait_minutes', 0, 240, '5', 'minutes · 0 = off',
+                            'Show a notice when an OpenCode 2 model has given no answer for this many minutes. The notice goes away when the model answers or the step ends. 0 turns it off. One workspace can have its own number (workspace menu, Agent rights and limits).')?>
+                        <?=$ntNumberRow('Notice after this many failed scheduled runs', 'oc2_failed_runs_notice', 0, 20, '3', 'runs · 0 = off',
+                            'Show one notice when a scheduled OpenCode 2 job has failed this many runs in a row. The notice goes away when a run works, or when you pause or remove the job. 0 turns it off.')?>
+                    </dl>
+
                     <h4 class="aicli-notices-head" data-testid="notices-head-tray">What the Activity tray shows</h4>
                     <p class="aicli-notices-intro">Choose which lines the tray draws, knowing that approvals, security records and data-loss notices always show.</p>
                     <dl>
