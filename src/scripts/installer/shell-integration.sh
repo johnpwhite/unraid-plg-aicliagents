@@ -45,6 +45,14 @@ _aicli_run() {
     mkdir -p "$user_home/.local/share/aicli-keyring" 2>/dev/null
 
     # 2. Run agent with redirected HOME (No cleanup or permission logic to avoid interference)
+    if [ "${agent_path##*/}" = codex ] && [ "${TMPDIR:-/tmp}" = /tmp ]; then
+        local codex_tmp
+        codex_tmp=$(/bin/bash /usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/agent-tmp.sh codex 2>/dev/null) || codex_tmp=""
+        if [ -n "$codex_tmp" ]; then
+            HOME="$user_home" TMPDIR="$codex_tmp" "$agent_path" "$@"
+            return $?
+        fi
+    fi
     HOME="$user_home" "$agent_path" "$@"
 }
 

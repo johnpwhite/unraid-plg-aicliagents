@@ -1157,6 +1157,18 @@ final class CodexRemoteProcess {
         $setsid = is_executable('/usr/bin/setsid') ? '/usr/bin/setsid' : (is_executable('/bin/setsid') ? '/bin/setsid' : null);
         $cmd = $setsid !== null ? [$setsid] : [];
         array_push($cmd, ...self::workspaceServerCommand($binary, $socket, $sandbox, $approval));
+        // A workspace server can bypass the proxy. Resolve before spawning it
+        // so the tracked PID and executable stay unchanged.
+        if (in_array($env['TMPDIR'] ?? '', ['', '/tmp'], true)) {
+            $helper = dirname(__DIR__, 2) . '/scripts/agent-tmp.sh';
+            $resolve = @proc_open(['/usr/bin/timeout', '3', '/bin/bash', $helper, 'codex'],
+                [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'a']], $io);
+            if (is_resource($resolve)) {
+                $tmp = rtrim((string)stream_get_contents($io[1]), "\n");
+                fclose($io[1]);
+                if (proc_close($resolve) === 0 && $tmp !== '' && is_dir($tmp)) $env['TMPDIR'] = $tmp;
+            }
+        }
         $old = umask(077);
         $pipes = [];
         $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $cwd, $env);

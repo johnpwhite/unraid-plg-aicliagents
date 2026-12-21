@@ -634,6 +634,10 @@ export PATH="__BIN_DEST__:$PATH"
 NODE="__BIN_DEST__/node"
 TARGET="__TARGET__"
 ALT_TARGET="__ALT_TARGET__"
+if [ "__CMD__" = codex ] && [ "${TMPDIR:-/tmp}" = /tmp ]; then
+    codex_tmp=$(/bin/bash "__BIN_DEST__/../src/scripts/agent-tmp.sh" codex 2>/dev/null) || codex_tmp=""
+    [ -z "$codex_tmp" ] || export TMPDIR="$codex_tmp"
+fi
 # A kept version from before a package move has only the old entry point (pi-coder, #957).
 if [ ! -e "$TARGET" ] && [ -n "$ALT_TARGET" ] && [ -e "$ALT_TARGET" ]; then TARGET="$ALT_TARGET"; fi
 
