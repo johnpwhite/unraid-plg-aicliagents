@@ -1993,7 +1993,8 @@
         .pp-modal { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
         .pp-dir-list { height: auto; min-height: 160px; max-height: 50dvh; }
         .pp-dir-item { min-height: 44px; box-sizing: border-box; }
-        .pp-dir-item .pp-dir-open { min-width: 44px; }
+        /* The arrow button stretches over the row padding (margin -8px). A row of 44 px has 27 px of content, so the button is 43 px tall without its own height. */
+        .pp-dir-item .pp-dir-open { min-width: 44px; min-height: 44px; }
         .pp-btn-cancel, .pp-btn-confirm { min-height: 44px; min-width: 44px; padding-left: 16px; padding-right: 16px; }
         .pp-path-bar input { min-height: 32px; font-size: 16px !important; }
         .pp-modal input.pp-new-name { min-height: 44px; font-size: 16px !important; flex-basis: 100%; }
