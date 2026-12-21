@@ -1094,9 +1094,24 @@ final class SecretGuardService
         return $out;
     }
 
-    private static function candidateRelative(string $relative, string $_file): bool
+    private static function candidateRelative(string $relative, string $file): bool
     {
-        return self::isPotentialSqlitePath($relative) || self::isTextArtifact($relative);
+        if (self::isTextArtifact($relative)) return true;
+        if (!self::isPotentialSqlitePath($relative)) return false;
+        if (preg_match('/\\.(?:db|sqlite|sqlite3)$/i', basename($relative)) === 1 || self::isSqlite($file)) return true;
+        // An extensionless file under a store that is not SQLite is scrubbed as text, so it must be text:
+        // a program there (Codex keeps its app-server binary in .codex/packages) lost bytes and crashed.
+        return !self::looksBinary($file);
+    }
+
+    /** Git's rule: a NUL byte in the first 8 KiB means binary. An unreadable file counts as binary and is left alone. */
+    private static function looksBinary(string $file): bool
+    {
+        $fp = @fopen($file, 'rb');
+        if (!$fp) return true;
+        $head = fread($fp, 8192);
+        fclose($fp);
+        return $head === false || strpos($head, "\0") !== false;
     }
 
     private static function isTextArtifact(string $relative): bool
