@@ -103,6 +103,9 @@ do_resolve() {
         *) return 0 ;;
     esac
     dir="$real/$user"
+    if [ "${2:-}" = codex ] && { [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -O "$dir" ]; }; }; then
+        return 0
+    fi
     if ! mkdir -p -m 700 "$dir" 2>/dev/null || [ ! -d "$dir" ] || [ ! -w "$dir" ]; then
         _warn "The agent temporary folder '$dir' cannot be made or is not writable."; return 0
     fi
@@ -111,8 +114,33 @@ do_resolve() {
     return 0
 }
 
+# Direct Codex launches lack the workspace's TMPDIR setup (#808). Use the
+# effective account and never change ownership or modes on existing RAM paths.
+codex_tmp() {
+    local user base dir configured
+    user=$(id -un) || return 0
+    [[ "$user" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || return 0
+    configured=$(do_resolve "$user" codex)
+    if [ -n "$configured" ]; then
+        dir="$configured"
+    else
+        base="$MOUNT_ROOT/agent-tmp"
+        if (( EUID == 0 )); then mkdir -m 711 -- "$base" 2>/dev/null || :; fi
+        [ -d "$base" ] && [ ! -L "$base" ] || return 0
+        case "$(stat -c '%u:%a' -- "$base")" in
+            0:711|0:755) ;;
+            *) return 0 ;;
+        esac
+        dir="$base/$user"
+        mkdir -m 700 -- "$dir" 2>/dev/null || :
+    fi
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] && [ -w "$dir" ] || return 0
+    [ -x "$dir" ] && [ "$(stat -c %a -- "$dir")" = 700 ] && printf '%s\n' "$dir"
+}
+
 case "${1:-}" in
     resolve) do_resolve "${2:-root}" ;;
+    codex) codex_tmp ;;
     *) echo "usage: agent-tmp.sh resolve <user>" >&2; exit 2 ;;
 esac
 exit 0
