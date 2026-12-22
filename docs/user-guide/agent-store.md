@@ -75,7 +75,7 @@ The plugin offers 16 agents. Each card has a header row with the agent icon, the
 Notes on this table:
 
 - The plugin does not ship a sign-in note for OpenCode, OpenCode 2, Kilo Code, Pi Coder, GitHub Copilot, Factory CLI or NanoCoder. Use the API key field, or follow the agent's own documentation for other ways to sign in.
-- Codex CLI runs without an operating-system sandbox on Unraid. The sandbox does not work on the Unraid root file system. Codex still asks you to approve its commands. Muse Code runs the same way: the plugin turns its sandbox off, and Muse still asks you to approve its commands.
+- Codex CLI runs without an operating-system sandbox on Unraid. The sandbox does not work on the Unraid root file system, so the plugin turns it off when it starts Codex. Codex still asks you to approve its commands. Keep that question on, and give Codex a folder that holds only the files it needs. The plugin does not change the way Unraid mounts its disks to make the sandbox work, because Codex would then keep old views of the array and of your pools. Muse Code runs the same way: the plugin turns its sandbox off, and Muse still asks you to approve its commands.
 - The first-run setup guide lists the sign-in note of each installed agent. You can read the same notes again on this page.
 - Ctrl-C then Enter in the pane of Muse Code, Kimi Code or Grok Build resumes the same conversation. **New workspace** also lists the earlier conversations of a folder for these agents. See [Workspaces](workspaces.md).
 - The sign-in is a one-time step for each agent. The login is kept in the home of the Unraid user, not in the agent files, so an upgrade does not remove it.
@@ -530,6 +530,7 @@ The plugin keeps each agent version as an immutable layer. The Agent Store build
 | The install stops with "does not match the checksum" or "publishes no checksum". | The downloaded file is not the file the maker published, or the maker gives no checksum for this version. | Try again later. Pick a newer version. If it stays, tell the plugin author. Do not install the file by hand. |
 | The Activity tray asks, for example, "The installer of Kimi Code changed since the last install. Approve to run it." | You turned on **Automatic updates for script-installed agents**, the plugin wanted to reinstall the agent by itself, and the maker changed the install script since the last install. | Check that the maker announced a new release. Then press **Approve**. Press **Reject** when you do not expect a change. |
 | An automatic repair of a script-installed agent says "Automatic updates for script-installed agents are off". | The setting **Automatic updates for script-installed agents** (Settings, Protections) is Off, which is the default. The plugin did not run the maker's install script. | Press **Install** or **Upgrade** on the card. Turn the setting On only when you accept that an automatic repair may run a vendor script as root. |
+| Codex says "bwrap: pivot_root: Invalid argument", and each command fails. | Codex runs with its sandbox on, for example because you started it yourself outside a workspace. The sandbox cannot start on Unraid. | Use Codex in a workspace of the plugin, which starts it without the sandbox. If you start it yourself, set `sandbox_mode = "danger-full-access"` and keep `approval_policy = "on-request"`, so Codex asks before each command. The Codex team follows this as openai/codex issue 34008. |
 
 If the problem stays, open the **Debug Console** tab (see [Health, Activity and troubleshooting](health-and-troubleshooting.md)).
 
@@ -547,6 +548,7 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-22** — The page says why the Codex sandbox does not work on Unraid, how to recognise the error and what to use instead. Issue #1430.
 - **2026-12-18** — OpenCode 2 shows a notice when a model gives no answer for 5 minutes, and when a scheduled job fails 3 runs in a row. Spec `docs/specs/OPENCODE_V2_AGENT.md`, issues #1406 and #1407.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-14** — Added common tasks and clarified install, update and key controls in plain language. Spec `docs/specs/AGENT_STORE_CARD_HEADER.md`, issue #1350.
