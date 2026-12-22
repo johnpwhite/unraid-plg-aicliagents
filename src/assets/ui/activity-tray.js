@@ -606,6 +606,9 @@
         // on a phone. Only while open: the collapsed pill stays at 10003 so it
         // never covers Unraid's own dialogs. Modal backdrops (1000004) still win.
         + '.wrap.open { z-index: 1000003; }'
+        // #1451: an open window lies at the place of the note (see _yieldToWindow). The whole frame goes, not only the note: an
+        // invisible frame would still take the click that is meant for the button below it.
+        + '.wrap.aside { visibility: hidden; pointer-events: none; }'
         // 2026-09-26: the pill stays in its corner under the open panel (it
         // jumped to the panel's left edge, onto other controls).
         + '.wrap.open { display: flex; flex-direction: column; align-items: flex-end; }'
@@ -1027,6 +1030,7 @@
             // (ui-build/src/lib/trayAvoid.ts), or the page scrolled under it.
             window.addEventListener('aicli-tray-layout', this._onResize);
             window.addEventListener('scroll', this._onResize, { passive: true });
+            this._watchWindows(); // #1451
             // R6: one reconcile read on every return to the foreground. Bound in
             // the constructor and removed in disconnectedCallback, so a tray that
             // is removed and reattached never double-registers.
@@ -1053,6 +1057,8 @@
                 window.removeEventListener('aicli-tray-layout', this._onResize);
                 window.removeEventListener('scroll', this._onResize);
             }
+            if (this._windowWatch) { this._windowWatch.disconnect(); this._windowWatch = null; }
+            if (this._windowTimer) { clearTimeout(this._windowTimer); this._windowTimer = null; }
             document.removeEventListener('visibilitychange', this._onVisibility);
             document.removeEventListener('keydown', this._onKey, true);
             if (this._es) { try { this._es.close(); } catch (e) { /* noop */ } this._es = null; }
@@ -1137,6 +1143,42 @@
                 }
             } catch (e) { /* keep the footer clearance */ }
             this._root.style.bottom = bottom + 'px';
+            this._yieldToWindow();
+        }
+
+        // #1451: the note is a small helper, never a part of an open window. Its z-index is below every window, but a window
+        // inside the workspace root in full screen, or inside the chat page, lies in a lower layer than the note. So the note
+        // steps aside while an open window (aria-modal) lies at its place. The open panel stays: the person asked for it.
+        _yieldToWindow() {
+            if (!this._root) return;
+            var aside = false;
+            try {
+                var pillEl = this._open ? null : this._root.querySelector('.pill');
+                if (pillEl) {
+                    var p = pillEl.getBoundingClientRect();
+                    var open = document.querySelectorAll('[aria-modal="true"]');
+                    for (var i = 0; i < open.length && !aside; i++) {
+                        var r = open[i].getBoundingClientRect();
+                        if (r.width <= 0 || r.height <= 0) continue;
+                        if (r.right <= p.left || r.left >= p.right || r.bottom <= p.top || r.top >= p.bottom) continue;
+                        var cs = window.getComputedStyle(open[i]);
+                        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+                        aside = true;
+                    }
+                }
+            } catch (e) { aside = false; }
+            this._root.classList.toggle('aside', aside);
+        }
+
+        // Look again when the page changes (a window opens, closes or shows by a class or a style): at most once in 120 ms.
+        _watchWindows() {
+            var self = this;
+            if (typeof MutationObserver === 'undefined' || !document.body) return;
+            this._windowWatch = new MutationObserver(function () {
+                if (self._windowTimer) return;
+                self._windowTimer = setTimeout(function () { self._windowTimer = null; self._yieldToWindow(); }, 120);
+            });
+            this._windowWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-modal'] });
         }
 
         // ---- data flow ------------------------------------------------------
