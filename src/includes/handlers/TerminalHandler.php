@@ -929,7 +929,7 @@ class TerminalHandler {
                     'status' => 'mounting',
                     'job_id' => (string)($ready['job_id'] ?? ''),
                     'wait_s' => (int)($ready['wait_s'] ?? 300),
-                    'sock'   => "/webterminal/aicliterm-$id/",
+                    'sock'   => \AICliAgents\Services\ProcessManager::terminalBase() . $id . '/',
                 ];
             }
             if (($ready['state'] ?? '') === 'unavailable') {
@@ -2527,7 +2527,7 @@ class TerminalHandler {
     private static function startedResponse($id, array $extra = []): array {
         return array_merge([
             'status' => 'ok',
-            'sock' => "/webterminal/aicliterm-$id/",
+            'sock' => \AICliAgents\Services\ProcessManager::terminalBase() . $id . '/',
             'terminalGeneration' => \AICliAgents\Services\TerminalGenerationService::current((string)$id),
         ], $extra);
     }

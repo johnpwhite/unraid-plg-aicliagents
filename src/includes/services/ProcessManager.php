@@ -168,6 +168,55 @@ class ProcessManager {
         return self::ttydSocketDir() . '/aicliterm-' . $safe . '.sock';
     }
 
+    // Use the WebGUI's authenticated terminal proxy only when both the
+    // restricted webterminal rule and the matching socket convention exist.
+    public static function terminalBase(): string
+    {
+        static $base;
+        if ($base !== null) return $base;
+        $rules = (string)@file_get_contents('/etc/nginx/conf.d/locations.conf');
+        $marker = 'location ~ "^/logterminal/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})/(ws|token)?$" {';
+        $block = explode("\n}", explode($marker, $rules, 2)[1] ?? '', 2)[0];
+        $native = str_contains($rules, 'location ~ ^/webterminal/(ttyd|syslog)/(ws|token)?$')
+            && str_contains($rules, 'location /webterminal/ { return 404; }')
+            && str_contains($block, 'auth_request /auth-request.php;')
+            && str_contains($block, 'if ($terminal_origin_allowed = 0) { return 403; }')
+            && str_contains($block, 'proxy_pass http://unix:/var/tmp/webgui-terminal-$1.sock:/$2;');
+        return $base = $native ? '/logterminal/aicliterm-' : '/webterminal/aicliterm-';
+    }
+
+    private static function terminalAlias(string $id, bool $remove = false): void
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id)) {
+            throw new \RuntimeException('Invalid workspace terminal identifier');
+        }
+        $alias = "/var/tmp/webgui-terminal-aicliterm-$id.sock";
+        $target = self::ttydRealSocket($id);
+        clearstatcache(true, $alias);
+        if (!$remove && @symlink($target, $alias)) return;
+        clearstatcache(true, $alias);
+        if (is_link($alias) && @readlink($alias) === $target && @fileowner(dirname($alias)) === 0
+            && (@lstat($alias)['uid'] ?? -1) === 0) {
+            if ($remove) @unlink($alias);
+            return;
+        }
+        if (!$remove) throw new \RuntimeException('Cannot reserve WebGUI terminal alias for ' . $id);
+    }
+
+    public static function terminalPageBase(): string
+    {
+        $base = self::terminalBase();
+        if ($base === '/logterminal/aicliterm-') {
+            // Already running workspaces do not pass through the start path again.
+            foreach (glob(self::ttydSocketDir() . '/aicliterm-*.sock') ?: [] as $socket) {
+                if (@filetype($socket) === 'socket' && preg_match('/^aicliterm-([A-Za-z0-9_-]{1,64})\.sock$/D', basename($socket), $m)) {
+                    self::terminalAlias($m[1]);
+                }
+            }
+        }
+        return $base;
+    }
+
     /** Make the folder (root, mode 0755: nginx must reach the socket through the link). Returns true when it is a real folder. */
     public static function ensureTtydSocketDir(): bool
     {
@@ -180,11 +229,21 @@ class ProcessManager {
     /** Prepare a start: remove an old socket and link, make the folder and the link `<link>` -> the real socket. */
     public static function prepareTtydSocket(string $link, string $id): string
     {
-        if (!self::ensureTtydSocketDir()) return $link;
+        $native = self::terminalBase() === '/logterminal/aicliterm-';
+        if (!self::ensureTtydSocketDir()) {
+            if ($native) throw new \RuntimeException('Terminal socket directory unavailable');
+            return $link;
+        }
+        if ($native) self::terminalAlias($id);
         $real = self::ttydRealSocket($id);
         @unlink($real);
         if (is_link($link) || file_exists($link)) @unlink($link);
-        return @symlink($real, $link) ? $real : $link;
+        if (@symlink($real, $link)) return $real;
+        if ($native) {
+            self::terminalAlias($id, true);
+            throw new \RuntimeException('Could not link terminal socket');
+        }
+        return $link;
     }
 
     /** The file with the start command of a session whose command is too long for ttyd (TerminalService::bridgeCommand). */
@@ -198,6 +257,9 @@ class ProcessManager {
     {
         $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
         @unlink(self::ttydRealSocket($safe));
+        if (self::terminalBase() === '/logterminal/aicliterm-' && preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $safe)) {
+            self::terminalAlias($safe, true);
+        }
         @unlink("/var/run/aicliterm-{$safe}.sock");
     }
 
