@@ -3,6 +3,28 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.22.02" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.22.02
+
+**Important: Unraid 7.4.2**
+
+- **Workspace terminals work on Unraid 7.4.2.** The web server of Unraid 7.4.2 passes on only its own terminals, so every terminal of the plugin stayed black. The plugin now uses the protected terminal route of 7.4.2. On older Unraid versions nothing changes. Install this update before you update Unraid to 7.4.2. Thanks to Joly0 for the report and the test on 7.4.2-rc.1.
+
+**New**
+
+- **You can allow extra folders** for workspaces and for the folder picker, in Settings. Thanks to Joly0.
+- **A remote MCP server in the Config Hub can use plain http** on your own network. You turn it on for each server. Thanks to Joly0.
+- **Both folder pickers open a folder with one tap** on its arrow, also on a phone. Thanks to Joly0.
+- **OpenCode 2 tells you when something is stuck:** when a model gives no answer for several minutes, and when a scheduled job keeps failing.
+
+**Fixed**
+
+- In OpenCode 2 and other full-screen agents, a click on a file path opens the file.
+- A workspace on a free OpenCode model no longer shows the usage limit of the paid plan.
+- After an update, the browser loads the new page at once.
+- A restore of the plugin settings runs the same checks as a normal save, and it no longer loosens a protection that the backup does not name.
+- The array stop warning and the Browse editor link load only on the pages that use them.
+- The user guide explains why the Codex sandbox does not work on Unraid, and what to use instead.
+
 ## 2026.12.18.02
 
 **New**
