@@ -555,6 +555,9 @@ final class CodexRemoteService {
             $out['skipped'] = 'A Codex Remote start block is active.';
             return $out;
         }
+        // #1433: the private temporary folder is looked up (and cached) before the pass sets its deadline, so the helper
+        // (up to 5 seconds) does not use the time budget of the pass.
+        CodexRemoteProcess::agentTmpFolder();
         $deadline = microtime(true) + ($budgetSeconds ?? self::RECOVERY_BUDGET_SECONDS);
 
         // A workspace that the pass pushed back before goes first (most deferrals first, then the plain order), so a late one cannot starve.

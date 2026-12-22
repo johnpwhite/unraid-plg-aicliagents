@@ -1094,9 +1094,26 @@ final class SecretGuardService
         return $out;
     }
 
-    private static function candidateRelative(string $relative, string $_file): bool
+    private static function candidateRelative(string $relative, string $file): bool
     {
-        return self::isPotentialSqlitePath($relative) || self::isTextArtifact($relative);
+        if (self::isTextArtifact($relative)) return true;
+        if (!self::isPotentialSqlitePath($relative)) return false;
+        if (preg_match('/\\.(?:db|sqlite|sqlite3)$/i', basename($relative)) === 1) return true;
+        return !self::isOtherBinary($file);
+    }
+
+    /**
+     * #1440 (GitHub #53): true for binary data that is not SQLite: a NUL byte in the first 8 KiB, the rule git uses.
+     * Codex keeps its own program without an extension in .codex/packages; a scrub as text made it shorter and it
+     * crashed. A file that cannot be read stays a candidate, so a save still reports it.
+     */
+    private static function isOtherBinary(string $file): bool
+    {
+        $fp = @fopen($file, 'rb');
+        if (!$fp) return false;
+        $head = fread($fp, 8192);
+        fclose($fp);
+        return is_string($head) && strpos($head, "\0") !== false && strncmp($head, "SQLite format 3\0", 16) !== 0;
     }
 
     private static function isTextArtifact(string $relative): bool

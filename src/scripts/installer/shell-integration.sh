@@ -45,6 +45,18 @@ _aicli_run() {
     mkdir -p "$user_home/.local/share/aicli-keyring" 2>/dev/null
 
     # 2. Run agent with redirected HOME (No cleanup or permission logic to avoid interference)
+    # #1433 (GitHub PR #56): a Codex under the system temporary folder warns that it cannot make its helper
+    # commands. It gets a private temporary folder; a TMPDIR that the person set stays.
+    if [ "${agent_path##*/}" = codex ]; then
+        case "${TMPDIR:-/tmp}" in
+            /tmp|/tmp/)
+                local codex_tmp
+                codex_tmp=$(timeout -k 1 5 /bin/bash /usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/agent-tmp.sh codex 2>/dev/null </dev/null) || codex_tmp=""
+                case "$codex_tmp" in
+                    /*) if [ -d "$codex_tmp" ]; then HOME="$user_home" TMPDIR="$codex_tmp" "$agent_path" "$@"; return $?; fi ;;
+                esac ;;
+        esac
+    fi
     HOME="$user_home" "$agent_path" "$@"
 }
 

@@ -4,7 +4,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/storage/resolve_paths.sh" || { echo 'reso
 #
 # Usage: agent-tmp.sh resolve <user>
 #   Prints the folder that TMPDIR and CLAUDE_CODE_TMPDIR must name, or prints nothing (the agent
-#   then uses /tmp, which is RAM). The folder is <base>/<user> with mode 700. It never fails the
+#   then uses /tmp, which is RAM). The folder is <base>/<user> with mode 700 (this verb sets that mode on a
+#   folder that is its own; the codex verb below never does). It never fails the
 #   launch: any problem logs ONE warning line and prints nothing.
 #
 # Settings are read from the plugin cfg file: agent_tmp_location (ram | pool | boot) and
@@ -13,6 +14,13 @@ source "$(dirname "${BASH_SOURCE[0]}")/storage/resolve_paths.sh" || { echo 'reso
 #   pool  needs a path that is under /mnt/<name>, not under /mnt/user or /mnt/user0 (also after
 #         symbolic links are resolved), on a mounted pool or disk, and a folder the user can write.
 #   boot  needs an internal boot disk (not a USB stick) and a writable folder.
+#
+# Usage: agent-tmp.sh codex   (#1433, GitHub PR #56 by Joly0)
+#   For a Codex that does not start from the run script: the terminal alias, the generated proxy and the
+#   workspace app-server. It resolves for the account that runs it and follows the same pool or boot
+#   folder. Otherwise it uses the RAM folder <state root>/agent-tmp/<account> that the run script also
+#   uses. It logs no warning, limits the boot probe to a few seconds, never changes an existing folder
+#   (a link, a folder of another owner or a wrong mode is not used) and prints nothing on any problem.
 #
 # Test overrides (environment): AICLI_AGENT_TMP_CFG (cfg file), AICLI_AGENT_TMP_MNT (the /mnt root),
 # AICLI_AGENT_TMP_MOUNTPOINT (a command that exits 0 for a mount point), AICLI_AGENT_TMP_BOOT_CLASS
@@ -25,7 +33,11 @@ MNT="${AICLI_AGENT_TMP_MNT:-/mnt}"
 PLUGIN_DIR="${AICLI_AGENT_TMP_PLUGIN_DIR:-${PLUGIN_BASE}}"
 LOG="${AICLI_AGENT_TMP_LOG:-${MOUNT_ROOT}/debug.log}"
 
+QUIET=0          # 1 in the codex verb: no warning line
+PROBE_SECS=20    # the limit of the boot probe; the codex verb sets a shorter one
+
 _warn() {
+    [ "$QUIET" = 1 ] && return 0
     mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
     printf '[%s] [AgentTmp] WARN %s Agent temporary files use RAM (/tmp) for this launch.\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG" 2>/dev/null || true
 }
@@ -68,7 +80,7 @@ _boot_class() {
     local ctl out
     ctl="$(dirname "${BASH_SOURCE[0]}")/storage/storagectl.sh"
     [ -f "$ctl" ] || { printf 'unknown'; return; }
-    out="$(timeout 20 bash "$ctl" probe --persist "$PLUGIN_DIR" 2>/dev/null)"
+    out="$(timeout "$PROBE_SECS" bash "$ctl" probe --persist "$PLUGIN_DIR" 2>/dev/null)"
     case "$out" in
         *'"mount_class":"boot_internal"'*|*'"mount_class": "boot_internal"'*) printf 'internal' ;;
         *'"mount_class":"boot_usb"'*|*'"mount_class": "boot_usb"'*) printf 'usb' ;;
@@ -103,16 +115,49 @@ do_resolve() {
         *) return 0 ;;
     esac
     dir="$real/$user"
+    # The codex verb never uses a link and never takes over a folder of another owner.
+    if [ "$QUIET" = 1 ] && { [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -O "$dir" ]; }; }; then return 0; fi
     if ! mkdir -p -m 700 "$dir" 2>/dev/null || [ ! -d "$dir" ] || [ ! -w "$dir" ]; then
         _warn "The agent temporary folder '$dir' cannot be made or is not writable."; return 0
     fi
-    chmod 700 "$dir" 2>/dev/null || true
+    if [ "$QUIET" = 1 ]; then
+        # The codex verb never changes an existing folder: a folder with another mode is not used (the caller takes RAM).
+        [ "$(stat -c %a -- "$dir" 2>/dev/null)" = 700 ] || return 0
+    else
+        chmod 700 "$dir" 2>/dev/null || true
+    fi
     printf '%s\n' "$dir"
+    return 0
+}
+
+# codex_tmp: the folder for the account that runs this script (see the header). Prints it or nothing.
+codex_tmp() {
+    local user base dir configured
+    QUIET=1; PROBE_SECS=3
+    user=$(id -un 2>/dev/null) || return 0
+    [[ "$user" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || return 0
+    configured=$(do_resolve "$user")
+    if [ -n "$configured" ]; then
+        dir="$configured"
+    else
+        base="$MOUNT_ROOT/agent-tmp"
+        if (( EUID == 0 )); then mkdir -m 711 -- "$base" 2>/dev/null || :; fi
+        [ -d "$base" ] && [ ! -L "$base" ] || return 0
+        case "$(stat -c '%u:%a' -- "$base")" in
+            0:711|0:755) ;;
+            *) return 0 ;;
+        esac
+        dir="$base/$user"
+        mkdir -m 700 -- "$dir" 2>/dev/null || :
+    fi
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] && [ -w "$dir" ] || return 0
+    [ "$(stat -c %a -- "$dir")" = 700 ] && printf '%s\n' "$dir"
     return 0
 }
 
 case "${1:-}" in
     resolve) do_resolve "${2:-root}" ;;
-    *) echo "usage: agent-tmp.sh resolve <user>" >&2; exit 2 ;;
+    codex) codex_tmp ;;
+    *) echo "usage: agent-tmp.sh resolve <user> | codex" >&2; exit 2 ;;
 esac
 exit 0

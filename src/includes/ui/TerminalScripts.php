@@ -37,6 +37,10 @@
     let measuredWidth = 0;
     let lockedHeight = 0;
     let keyboardOpen = false;
+    // Full screen (docs/specs/WEB_CHAT_CALM_LAYOUT.md) is the second reason to pin the root.
+    // The pin ends when both reasons (keyboard, fullscreen) are off.
+    let fullScreenOn = false;
+    let fullGeometry = '';
     // A keyboard covers far more than the browser toolbar ever moves.
     const KEYBOARD_MIN_PX = 150;
     const touchViewport = ('ontouchstart' in window) || ((navigator.maxTouchPoints || 0) > 0);
@@ -54,7 +58,8 @@
             const el = document.getElementById('aicliagents-root');
             if (!el) return;
             // Measure from the root's normal place, not from a keyboard pin.
-            const wasPinned = !!savedInline;
+            // In full screen the pin comes back at once (below): only a keyboard-only pin counts as a change here.
+            const wasPinned = !!savedInline && !fullScreenOn;
             if (savedInline) unpin(el);
             const available = window.innerHeight - el.getBoundingClientRect().top - 24;
             const height = Math.max(400, Math.floor(available));
@@ -68,7 +73,10 @@
             rootSized = true;
             measuredWidth = window.innerWidth;
             suppressScroll();
-            if (changed) notifyResize();
+            // The measure unpinned the root. Full screen pins it again; one resize goes out for a real change only (#736).
+            let fullChanged = false;
+            if (fullScreenOn) fullChanged = applyFullPin(el);
+            if (changed || fullChanged) notifyResize();
         });
     }
 
@@ -117,14 +125,28 @@
         el.style.setProperty('top', Math.round(vv.offsetTop) + 'px', 'important');
         // SIDEBAR_THEME_LAYOUT.md: stay right of Unraid's fixed side menu
         // (0px on the top-menu themes).
-        el.style.setProperty('left', 'var(--aicli-content-left, 0px)', 'important');
-        el.style.setProperty('right', 'var(--aicli-content-right, 0px)', 'important');
+        // Full screen covers the side menu too: left and right are 0.
+        el.style.setProperty('left', fullScreenOn ? '0px' : 'var(--aicli-content-left, 0px)', 'important');
+        el.style.setProperty('right', fullScreenOn ? '0px' : 'var(--aicli-content-right, 0px)', 'important');
         el.style.setProperty('width', 'auto', 'important');
         el.style.setProperty('height', Math.round(vv.height) + 'px', 'important');
         el.style.setProperty('min-height', '0', 'important');
         el.style.setProperty('z-index', '10001', 'important');
         el.style.setProperty('margin', '0', 'important');
-        el.style.setProperty('background', '#000', 'important');
+        el.style.setProperty('background', fullScreenOn ? 'var(--background-color, #000)' : '#000', 'important');
+        // TerminalStyles.php takes the frame (padding, round corners, shadow) away while this mark is set.
+        if (fullScreenOn) el.setAttribute('data-aicli-fullscreen', '1'); else el.removeAttribute('data-aicli-fullscreen');
+        syncTrayLayer();
+    }
+    // The full screen pin follows the visible screen (the window when there is no visual viewport).
+    // It returns true when the size changed since the last call: the caller sends one resize and no more (#736).
+    function applyFullPin(el) {
+        const vv = window.visualViewport || { offsetTop: 0, height: window.innerHeight };
+        const geometry = Math.round(vv.offsetTop) + ':' + Math.round(vv.height) + ':' + Math.round(window.innerWidth);
+        pinToVisualViewport(el, vv);
+        const changed = geometry !== fullGeometry;
+        fullGeometry = geometry;
+        return changed;
     }
     function unpin(el) {
         if (!savedInline) return;
@@ -134,6 +156,38 @@
         });
         savedInline = null;
         el.style.height = lockedHeight + 'px';
+        el.removeAttribute('data-aicli-fullscreen');
+        syncTrayLayer();
+    }
+    // The pinned root is its own stacking layer (z-index 10001), so the closed Activity pill (10003) lies over a drawer, the Notebook
+    // or the temporary terminal inside it. While one of them is open in a pinned root, the pill goes under the root (the tray reads
+    // the attribute). An open pill (the panel) keeps its own higher layer.
+    let trayTimer = 0;
+    function syncTrayLayer() {
+        if (trayTimer) return;
+        trayTimer = setTimeout(function() {
+            trayTimer = 0;
+            const el = document.getElementById('aicliagents-root');
+            const tray = document.querySelector('aicli-activity-tray');
+            if (!el || !tray) return;
+            const under = !!savedInline && !!el.querySelector('[data-drawer="true"][data-open="1"], [data-testid="notebook-drawer"][data-open="1"], [data-testid="terminal-overlay"]');
+            if (under) tray.setAttribute('data-under-root', '1'); else tray.removeAttribute('data-under-root');
+        }, 0);
+    }
+    function watchOverlays() {
+        const el = document.getElementById('aicliagents-root');
+        if (!el || typeof MutationObserver === 'undefined') return;
+        new MutationObserver(syncTrayLayer).observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-open'] });
+    }
+    // The browser toolbar moves: the pin follows at once, and one resize goes out after the change has stopped (#736).
+    let fullResizeTimer = 0;
+    function followFullPin(el, vv) {
+        const geometry = Math.round(vv.offsetTop) + ':' + Math.round(vv.height) + ':' + Math.round(window.innerWidth);
+        if (geometry === fullGeometry) return;
+        fullGeometry = geometry;
+        pinToVisualViewport(el, vv);
+        if (fullResizeTimer) clearTimeout(fullResizeTimer);
+        fullResizeTimer = setTimeout(function() { fullResizeTimer = 0; if (fullScreenOn) notifyResize(); }, 150);
     }
     // Keyboard detection compares the visual viewport with the TALLEST visual
     // viewport seen at this width, not with innerHeight: Chrome on iOS can
@@ -161,16 +215,48 @@
             if (geometry === pinnedGeometry) return;
             pinnedGeometry = geometry;
             pinToVisualViewport(el, vv);
+            fullGeometry = '';
             if (!wasOpen) logKeyboard('open', vv, el);
             notifyResize();
         } else if (keyboardOpen) {
             pinnedGeometry = '';
             keyboardOpen = false;
-            unpin(el);
+            // Full screen keeps the pin: only the keyboard reason ends here.
+            if (fullScreenOn) { applyFullPin(el); } else { unpin(el); }
             logKeyboard('closed', vv, el);
             notifyResize();
+        } else if (fullScreenOn) {
+            // The browser toolbar moved: follow the visible screen. A pinch zoom changes the visual viewport too, and is not a new page size.
+            if (vv.scale && Math.abs(vv.scale - 1) > 0.01) return;
+            followFullPin(el, vv);
         }
     }
+
+    // window.aicliFullScreen: the page asks here, and the React hook listens to the event.
+    // The state is kept before the root exists; the first measure then pins it.
+    function setFullScreen(on) {
+        on = !!on;
+        if (on === fullScreenOn) return;
+        fullScreenOn = on;
+        // The page behind must not scroll in full screen: set the lock again here, in case the page changed it.
+        suppressScroll();
+        const el = document.getElementById('aicliagents-root');
+        if (el && rootSized) {
+            if (on) {
+                applyFullPin(el);
+            } else {
+                fullGeometry = '';
+                if (keyboardOpen && window.visualViewport) { pinToVisualViewport(el, window.visualViewport); }
+                else { unpin(el); }
+            }
+            notifyResize();
+        }
+        window.dispatchEvent(new CustomEvent('aicli-fullscreen-change', { detail: { on: fullScreenOn } }));
+    }
+    window.aicliFullScreen = {
+        isOn: function() { return fullScreenOn; },
+        set: setFullScreen
+    };
 
     function onWindowResize() {
         // Our own notifyResize() event is not a new page size. Answering it sized the
@@ -190,6 +276,7 @@
 
     $(function() {
         resizeRoot();
+        watchOverlays();
         window.addEventListener('resize', onWindowResize);
         window.addEventListener('orientationchange', onOrientationChange);
         if (window.visualViewport) {

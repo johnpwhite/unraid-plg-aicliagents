@@ -12,11 +12,34 @@ final class WebChatService
     private const MAX_CURSOR_BYTES = 2048;
     private const MAX_MESSAGE_BYTES = 16384;
     private const MAX_PAGE_BYTES = 262144;
-    private const MAX_CLAUDE_ROW_BYTES = 131072;
+    /** Real text of one row (what stays after the very long values are skipped). */
+    private const MAX_CLAUDE_ROW_BYTES = 524288;
+    /** Real text of one forward read. */
     private const MAX_CLAUDE_READ_BYTES = 1048576;
+    /** Skipped data (pictures) of one read: the budget that is separate from the real text. */
+    private const MAX_CLAUDE_SKIP_BYTES = 67108864;
+    /** Real text of the first read, over all its steps back. */
+    private const CLAUDE_BACK_REAL_BYTES = 4194304;
+    private const CLAUDE_BACK_MAX_SPAN = 16777216;
+    /** One part of the first read keeps at most this many of its newest messages and tool rows (twice that while it reads). */
+    private const CLAUDE_BACK_KEEP_MESSAGES = 300;
+    private const CLAUDE_BACK_KEEP_TOOLS = 1000;
+    /** The first read goes further back while its newest part holds fewer messages than this (or the page size). */
+    private const CLAUDE_MIN_FIRST_MESSAGES = 10;
+    /** The largest reply frame that the Codex reader accepts (a message can hold an inline picture). */
+    public const CODEX_FRAME_BYTES = 16777216;
+    /** The time for one read of a page, with all its smaller asks together. */
+    public const CODEX_TOTAL_SECONDS = 8.0;
+    /** A read from the newest end goes on to older native pages up to this many pages, and starts no new page after this many seconds (#1446). */
+    private const CODEX_FILL_PAGES = 8;
+    private const CODEX_FILL_SECONDS = 4.0;
+    /** @var (callable():float)|null Test seam: the clock of the page fill. */
+    public static $fillClockForTests = null;
+    private const CODEX_LARGE_NOTICE = 'A message is too large to show here. Open the terminal to see it.';
     private const MAX_CLAUDE_ROWS = 5000;
     /** The first read of a transcript reads only its last part (#1386); it fits in one read. */
     private const CLAUDE_TAIL_BYTES = 786432;
+    private const FILE_ATTACHED_NOTE = 'A file was attached (not shown here).';
     private const CLAUDE_LONG_ROW_NOTICE = 'A very long message was skipped.';
     /** A page holds at most this many tool rows; they count against MAX_PAGE_BYTES. */
     private const MAX_TOOL_ROWS = 100;
@@ -26,7 +49,7 @@ final class WebChatService
     private WorkspaceBindingService $bindings;
     /** @var Closure(array<string,mixed>):(?string) */
     private Closure $claudePathResolver;
-    /** @var Closure(string,string,string,mixed,int):array<string,mixed> */
+    /** @var Closure(string,string,string,mixed,int,?string):array<string,mixed> */
     private Closure $codexReader;
     /** @var Closure(string):array<string,mixed> */
     private Closure $screenReader;
@@ -72,8 +95,8 @@ final class WebChatService
             : static fn(array $binding): ?string => self::claudeTranscriptPath($binding);
         $this->codexReader = $codexReader !== null
             ? Closure::fromCallable($codexReader)
-            : static fn(string $workspaceId, string $threadId, string $workspacePath, $cursor, int $limit): array =>
-                self::readCodexPage($workspaceId, $threadId, $workspacePath, $cursor, $limit);
+            : static fn(string $workspaceId, string $threadId, string $workspacePath, $cursor, int $limit, ?string $lastSeen = null): array =>
+                self::readCodexPage($workspaceId, $threadId, $workspacePath, $cursor, $limit, $lastSeen);
         $this->screenReader = $screenReader !== null
             ? Closure::fromCallable($screenReader)
             : static fn(string $workspaceId): array => WorkspaceScreenService::read(
@@ -178,313 +201,361 @@ final class WebChatService
         return $this->readScreen($binding, is_array($decoded) ? $decoded : null);
     }
 
-    /** @return array<string,mixed> */
     /**
-     * The byte position of the first whole row in the last CLAUDE_TAIL_BYTES of a transcript, or null when the file
-     * cannot be read. A position at the end of the file means the last part has no whole row.
+     * Open a Claude transcript for reading. Returns the handle, the size and the file signature, or an unavailable result.
      *
-     * @param resource $handle
+     * @return array{0:?resource,1:int,2:string,3:?array<string,mixed>}
      */
-    private static function claudeTailStart($handle, int $size): ?int
+    private static function openClaudeTranscript(array $binding, string $file): array
     {
-        $start = $size - self::CLAUDE_TAIL_BYTES;
-        if (@fseek($handle, $start - 1) !== 0) return null;
-        // Read on to the end of the row that the start falls in (the byte before the start is checked, so a start
-        // that is already at a row start is kept).
-        while (true) {
-            $part = fgets($handle, 65536);
-            if ($part === false) return $size;
-            if (str_ends_with($part, "\n")) break;
+        if (is_link($file) || ($resolvedFile = realpath($file)) === false || $resolvedFile !== $file) {
+            return [null, 0, '', self::unavailableResult($binding, 'Claude history is not available because its file path changed.')];
         }
-        $position = ftell($handle);
-        return is_int($position) ? $position : null;
+        $handle = @fopen($resolvedFile, 'rb');
+        if (!is_resource($handle)) return [null, 0, '', self::unavailableResult($binding, 'Claude history is not available for this workspace.')];
+        $stat = @fstat($handle);
+        if (!is_array($stat)) {
+            fclose($handle);
+            return [null, 0, '', self::unavailableResult($binding, 'Claude history is not available for this workspace.')];
+        }
+        return [$handle, (int)($stat['size'] ?? 0), (string)($stat['dev'] ?? '') . ':' . (string)($stat['ino'] ?? ''), null];
     }
 
     /**
-     * The first read of a Claude transcript (#1386): read forward from the last part of the file to its end, and
-     * return only the newest page (at most pageLimit messages and MAX_PAGE_BYTES of text) with the cursor at the end.
+     * The index of the first line end in the bytes [from, to) of a file, or null when there is none.
+     *
+     * @param resource $handle
      */
-    private function readClaudeNewest(array $binding, string $file): array
+    private static function findLineEnd($handle, int $from, int $to): ?int
     {
-        $result = $this->readClaude($binding, $file, null);
-        $messages = $result['messages'] ?? [];
-        $positions = $result['messagePositions'] ?? [];
-        $tools = self::takeTools($result);
-        // The first window may stop at a row boundary before the end of the file; keep reading until the end.
-        for ($round = 0; $round < 64 && ($result['status'] ?? '') === 'ok' && is_string($result['nextCursor'] ?? null); $round++) {
-            $decoded = self::decodeCursor($result['nextCursor'], 'claude', $binding);
-            if (!is_array($decoded) || isset($decoded['before'])) break;
-            $next = $this->readClaude($binding, $file, $decoded);
-            if (($next['status'] ?? '') !== 'ok') break;
-            $result = $next;
-            $tools = self::mergeTools($tools, self::takeTools($result));
-            $advanced = self::decodeCursor($next['nextCursor'] ?? null, 'claude', $binding);
-            // A window of rows that hold no message (only tool steps) still moves the cursor on: read on until it stops.
-            $moved = is_array($advanced) && ($advanced['position'] ?? null) !== ($decoded['position'] ?? null);
-            if (($next['messages'] ?? []) === [] && !$moved) break;
-            $messages = array_merge($messages, $next['messages']);
-            $positions = array_merge($positions, $next['messagePositions'] ?? []);
-            if (count($messages) > $this->pageLimit) {
-                $messages = array_slice($messages, -$this->pageLimit);
-                $positions = array_slice($positions, -$this->pageLimit);
+        if ($from >= $to || @fseek($handle, $from) !== 0) return null;
+        $position = $from;
+        while ($position < $to) {
+            $chunk = fread($handle, min(TranscriptRowReader::PIECE_BYTES, $to - $position));
+            if ($chunk === false || $chunk === '') return null;
+            $found = strpos($chunk, "\n");
+            if ($found !== false) return $position + $found;
+            $position += strlen($chunk);
+        }
+        return null;
+    }
+
+    /**
+     * The start of the last unfinished row: the byte after the last line end. 0 when the file has no line end.
+     * When the search runs out of budget first, the size is returned and `$gaveUp` is true.
+     *
+     * @param resource $handle
+     */
+    private static function claudeEndOfWholeRows($handle, int $size, bool &$gaveUp): int
+    {
+        $gaveUp = false;
+        $position = $size;
+        $budget = self::MAX_CLAUDE_SKIP_BYTES;
+        while ($position > 0) {
+            if ($budget <= 0) { $gaveUp = true; return $size; }
+            $from = max(0, $position - TranscriptRowReader::PIECE_BYTES);
+            if (@fseek($handle, $from) !== 0) { $gaveUp = true; return $size; }
+            $chunk = fread($handle, $position - $from);
+            if ($chunk === false || $chunk === '') { $gaveUp = true; return $size; }
+            $found = strrpos($chunk, "\n");
+            if ($found !== false) return $from + $found + 1;
+            $budget -= strlen($chunk);
+            $position = $from;
+        }
+        return 0;
+    }
+
+    /**
+     * Read the whole rows in [from, to) of a transcript. `from` is a row start and `to` is a row start (or the end of
+     * the whole rows). The part is read to its end: nothing is left out. A very long part keeps only its newest
+     * messages (the page shows the newest, and the older ones come with "Show earlier messages").
+     *
+     * @param resource $handle
+     * @param int $budget The budget of skipped data that is left. It goes down by what this part skipped.
+     * @return array{messages:list<array<string,mixed>>,positions:list<int>,tools:array<string,mixed>,real:int}
+     */
+    private function readClaudeRows($handle, int $from, int $to, string $workspacePath, int &$budget): array
+    {
+        $messages = [];
+        $positions = [];
+        $tools = self::emptyTools();
+        $real = 0;
+        $lastMessageId = null;
+        if (@fseek($handle, $from) !== 0) return ['messages' => [], 'positions' => [], 'tools' => $tools, 'real' => 0];
+        while (true) {
+            $lineStart = ftell($handle);
+            if (!is_int($lineStart) || $lineStart >= $to) break;
+            $r = TranscriptRowReader::read($handle, self::MAX_CLAUDE_ROW_BYTES, max(1, $budget));
+            if ($r['status'] === 'eof' || $r['status'] === 'partial') break;
+            $budget -= $r['skipped'];
+            $real += $r['kept'];
+            if ($r['status'] === 'budget') {
+                // The row is bigger than what is left of the budget: pass its end without reading it (a plain search for the line end).
+                // The search for the line end goes at most to the end of this part, and what it reads is charged.
+                $here = ftell($handle);
+                $rest = TranscriptRowReader::skipLine($handle, max(1, $to - (is_int($here) ? $here : $lineStart)));
+                $budget -= $rest['consumed'];
+                if (!$rest['complete']) break;
+                $r['status'] = 'long';
+            }
+            if ($r['status'] === 'long') {
+                $positions[] = $lineStart;
+                $messages[] = self::claudeNoticeMessage($lineStart);
+                continue;
+            }
+            if (!is_array($r['row'])) continue;
+            $message = self::claudeMessage($r['row'], $lineStart);
+            if ($message !== null) {
+                $positions[] = $lineStart;
+                $messages[] = $message;
+                $lastMessageId = (string)$message['id'];
+                if (count($messages) > self::CLAUDE_BACK_KEEP_MESSAGES * 2) {
+                    $messages = array_slice($messages, -self::CLAUDE_BACK_KEEP_MESSAGES);
+                    $positions = array_slice($positions, -self::CLAUDE_BACK_KEEP_MESSAGES);
+                }
+            }
+            self::collectClaudeTools($r['row'], $lineStart, $workspacePath, $lastMessageId, $tools);
+            if (count($tools['rows']) > self::CLAUDE_BACK_KEEP_TOOLS * 2) {
+                $tools['rows'] = array_slice($tools['rows'], -self::CLAUDE_BACK_KEEP_TOOLS, null, true);
             }
         }
-        if (($result['status'] ?? '') !== 'ok') {
-            unset($result['messagePositions']);
-            return $result;
+        return ['messages' => $messages, 'positions' => $positions, 'tools' => $tools, 'real' => $real];
+    }
+
+    /** The system message for a row whose text is too long to show. */
+    private static function claudeNoticeMessage(int $position): array
+    {
+        return ['id' => 'claude-skipped-' . $position, 'role' => 'system', 'format' => 'text', 'text' => self::CLAUDE_LONG_ROW_NOTICE, 'timestamp' => null];
+    }
+
+    /**
+     * Read the newest rows that end at `$end` (a row start), going back in steps. A step reads the whole rows of the
+     * next older part of the file. It goes on while the rows hold too few messages, until the start of the file, the
+     * budget of examined data or the limit of real text. The parts join at row starts, so no row is lost or read twice.
+     *
+     * @param resource $handle
+     * @param int $scanHint bytes from here up to `$end` are known to hold no line end that matters (a huge row)
+     * @return array{messages:list<array<string,mixed>>,positions:list<int>,tools:array<string,mixed>,oldestStart:int,scanLow:int}
+     */
+    private function readClaudeBackward($handle, array $binding, int $end, int $scanHint): array
+    {
+        $workspacePath = (string)($binding['workspacePath'] ?? '');
+        $wanted = min($this->pageLimit, self::CLAUDE_MIN_FIRST_MESSAGES);
+        $messages = [];
+        $positions = [];
+        $tools = self::emptyTools();
+        $limit = $end;
+        $oldestStart = $end;
+        $scanned = max(0, min($scanHint, $end));
+        $span = self::CLAUDE_TAIL_BYTES;
+        // Two budgets, each charged only for what it reads: the bytes that the search for line ends reads, and the data
+        // that the row reader skips. A step that a budget cannot cover is not started (the scan cursor goes to the page).
+        $examineLeft = self::MAX_CLAUDE_SKIP_BYTES;
+        $skipLeft = self::MAX_CLAUDE_SKIP_BYTES;
+        $real = 0;
+        while (true) {
+            $low = max(0, $scanned - $span);
+            if ($low <= 1) {
+                $rowStart = 0;
+                $scanned = 0;
+            } else {
+                $found = self::findLineEnd($handle, $low - 1, $scanned);
+                $examineLeft -= $scanned - ($low - 1);
+                $scanned = $low - 1;
+                $rowStart = $found === null ? null : $found + 1;
+            }
+            if ($rowStart !== null && $rowStart < $limit) {
+                $part = $this->readClaudeRows($handle, $rowStart, $limit, $workspacePath, $skipLeft);
+                $real += $part['real'];
+                // Steps of the newer part that follow no message of their own follow the last older message.
+                if ($part['messages'] !== []) {
+                    $lastOlder = (string)$part['messages'][count($part['messages']) - 1]['id'];
+                    foreach ($tools['rows'] as $id => $row) {
+                        if (($row['after'] ?? null) === null) $tools['rows'][$id]['after'] = $lastOlder;
+                    }
+                }
+                $messages = array_merge($part['messages'], $messages);
+                $positions = array_merge($part['positions'], $positions);
+                $tools = self::mergeTools($part['tools'], $tools);
+                $limit = $rowStart;
+                $oldestStart = $rowStart;
+            } elseif ($rowStart !== null && $rowStart === $limit) {
+                $oldestStart = $rowStart;
+            }
+            if ($rowStart === 0 || $scanned === 0) break;
+            if (count($messages) >= $wanted || $real >= self::CLAUDE_BACK_REAL_BYTES) break;
+            $span = min($span * 4, self::CLAUDE_BACK_MAX_SPAN);
+            if ($examineLeft < min($span, $scanned) || $skipLeft <= 0) break;
         }
-        // Keep the newest messages that fit the page, with the file position of each one.
-        $bytes = 0;
+        return ['messages' => $messages, 'positions' => $positions, 'tools' => $tools, 'oldestStart' => $oldestStart, 'scanLow' => $scanned];
+    }
+
+    /**
+     * Cut a backward read to one page (at most pageLimit messages and MAX_PAGE_BYTES of text) and build the result.
+     *
+     * @param array<string,mixed> $back
+     */
+    private function claudePageFromBackward(array $binding, array $back, string $signature, int $nextPosition, bool $skippingLongRow): array
+    {
+        $messages = $back['messages'];
+        $positions = $back['positions'];
+        $tools = $back['tools'];
         $keptFrom = count($messages);
+        $bytes = 0;
         for ($i = count($messages) - 1; $i >= 0; $i--) {
+            if (count($messages) - $i > $this->pageLimit) break;
             $bytes += strlen((string)($messages[$i]['text'] ?? ''));
             if ($bytes > self::MAX_PAGE_BYTES && $keptFrom < count($messages)) break;
             $keptFrom = $i;
         }
         $kept = array_slice($messages, $keptFrom);
         $firstStart = $positions[$keptFrom] ?? null;
-        $result['messages'] = $kept;
-        // #U13: give a cursor for loading older messages when the first kept message is not at the file start.
         $beforeCursor = null;
-        $decodedEnd = is_string($result['nextCursor'] ?? null) ? self::decodeCursor($result['nextCursor'], 'claude', $binding) : null;
-        $signature = is_array($decodedEnd) ? (string)($decodedEnd['signature'] ?? '') : '';
-        if (is_int($firstStart) && $firstStart > 0 && $signature !== '') {
-            $beforeCursor = self::encodeCursor('claude', $binding, ['before' => $firstStart, 'position' => $firstStart, 'signature' => $signature]);
+        if ($kept !== [] && is_int($firstStart)) {
+            if ($firstStart > 0) {
+                $beforeCursor = self::encodeCursor('claude', $binding, ['before' => $firstStart, 'position' => $firstStart, 'signature' => $signature]);
+            }
+        } elseif ((int)$back['oldestStart'] > 0) {
+            // No message was found in the part that was read: the next click goes on from where the search stopped.
+            $oldest = (int)$back['oldestStart'];
+            $beforeCursor = self::encodeCursor('claude', $binding, [
+                'before' => $oldest, 'position' => $oldest, 'signature' => $signature, 'scan' => (int)$back['scanLow'],
+            ]);
         }
-        $result['beforeCursor'] = $beforeCursor;
-        unset($result['messagePositions']);
+        $next = ['position' => $nextPosition, 'signature' => $signature];
+        if ($skippingLongRow) $next['skippingLongRow'] = true;
+        $result = self::historyResult($binding, 'history', $kept, self::encodeCursor('claude', $binding, $next), null, $beforeCursor);
         // Tool steps older than the first kept message belong to the older page.
         if ($kept !== [] && is_int($firstStart)) $tools = self::toolsFrom($tools, $firstStart);
         return self::attachToolData($result, $tools, 'claude');
     }
 
-    /** Read older Claude messages before a cursor position (U13). */
-    private function readClaudeBefore(array $binding, string $file, array $cursor): array
+    /**
+     * The first read of a Claude transcript (#1386, #1437): the newest page, with the cursor at the end of the whole
+     * rows. A row that is still being written is left for the next read.
+     */
+    private function readClaudeNewest(array $binding, string $file): array
     {
-        if (is_link($file) || ($resolvedFile = realpath($file)) === false || $resolvedFile !== $file) {
-            return self::unavailableResult($binding, 'Claude history is not available because its file path changed.');
-        }
-        $handle = @fopen($resolvedFile, 'rb');
-        if (!is_resource($handle)) return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
+        [$handle, $size, $signature, $error] = self::openClaudeTranscript($binding, $file);
+        if ($error !== null) return $error;
         try {
-            $stat = @fstat($handle);
-            if (!is_array($stat)) return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
-            $signature = (string)($stat['dev'] ?? '') . ':' . (string)($stat['ino'] ?? '');
-            $before = $cursor['before'] ?? null;
-            $size = (int)($stat['size'] ?? 0);
-            if (!is_int($before) || $before < 0 || $before > $size
-                || (string)($cursor['signature'] ?? '') !== $signature) {
-                return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
-            }
-            if ($before === 0) {
-                return self::historyResult($binding, 'history', [], self::encodeCursor('claude', $binding, ['position' => 0, 'signature' => $signature]), null, null);
-            }
-            $start = 0;
-            if ($before > self::CLAUDE_TAIL_BYTES) {
-                $start = $before - self::CLAUDE_TAIL_BYTES;
-                if (@fseek($handle, max(0, $start - 1)) !== 0) {
-                    return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
-                }
-                // Here $before is above the tail size, so $start is at least 1: skip to the next whole line.
-                while (true) {
-                    $part = fgets($handle, 65536);
-                    if ($part === false) { $start = $before; break; }
-                    if (str_ends_with($part, "\n")) break;
-                }
-                $pos = ftell($handle);
-                if (is_int($pos)) $start = min($pos, $before);
-            }
-            if (@fseek($handle, $start) !== 0) {
-                return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
-            }
-            $messages = [];
-            $readBytes = 0;
-            $rows = 0;
-            $tools = self::emptyTools();
-            $lastMessageId = null;
-            while (count($messages) < self::MAX_CLAUDE_ROWS && $readBytes < self::MAX_CLAUDE_READ_BYTES) {
-                $lineStart = ftell($handle);
-                if (!is_int($lineStart) || $lineStart >= $before) break;
-                $remaining = self::MAX_CLAUDE_READ_BYTES - $readBytes;
-                if ($remaining < self::MAX_CLAUDE_ROW_BYTES + 1) break;
-                $line = fgets($handle, min(self::MAX_CLAUDE_ROW_BYTES + 2, $remaining + 1));
-                if ($line === false) break;
-                $lineBytes = strlen($line);
-                $readBytes += $lineBytes;
-                $complete = str_ends_with($line, "\n");
-                $tooLong = $lineBytes > self::MAX_CLAUDE_ROW_BYTES;
-                if ($tooLong) {
-                    if (!$complete) {
-                        while ($readBytes < self::MAX_CLAUDE_READ_BYTES) {
-                            $tail = fgets($handle, min(65536, self::MAX_CLAUDE_READ_BYTES - $readBytes + 1));
-                            if ($tail === false) break;
-                            $readBytes += strlen($tail);
-                            if (str_ends_with($tail, "\n")) { $complete = true; break; }
-                        }
-                    }
-                    if (!$complete) break;
-                    $rows++;
-                    $messages[] = ['id' => 'claude-skipped-' . $lineStart, 'role' => 'system', 'format' => 'text', 'text' => self::CLAUDE_LONG_ROW_NOTICE, 'timestamp' => null, '_pos' => $lineStart];
-                    continue;
-                }
-                if (!$complete) break;
-                $rows++;
-                $row = json_decode(rtrim($line, "\r\n"), true);
-                if (!is_array($row)) continue;
-                $message = self::claudeMessage($row, $lineStart);
-                if ($message !== null) {
-                    $message['_pos'] = $lineStart;
-                    $messages[] = $message;
-                    $lastMessageId = (string)$message['id'];
-                }
-                self::collectClaudeTools($row, $lineStart, (string)($binding['workspacePath'] ?? ''), $lastMessageId, $tools);
-            }
-            $kept = $messages;
-            while (count($kept) > $this->pageLimit) array_shift($kept);
-            $bytes = 0;
-            $trimmed = [];
-            foreach (array_reverse($kept) as $message) {
-                $bytes += strlen((string)($message['text'] ?? ''));
-                if ($bytes > self::MAX_PAGE_BYTES && $trimmed !== []) break;
-                array_unshift($trimmed, $message);
-            }
-            $kept = $trimmed;
-            $firstPos = $start;
-            if ($kept !== []) $firstPos = (int)($kept[0]['_pos'] ?? $start);
-            $out = [];
-            foreach ($kept as $m) { unset($m['_pos']); $out[] = $m; }
-            $beforeCursor = $firstPos > 0 ? self::encodeCursor('claude', $binding, ['before' => $firstPos, 'position' => $firstPos, 'signature' => $signature]) : null;
-            $nextCursor = self::encodeCursor('claude', $binding, ['position' => $before, 'signature' => $signature]);
-            // Tool steps older than the first kept message belong to a page that is still older.
-            if ($kept !== []) $tools = self::toolsFrom($tools, $firstPos);
-            return self::attachToolData(self::historyResult($binding, 'history', $out, $nextCursor, null, $beforeCursor), $tools, 'claude');
+            $gaveUp = false;
+            $endPos = self::claudeEndOfWholeRows($handle, $size, $gaveUp);
+            $back = $this->readClaudeBackward($handle, $binding, $endPos, $endPos);
+            return $this->claudePageFromBackward($binding, $back, $signature, $endPos, $gaveUp);
         } finally {
             fclose($handle);
         }
     }
 
-    private function readClaude(array $binding, string $file, ?array $cursor): array
+    /** Read older Claude messages before a cursor position (U13). */
+    private function readClaudeBefore(array $binding, string $file, array $cursor): array
     {
-        if (is_link($file) || ($resolvedFile = realpath($file)) === false || $resolvedFile !== $file) {
-            return self::unavailableResult($binding, 'Claude history is not available because its file path changed.');
-        }
-        $handle = @fopen($resolvedFile, 'rb');
-        if (!is_resource($handle)) return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
+        [$handle, $size, $signature, $error] = self::openClaudeTranscript($binding, $file);
+        if ($error !== null) return $error;
         try {
-            $stat = @fstat($handle);
-            if (!is_array($stat)) return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
-            $signature = (string)($stat['dev'] ?? '') . ':' . (string)($stat['ino'] ?? '');
-            $position = is_array($cursor) ? ($cursor['position'] ?? 0) : 0;
-            if (!is_int($position) || $position < 0
-                || (is_array($cursor) && (string)($cursor['signature'] ?? '') !== $signature)
-                || $position > (int)($stat['size'] ?? 0)) {
+            $before = $cursor['before'] ?? null;
+            if (!is_int($before) || $before < 0 || $before > $size || (string)($cursor['signature'] ?? '') !== $signature) {
                 return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
             }
-            $size = (int)($stat['size'] ?? 0);
-            if (!is_array($cursor) && $size > self::CLAUDE_TAIL_BYTES) {
-                // #1386: the first read starts at the first whole row of the last part of the transcript, so a long
-                // conversation opens at its newest messages. Later reads go forward from the cursor as before.
-                $position = self::claudeTailStart($handle, $size);
-                if ($position === null) return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
+            if ($before === 0) {
+                return self::historyResult($binding, 'history', [], self::encodeCursor('claude', $binding, ['position' => 0, 'signature' => $signature]), null, null);
+            }
+            $scan = $before;
+            if (array_key_exists('scan', $cursor)) {
+                // A search hint is a position inside the file, above 0 and not above the cursor. Any other value is refused.
+                $hint = $cursor['scan'];
+                if (!is_int($hint) || $hint < 1 || $hint > $before) {
+                    return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
+                }
+                $scan = $hint;
+            }
+            $back = $this->readClaudeBackward($handle, $binding, $before, $scan);
+            return $this->claudePageFromBackward($binding, $back, $signature, $before, false);
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    /**
+     * Read forward from a cursor: only the new bytes. Rows are read in pieces; a very long text value (a picture) is
+     * skipped and never held in memory (TranscriptRowReader).
+     */
+    private function readClaude(array $binding, string $file, array $cursor): array
+    {
+        [$handle, $size, $signature, $error] = self::openClaudeTranscript($binding, $file);
+        if ($error !== null) return $error;
+        try {
+            $position = $cursor['position'] ?? 0;
+            if (!is_int($position) || $position < 0
+                || (string)($cursor['signature'] ?? '') !== $signature
+                || $position > $size) {
+                return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
             }
             if (@fseek($handle, $position) !== 0) {
                 return self::unavailableResult($binding, 'Claude history is not available for this workspace.');
             }
+            if (array_key_exists('skippingLongRow', $cursor) && !is_bool($cursor['skippingLongRow'])) {
+                return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
+            }
+            $skippingLongRow = ($cursor['skippingLongRow'] ?? false) === true;
 
             /** @var list<array<string,mixed>> $messages */
             $messages = [];
             $pageBytes = 0;
             $readBytes = 0;
+            $skipLeft = self::MAX_CLAUDE_SKIP_BYTES;
             $rows = 0;
-            $positions = [];
             $tools = self::emptyTools();
             $lastMessageId = null;
-            $skippingLongRow = is_array($cursor) && ($cursor['skippingLongRow'] ?? false) === true;
-            if (is_array($cursor) && array_key_exists('skippingLongRow', $cursor)
-                && !is_bool($cursor['skippingLongRow'])) {
-                return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
-            }
-            while (count($messages) < $this->pageLimit && $readBytes < self::MAX_CLAUDE_READ_BYTES && $rows < self::MAX_CLAUDE_ROWS) {
+            while (count($messages) < $this->pageLimit && $readBytes < self::MAX_CLAUDE_READ_BYTES
+                && $rows < self::MAX_CLAUDE_ROWS && $skipLeft > 0) {
                 $lineStart = ftell($handle);
                 if (!is_int($lineStart)) break;
 
                 if ($skippingLongRow) {
-                    $complete = false;
-                    while ($readBytes < self::MAX_CLAUDE_READ_BYTES) {
-                        $remaining = self::MAX_CLAUDE_READ_BYTES - $readBytes;
-                        $tail = fgets($handle, min(65536, $remaining + 1));
-                        if ($tail === false) break;
-                        $readBytes += strlen($tail);
-                        if (str_ends_with($tail, "\n")) {
-                            $complete = true;
-                            break;
-                        }
-                    }
-                    if (!$complete) break;
+                    $skip = TranscriptRowReader::skipLine($handle, $skipLeft);
+                    $skipLeft -= max(1, $skip['consumed']);
+                    if (!$skip['complete']) break;
                     $skippingLongRow = false;
                     $rows++;
                     continue;
                 }
 
-                $remaining = self::MAX_CLAUDE_READ_BYTES - $readBytes;
-                if ($remaining < self::MAX_CLAUDE_ROW_BYTES + 1) break;
-                $line = fgets($handle, min(self::MAX_CLAUDE_ROW_BYTES + 2, $remaining + 1));
-                if ($line === false) break;
-                $lineBytes = strlen($line);
-                $readBytes += $lineBytes;
-                $complete = str_ends_with($line, "\n");
-                $tooLong = $lineBytes > self::MAX_CLAUDE_ROW_BYTES;
-
-                if ($tooLong) {
-                    $noticeBytes = strlen(self::CLAUDE_LONG_ROW_NOTICE);
-                    $positions[] = $lineStart;
-                    $messages[] = [
-                        'id' => 'claude-skipped-' . $lineStart,
-                        'role' => 'system',
-                        'format' => 'text',
-                        'text' => self::CLAUDE_LONG_ROW_NOTICE,
-                        'timestamp' => null,
-                    ];
-                    $pageBytes += $noticeBytes;
-                    if (!$complete) {
-                        while ($readBytes < self::MAX_CLAUDE_READ_BYTES) {
-                            $remaining = self::MAX_CLAUDE_READ_BYTES - $readBytes;
-                            $tail = fgets($handle, min(65536, $remaining + 1));
-                            if ($tail === false) break;
-                            $readBytes += strlen($tail);
-                            if (str_ends_with($tail, "\n")) {
-                                $complete = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (!$complete) {
-                        $skippingLongRow = true;
-                        break;
-                    }
-                    $rows++;
-                    break;
-                }
-
-                if (!$complete) {
+                $r = TranscriptRowReader::read($handle, self::MAX_CLAUDE_ROW_BYTES, $skipLeft);
+                if ($r['status'] === 'eof' || $r['status'] === 'partial') {
                     // Keep the cursor before a partial final row. A later poll can read it after append completes the row.
                     @fseek($handle, $lineStart);
                     break;
                 }
+                $skipLeft -= $r['skipped'];
+                $readBytes += $r['kept'];
                 $rows++;
 
-                $row = json_decode(rtrim($line, "\r\n"), true);
-                if (!is_array($row)) continue;
-                $message = self::claudeMessage($row, $lineStart);
-                if ($message !== null) {
-                    $size = strlen($message['text']);
-                    if ($messages !== [] && $pageBytes + $size > self::MAX_PAGE_BYTES - strlen(self::CLAUDE_LONG_ROW_NOTICE)) {
+                if ($r['status'] === 'long' || $r['status'] === 'budget') {
+                    if ($r['status'] === 'budget' && $lineStart !== $position) {
+                        // Start this row again in the next read, with a whole budget.
                         @fseek($handle, $lineStart);
                         break;
                     }
-                    $positions[] = $lineStart;
+                    $messages[] = self::claudeNoticeMessage($lineStart);
+                    $pageBytes += strlen(self::CLAUDE_LONG_ROW_NOTICE);
+                    // The reader stopped before the line end: the next read skips on to it.
+                    if (!$r['complete']) $skippingLongRow = true;
+                    break;
+                }
+
+                if (!is_array($r['row'])) continue;
+                $row = $r['row'];
+                $message = self::claudeMessage($row, $lineStart);
+                if ($message !== null) {
+                    $messageBytes = strlen($message['text']);
+                    if ($messages !== [] && $pageBytes + $messageBytes > self::MAX_PAGE_BYTES - strlen(self::CLAUDE_LONG_ROW_NOTICE)) {
+                        @fseek($handle, $lineStart);
+                        break;
+                    }
                     $messages[] = $message;
-                    $pageBytes += $size;
+                    $pageBytes += $messageBytes;
                     $lastMessageId = (string)$message['id'];
                 }
                 // The tool steps of the same row follow its text. A row that is read again is not collected twice.
@@ -492,13 +563,9 @@ final class WebChatService
             }
             $nextPosition = ftell($handle);
             if (!is_int($nextPosition)) $nextPosition = $position;
-            $nextCursor = [
-                'position' => $nextPosition,
-                'signature' => $signature,
-            ];
+            $nextCursor = ['position' => $nextPosition, 'signature' => $signature];
             if ($skippingLongRow) $nextCursor['skippingLongRow'] = true;
             $result = self::historyResult($binding, 'history', $messages, self::encodeCursor('claude', $binding, $nextCursor));
-            $result['messagePositions'] = $positions;
             $result['_tools'] = $tools;
             return $result;
         } finally {
@@ -512,47 +579,79 @@ final class WebChatService
         $threadId = (string)($binding['conversationId'] ?? '');
         $workspaceId = (string)($binding['workspaceId'] ?? '');
         $workspacePath = (string)($binding['workspacePath'] ?? '');
+        $startedAt = self::$fillClockForTests !== null ? (self::$fillClockForTests)() : microtime(true);
         $readBefore = is_array($cursor) && array_key_exists('before', $cursor);
         $nativeCursor = null;
         if (is_array($cursor)) {
             $nativeCursor = $readBefore ? ['type' => 'before', 'cursor' => $cursor['before']] : ($cursor['position'] ?? null);
         }
-        $result = ($this->codexReader)($workspaceId, $threadId, $workspacePath, $nativeCursor, $this->pageLimit);
-        if (($result['status'] ?? '') === 'refused') {
-            return self::changedResult($binding, 'The saved conversation does not match this workspace. Refresh the chat before reading it.');
+        // The newest item that an earlier poll saw. A poll at the end of the items asks first whether the newest item is
+        // still that one: then nothing is new and the reply is small, whatever the earlier items hold (#1437).
+        $lastSeen = is_array($cursor) && !$readBefore && is_string($cursor['last'] ?? null) && $cursor['last'] !== '' ? (string)$cursor['last'] : null;
+        $result = ($this->codexReader)($workspaceId, $threadId, $workspacePath, $nativeCursor, $this->pageLimit, $lastSeen);
+        $refused = static function (array $result) use ($binding, $threadId, $workspacePath): ?array {
+            if (($result['status'] ?? '') === 'refused') {
+                return self::changedResult($binding, 'The saved conversation does not match this workspace. Refresh the chat before reading it.');
+            }
+            if (($result['status'] ?? '') !== 'ok' || !is_array($result['items'] ?? null)) {
+                return self::unavailableResult($binding, 'Codex history is not available from the running workspace.');
+            }
+            if (!is_string($result['threadId'] ?? null) || (string)$result['threadId'] !== $threadId) {
+                return self::changedResult($binding, 'The saved conversation does not match this workspace. Refresh the chat before reading it.');
+            }
+            $actualPath = (string)($result['workspacePath'] ?? $result['cwd'] ?? '');
+            if ($actualPath === '' || self::normalisePath($actualPath) !== self::normalisePath($workspacePath)) {
+                return self::changedResult($binding, 'The saved conversation does not match this workspace. Refresh the chat before reading it.');
+            }
+            return null;
+        };
+        if (($error = $refused($result)) !== null) return $error;
+
+        // A page that is read from the newest end (the first read, an older page, or a read that found a changed item)
+        // is cut on its OLD side when it is over the byte limit: the newest items stay. The native cursors of the page
+        // are exact only for the items that it holds, so the service asks again for just the newest items that fit
+        // (#1437). A refresh page that is too large is read again forward from the cursor.
+        $newestFirst = $readBefore || $nativeCursor === null || !empty($result['refresh']);
+        if ($newestFirst && empty($result['idle'])) {
+            $keep = self::codexKeepCount($result['items']);
+            if ($keep < count($result['items'])) {
+                $wasRefresh = !empty($result['refresh']);
+                $result = ($this->codexReader)($workspaceId, $threadId, $workspacePath, $nativeCursor, $wasRefresh ? $this->pageLimit : $keep, null);
+                if (($error = $refused($result)) !== null) return $error;
+                $newestFirst = $readBefore || $nativeCursor === null || !empty($result['refresh']);
+            }
         }
-        if (($result['status'] ?? '') !== 'ok' || !is_array($result['items'] ?? null)) {
-            return self::unavailableResult($binding, 'Codex history is not available from the running workspace.');
-        }
-        if (!is_string($result['threadId'] ?? null) || (string)$result['threadId'] !== $threadId) {
-            return self::changedResult($binding, 'The saved conversation does not match this workspace. Refresh the chat before reading it.');
-        }
-        $actualPath = (string)($result['workspacePath'] ?? $result['cwd'] ?? '');
-        if ($actualPath === '' || self::normalisePath($actualPath) !== self::normalisePath($workspacePath)) {
-            return self::changedResult($binding, 'The saved conversation does not match this workspace. Refresh the chat before reading it.');
+
+        // Most items of a long Codex conversation are steps. A page from the newest end goes on to older native pages until it
+        // holds enough messages (#1446).
+        if ($newestFirst && empty($result['idle']) && empty($result['refresh']) && empty($result['tooLarge'])) {
+            $result = $this->fillCodexPage($result, $workspaceId, $threadId, $workspacePath, $refused, $startedAt);
         }
 
         $messages = [];
         $pageBytes = 0;
         $lastItemId = '';
         $lastTurnId = '';
+        $lastPrint = null;
         $stoppedForPageBytes = false;
+        $cutShort = false;
         $tools = self::emptyTools();
         foreach ($result['items'] as $entry) {
-            if (count($messages) >= $this->pageLimit) break;
+            if (count($messages) >= $this->pageLimit) { $cutShort = true; break; }
             if (!is_array($entry)) continue;
             $item = is_array($entry['item'] ?? null) ? $entry['item'] : $entry;
             $id = is_string($item['id'] ?? null) ? (string)$item['id'] : '';
             $turnId = is_string($entry['turnId'] ?? null) ? (string)$entry['turnId']
                 : (is_string($item['turnId'] ?? null) ? (string)$item['turnId'] : '');
             $message = self::codexMessage($item);
-            if ($message !== null && $pageBytes + strlen($message['text']) > self::MAX_PAGE_BYTES) {
+            if (!$newestFirst && $message !== null && $pageBytes + strlen($message['text']) > self::MAX_PAGE_BYTES) {
                 $stoppedForPageBytes = true;
                 break;
             }
             if ($id !== '') {
                 $lastItemId = $id;
                 $lastTurnId = $turnId;
+                $lastPrint = self::codexItemFingerprint($item);
             }
             if ($message === null) {
                 // Not a message: a tool step or a plan (item type names from the codex app-server schema).
@@ -572,6 +671,15 @@ final class WebChatService
             $pageBytes += strlen($message['text']);
         }
 
+        $tooLarge = !empty($result['tooLarge']);
+        if ($tooLarge && $messages === []) {
+            // One item is too large to read (a picture inside it). The page shows that, so it is not empty of any sign.
+            $messages[] = [
+                'id' => 'codex-large-' . substr(md5((string)json_encode($nativeCursor)), 0, 12),
+                'role' => 'system', 'format' => 'text', 'text' => self::CODEX_LARGE_NOTICE, 'timestamp' => null,
+            ];
+        }
+
         $nextNativeCursor = $stoppedForPageBytes ? null : ($result['nextCursor'] ?? null);
         if ($nextNativeCursor !== null && !is_string($nextNativeCursor)) {
             return self::unavailableResult($binding, 'Codex history is not available from the running workspace.');
@@ -585,6 +693,10 @@ final class WebChatService
             } else {
                 $nextNativeCursor = $nativeCursor;
             }
+        } elseif ($tooLarge) {
+            // The reader cannot step past an item that it cannot read. The next poll reads the newest items again and the
+            // page merge drops what it has. The older cursor of the first read stays with the page.
+            $nextNativeCursor = null;
         } elseif ($nextNativeCursor === null) {
             // #1387: at the end of the items, never scope the next read to one turn (a turn anchor reads only that
             // turn). Read the same opaque cursor again, or the newest items when there is none; the page merge drops
@@ -596,9 +708,54 @@ final class WebChatService
         if (is_string($olderNative) && $olderNative !== '') {
             $beforeCursor = self::encodeCursor('codex', $binding, ['before' => $olderNative, 'position' => $nextNativeCursor]);
         }
-        return self::attachToolData(self::historyResult($binding, 'history', $messages, self::encodeCursor('codex', $binding, [
-            'position' => $nextNativeCursor,
-        ]), null, $beforeCursor), $tools, 'codex');
+        $position = ['position' => $nextNativeCursor];
+        // At the end of the items the cursor stays the same opaque one: it also names the newest item seen, for the cheap idle check.
+        // The mark of the newest item (its id, its state and the length of its text): a later poll sees a change of it.
+        $last = !empty($result['idle']) ? $lastSeen : ($lastItemId !== '' && !$cutShort ? $lastPrint : null);
+        if (is_string($nextNativeCursor) && $last !== null && strlen($last) <= 200) $position['last'] = $last;
+        return self::attachToolData(self::historyResult($binding, 'history', $messages, self::encodeCursor('codex', $binding, $position), null, $beforeCursor), $tools, 'codex');
+    }
+
+    /**
+     * Add older native pages in front of a page that was read from the newest end, until it holds at least 10 messages (or the page
+     * size, if that is smaller). It stops at the start of the conversation, after 8 native pages, when no new page can start inside the
+     * time limit (a reserve stays for the slow read), or when a page would break the message limit or the 256 KiB text limit. A page
+     * that fails, is too large or is refused is not used. What is there stays, and `olderCursor` is the exact native cursor after the
+     * last page that was used, so no message is lost, doubled or out of order.
+     *
+     * @param array<string,mixed> $result
+     * @return array<string,mixed>
+     */
+    private function fillCodexPage(array $result, string $workspaceId, string $threadId, string $workspacePath, callable $accept, float $startedAt): array
+    {
+        $wanted = min($this->pageLimit, self::CLAUDE_MIN_FIRST_MESSAGES);
+        $measure = static function (array $items): array {
+            $count = 0;
+            $bytes = 0;
+            foreach ($items as $entry) {
+                $message = is_array($entry) ? self::codexMessage(is_array($entry['item'] ?? null) ? $entry['item'] : $entry) : null;
+                if ($message === null) continue;
+                $count++;
+                $bytes += strlen($message['text']);
+            }
+            return [$count, $bytes];
+        };
+        [$count, $bytes] = $measure($result['items']);
+        for ($pages = 1; $pages < self::CODEX_FILL_PAGES && $count < $wanted; $pages++) {
+            $older = $result['olderCursor'] ?? null;
+            if (!is_string($older) || $older === '') break;
+            $now = self::$fillClockForTests !== null ? (self::$fillClockForTests)() : microtime(true);
+            if ($now - $startedAt >= self::CODEX_FILL_SECONDS) break;
+            $next = ($this->codexReader)($workspaceId, $threadId, $workspacePath, ['type' => 'before', 'cursor' => $older], $this->pageLimit, null);
+            if (!is_array($next) || $accept($next) !== null || !empty($next['tooLarge']) || !empty($next['refresh']) || !empty($next['idle'])) break;
+            [$addCount, $addBytes] = $measure($next['items']);
+            if ($next['items'] === [] || $count + $addCount > $this->pageLimit || $bytes + $addBytes > self::MAX_PAGE_BYTES) break;
+            $result['items'] = array_merge($next['items'], $result['items']);
+            $result['olderCursor'] = $next['olderCursor'] ?? null;
+            $count += $addCount;
+            $bytes += $addBytes;
+        }
+        return $result;
     }
 
     /** @return array<string,mixed> */
@@ -1202,65 +1359,97 @@ final class WebChatService
         return $result;
     }
 
-    /** Convert one Claude user or assistant row to plain text. */
+    /**
+     * The prompt of a message that a person sent while the agent worked (#1443). Claude Code stores it as an
+     * `attachment` row of type `queued_command`. It counts as a message of the person only when all three marks are
+     * there: command mode `prompt`, origin kind `human` and `humanTurn` true. Any other row gives null.
+     *
+     * @param array<string,mixed> $row
+     * @return array{0:bool,1:mixed} Whether it is a queued message of a person, and its prompt (text or blocks).
+     */
+    private static function queuedPersonPrompt(array $row): array
+    {
+        $attachment = $row['attachment'] ?? null;
+        if (!is_array($attachment) || ($attachment['type'] ?? null) !== 'queued_command') return [false, null];
+        if (($attachment['commandMode'] ?? null) !== 'prompt') return [false, null];
+        $origin = $attachment['origin'] ?? null;
+        if (!is_array($origin) || ($origin['kind'] ?? null) !== 'human') return [false, null];
+        if (($attachment['humanTurn'] ?? null) !== true) return [false, null];
+        return [true, $attachment['prompt'] ?? null];
+    }
+
+    /** Convert one Claude user or assistant row (or a queued message of a person) to plain text. */
     private static function claudeMessage(array $row, int $offset): ?array
     {
         $role = (string)($row['type'] ?? '');
+        $queuedPrompt = null;
+        if ($role === 'attachment') {
+            [$isQueued, $queuedPrompt] = self::queuedPersonPrompt($row);
+            if (!$isQueued) return null;
+            $role = 'user';
+        }
         if (!in_array($role, ['user', 'assistant'], true)) return null;
         // #1397: internal Claude rows are not real person messages.
         if (!empty($row['isMeta']) || !empty($row['isSidechain']) || !empty($row['isCompactSummary'])) return null;
 
         $message = is_array($row['message'] ?? null) ? $row['message'] : [];
-        $content = $message['content'] ?? null;
-        $text = self::textContent($content);
+        $content = $queuedPrompt ?? ($message['content'] ?? null);
+        // Each text block of a user row is checked alone: only the internal blocks are dropped, and a block that a person
+        // typed stays (#1437). A skipped value gives its first bytes to the check, so internal text of any size is dropped.
+        $text = self::textContent($content, false, $role === 'user');
+        $pictures = $role === 'user' ? self::countPictures($content) : 0;
 
         if ($role === 'user') {
-            // Slash-command echoes and local command output are system text, not a person message.
-            if (self::isClaudeInternalUserText($text)) return null;
             // #1397: tool-result rows are not person messages.
             if ($text === '' && self::contentHasToolResult($content)) return null;
-            // U23: keep a clear placeholder when the person attached an image or file but no text.
-            if ($text === '' && self::contentHasAttachment($content)) {
-                $text = 'An image was attached (not shown here).';
+            // A file that is not a picture keeps a plain note. A picture is counted (pictureCount) and the page draws it.
+            if ($text === '' && $pictures === 0 && self::contentHasAttachment($content)) {
+                $text = self::FILE_ATTACHED_NOTE;
             }
         }
 
-        if ($text === '') return null;
-        return [
+        if ($text === '' && $pictures === 0) return null;
+        $message = [
             'id' => is_string($row['uuid'] ?? null) && $row['uuid'] !== '' ? (string)$row['uuid'] : 'claude-' . $offset,
             'role' => $role,
             'format' => 'text',
             'text' => self::limitText($text),
             'timestamp' => is_string($row['timestamp'] ?? null) ? substr((string)$row['timestamp'], 0, 64) : null,
         ];
+        if ($pictures > 0) $message['pictureCount'] = $pictures;
+        return $message;
     }
 
     /** Convert only Codex user and assistant message items. Tool and reasoning items stay out of chat text. */
     private static function codexMessage(array $item): ?array
     {
         $type = (string)($item['type'] ?? '');
+        $pictures = 0;
         if ($type === 'userMessage') {
             $role = 'user';
-            $text = self::textContent($item['content'] ?? null);
-            // U23: keep a clear placeholder when the person attached an image or file but no text.
-            if ($text === '' && self::contentHasAttachment($item['content'] ?? null)) {
-                $text = 'An image was attached (not shown here).';
+            $text = self::textContent($item['content'] ?? null, false, true);
+            $pictures = self::countPictures($item['content'] ?? null);
+            if ($text === '' && $pictures === 0 && self::contentHasAttachment($item['content'] ?? null)) {
+                $text = self::FILE_ATTACHED_NOTE;
             }
         } elseif ($type === 'agentMessage') {
             $role = 'assistant';
-            $text = is_string($item['text'] ?? null) ? (string)$item['text'] : self::textContent($item['content'] ?? null);
+            $text = is_string($item['text'] ?? null) ? (string)$item['text']
+                : (LongValueSkipper::isMarker($item['text'] ?? null) ? self::CLAUDE_LONG_ROW_NOTICE : self::textContent($item['content'] ?? null));
         } else {
             return null;
         }
         $id = is_string($item['id'] ?? null) ? (string)$item['id'] : '';
-        if ($id === '' || $text === '') return null;
-        return [
+        if ($id === '' || ($text === '' && $pictures === 0)) return null;
+        $message = [
             'id' => $id,
             'role' => $role,
             'format' => 'text',
             'text' => self::limitText($text),
             'timestamp' => is_int($item['startedAtMs'] ?? null) ? $item['startedAtMs'] : null,
         ];
+        if ($pictures > 0) $message['pictureCount'] = $pictures;
+        return $message;
     }
 
     /** True when a Claude user row is system text, not a person message. */
@@ -1270,7 +1459,7 @@ final class WebChatService
         if ($trimmed === '') return false;
         // The exact caveat that Claude adds after a local command. A person's own "Caveat:" message stays.
         if (str_starts_with($trimmed, 'Caveat: The messages below were generated by the user while running local commands')) return true;
-        foreach (['<command-name', '<command-message', '<local-command-stdout', '<local-command-stderr', '<bash-input', '<bash-stdout', '<bash-stderr', '<system-reminder', '[Request interrupted by user'] as $prefix) {
+        foreach (['<command-name', '<command-message', '<local-command-stdout', '<local-command-stderr', '<bash-input', '<bash-stdout', '<bash-stderr', '<system-reminder', '<task-notification', '[Request interrupted by user'] as $prefix) {
             if (str_starts_with($trimmed, $prefix)) return true;
         }
         // A full command echo wrapped in tags.
@@ -1288,31 +1477,54 @@ final class WebChatService
         return false;
     }
 
-    /** True when the content contains an image or file attachment. */
+    /** How many pictures a message holds: image blocks (Claude Code, Codex `image`) and local pictures (Codex `localImage`). */
+    private static function countPictures($content): int
+    {
+        if (!is_array($content)) return 0;
+        $count = 0;
+        foreach ($content as $part) {
+            if (is_array($part) && in_array((string)($part['type'] ?? ''), ['image', 'localImage', 'image_url', 'input_image'], true)) $count++;
+        }
+        return $count;
+    }
+
+    /** True when the content contains a file that is not a picture (a document, a file, an attachment). */
     private static function contentHasAttachment($content): bool
     {
         if (!is_array($content)) return false;
         foreach ($content as $part) {
             if (!is_array($part)) continue;
             $type = (string)($part['type'] ?? '');
-            if (in_array($type, ['image', 'image_url', 'file', 'document', 'attachment', 'input_image'], true)) return true;
-            // Anthropic-style image: {type:"image", source:{type:"base64",...}}
-            if ($type === 'image' || (isset($part['source']) && is_array($part['source']) && ($part['source']['type'] ?? '') === 'base64')) return true;
+            if (in_array($type, ['file', 'document', 'attachment'], true)) return true;
+            if ($type !== 'text' && isset($part['source']) && is_array($part['source']) && ($part['source']['type'] ?? '') === 'base64') return true;
         }
         return false;
     }
 
-    /** Keep only plain text blocks. */
-    private static function textContent($content): string
+    /**
+     * Keep only plain text blocks. A text value that was skipped for its length (a marker object) gives the notice
+     * words, or with $heads its first bytes (for the check of internal text).
+     */
+    private static function textContent($content, bool $heads = false, bool $dropInternal = false): string
     {
-        if (is_string($content)) return trim($content);
+        $internal = static fn(string $text): bool => $dropInternal && self::isClaudeInternalUserText($text);
+        if (LongValueSkipper::isMarker($content)) {
+            if ($internal(LongValueSkipper::markerHead($content))) return '';
+            return $heads ? LongValueSkipper::markerHead($content) : self::CLAUDE_LONG_ROW_NOTICE;
+        }
+        if (is_string($content)) return $internal($content) ? '' : trim($content);
         if (!is_array($content)) return '';
         $parts = [];
         foreach ($content as $part) {
             if (is_string($part)) {
-                $parts[] = $part;
-            } elseif (is_array($part) && ($part['type'] ?? '') === 'text' && is_string($part['text'] ?? null)) {
-                $parts[] = (string)$part['text'];
+                if (!$internal($part)) $parts[] = $part;
+            } elseif (is_array($part) && ($part['type'] ?? '') === 'text') {
+                if (is_string($part['text'] ?? null)) {
+                    if (!$internal((string)$part['text'])) $parts[] = (string)$part['text'];
+                } elseif (LongValueSkipper::isMarker($part['text'] ?? null)) {
+                    if ($internal(LongValueSkipper::markerHead($part['text']))) continue;
+                    $parts[] = $heads ? LongValueSkipper::markerHead($part['text']) : self::CLAUDE_LONG_ROW_NOTICE;
+                }
             }
         }
         return trim(implode("\n", $parts));
@@ -1349,7 +1561,123 @@ final class WebChatService
         return ['items' => array_reverse($items), 'nextCursor' => is_string($back) && $back !== '' ? $back : null];
     }
 
-    private static function readCodexPage(string $workspaceId, string $threadId, string $workspacePath, $cursor, int $limit): array
+    /**
+     * Ask for a page of items. A reply frame that is too large (an inline picture) is asked again for fewer items:
+     * the page size, then 10, then 1. When one item is still too large, the result is an empty page with `tooLarge`,
+     * and the caller shows a placeholder, so the page is not empty of any sign.
+     *
+     * @param callable(int,float):array<string,mixed> $once Gives status `frame` when the reply frame was too large. It gets
+     *        the number of items and the seconds that are left for ALL attempts together (CODEX_TOTAL_SECONDS).
+     * @return array<string,mixed>
+     */
+    public static function codexReadWithSmallerPages(callable $once, int $limit, float $totalSeconds = self::CODEX_TOTAL_SECONDS, ?callable $clock = null): array
+    {
+        $limit = max(1, $limit);
+        $clock ??= static fn(): float => microtime(true);
+        $end = $clock() + $totalSeconds;
+        foreach (array_values(array_unique([$limit, min($limit, 10), 1])) as $count) {
+            $left = $end - $clock();
+            if ($left <= 0.05) return ['status' => 'unavailable'];
+            $page = $once($count, $left);
+            if (($page['status'] ?? '') !== 'frame') return $page;
+        }
+        return ['status' => 'ok', 'items' => [], 'nextCursor' => null, 'olderCursor' => null, 'tooLarge' => true];
+    }
+
+    private static function readCodexPage(string $workspaceId, string $threadId, string $workspacePath, $cursor, int $limit, ?string $lastSeen = null): array
+    {
+        $page = self::codexReadWithSmallerPages(
+            static fn(int $count, float $seconds = 4.0): array => self::readCodexPageOnce($workspaceId, $threadId, $workspacePath, $cursor, $count, $lastSeen, $seconds),
+            $limit
+        );
+        if (($page['status'] ?? '') === 'ok' && !isset($page['threadId'])) {
+            $page += ['threadId' => $threadId, 'cwd' => $workspacePath];
+        }
+        return $page;
+    }
+
+    /**
+     * The number of the newest items of an oldest-first list that fit in one page of text (at least 1). Items that are
+     * not messages cost nothing.
+     *
+     * @param list<mixed> $items
+     */
+    public static function codexKeepCount(array $items): int
+    {
+        $bytes = 0;
+        $count = 0;
+        for ($i = count($items) - 1; $i >= 0; $i--) {
+            $entry = $items[$i];
+            $item = is_array($entry) ? (is_array($entry['item'] ?? null) ? $entry['item'] : $entry) : [];
+            $message = self::codexMessage($item);
+            if ($message !== null) {
+                $size = strlen($message['text']);
+                if ($count > 0 && $bytes + $size > self::MAX_PAGE_BYTES) break;
+                $bytes += $size;
+            }
+            $count++;
+        }
+        return max(1, $count);
+    }
+
+    /**
+     * A short mark of one item: its id, its state and the length of its text. An item that goes from running to done, or
+     * a reply that grows, gets another mark. Null when the item has no id or the mark is too long for a cursor.
+     *
+     * @param array<string,mixed> $item
+     */
+    public static function codexItemFingerprint(array $item): ?string
+    {
+        $id = is_string($item['id'] ?? null) ? (string)$item['id'] : '';
+        if ($id === '') return null;
+        $status = is_string($item['status'] ?? null) ? (string)$item['status'] : '';
+        $length = 0;
+        $text = $item['text'] ?? null;
+        if (is_string($text)) $length += strlen($text);
+        elseif (LongValueSkipper::isMarker($text)) $length += (int)($text[LongValueSkipper::MARKER_KEY] ?? 0);
+        if (is_string($item['aggregatedOutput'] ?? null)) $length += strlen((string)$item['aggregatedOutput']);
+        $print = $id . '|' . $status . '|' . $length;
+        return strlen($print) <= 200 ? $print : null;
+    }
+
+    /** The mark of the newest item in one `thread/items/list` page that was asked newest first, or null. */
+    public static function codexNewestFingerprint(array $page): ?string
+    {
+        $first = $page['data'][0] ?? null;
+        if (!is_array($first)) return null;
+        return self::codexItemFingerprint(is_array($first['item'] ?? null) ? $first['item'] : $first);
+    }
+
+    /**
+     * What the check of the newest item says about the item that the last poll saw: `idle` (the same mark), `changed` (the
+     * same item with another state or text) or `newer` (another item, or none could be read).
+     */
+    public static function codexProbeVerdict(string $lastSeen, ?string $newest): string
+    {
+        if ($newest === null) return 'newer';
+        if ($newest === $lastSeen) return 'idle';
+        return self::codexPrintId($newest) === self::codexPrintId($lastSeen) ? 'changed' : 'newer';
+    }
+
+    /** The id inside a mark of an item (the id may hold a bar, so the two last parts are cut off). */
+    public static function codexPrintId(string $print): string
+    {
+        $parts = explode('|', $print);
+        array_pop($parts);
+        array_pop($parts);
+        return implode('|', $parts);
+    }
+
+    /** The id of the newest item in one `thread/items/list` page that was asked newest first, or null. */
+    public static function codexNewestItemId(array $page): ?string
+    {
+        $first = $page['data'][0] ?? null;
+        if (!is_array($first)) return null;
+        $item = is_array($first['item'] ?? null) ? $first['item'] : $first;
+        return is_string($item['id'] ?? null) && $item['id'] !== '' ? (string)$item['id'] : null;
+    }
+
+    private static function readCodexPageOnce(string $workspaceId, string $threadId, string $workspacePath, $cursor, int $limit, ?string $lastSeen = null, float $seconds = 4.0): array
     {
         if ($workspaceId === '' || $threadId === '' || $workspacePath === ''
             || !CodexRemoteRouter::allowed('thread/read', 'client_request')
@@ -1375,7 +1703,7 @@ final class WebChatService
         $client = @stream_socket_client('unix://' . $socket, $errno, $error, 0.5, STREAM_CLIENT_CONNECT);
         if (!is_resource($client)) return ['status' => 'unavailable'];
 
-        $deadline = microtime(true) + 4.0;
+        $deadline = microtime(true) + max(0.2, min(4.0, $seconds));
         try {
             stream_set_blocking($client, false);
             $key = base64_encode(random_bytes(16));
@@ -1392,11 +1720,11 @@ final class WebChatService
             $buffer = substr($buffer, $split);
             if (!CodexRemoteRouter::websocketUpgradeAccepted($headers, $key)) return ['status' => 'unavailable'];
 
-            $fragment = '';
-            $fragmentOpcode = 0;
+            // The reply frames go through a reader that skips pictures, so a large reply costs no memory (#1437).
+            $reader = new CodexReplyReader(self::CODEX_FRAME_BYTES, self::MAX_CLAUDE_SKIP_BYTES);
             $nextId = 1;
             $rpc = static function (string $method, array $params) use (
-                $client, &$buffer, &$fragment, &$fragmentOpcode, &$nextId, $deadline
+                $client, &$buffer, $reader, &$nextId, $deadline
             ): array {
                 $requestId = 'aicli-chat-' . $nextId++;
                 $json = json_encode([
@@ -1411,10 +1739,17 @@ final class WebChatService
                     $deadline
                 )) return ['ok' => false];
                 while (microtime(true) < $deadline) {
-                    $frames = CodexRemoteRouter::decodeWebSocketServerFrames($buffer, $fragment, $fragmentOpcode, 1048576);
-                    if ($frames === null) return ['ok' => false];
-                    foreach ($frames as $frame) {
-                        $decoded = json_decode((string)($frame['payload'] ?? ''), true);
+                    if ($buffer !== '') {
+                        $reader->feed($buffer);
+                        $buffer = '';
+                    }
+                    // A reply over the limit of its length, or one that holds no readable JSON object, is asked again for
+                    // fewer items. A broken frame is not.
+                    if ($reader->failure() !== null) {
+                        return ['ok' => false, 'frame' => in_array($reader->failure(), [CodexReplyReader::TOO_LARGE, CodexReplyReader::UNDECODABLE], true)];
+                    }
+                    foreach ($reader->takeMessages() as $frame) {
+                        $decoded = $frame['json'];
                         if (!is_array($decoded) || ($decoded['id'] ?? null) !== $requestId) continue;
                         if (isset($decoded['error']) && is_array($decoded['error'])) {
                             return ['ok' => false, 'error' => $decoded['error']];
@@ -1427,7 +1762,8 @@ final class WebChatService
                     if (is_string($chunk) && $chunk !== '') $buffer .= $chunk;
                     else usleep(20000);
                 }
-                return ['ok' => false];
+                // The time ended while a frame was partly read: the reply is too big to read in time, so ask for fewer items.
+                return ['ok' => false, 'frame' => $reader->partial()];
             };
 
             $initialized = $rpc('initialize', [
@@ -1449,6 +1785,34 @@ final class WebChatService
                 return ['status' => 'refused'];
             }
 
+            $refreshFrom = null;
+            if ($lastSeen !== null && is_string($cursor) && $cursor !== '') {
+                $probe = $rpc('thread/items/list', ['threadId' => $threadId, 'limit' => 1, 'sortDirection' => 'desc']);
+                if (!empty($probe['ok'])) {
+                    $verdict = self::codexProbeVerdict($lastSeen, self::codexNewestFingerprint(is_array($probe['result'] ?? null) ? $probe['result'] : []));
+                    if ($verdict === 'idle') {
+                        return ['status' => 'ok', 'threadId' => $threadId, 'cwd' => $workspacePath, 'items' => [], 'nextCursor' => null, 'idle' => true];
+                    }
+                    // The item that the last poll saw may have changed (it ended, or its reply grew), and a read forward from
+                    // the cursor would not show it again. Read the newest items; they are used when they hold that item.
+                    $refreshFrom = $lastSeen;
+                }
+            }
+            if ($refreshFrom !== null) {
+                $fresh = $rpc('thread/items/list', self::codexItemsListParams($threadId, $limit, null));
+                if (empty($fresh['ok'])) return !empty($fresh['frame']) ? ['status' => 'frame'] : ['status' => 'unavailable'];
+                $freshPage = is_array($fresh['result'] ?? null) ? $fresh['result'] : [];
+                $wanted = self::codexPrintId($refreshFrom);
+                $holds = false;
+                foreach (is_array($freshPage['data'] ?? null) ? $freshPage['data'] : [] as $entry) {
+                    $one = is_array($entry) ? (is_array($entry['item'] ?? null) ? $entry['item'] : $entry) : [];
+                    if (($one['id'] ?? null) === $wanted) { $holds = true; break; }
+                }
+                if ($holds) {
+                    return ['status' => 'ok', 'threadId' => $threadId, 'cwd' => $workspacePath, 'refresh' => true, 'olderCursor' => null]
+                        + self::codexPageFromList($freshPage, true);
+                }
+            }
             $before = is_array($cursor) && ($cursor['type'] ?? '') === 'before' && is_string($cursor['cursor'] ?? null) && $cursor['cursor'] !== '';
             $params = self::codexItemsListParams($threadId, $limit, ($before || $cursor === null) ? null : $cursor);
             if ($before) {
@@ -1466,7 +1830,7 @@ final class WebChatService
                 $params['cursor'] = $cursor;
             }
             $itemsRead = $rpc('thread/items/list', $params);
-            if (empty($itemsRead['ok'])) return ['status' => 'unavailable'];
+            if (empty($itemsRead['ok'])) return !empty($itemsRead['frame']) ? ['status' => 'frame'] : ['status' => 'unavailable'];
             $page = is_array($itemsRead['result'] ?? null) ? $itemsRead['result'] : [];
             $newestFirst = $cursor === null || $before;
             $list = self::codexPageFromList($page, $newestFirst);
@@ -1529,6 +1893,8 @@ final class WebChatService
             $before = $value['before'] ?? null;
             if ($before !== null && !is_string($before)) return false;
             if (is_string($before) && strlen($before) > 1500) return false;
+            $last = $value['last'] ?? null;
+            if ($last !== null && (!is_string($last) || strlen($last) > 200)) return false;
         }
         if ($source === 'opencode2') {
             $position = $value['position'] ?? null;
@@ -1539,6 +1905,8 @@ final class WebChatService
         if ($source === 'claude') {
             $before = $value['before'] ?? null;
             if ($before !== null && (!is_int($before) || $before < 0)) return false;
+            $scan = $value['scan'] ?? null;
+            if ($scan !== null && (!is_int($scan) || $scan < 0)) return false;
         }
         if ($source === 'acp') {
             $position = $value['position'] ?? null;

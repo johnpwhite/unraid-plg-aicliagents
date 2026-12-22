@@ -219,6 +219,7 @@ final class ProtectionChangeRecorder {
         'file_editor_enabled'           => 'File editor',
         'upload_enabled'                => 'Upload',
         'webchat_enabled'               => 'Chat view',
+        'phone_full_screen'             => 'Full screen on a phone',
         'favourites_enabled'            => 'Favourites',
         'workspace_bundle_enabled'      => 'Workspace export and import',
         'backup_enabled'                => 'Home backup',

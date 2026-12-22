@@ -752,7 +752,7 @@ class SpawnService
      * checked. The run switch (`run_enabled`) replaces the sub-agent switch. No agent tool calls this method.
      *
      * $p keys are the keys of spawn() (agentId, name, path, model, effort, task, taskTitle, autoClose, maxMinutes).
-     * $run keys: runId (required), label (the caller script label), readOnly (bool), unattended (bool, only for a
+     * $run keys: onWorkspaceCreated (optional callable(string $workspaceId), called when the workspace exists and before its agent starts), runId (required), label (the caller script label), readOnly (bool), unattended (bool, only for a
      * run that a person approved), mode ('read-only' or 'may-change'), script (path), key.
      *
      * @param array<string,mixed> $p
@@ -1173,6 +1173,10 @@ class SpawnService
                 return ['error' => ($lockBusy ? 'The workspace list is busy with another save, so this change was not saved. Retry in a moment.' : (ConfigService::lastWorkspaceSaveMessage() ?? 'Could not save the sub-agent workspace.')) . ' ' . self::undoWithoutRecord($id, $madeWorktree)];
             }
             $recordSaved = true;
+            // #1435: a script run names its workspace in its own record now, before the agent can start and report.
+            if ($isRun && is_callable($run['onWorkspaceCreated'] ?? null)) {
+                try { ($run['onWorkspaceCreated'])($id); } catch (\Throwable $e) { /* the report check accepts the workspace by its own record */ }
+            }
             $savedCapabilities = AgentLaunchProfile::savedCapabilitiesForSpawn(
                 $agentId, $model, $effort, $unattended, $readOnly, $profile, $promptMode
             );
@@ -2402,6 +2406,10 @@ class SpawnService
                 && ProcessManager::isRunning($id)) {
                 return ['workspaceId' => $id, 'name' => $name, 'started' => false, 'alreadyRunning' => true];
             }
+            // The workspace of a script run that reported has no launch files left. It is not started again (the browser path has the same rule).
+            // A live session may still be attached.
+            $refusal = AgentRunService::restartRefusal($id, true);
+            if ($refusal !== null) return ['error' => $refusal, 'workspaceId' => $id];
             AutoLaunchSuppression::clear($id);
             $r = self::startWorkspaceProcess($id, $path, $agentId);
             if (empty($r['ok'])) {
@@ -2636,7 +2644,7 @@ class SpawnService
      *
      * @return array{resultFile:string,report:array<string,mixed>}|array{error:string}
      */
-    public static function recordRunReport(string $workspaceId, string $runId, string $status, string $summary, int $at): array
+    public static function recordRunReport(string $workspaceId, string $runId, string $status, string $summary, int $at, ?int $keepOpenHours = null): array
     {
         if (!in_array($status, ['done', 'failed', 'blocked', 'timed_out'], true)) return ['error' => 'The run report status is not valid.'];
         $record = self::findRecord($workspaceId);
@@ -2655,6 +2663,8 @@ class SpawnService
             return ['error' => 'This run already has a report.'];
         }
         $report = ['status' => $status, 'summary' => $summary, 'at' => $at];
+        // The keep-open hours of the time of the report: a later change of the setting does not move the end of this stay.
+        if ($keepOpenHours !== null) $report['keepOpenHours'] = $keepOpenHours;
         $dir = rtrim((string)($record['path'] ?? ''), '/') . '/' . self::TASK_DIR;
         if (!$private) {
             $json = json_encode($report + ['workspaceId' => $workspaceId, 'taskTitle' => (string)($record['spawn']['task_title'] ?? '')], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);

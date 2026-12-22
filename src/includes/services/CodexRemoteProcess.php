@@ -39,6 +39,12 @@ final class CodexRemoteProcess {
     public static $workspaceSpawnForTests = null;
     /** @var (callable(string,array<string,string>,string):bool)|null */
     public static $workspaceReadyProbeForTests = null;
+    /** @var string|null test seam: a script in place of scripts/agent-tmp.sh */
+    public static ?string $agentTmpHelperForTests = null;
+    /** @var float|null test seam: the time limit of the helper in seconds */
+    public static ?float $agentTmpSecondsForTests = null;
+    /** The time limit of agent-tmp.sh codex. Its own boot probe stops after 3 seconds. */
+    public const AGENT_TMP_SECONDS = 5.0;
     public static ?string $controlDirForTests = null;
     public static ?string $workspaceSocketDirForTests = null;
     /** Test seam for the Codex daemon folder (production: /tmp/codex-daemon-<euid>). */
@@ -108,7 +114,7 @@ final class CodexRemoteProcess {
 
     /** The fixed environment of the app-server and of the proxy. No other variable crosses over from the caller. */
     public static function serverEnv(string $user): array {
-        return [
+        $env = [
             'HOME' => self::pluginHome($user),
             'CODEX_HOME' => self::codexHome($user),
             'PATH' => '/usr/local/emhttp/plugins/unraid-aicliagents/bin:/usr/local/bin:/usr/bin:/bin',
@@ -116,6 +122,11 @@ final class CodexRemoteProcess {
             // AGENT_TIMEZONE.md: the history server, the router and the probes share one zone.
             'TZ' => TimezoneService::effective(),
         ];
+        // #1433: the private temporary folder is set here once. The proxy bin/codex then finds a TMPDIR that is not /tmp
+        // and runs no helper of its own: the readiness probe (2 seconds) cannot wait for it.
+        $tmp = self::agentTmpFolder();
+        if ($tmp !== null) $env['TMPDIR'] = $tmp;
+        return $env;
     }
 
     // ---- process identity ------------------------------------------------------------
@@ -183,15 +194,79 @@ final class CodexRemoteProcess {
         return false;
     }
 
-    /** Match either the versioned executable or the plugin's Bash wrapper invocation. */
+    /**
+     * Match what the history server shows in its life (#1433, review 2.1): the proxy bin/codex replaces itself, so the
+     * command line is first the Bash wrapper, then the plugin's own node with the plugin's Codex entry, then (after the
+     * Codex launcher runs execve) the versioned executable. This check decides what the plugin may signal: nothing wider.
+     */
     private static function isPluginCodexProcess(array $args): bool {
+        // spawn() starts the server through setsid, which keeps the PID and then execs the proxy. Until that exec the command
+        // line starts with setsid. Only the exact setsid paths of spawn() are skipped, and the next word must be the proxy itself.
+        if (in_array($args[0] ?? '', ['/usr/bin/setsid', '/bin/setsid'], true)) {
+            return ($args[1] ?? '') === self::codexBinary() && self::isPluginCodexBinary((string)$args[1]);
+        }
         $binary = (string)($args[0] ?? '');
         if (self::isPluginCodexBinary($binary)) return true;
         $wrapper = (string)($args[1] ?? '');
-        return basename($binary) === 'bash'
+        if (basename($binary) === 'bash'
             && $wrapper === self::codexBinary()
             && self::isPluginCodexBinary($wrapper)
-            && str_starts_with($wrapper, rtrim(dirname(self::codexBinary(), 2), '/') . '/bin/');
+            && str_starts_with($wrapper, rtrim(dirname(self::codexBinary(), 2), '/') . '/bin/')) return true;
+        // node [flags] entry: the flags must be exactly the flags that the proxy read from the first line of the entry.
+        for ($i = 1; $i < min(count($args), 10); $i++) {
+            if (self::isPluginNodeEntry($binary, (string)$args[$i])) {
+                $flags = self::entryNodeFlags((string)$args[$i]);
+                return $flags !== null && array_slice($args, 1, $i - 1) === $flags;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The flags that the proxy bin/codex passes to node for this entry (runtime.sh reads the same first line): [] when there is
+     * no #! line, the words after node or nodejs (also after env [-S]), and null when another interpreter is named (the proxy then
+     * runs the entry itself, not through node).
+     * @return list<string>|null
+     */
+    private static function entryNodeFlags(string $entry): ?array {
+        $real = @realpath($entry);
+        $h = $real !== false ? @fopen($real, 'rb') : false;
+        if ($h === false) return null;
+        $line = (string)fgets($h, 1024);
+        fclose($h);
+        $line = rtrim($line, "\r\n");
+        if (!str_starts_with($line, '#!')) return [];
+        $words = preg_split('/\s+/', trim(substr($line, 2)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if ($words === []) return [];
+        $interp = basename($words[0]);
+        $rest = array_slice($words, 1);
+        if ($interp === 'env') {
+            $interp = ''; $rest = [];
+            for ($i = 1; $i < count($words); $i++) {
+                $w = $words[$i];
+                if (in_array($w, ['-u', '-C', '--unset', '--chdir'], true)) { $i++; continue; }
+                if ($w[0] === '-' || str_contains($w, '=')) continue;
+                $interp = basename($w); $rest = array_slice($words, $i + 1); break;
+            }
+        }
+        return in_array($interp, ['node', 'nodejs'], true) ? array_values($rest) : null;
+    }
+
+    /**
+     * The plugin's own node (absolute path, same real path as <plugin>/bin/node) with the plugin's own Codex entry
+     * (absolute path whose real path is a codex.js below <plugin>/agents/ inside a codex-cli folder). Both by real path:
+     * a link out of the plugin, a foreign script, another agent's script or a relative word never matches.
+     */
+    private static function isPluginNodeEntry(string $node, string $entry): bool {
+        if ($node === '' || $entry === '' || $node[0] !== '/' || $entry[0] !== '/' || str_contains($node . $entry, "\0")) return false;
+        $pluginRoot = rtrim(dirname(self::codexBinary(), 2), '/');
+        $pluginNode = @realpath($pluginRoot . '/bin/node');
+        $realNode = @realpath($node);
+        if ($pluginNode === false || $realNode === false || $realNode !== $pluginNode) return false;
+        $agents = @realpath($pluginRoot . '/agents');
+        $realEntry = @realpath($entry);
+        if ($agents === false || $realEntry === false || !str_starts_with($realEntry, $agents . '/')) return false;
+        return basename($realEntry) === 'codex.js' && str_contains(substr($realEntry, strlen($agents)), '/codex-cli/');
     }
 
     /** The control path and any real path named by its symlink. Keep the control path even when it is a symlink. */
@@ -977,6 +1052,7 @@ final class CodexRemoteProcess {
         $why = self::blockedReason();
         if ($why !== null) return ['ok' => false, 'started' => false, 'message' => $why];
         $dir = self::ensureControlDir();
+        self::agentTmpFolder(); // #1433: before the lock, see ensureWorkspace()
         $busy = false;
         $result = FileLock::run($dir . '/ctl.lock', 5.0, static function () use ($user): array {
             $again = self::blockedReason();
@@ -1045,6 +1121,11 @@ final class CodexRemoteProcess {
         if ($why !== null) return ['ok' => false, 'started' => false, 'message' => $why];
         $dir = self::ensureControlDir();
         $envPath = $envPath !== null && $envPath !== '' ? $envPath : $cwd;
+        // #1433: look up the private temporary folder before the lock. The helper can take up to 5 seconds; inside the lock
+        // it would hold every other start. $deadline is an absolute time that the caller set, so this call still counts
+        // against it. The recovery pass (CodexRemoteService::recoverMissingWorkspaceServers) therefore asks once BEFORE it
+        // sets its deadline; this call then finds the answer in the cache and costs nothing.
+        self::agentTmpFolder();
         $busy = false;
         // $deadline (microtime) bounds the whole call: the lock wait, the stop of an old server, the readiness wait and the cleanup stop.
         $lockWait = $deadline === null ? 5.0 : max(0.0, min(5.0, $deadline - self::now()));
@@ -1153,10 +1234,97 @@ final class CodexRemoteProcess {
         return ['sandbox' => $sandbox, 'approval' => $approval];
     }
 
+    /** @var array{key:string,at:float,dir:?string}|null the last answer of the helper (one run serves a minute) */
+    private static ?array $agentTmpCache = null;
+    /** How long one answer of agent-tmp.sh codex is used again, in seconds. */
+    public const AGENT_TMP_CACHE_SECONDS = 60.0;
+
+    /**
+     * #1433: set only for the two starts that go through the proxy bin/codex (the readiness probe and the history server). The proxy
+     * then runs no helper of its own, also when the lookup here failed: the probe allows 2 seconds and the helper up to 5. The
+     * proxy unsets it before it runs Codex, so no agent tool sees it. Never part of serverEnv, which also reaches the native binary.
+     */
+    public const AGENT_TMP_MARKER = 'AICLI_AGENT_TMP_CHECKED';
+
+    /** @var list<resource> helpers that did not end after the kill; PHP closes them (and waits) only at the end of the process */
+    // @phpstan-ignore-next-line Only written on purpose: keeping the handle is what stops PHP from waiting for the child.
+    private static array $unreapedHelpers = [];
+
+    public static function resetAgentTmpCache(): void { self::$agentTmpCache = null; }
+
+    /**
+     * #1433 (GitHub PR #56 by Joly0): the private temporary folder of scripts/agent-tmp.sh codex for the account that runs
+     * PHP, or null. Codex warns when its home lies under the temporary folder of the host, and every agent home is under /tmp.
+     * One run of the helper serves a minute (a failure too, so a hung helper costs its limit once, not at each call). A
+     * folder that is gone is looked up again. The callers that hold the control lock call this before they take it.
+     */
+    public static function agentTmpFolder(): ?string {
+        $helper = self::$agentTmpHelperForTests ?? dirname(__DIR__, 2) . '/scripts/agent-tmp.sh';
+        $key = $helper . '|' . (string)getenv('AICLI_STATE_ROOT') . '|' . (string)getenv('AICLI_FLASH_ROOT');
+        $now = microtime(true);
+        $c = self::$agentTmpCache;
+        if ($c !== null && $c['key'] === $key && ($now - $c['at']) < self::AGENT_TMP_CACHE_SECONDS && ($c['dir'] === null || is_dir($c['dir']))) {
+            return $c['dir'];
+        }
+        $dir = is_file($helper) ? self::runAgentTmpHelper($helper) : null;
+        self::$agentTmpCache = ['key' => $key, 'at' => microtime(true), 'dir' => $dir];
+        return $dir;
+    }
+
+    /** Run the helper with a time limit and read one absolute, existing folder from it. */
+    private static function runAgentTmpHelper(string $helper): ?string {
+        $limit = self::$agentTmpSecondsForTests ?? self::AGENT_TMP_SECONDS;
+        $proc = @proc_open(['/bin/bash', $helper, 'codex'], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'a']], $io);
+        if (!is_resource($proc)) return null;
+        stream_set_blocking($io[1], false);
+        $out = '';
+        $deadline = microtime(true) + $limit;
+        $done = false;
+        while (microtime(true) < $deadline) {
+            $chunk = fread($io[1], 4096);
+            if (is_string($chunk) && $chunk !== '') $out .= $chunk;
+            if (strlen($out) > 4096) break;
+            if (feof($io[1])) { $done = true; break; }
+            $r = [$io[1]]; $w = null; $x = null;
+            @stream_select($r, $w, $x, 0, 50000);
+        }
+        fclose($io[1]);
+        if (!$done) {
+            @proc_terminate($proc, 9);
+            // proc_close waits for the child; a helper that hangs on a mount can stay in the kernel after the kill. Wait 0.5 second at
+            // most, then keep the handle (PHP closes it at the end of the process) so this call returns in time.
+            $end = microtime(true) + 0.5;
+            while (microtime(true) < $end && proc_get_status($proc)['running']) usleep(20000);
+            if (proc_get_status($proc)['running']) self::$unreapedHelpers[] = $proc; else proc_close($proc);
+            return null;
+        }
+        if (proc_close($proc) !== 0) return null;
+        $tmp = rtrim($out, "\n");
+        if ($tmp === '' || $tmp[0] !== '/' || str_contains($tmp, "\n") || str_contains($tmp, "\0") || !is_dir($tmp)) return null;
+        return $tmp;
+    }
+
+    /**
+     * A TMPDIR of '', unset or /tmp gets the private folder; a TMPDIR that the person set stays. On any problem the
+     * environment is returned as it was, so a start never fails or waits long because of this. Only TMPDIR can change.
+     * @param array<string,string> $env
+     * @return array<string,string>
+     */
+    public static function withAgentTmp(array $env): array {
+        $current = rtrim((string)($env['TMPDIR'] ?? ''), '/');
+        if ($current !== '' && $current !== '/tmp') return $env;
+        $dir = self::agentTmpFolder();
+        if ($dir !== null) $env['TMPDIR'] = $dir;
+        return $env;
+    }
+
     private static function spawnWorkspace(string $binary, array $env, string $log, string $cwd, string $socket, string $sandbox = self::DEFAULT_SANDBOX, string $approval = self::DEFAULT_APPROVAL): ?int {
         $setsid = is_executable('/usr/bin/setsid') ? '/usr/bin/setsid' : (is_executable('/bin/setsid') ? '/bin/setsid' : null);
         $cmd = $setsid !== null ? [$setsid] : [];
         array_push($cmd, ...self::workspaceServerCommand($binary, $socket, $sandbox, $approval));
+        // The server does not start from the run script. Resolve the folder before the spawn, so the command, the
+        // tracked pid and every other variable stay as they are.
+        $env = self::withAgentTmp($env);
         $old = umask(077);
         $pipes = [];
         $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $cwd, $env);
@@ -1391,6 +1559,7 @@ final class CodexRemoteProcess {
     private static function probeReady(string $bin, array $env): bool {
         if (self::$readyProbeForTests !== null) return (bool)(self::$readyProbeForTests)($bin, $env);
         $pipes = [];
+        $env[self::AGENT_TMP_MARKER] = '1';
         $proc = @proc_open([$bin, 'app-server', 'proxy', '--sock', self::historySocket()], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/', $env);
         if (!is_resource($proc)) return false;
         $deadline = microtime(true) + 2.0;
@@ -1414,6 +1583,7 @@ final class CodexRemoteProcess {
         $cmd = ($setsid !== null ? [$setsid] : []);
         // Self-update is off (the plugin owns the Codex version): the same -c override that the workspaces use.
         array_push($cmd, $bin, '-c', 'check_for_update_on_startup=false', 'app-server', '--listen', 'unix://' . self::historySocket());
+        $env[self::AGENT_TMP_MARKER] = '1';
         $old = umask(077);
         $pipes = [];
         $proc = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, self::pluginHomeFromEnv($env), $env);

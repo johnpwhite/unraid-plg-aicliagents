@@ -2263,6 +2263,14 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <?=aicli_help_panel('webchat-enabled')?>
                         </dd>
+                        <dt>Open workspaces in full screen on a phone <?=aicli_help_btn('phone-full-screen', 'Open workspaces in full screen on a phone')?></dt>
+                        <dd>
+                            <select name="phone_full_screen" aria-label="Open workspaces in full screen on a phone" data-testid="phone-full-screen" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['phone_full_screen'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['phone_full_screen'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('phone-full-screen')?>
+                        </dd>
                         <dt>Upload files and paste images <?=aicli_help_btn('upload-enabled', 'Upload files and paste images')?></dt>
                         <dd>
                             <select name="upload_enabled" aria-label="Upload files and paste images" style="width: 100%;" <?=$autoSave?>>

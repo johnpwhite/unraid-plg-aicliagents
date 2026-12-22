@@ -620,10 +620,11 @@ create_proxy() {
     local wrapper_tmp="$wrapper.tmp.$$"
     local target="$EMHTTP_DEST/agents/$pkg_path"
     local bin_dest="$BIN_DEST"
+    local emhttp_dest="$EMHTTP_DEST"
     local alt_target=""
     [ -n "$alt_path" ] && alt_target="$EMHTTP_DEST/agents/$alt_path"
 
-    cat <<'PROXYEOF' | sed -e "s|__BIN_DEST__|${bin_dest}|g" -e "s|__TARGET__|${target}|g" -e "s|__CMD__|${cmd}|g" -e "s|__PKG_PATH__|${pkg_path}|g" -e "s|__ALT_TARGET__|${alt_target}|g" > "$wrapper_tmp"
+    cat <<'PROXYEOF' | sed -e "s|__BIN_DEST__|${bin_dest}|g" -e "s|__TARGET__|${target}|g" -e "s|__CMD__|${cmd}|g" -e "s|__PKG_PATH__|${pkg_path}|g" -e "s|__ALT_TARGET__|${alt_target}|g" -e "s|__EMHTTP_DEST__|${emhttp_dest}|g" > "$wrapper_tmp"
 #!/bin/bash
 # AICliAgents Proxy Wrapper for __CMD__
 # The entry point is baked at plugin-install time, but npm packages occasionally
@@ -634,6 +635,24 @@ export PATH="__BIN_DEST__:$PATH"
 NODE="__BIN_DEST__/node"
 TARGET="__TARGET__"
 ALT_TARGET="__ALT_TARGET__"
+# #1433 (GitHub PR #56): Codex warns when its home is under the temporary folder of the host, and every
+# agent home here is under /tmp. A Codex that starts outside the workspace shell gets a private temporary
+# folder instead. A TMPDIR that the person set stays. The helper never fails the start: on any problem
+# the proxy leaves TMPDIR as it was. The path goes through the plugin folder, so it names the active generation.
+# The plugin sets AICLI_AGENT_TMP_CHECKED=1 for its own readiness probe and history server: it has looked up the folder
+# itself (or failed within its own limit), so the helper must not run again here (the probe allows 2 seconds, the helper 5).
+# The marker never reaches Codex or its tools.
+if [ "__CMD__" = codex ]; then
+    if [ -z "${AICLI_AGENT_TMP_CHECKED:-}" ]; then
+        case "${TMPDIR:-/tmp}" in
+            /tmp|/tmp/)
+                codex_tmp=$(timeout -k 1 5 /bin/bash "__EMHTTP_DEST__/src/scripts/agent-tmp.sh" codex 2>/dev/null </dev/null) || codex_tmp=""
+                case "$codex_tmp" in /*) [ -d "$codex_tmp" ] && export TMPDIR="$codex_tmp" ;; esac
+                unset codex_tmp ;;
+        esac
+    fi
+    unset AICLI_AGENT_TMP_CHECKED
+fi
 # A kept version from before a package move has only the old entry point (pi-coder, #957).
 if [ ! -e "$TARGET" ] && [ -n "$ALT_TARGET" ] && [ -e "$ALT_TARGET" ]; then TARGET="$ALT_TARGET"; fi
 
@@ -657,10 +676,43 @@ elif [ -f "$TARGET" ] && head -c 4 "$TARGET" 2>/dev/null | grep -q 'ELF'; then
     # ELF binary
     "$TARGET" "$@"
 elif [ -e "$TARGET" ]; then
-    # Script or symlink - try native execution first, fallback to node
-    if ! "$TARGET" "$@" 2>/dev/null; then
-        "$NODE" "$TARGET" "$@"
-    fi
+    # Script or link (the double run of the proxy, #1438). The FILE decides how it runs, never the exit code, so
+    # the entry runs exactly once, with its own error output, exit code, input and signals (exec).
+    #   - a first line that names node (node, nodejs, env node, env -S node --flag): the plugin's own node, with the flags of that line;
+    #   - another first line and the execute right: run directly;
+    #   - no first line of that kind, or no execute right: node.
+    REAL=$(readlink -f -- "$TARGET" 2>/dev/null) || REAL=""
+    [ -n "$REAL" ] || REAL="$TARGET"
+    FIRST=""
+    { IFS= read -r FIRST; } < "$REAL" 2>/dev/null || true
+    FIRST="${FIRST%$'\r'}"
+    RUN_WITH=node
+    NODE_FLAGS=()
+    case "$FIRST" in
+        '#!'*)
+            read -ra SHEBANG <<< "${FIRST#\#!}"
+            INTERP="${SHEBANG[0]##*/}"
+            REST=("${SHEBANG[@]:1}")
+            if [ "$INTERP" = env ]; then
+                INTERP=""; REST=(); SKIP=0
+                for ((i = 1; i < ${#SHEBANG[@]}; i++)); do
+                    word="${SHEBANG[i]}"
+                    if [ "$SKIP" = 1 ]; then SKIP=0; continue; fi
+                    case "$word" in
+                        -u|-C|--unset|--chdir) SKIP=1; continue ;;
+                        -*|*=*) continue ;;
+                    esac
+                    INTERP="${word##*/}"; REST=("${SHEBANG[@]:i+1}"); break
+                done
+            fi
+            case "$INTERP" in
+                node|nodejs) NODE_FLAGS=("${REST[@]}") ;;
+                '') ;;
+                *) [ -x "$REAL" ] && RUN_WITH=direct ;;
+            esac ;;
+    esac
+    if [ "$RUN_WITH" = direct ]; then exec "$TARGET" "$@"; fi
+    exec "$NODE" "${NODE_FLAGS[@]}" "$TARGET" "$@"
 else
     echo "AICliAgents: '__CMD__' entry point not found at $TARGET — is the agent installed?" >&2
     exit 127

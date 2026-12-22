@@ -170,6 +170,13 @@ final class FeatureSwitches {
             'actions' => [], 'prefixes' => ['chat_'], 'except' => [],
             'tools' => [],
             'desc' => 'Chat view: open a workspace as a chat page that works on a phone. 1 is on, 0 is off (default). Off hides Open chat, refuses the chat actions and types no queued chat message. Changes only on the Settings page, Workspace tools — an agent cannot change it.'],
+        // WEB_CHAT_CALM_LAYOUT.md (John, 22 Dec 2026): a display preference, not a protection. The phone keeps its own choice in the browser; this is the server default.
+        'phonefs' => ['key' => 'phone_full_screen', 'default' => '1', 'new' => true,
+            'label' => 'Full screen on a phone', 'title' => 'Open workspaces in full screen on a phone',
+            'card' => 'workspace-tools', 'cardTitle' => 'Workspace tools', 'help' => 'phone-full-screen',
+            'file' => 'includes/ui/ManagerConfigTab.php', 'row' => 'name="phone_full_screen"',
+            'actions' => [], 'tools' => [],
+            'desc' => 'Open workspaces in full screen on a phone: a phone opens Chat and Terminal over the Unraid menus. 1 is on (default), 0 is off. The arrows in the top line change it for one phone. Only shows when the chat view is on. Changes only on the Settings page, Workspace tools — an agent cannot change it.'],
         'favourites' => ['key' => 'favourites_enabled', 'default' => '1', 'new' => true,
             'label' => 'Favourites', 'title' => 'Keep favourite workspaces',
             'card' => 'workspace-tools', 'cardTitle' => 'Workspace tools', 'help' => 'favourites-enabled',

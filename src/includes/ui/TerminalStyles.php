@@ -29,6 +29,17 @@
    Unraid's fixed side menu instead (--aicli-content-left, measured by
    aicli-content-box.js; 0px on the top-menu themes, so nothing moves there). */
 #aicliagents-root { margin-left: var(--aicli-content-left, 0px) !important; margin-right: var(--aicli-content-right, 0px) !important; width: calc(100% - var(--aicli-content-left, 0px) - var(--aicli-content-right, 0px)) !important; }
+/* Full screen (WEB_CHAT_CALM_LAYOUT.md): the workspace uses the whole root, edge to edge, at every width. No frame, no padding, no
+   round corners and no shadow around it. The safe area stays with the top line and the message box. TerminalScripts.php sets the mark. */
+#aicliagents-root[data-aicli-fullscreen="1"],
+#aicliagents-root[data-aicli-fullscreen="1"] > .aicli-ui,
+#aicliagents-root[data-aicli-fullscreen="1"] > .aicli-ui > div {
+    padding: 0 !important; margin: 0 !important; border: none !important; border-radius: 0 !important; box-shadow: none !important; outline: none !important;
+}
+#aicliagents-root[data-aicli-fullscreen="1"] > .aicli-ui, #aicliagents-root[data-aicli-fullscreen="1"] > .aicli-ui > div { width: 100% !important; max-width: none !important; }
+/* The workspace panel itself has an 8 px margin, round corners and a shadow (terminalStyles.ts, viewport). */
+#aicliagents-root[data-aicli-fullscreen="1"] [data-testid="workspace-chat-view"] { border-radius: 0 !important; }
+#aicliagents-root[data-aicli-fullscreen="1"] .aicli-viewport { margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
 /* SIDEBAR_THEME_LAYOUT.md (2026-09-29): a hovered side menu entry widens into its
    label bar over the page, but #menu is a stacking context at z-index 2000, below
    the drawer (1000000) and its pull tab (1000001). Raise the menu ONLY while the

@@ -426,6 +426,9 @@ HTML,
     'webchat-enabled' => <<<'HTML'
 <p>Lets you open a workspace as a chat page that works well on a phone. Choose <b>Open chat</b> in the workspace menu. Off hides Open chat and refuses the chat page. Messages that wait in the chat queue are kept and are not typed while it is off.</p>
 HTML,
+    'phone-full-screen' => <<<'HTML'
+<p>A phone opens Chat and Terminal over the Unraid menus, so the screen is all for the workspace. The arrows in the top line of a workspace go back to the Unraid page and forward again. Each phone remembers its own choice. A desktop always starts in the Unraid page. This shows only when Chat view is on.</p>
+HTML,
     'upload-enabled' => <<<'HTML'
 <p>Lets you send a file to a workspace, or paste an image into it. Off refuses uploads and hides the upload buttons. The size limit is in General.</p>
 HTML,

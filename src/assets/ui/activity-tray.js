@@ -611,6 +611,9 @@
         + '.wrap.open { display: flex; flex-direction: column; align-items: flex-end; }'
         + '.wrap { position: fixed; bottom: 48px; right: calc(14px + var(--aicli-content-right, 0px)); z-index: 10003;'
         + '  font-family: clear-sans, sans-serif; font-size: 12px; color: var(--text-color, #e0e0e0); }'
+        // A pinned (full screen) terminal root is its own layer at 10001. While a drawer, the Notebook or the temporary terminal is open
+        // inside it, the page sets this attribute and the closed pill goes under the root, so it does not lie over them.
+        + ':host([data-under-root="1"]) .wrap:not(.open) { z-index: 10000; }'
         + '.pill { display: flex; align-items: center; gap: 7px; cursor: pointer; user-select: none;'
         + '  padding: 7px 14px; border-radius: 16px; border: 1px solid var(--border-color, #444);'
         + '  background: var(--title-header-background-color, #1c1b1b); color: var(--text-color, #e0e0e0);'

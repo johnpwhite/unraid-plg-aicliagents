@@ -68,7 +68,7 @@ HTML,
 <p>A run that may change things waits for your approval. With no answer in this time, the run ends and starts nothing.</p>
 HTML,
     'run-time-limit' => <<<'HTML'
-<p>After this many minutes without a report, the plugin sends one fixed message to the agent. The message asks it to stop, write or update .aicli-task/HANDOVER.md with what it did, what is left and where it stopped, then wait. The Activity tray lets you open the workspace, extend it for one more equal period, or close it. A script can set its own time limit in its Authorised scripts entry. An empty entry value uses this server limit.</p>
+<p>After this many minutes without a report, the plugin sends one fixed message to the agent. For a run that may change files, the message asks it to stop, to write or update .aicli-task/HANDOVER.md, and then to wait. The file says what it did, what is left and where it stopped. A read-only run cannot write a file. Its message asks the agent to report what it has, or why it is blocked, and then to wait. The Activity tray lets you open the workspace, extend it for one more equal period, or close it. A script can set its own time limit in its Authorised scripts entry. An empty entry value uses this server limit.</p>
 HTML,
     'run-entry-time-limit' => <<<'HTML'
 <p>Enter 1 to 1440 minutes for this script. Leave this field empty to use the server time limit.</p>

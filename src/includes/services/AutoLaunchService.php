@@ -337,6 +337,11 @@ class AutoLaunchService
                 // R-C2: select by the AGENT-LEVEL flag. Every workspace whose
                 // agent has auto-launch enabled is (re)launched, regardless of any
                 // legacy per-workspace flag — that is the agent-level intent.
+                // #1436: the launch files of a run that ended are removed and its run record is gone after a restart. Nothing starts it again.
+                if (AgentRunService::runEnded(is_array($session) ? $session : [])) {
+                    $skipped++;
+                    continue;
+                }
                 $config = ConfigService::getAgentAutoLaunch($agentId);
                 if (!$config['autoLaunch'] && !$resumePreviouslyRunning) {
                     $skipped++;
@@ -560,6 +565,11 @@ class AutoLaunchService
             if ($sid === '' || $agentId === '' || $path === '') continue;
             $savedIds[$sid] = true;
 
+            // #1436: the workspace of a run that ended is never started again, and never arms a grace timer.
+            if (AgentRunService::runEnded(is_array($session) ? $session : [])) {
+                unset($state[$sid]);
+                continue;
+            }
             $config = ConfigService::getAgentAutoLaunch($agentId);
             // Fix 2026-09-12: a suppressed workspace was closed on purpose —
             // never arm a grace timer or count a "failure" for it, exactly

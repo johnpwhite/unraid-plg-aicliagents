@@ -6,62 +6,152 @@
 
 ## In plain words
 
-The chat page shows the conversation of a workspace as messages that you read and answer. Next to the messages you see what the agent does: the steps it takes, its task list and the files it changes. You can stop the agent, change its model, send a slash command and release a message that waited. The page works on a phone and on a desktop. The terminal stays available for everything that the chat page does not cover. The chat page is behind the switch **Chat view**, which is Off at first.
+The chat page shows the conversation of a workspace as messages that you read and answer. The agent's replies are plain text on the page. The steps that the agent takes fold into one grey line. A live line at the end of the conversation says what the agent does now. You can stop the agent, change its model, send a slash command and release a message that waited. The page works on a phone and on a desktop. On a phone it fills the whole screen, so the conversation has most of the room. The terminal stays available for everything that the chat page does not cover. The chat page is behind the switch **Chat view**, which is Off at first.
 
-## Common tasks
+## Where to find it
+
+Turn on **Chat view** in the Configuration tab, card **Workspace tools**. Then open the **...** menu of a workspace in the drawer and select **Open chat**.
+
+The parts of the page, from the top:
+
+- **Top line**: one line at every width. It has the same buttons above the terminal.
+  - **Workspaces** (the menu icon): opens the workspace drawer.
+  - The workspace name. A wide window adds the agent name in grey after it. A window under 768 pixels wide does not show the agent name. A state that is not live work also shows in grey after the name: **Not linked**, **Stopped**, **Screen view** or **Chat mode**. A long name is cut with "…" first, so the buttons stay in view.
+  - **Open terminal**: changes to the terminal. In the terminal the same place shows **Open chat**.
+  - **Full screen**: covers the Unraid header, menus and footer with the workspace. While full screen is on, the button reads **Back to the panel**.
+  - **More**: a menu. A red dot on **More** means a note waits for you.
+- The **More** menu:
+  - **Details**: opens the details. On a window of 1024 pixels or more, the item reads **Show details** or **Hide details** instead.
+  - **Model and effort**: opens the model choice. The item shows only when the page can read a model for the agent.
+  - **Notebook**, with a red dot when a note waits for you.
+  - **Search notes**.
+  - After a line, the actions of the two tool strips. The chat page hides the strip with the workspace list and the strip with the Notebook tab, so their actions are in this menu: **Pin the workspace list** (or **Unpin the workspace list**), **Temporary terminal**, **Copy the SSH command** (or **Copy the session name**), **Paste to the terminal**, **Copy from the terminal**, **Turn voice on** (or **Turn voice off**), **Pin the Notebook** (or **Unpin the Notebook**; not on a phone) and **New note**. The menu lists only the actions that apply now.
+- **Conversation**: one column in the middle of the page, at most 760 pixels wide.
+  - Your message is a soft bubble on the right.
+  - An agent reply is plain text on the page. It has no box and no name.
+  - A run of steps is one grey line, for example "Ran 5 steps, edited 2 files". A red "1 failed" shows after it when a step failed.
+  - **Show earlier messages** at the top loads older messages.
+  - Under the last reply of each turn are the icons **Copy reply** and **Listen to reply**.
+  - The **live line** is the last item. It shows the state of the agent.
+- **Round arrow**: **Go to the end** shows above the message box when you scroll up. A small dot on the arrow means that new messages came in.
+- **Message box**: one rounded box at the bottom, with **Commands** (the **+** button), the text "Type / for commands", a microphone and one round button. The round button is **Send**. While the agent works and the box is empty, it is **Stop**.
+- **Details**: five tabs: **Tasks**, **Files**, **Notebook**, **Helpers** and **Usage**. The open tab has an orange line under it. On a window of 1024 pixels or more, Details open beside the conversation. They are closed at first, and the page remembers your choice. On a smaller window, Details open as a sheet with a **Close details** button. On a phone the sheet has a small bar at the top, and the row of tabs scrolls inside itself.
+
+Words used on this page:
+
+- **Full screen**: the workspace covers the whole screen of the browser, also the Unraid header, menus and footer.
+- **The panel**: the Unraid page with its header, menus and footer. **Back to the panel** shows them again.
+- **Held message**: a message that waited in the queue when you pressed **Stop**. The plugin never sends it by itself.
+- **Effort**: how much thinking the model does. In the model window you choose the level with one button for each level. Not every model has this choice.
+- **Slash command**: a command that starts with **/**, for example **/help**.
+
+## How to use it
 
 1. **Open the chat page**
    1. Turn on **Chat view** in the Configuration tab, card **Workspace tools**.
    2. Open the **...** menu of a running workspace in the drawer.
    3. Select **Open chat**.
-   4. Expect: the conversation shows. Select **Open terminal** to go back.
+   4. Expect: the conversation shows. On a phone it fills the screen. Select **Open terminal** to go to the terminal.
 
-2. **Stop the agent**
-   1. Wait for the state **Working** in the top line.
-   2. Select **Stop**.
+2. **Use full screen on a phone**
+   1. Open a workspace on a phone. The phone opens it in full screen.
+   2. Select **Back to the panel** in the top line to see the Unraid header, menus and footer again.
+   3. Select **Full screen** to go back to full screen.
+   4. Expect: the phone remembers your choice and uses it for the next workspace. Chat and terminal use the same full screen, so **Open terminal** and **Open chat** do not leave it.
+   5. A desktop opens the workspace in the panel. Select **Full screen** to cover the Unraid page there too.
+   6. To change what a phone does at first, use the setting **Open workspaces in full screen on a phone**. See [Settings reference](settings-reference.md).
+
+3. **Go to the workspace list from full screen**
+   1. Select **Workspaces** in the top line.
+   2. Choose a workspace in the drawer.
+   3. Expect: the drawer opens over the page, and the page stays in full screen.
+
+4. **Read the steps of the agent**
+   1. Select the grey line, for example "Ran 5 steps, edited 2 files".
+   2. Expect: the steps show as grey text with a thin line at the left. A step that failed says **Failed** in red. The names of the edited files show as buttons under the steps.
+   3. Select a file name to read its changes. The changes open in **Details**, tab **Files**.
+   4. While a step runs, the line says what runs, for example "Running the test suite".
+
+5. **Send a message**
+   1. Select the message box and type your message.
+   2. Select **Send** (the round arrow). On a desktop you can press Enter. A touch keyboard keeps Enter as a new line.
+   3. Expect: your message shows as a bubble. The live line says **Working**.
+
+6. **Send a message while the agent works**
+   1. Type the message and select **Send**.
+   2. Expect: the message shows as a paler bubble with the grey line "Sends when ready". It waits in the queue and goes to the agent when it is ready.
+   3. Select **Edit** to change the text, or **Cancel** to remove it. **Cancel** asks "Cancel this message?" first.
+
+7. **Stop the agent**
+   1. Wait for the live line **Working**. The box is empty, so the round button is **Stop**.
+   2. Select **Stop**. If you typed a message, a small **Stop** shows at the left of **Send**.
    3. Select **Stop now** in the question that follows.
    4. Expect: the line "Stopped. The agent is ready for a new message." shows, and **Stop** goes away.
 
-3. **Send a message that waited**
+8. **Send a message that waited**
    1. Stop the agent while you have a message in the queue.
-   2. Find the message that says "Held after Stop. Send now or Cancel."
+   2. Find the message with the grey line "Held after Stop".
    3. Select **Send now** to send it, or **Cancel** to remove it.
    4. Expect: the plugin sends one held message at a time, the oldest first.
 
-4. **Change the model**
-   1. Select the model chip in the top line, after the agent name.
-   2. Choose a model and an effort in the window **Model and effort**.
-   3. Select **Use this model**.
-   4. Expect: a busy agent changes the model when it is ready, and the page says so.
-   5. Claude Code is the exception. The chip shows its model, and you change the model in the terminal.
+9. **Answer a question of the agent**
+   1. Look at the live line. **Waiting for you** means the agent needs you.
+   2. If a card with the title "The agent asks for permission" shows above the message box, select an answer on the card. The first answer is the main one.
+   3. If no card shows, select **Open terminal** in the live line and answer there.
 
-5. **Send a slash command**
-   1. Select the **/** button next to the message box, or type **/** as the first letter.
-   2. Select a command in the list. The list scrolls inside itself.
-   3. Select **Send**.
-   4. Expect: a command that clears or ends a conversation first asks "Send /clear?" and says what it does.
+10. **Change the model**
+    1. Select the box so that it grows. The second row shows the model and the effort, for example "Opus · high". Select it.
+    2. Or select **More**, then **Model and effort**.
+    3. Choose a model and an effort in the window **Model and effort**.
+    4. Select **Use this model**.
+    5. Expect: a busy agent changes the model when it is ready, and the page says so.
+    6. Claude Code is the exception. The page shows its model, and you change the model in the terminal.
 
-6. **See what the agent changed**
-   1. Select **Details**, then the tab **Files**.
-   2. Select a file to read its changes. Select **All files** to go back.
-   3. Expect: the list refreshes after each turn of the agent.
+11. **Send a slash command**
+    1. Select the **+** button (**Commands**) in the message box, or type **/** as the first letter.
+    2. Select a command in the list. The list scrolls inside itself.
+    3. Select **Send**.
+    4. Expect: a command that clears or ends a conversation first asks "Send /clear?" and says what it does.
 
-## Where to find it
+12. **Copy or hear a reply**
+    1. Find the icons under the last reply of a turn.
+    2. Select **Copy reply** to copy the text. The icon shows a tick for two seconds.
+    3. Select **Listen to reply** to hear it. Select the icon again to stop.
+    4. Expect: **Listen to reply** shows only when voice is on and the browser can speak.
 
-- **Top line**: on a desktop, one line with the switch between terminal and chat, the workspace name, the agent name, the model chip, the state, **Stop** and **Show details** or **Hide details**. On a phone, two rows. The first row has **Menu**, the switch, **Details** and **More**. The second row has the name, the model chip and the state with **Stop**. A phone does not show the agent name, and it hides the two edge tabs while the chat is open. **Menu** opens the workspace drawer. **More** has **Notebook** (with a red dot when a note waits for you), **Search notes** and **Voice input**. The name gets cut first, so the other parts stay in view.
-- **Message list**: your messages, the agent's answers and the steps between them. A group of steps folds into one line such as "5 steps". Select the line to open it. A line "Edited 2 files" under an answer opens the file in the tab **Files**.
-- **Details**: five tabs: **Tasks**, **Files**, **Notebook**, **Helpers** and **Usage**. The open tab has an orange line under it. On a phone, Details opens as a sheet with a small bar at the top and a **Close details** button. On a phone the row of tabs scrolls inside itself.
-- **Message box**: the **/** button, the command list and **Send**.
+13. **Go to the newest message**
+    1. Scroll up to read older messages.
+    2. Select the round arrow **Go to the end**.
+    3. Expect: the list goes to the end. A dot on the arrow tells you that new messages came in while you read.
 
-Words used on this page:
+14. **See what the agent changed**
+    1. Select **More**, then **Details** (or **Show details**), then the tab **Files**.
+    2. Select a file to read its changes. Select **All files** to go back.
+    3. Expect: the list refreshes after each turn of the agent.
 
-- **Held message**: a message that waited in the queue when you pressed **Stop**. The plugin never sends it by itself.
-- **Effort**: how much thinking the model does. In the model window you choose the level with one button for each level. Not every model has this choice.
-- **Slash command**: a command that starts with **/**, for example **/help**.
+15. **Speak a message**
+    1. Select the microphone in the message box.
+    2. Speak.
+    3. Expect: the words go into the box. The microphone shows only when **Speak to type into a workspace** is On.
+
+## The live line
+
+The live line is the last item of the conversation. It shows nothing when the agent is ready or the state is not known.
+
+| What it says | What it means |
+| --- | --- |
+| Three moving dots, **Working**, the time since the start, and for example "2 helpers" | The agent works. The time reads "under 1 min", "5 min" or "1 h 10 min". Helpers are other workspaces that this workspace started. Select the time to open Details. |
+| **Waiting for you** | The agent has a question. The permission card, or the terminal, has it. Without a card, an **Open terminal** button shows. |
+| **Usage limit reached** | The agent reached its limit. "Resets" and a time follow when the agent says when. |
+| **Stopped** and **Start workspace** | The workspace does not run. Select **Start workspace** to start the agent. |
+
+A screen reader announces a change of state, not each passing minute.
 
 ## What you can change
 
 The Configuration tab, card Protections, has seven choices for the chat page: **Allow Stop from chat**, **Confirm Stop in chat**, **Allow model change from chat**, **Slash commands from chat**, **Confirm commands that clear or end a conversation**, **Live activity from Claude Code hooks** and **Chat engine**. Each has a server default. The first six also have a choice for each workspace in **Rights and protections**: **Use server default**, **On** or **Off**. The choice of **Chat engine** is shown for each agent. It stays off, with its reason, until the plugin has checked that agent's chat mode. No agent can use chat mode yet.
+
+The card **Workspace tools** has the setting **Open workspaces in full screen on a phone**. It is On at first. It shows only while **Chat view** is On. It sets what a phone does the first time. After that, each phone keeps its own choice from the buttons **Full screen** and **Back to the panel**. A desktop always starts in the panel. This is a display choice and not a protection.
 
 Who may change a choice:
 
@@ -75,13 +165,23 @@ See [Settings reference](settings-reference.md).
 ## If something looks wrong
 
 - **Stop is missing**: the agent is not Working, or **Allow Stop from chat** is Off. Off hides the button.
-- **The model chip is missing**: the page cannot read a model for this agent. When **Allow model change from chat** is Off, the chip stays. The picker then only shows the model and says that the change is off.
+- There is no model in the message box and no Model and effort item: the page cannot read a model for this agent. When **Allow model change from chat** is Off, the model stays. The model window then only shows the model and says that the change is off.
 - **The command list is empty**: **Slash commands from chat** is None, or the agent has not sent its list yet.
 - **The tab Files says the plugin does not show the changes**: the folder has too many files to check quickly, or git cannot read it safely. Use **Open terminal**.
+- Safari on an iPhone still shows its address bar in full screen: a web page cannot hide the address bar of the browser. The workspace covers the Unraid page, and the browser keeps its own bar.
+- There is no Full screen button: **Chat view** is Off. Full screen exists only together with the top line, and the top line is part of the chat feature.
+- The phone opens the panel and not full screen: the phone remembers an earlier choice of **Back to the panel**, or the setting **Open workspaces in full screen on a phone** is Off. Select **Full screen**.
+- A menu item is missing from More: the menu lists only the actions that apply now. For example **Pin the Notebook** does not show on a phone.
+
+## Related pages
+
+- [The terminal](terminal.md): the terminal, which the same top line serves.
+- [Settings reference](settings-reference.md): every setting.
 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-22** — The chat page has one top line at every width (**Workspaces**, name, **Open terminal**, **Full screen**, **More**), full screen on a phone, replies as plain text, one grey line for steps, a live line, one rounded message box with **Send** and **Stop**, a round arrow to the end, and **Copy reply** and **Listen to reply**. Spec `docs/specs/WEB_CHAT_CALM_LAYOUT.md`, issue #1432.
 - **2026-12-20** — The model chip of OpenCode 2 reads the real model from the agent, so a free model no longer shows the usage limit of the paid plan. The model chip of Claude Code is read-only again. On a phone, the Activity pill stays above the message box. Issues #1419, #1423, #1424. Spec `docs/specs/WEB_CHAT_VIEW.md`.
 - **2026-12-20** — The chat buttons look the same everywhere, with normal letters. A phone has a two-row top line with **Menu** and **More**. Issue #1415.
 - **2026-12-19** — The chat page gets Stop, step rows, a task list, the tab **Files** with a diff, a model chip and picker, a slash command list with a question for risky commands, and held messages with **Send now**. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1405.

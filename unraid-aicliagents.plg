@@ -1130,7 +1130,7 @@
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-runtime-2026.12.22.02.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/installer/runtime.sh</URL>
-<SHA256>46ec47284f69b3578e48101c89486ef176dc37bab9ac1b3e196cbf5f705d3185</SHA256>
+<SHA256>71b9754ac261172132cd2719b3cb5c881f41e76473472288393b3049644615a4</SHA256>
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-ui-2026.12.22.02.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/installer/ui-assets.sh</URL>

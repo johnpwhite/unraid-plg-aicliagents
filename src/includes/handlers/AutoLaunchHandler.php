@@ -18,6 +18,9 @@ use AICliAgents\Services\AutoLaunchSuppression;
 
 class AutoLaunchHandler
 {
+    /** @var array<string,mixed>|null Test seam: replaces the agent registry, so a test needs no installed agent. */
+    public static ?array $registryOverride = null;
+
     public static function handle($action, $id): ?array
     {
         switch ($action) {
@@ -97,7 +100,7 @@ class AutoLaunchHandler
     {
         $workspaces = ConfigService::getWorkspaces();
         $sessions   = $workspaces['sessions'] ?? [];
-        $registry   = AgentRegistry::getRegistry();
+        $registry   = self::$registryOverride ?? AgentRegistry::getRegistry();
         $pending    = [];
 
         foreach ($sessions as $session) {
@@ -105,6 +108,8 @@ class AutoLaunchHandler
             $agentId = $session['agentId'] ?? '';
             $sid     = $session['id']      ?? '';
             if (!$agentId || !$path || !$sid) continue;
+            // #1436: the workspace of a run that ended is never started again.
+            if (\AICliAgents\Services\AgentRunService::runEnded(is_array($session) ? $session : [])) continue;
 
             // Per-workspace isolation: a corrupt autolaunch map read or a
             // filesystem hiccup on ONE workspace must not skip the rest.
