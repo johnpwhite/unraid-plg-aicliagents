@@ -184,6 +184,11 @@ _rm_tree_unless_mounted() {
 _rm_tree_unless_mounted "$RUNTIME_DIR"
 rm -rf "$RUN_DIR/aicli-sessions"
 rm -f "$RUN_DIR"/aicliterm-*.sock "$RUN_DIR"/aicliterm/aicliterm-*.sock
+# #1434: the links of the /logterminal/ route (Unraid 7.4.2). Remove only a root-owned link that points at one of our ttyd sockets.
+for _aicli_l in "${AICLI_TERMINAL_LINK_DIR:-/var/tmp}"/webgui-terminal-aicliterm-*.sock; do
+    [ -L "$_aicli_l" ] && [ "$(stat -c %u "$_aicli_l" 2>/dev/null)" = "0" ] || continue
+    case "$(readlink "$_aicli_l")" in /var/run/aicliterm/aicliterm-*.sock|/var/run/aicliterm-*.sock) rm -f "$_aicli_l" ;; esac
+done
 rm -f "$RUN_DIR"/unraid-aicliagents-*.pid
 rm -f "$RUN_DIR"/unraid-aicliagents-*.lock
 rm -f "$RUN_DIR"/unraid-aicliagents-*.chatid

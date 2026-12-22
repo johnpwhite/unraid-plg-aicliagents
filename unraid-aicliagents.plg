@@ -1100,7 +1100,7 @@
 <!-- MANIFEST: Download Modular Scripts (Installer) -->
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-clean-2026.12.22.01.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/installer/cleanup.sh</URL>
-<SHA256>073dcd73e2810e533cdf63b41444f809cdd7bf83a4bed3bc4e79fe205fdefcbe</SHA256>
+<SHA256>a1c41ec8c56a46472d9386ea1a88fee485b008c20029eb50c665f76bdd2ba5fb</SHA256>
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-legacy-2026.12.22.01.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/installer/migrate-from-geminicli.sh</URL>
@@ -1128,7 +1128,7 @@
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-stop-2026.12.22.01.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/user/stop-plugin.sh</URL>
-<SHA256>1fdb431743a70e948527d17384eeab9200579e7d3e463fc57ec4106cd369d673</SHA256>
+<SHA256>d59e1aa2f6e398d3d560e0f72cd2a49d77610cd3384653918c2a14d69bc4e207</SHA256>
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-stop-warning-2026.12.22.01.page">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/ArrayStopWarning.page</URL>
@@ -1144,7 +1144,7 @@
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-uninstaller-2026.12.22.01.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/uninstaller/uninstall-engine.sh</URL>
-<SHA256>cb27a5666c07307a617b3fa16dd1b6cbb3e946ff03011bf9f5504a9d7cace820</SHA256>
+<SHA256>7f4c0679d1f739ceb2f42ed70a3ffd6ed3bc30fd4c4b3ddcaf7a3847008277c2</SHA256>
 </FILE>
 
 <!-- MAIN INSTALL ENGINE -->

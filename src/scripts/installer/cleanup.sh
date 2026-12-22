@@ -582,6 +582,11 @@ fi
 rm -f "${MOUNT_ROOT}/.init_done"
 rm -rf /var/run/aicli-sessions
 rm -f /var/run/aicliterm-*.sock /var/run/aicliterm/aicliterm-*.sock
+# #1434: the links of the /logterminal/ route (Unraid 7.4.2). Remove only a root-owned link that points at one of our ttyd sockets.
+for _aicli_l in "${AICLI_TERMINAL_LINK_DIR:-/var/tmp}"/webgui-terminal-aicliterm-*.sock; do
+    [ -L "$_aicli_l" ] && [ "$(stat -c %u "$_aicli_l" 2>/dev/null)" = "0" ] || continue
+    case "$(readlink "$_aicli_l")" in /var/run/aicliterm/aicliterm-*.sock|/var/run/aicliterm-*.sock) rm -f "$_aicli_l" ;; esac
+done
 
 # Legacy Btrfs/rsync code removed — only SquashFS architecture supported.
 # Migration from Btrfs to SquashFS is handled by migrate-btrfs-to-squashfs.sh.

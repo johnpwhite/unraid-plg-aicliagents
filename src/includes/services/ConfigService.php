@@ -1606,47 +1606,6 @@ class ConfigService {
         LogService::log("Health check cron updated: " . ($schedule ?: 'disabled'), LogService::LOG_INFO, "ConfigService");
     }
 
-    /**
-     * Ensures the Nginx proxy configuration is up-to-date.
-     */
-    public static function ensureNginxConfig() {
-        $nginxDir = "/etc/nginx/conf.d";
-        $configFile = "$nginxDir/unraid-aicliagents.conf";
-
-        if (!is_dir($nginxDir)) return;
-
-        // Dynamic routing for multiple ttyd sessions via Unix Sockets
-        $content = "location ~ ^/webterminal/(aicliterm-[^/]+)/ {
-    proxy_pass http://unix:/var/run/$1.sock:/;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade \$http_upgrade;
-    proxy_set_header Connection \"upgrade\";
-    proxy_set_header Host \$host;
-    proxy_set_header X-Real-IP \$remote_addr;
-    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto \$scheme;
-    proxy_read_timeout 86400;
-}
-";
-
-        if (file_exists($configFile) && file_get_contents($configFile) === $content) {
-            return;
-        }
-
-        @file_put_contents($configFile, $content);
-        // #168: DETACH + DELAY the nginx reload. During a plugin install/upgrade
-        // this method runs inside the Unraid plugin-manager's `plugin … nchan`
-        // wrapper, which streams the script output to the browser THROUGH nginx.
-        // A synchronous reload severs that stream mid-progress — the dialog
-        // freezes and the wrapper can even hang on the dead pipe (zombie child +
-        // "operation continues in background" banner). Running it detached, a few
-        // seconds later, lets the wrapper finish streaming and reap cleanly first.
-        // #337: the shared spawn helper also closes every other inherited fd
-        // (the install flock fd 9, the installer's output pipe fd 4).
-        UtilityService::spawnDetached(['/bin/bash', '-c', 'sleep 3; /etc/rc.d/rc.nginx reload']);
-        LogService::log("Nginx configuration updated; reload scheduled (detached).", LogService::LOG_DEBUG, "ConfigService");
-    }
-
     /** @var (callable(string):void)|null test seam: replaces the real start of priority.sh. */
     public static $responsivePrioritySpawner = null;
 

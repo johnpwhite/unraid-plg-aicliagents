@@ -557,6 +557,9 @@ class TerminalHandler {
             'asset_ver' => $ver,
             'generation' => \AICliAgents\Services\ProcessManager::activeGeneration(),
             'plugin_version' => \AICliAgents\Services\ConfigService::getVersion(),
+            // #1434: the base path of the terminal addresses. A tab that stays open over an Unraid update, or a page that was
+            // made while nginx wrote its rules, holds an old base and reloads once when it differs.
+            'terminal_base' => \AICliAgents\Services\TerminalRoute::basePath(),
         ];
     }
 
@@ -929,7 +932,7 @@ class TerminalHandler {
                     'status' => 'mounting',
                     'job_id' => (string)($ready['job_id'] ?? ''),
                     'wait_s' => (int)($ready['wait_s'] ?? 300),
-                    'sock'   => "/webterminal/aicliterm-$id/",
+                    'sock'   => \AICliAgents\Services\TerminalRoute::pagePath((string)$id),
                 ];
             }
             if (($ready['state'] ?? '') === 'unavailable') {
@@ -2550,9 +2553,15 @@ class TerminalHandler {
     }
 
     private static function startedResponse($id, array $extra = []): array {
+        // #1434: a reply that gives the address also repairs a missing link of the /logterminal/ route (a no-op on the other route).
+        // When the right link is not in place the address would be dead: the reply is a plain error and gives no address.
+        if (\AICliAgents\Services\TerminalService::prepareTerminalLink((string)$id, \AICliAgents\Services\TerminalRoute::socketTarget((string)$id)) !== '') {
+            return ['status' => 'error', 'reason' => 'terminal_link_failed',
+                'message' => \AICliAgents\Services\TerminalService::startFailureSentence('terminal_link_failed', '')];
+        }
         return array_merge([
             'status' => 'ok',
-            'sock' => "/webterminal/aicliterm-$id/",
+            'sock' => \AICliAgents\Services\TerminalRoute::pagePath((string)$id),
             'terminalGeneration' => \AICliAgents\Services\TerminalGenerationService::current((string)$id),
         ], $extra);
     }

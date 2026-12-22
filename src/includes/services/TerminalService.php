@@ -727,6 +727,15 @@ class TerminalService {
     }
 
     /**
+     * #1434: make the link that the nginx rule of Unraid 7.4.2 needs for this terminal. Returns '' when the right link is in place
+     * (or this server needs none), else the reason 'terminal_link_failed'.
+     */
+    public static function prepareTerminalLink(string $id, string $ttydListen): string
+    {
+        return TerminalRoute::ensureLink($id, $ttydListen) ? '' : 'terminal_link_failed';
+    }
+
+    /**
      * The red line of a failed start: one plain sentence, no path, no binary
      * name, no id (ACTIVITY_TRAY_PLAIN_NOTICES.md R5). The detail is in the
      * Debug Console log lines written next to each call.
@@ -746,6 +755,7 @@ class TerminalService {
             case 'home_storage':        return 'The home storage could not be mounted.';
             case 'terminal_no_answer':  return 'The terminal server did not answer in 2 seconds.';
             case 'terminal_no_launch':  return 'The terminal server could not be started.';
+            case 'terminal_link_failed': return 'The terminal could not be connected to the web server of Unraid. Check the Debug Console.';
             case 'ensure_timeout':      return "$agentName did not start in time.";
             case 'ensure_failed':       return "$agentName could not start. Check the Debug Console.";
         }
@@ -1723,6 +1733,13 @@ class TerminalService {
         }
         // #1130: ttyd listens on a socket in the plugin folder (a hidden view covers that folder). The old path is a link to it.
         $ttydListen = isset($testPaths['socket']) ? $sock : ProcessManager::prepareTtydSocket($sock, (string)$id);
+        // #1434: on an Unraid whose nginx has the /logterminal/ rule (7.4.2), that rule reads /var/tmp/webgui-terminal-<name>.sock. No effect on the other route.
+        // Without the right link the person would open a dead address, so the start stops here with a plain error.
+        if (self::prepareTerminalLink((string)$id, (string)$ttydListen) !== '') {
+            LogService::log("Start of $id stopped: the terminal link of the nginx rule could not be made.", LogService::LOG_ERROR, 'TerminalService');
+            self::recordStartFailure($actId, $agentName, self::startFailureSentence('terminal_link_failed', $agentName), self::START_RECOVERY, $startMeta);
+            return ['ok' => false, 'reason' => 'terminal_link_failed'];
+        }
         $bridge = self::bridgeCommand($inner, $env, (string)($testPaths['bridge'] ?? ProcessManager::bridgeFile((string)$id)));
         if ($bridge === '') {
             LogService::log("CRITICAL: the start command of $id is too long for ttyd and its file could not be written.", LogService::LOG_ERROR, 'TerminalService');

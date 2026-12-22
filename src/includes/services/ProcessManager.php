@@ -199,6 +199,7 @@ class ProcessManager {
         $safe = preg_replace('/[^a-zA-Z0-9_-]/', '', $id);
         @unlink(self::ttydRealSocket($safe));
         @unlink("/var/run/aicliterm-{$safe}.sock");
+        TerminalRoute::removeLink($safe);   // #1434: the link of the /logterminal/ route
     }
 
     /**

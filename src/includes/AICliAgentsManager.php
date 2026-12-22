@@ -108,13 +108,6 @@ function saveAICliConfig($newConfig, $notify = true) {
 }
 
 /**
- * Wrapper for ensuring Nginx configuration.
- */
-function ensureNginxConfig() {
-    ConfigService::ensureNginxConfig();
-}
-
-/**
  * Wrapper for one-time initialization logic.
  */
 function aicli_init_plugin() {
@@ -493,5 +486,3 @@ function getAICliChatIdFile($id = 'default') { return UtilityService::getChatIdP
 function getAICliAgentIdFile($id = 'default') { return UtilityService::getAgentIdPath($id); }
 function getAICliWorkingDirFile($id = 'default') { return UtilityService::getWorkDirFilePath($id); }
 
-// Final facade initialization: Load Config on include
-ConfigService::ensureNginxConfig();

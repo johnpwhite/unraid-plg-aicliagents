@@ -20,7 +20,7 @@ class InitService {
     /**
      * Test seams (#663). Production keeps this array empty, so every default below is the
      * production value. Keys: runDir, varIni, emergencyFlag, emergencyHome, agentBase (paths);
-     * migrationInProgress, nginx, bootSweep, migrateAutoLaunch, supervisor, bootLaunch,
+     * migrationInProgress, bootSweep, migrateAutoLaunch, supervisor, bootLaunch,
      * killSessions, publish (callables that replace the real call).
      * @var array<string,mixed>
      */
@@ -121,9 +121,6 @@ class InitService {
         } catch (\Throwable $e) {
             LogService::log('flash data move or protection records failed: ' . $e->getMessage(), LogService::LOG_WARN, 'InitService');
         }
-
-        // 1. Ensure Nginx configuration is updated and reloaded if necessary
-        if (isset(self::$seams['nginx'])) { (self::$seams['nginx'])(); } else { ConfigService::ensureNginxConfig(); }
 
         // Phase 1: Ensure the durable layer manifest exists from first boot onwards (idempotent)
         LayerManifestService::initEmpty();
@@ -268,6 +265,7 @@ class InitService {
                     $id = str_replace(['unraid-aicliagents-', '.pid'], '', basename($pidFile));
                     @unlink("$runDir/aicliterm-$id.sock");
                     @unlink(ProcessManager::ttydRealSocket($id));
+                    TerminalRoute::removeLink($id);   // #1434: the link of the /logterminal/ route
                 }
             }
         }
@@ -311,6 +309,7 @@ class InitService {
                     $sessionPid = (int)@file_get_contents("$runDir/unraid-aicliagents-$sockId.pid");
                     if ($sessionPid > 0 && UtilityService::isPidRunning($sessionPid)) continue;
                     @unlink($sock);
+                    TerminalRoute::removeLink($sockId);   // #1434
                 }
 
                 // Remove emergency-installed agents from RAM (real sqsh agents will be mounted on demand)

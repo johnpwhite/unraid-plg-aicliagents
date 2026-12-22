@@ -56,7 +56,6 @@ final class RepairService
             return ['ok' => $r->ok, 'deferred' => $r->deferred, 'state' => $r->state];
         };
         $binaryPresent = $seams['binary_present'] ?? static fn(string $agentId): bool => self::binaryPresent($agentId);
-        $ensureNginx = $seams['nginx'] ?? static fn() => ConfigService::ensureNginxConfig();
         $ensureSupervisor = $seams['supervisor'] ?? static fn(): string => SupervisorService::ensureHealthy();
 
         $result = [
@@ -107,7 +106,6 @@ final class RepairService
         }
 
         if ($apply) {
-            $ensureNginx();
             $result['supervisor'] = (string)$ensureSupervisor();
             if (!in_array($result['supervisor'], ['ok', 'started', 'healed', 'suppressed'], true)) {
                 $result['failures'][] = ['entity' => 'supervisor', 'reason' => 'not_healthy:' . $result['supervisor']];
