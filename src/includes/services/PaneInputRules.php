@@ -61,7 +61,7 @@ class PaneInputRules {
                 // notice plus Enter becomes the ANSWER (the start of the text was lost), and Escape ends the step as
                 // "interrupted". This rule comes FIRST so its reason wins over menu-nav-hint on the same row; unlike
                 // menu-nav-hint it is not a stale reason, so a waiting notice is never typed after 300 s.
-                ['id' => 'opencode-question', 're' => '/\x{2191}\x{2193}[^\S\r\n]*select[^\S\r\n]+enter[^\S\r\n]+submit[^\S\r\n]+esc[^\S\r\n]+dismiss\b|^[^\S\r\n]*(?:\x{2503}[^\S\r\n]*)?\d+\.[^\S\r\n]+Type your own answer\b/imu'],
+                ['id' => 'opencode-question', 're' => '/\x{2191}\x{2193}[^\S\r\n]*select[^\S\r\n]+enter[^\S\r\n]+submit[^\S\r\n]+esc[^\S\r\n]+dismiss\b|^[^\S\r\n]*(?:\x{2503}[^\S\r\n]*)?\d+\.[^\S\r\n]+(?:\[[^\]\r\n]?\][^\S\r\n]+)?Type your own answer\b/imu'],
                 // A menu cursor sits ON its option row — the arrow and the option are on
                 // the SAME line. The inter-token whitespace is HORIZONTAL only
                 // ([^\S\r\n]) so Claude's lone "❯" + nbsp prompt above its box border is

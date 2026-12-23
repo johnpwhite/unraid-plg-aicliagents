@@ -2655,7 +2655,8 @@ class TmuxService {
         // #1270: the screen of OpenCode 2 can look idle between two steps of a turn (10 Dec 2026: a Relay notice typed at
         // 11:40 went into its queue and never ran). Its own server knows: a session in /api/session/active is a running turn.
         if ($agentId === 'opencode2' && ($state['ready'] ?? false) === true && Opencode2StallCapture::serverBusy($sessionId) === true) {
-            return ['ready'=>false, 'reason'=>'agent-busy'];
+            // #1456: a turn that waits for an answer of the person is a question on every screen width.
+            return ['ready'=>false, 'reason'=>Opencode2StallCapture::questionWaits($sessionId) === true ? 'opencode-question' : 'agent-busy'];
         }
 
         // #178: 'idle-unprofiled' means block-list-only AND the structural box
@@ -3057,6 +3058,7 @@ class TmuxService {
      */
     public static function opencode2NotReady(string $raw, string $plain): ?string {
         $rows = preg_split('/\R/', $plain) ?: [];
+        if (self::opencode2QuestionOnScreen($rows)) return 'opencode-question';
         $tail = implode("\n", array_slice($rows, -6));
         $listsShell = preg_match(self::BACKGROUND_SHELL_FOOTER_RE, $tail) === 1;
         $modelStatus = preg_match('/\x{25AA}\s+(?:Running|Working|Thinking|Starting|Stopping|Reconnecting)\b/iu', $tail) === 1;
@@ -3083,6 +3085,22 @@ class TmuxService {
             }
         }
         return null;
+    }
+
+    /**
+     * #1456: is a question of OpenCode 2 open at the bottom of the screen? Its last rows hold the keys (tab, arrows, enter, esc) and
+     * what they do. On a narrow terminal the keys are in one row and the words in the next, so both rows are read together.
+     * Every row of a question starts with the bar "\u{2503}".
+     * @param list<string> $rows the plain rows of the screen
+     */
+    private static function opencode2QuestionOnScreen(array $rows): bool {
+        while ($rows !== [] && trim((string)end($rows)) === '') array_pop($rows);
+        $tail = array_values(array_slice($rows, -6));
+        foreach ($tail as $i => $row) {
+            if (preg_match('/^\s*\x{2503}.*\x{2191}\x{2193}.*\benter\b.*\besc\b/u', $row) !== 1) continue;
+            if (preg_match('/\bdismiss\b/u', $row . ' ' . ($tail[$i + 1] ?? '')) === 1) return true;
+        }
+        return false;
     }
 
     private const BACKGROUND_SHELL_FOOTER_RE = '/\b\d{1,2}\s+shells?\b/u';

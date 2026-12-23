@@ -80,8 +80,7 @@ final class Opencode2ServerClient
             if ($uid === null || self::ownerOf($proc, $pid) !== $uid) continue;
             $exe = @readlink($p . '/exe');
             if (!is_string($exe) || $exeRoot === '') continue;
-            $exe = preg_replace('/ \(deleted\)$/', '', $exe) ?? '';
-            if (strncmp($exe, $exeRoot . '/', strlen($exeRoot) + 1) !== 0 || strpos($exe, '/../') !== false) continue;
+            if (!self::isInstalledProgram(preg_replace('/ \(deleted\)$/', '', $exe) ?? '', $exeRoot)) continue;
             $env = [];
             foreach (explode("\0", (string)@file_get_contents($p . '/environ')) as $kv) {
                 $i = strpos($kv, '=');
@@ -166,6 +165,18 @@ final class Opencode2ServerClient
         $dir = AgentRegistry::agentBase() . '/opencode2/node_modules/@opencode';
         $real = @realpath($dir);
         return is_string($real) ? rtrim($real, '/') : '';
+    }
+
+    /**
+     * Is $exe the OpenCode 2 program of this installation: the version that is live now, or another version beside it? After an
+     * update a workspace keeps the version that it started with until it restarts (#1456).
+     */
+    private static function isInstalledProgram(string $exe, string $exeRoot): bool
+    {
+        if (strpos($exe, '/../') !== false) return false;
+        if (strncmp($exe, $exeRoot . '/', strlen($exeRoot) + 1) === 0) return true;
+        if (preg_match('#^(/.+/\.versions/opencode2)/[^/]+/node_modules/@opencode$#D', $exeRoot, $m) !== 1) return false;
+        return preg_match('#^' . preg_quote($m[1], '#') . '/[A-Za-z0-9][A-Za-z0-9._-]*/node_modules/@opencode/#', $exe) === 1;
     }
 
     /**

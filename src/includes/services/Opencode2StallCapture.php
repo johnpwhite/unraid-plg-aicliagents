@@ -36,11 +36,26 @@ final class Opencode2StallCapture
      */
     public static function serverBusy(string $sid): ?bool
     {
+        return self::hasData($sid, '/api/session/active');
+    }
+
+    /**
+     * #1456: does a question of the agent wait for the person? OpenCode 2 lists an open question as a form in /api/form.
+     * null = no answer (no server, or a version without forms): the caller keeps its own verdict.
+     */
+    public static function questionWaits(string $sid): ?bool
+    {
+        return self::hasData($sid, '/api/form');
+    }
+
+    /** true = the list at $path holds something, false = it is empty, null = no usable answer. */
+    private static function hasData(string $sid, string $path): ?bool
+    {
         $server = is_callable(self::$serverFinder) ? call_user_func(self::$serverFinder, $sid) : Opencode2ServerClient::find($sid);
         if (!is_array($server)) return null;
         $body = is_callable(self::$httpGet)
-            ? call_user_func(self::$httpGet, (int)$server['port'], (string)$server['password'], '/api/session/active')
-            : self::httpGet((int)$server['port'], (string)$server['password'], '/api/session/active');
+            ? call_user_func(self::$httpGet, (int)$server['port'], (string)$server['password'], $path)
+            : self::httpGet((int)$server['port'], (string)$server['password'], $path);
         $json = is_string($body) ? json_decode($body, true) : null;
         if (!is_array($json) || !array_key_exists('data', $json) || !is_array($json['data'])) return null;
         return $json['data'] !== [];
