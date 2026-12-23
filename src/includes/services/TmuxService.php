@@ -1810,6 +1810,9 @@ class TmuxService {
      * version gave up after ~1 s, and a later Enter was what worked (DMoE, 11:11).
      */
     const ENTER_LADDER_US = [self::ENTER_CONFIRM_US, 1200000, 2500000, 5000000];
+    /** #1461: how often and how many times the input box is read until it shows the message of the person (at most five seconds). */
+    const PERSON_PROMPT_DRAW_US = 150000;
+    const PERSON_PROMPT_DRAW_READS = 33;
 
     /** #791: the pause between a paste and its first Enter, for this agent (null = unknown). */
     public static function pasteSettleUs(?string $agentId): int {
@@ -1914,6 +1917,8 @@ class TmuxService {
     /**
      * Press Enter only while the input box holds the whole person prompt and no extra text.
      * A missing or changed input box is uncertain. The caller must not paste it again.
+     * #1461: an agent draws the pasted text late (OpenCode 2 on prod02: 0.15 s when idle, more when the server is busy). So the
+     * box is read again for up to five seconds before the answer is "other text".
      *
      * @return array{sent:bool,confirmed:?bool,attempts:int,held?:string}
      */
@@ -1926,6 +1931,11 @@ class TmuxService {
         $attempt = 0;
         foreach (self::ENTER_LADDER_US as $wait) {
             $before = self::captureForConfirm($sock, $name);
+            for ($read = 1; $attempt === 0 && $before !== null && $read < self::PERSON_PROMPT_DRAW_READS
+                && self::personPromptOnlyOnInputLine($before, $text, $agentId) !== true; $read++) {
+                self::pause(self::PERSON_PROMPT_DRAW_US);
+                $before = self::captureForConfirm($sock, $name);
+            }
             if ($before === null) return ['sent' => true, 'confirmed' => null, 'attempts' => $attempt];
             if (self::personPromptOnlyOnInputLine($before, $text, $agentId) !== true) {
                 return ['sent' => true, 'confirmed' => false, 'attempts' => $attempt, 'held' => 'foreign-text'];
@@ -1939,11 +1949,11 @@ class TmuxService {
 
             $after = self::captureForConfirm($sock, $name);
             if ($after === null) return ['sent' => true, 'confirmed' => null, 'attempts' => $attempt];
+            // The message, or the short form of it, is still in the box: Enter did not take yet.
+            if (self::personPromptOnlyOnInputLine($after, $text, $agentId) === true) continue;
             $onLine = self::noticeStillOnInputLine($after, $marker, $agentId);
             if ($onLine === false) return ['sent' => true, 'confirmed' => true, 'attempts' => $attempt];
-            if ($onLine !== true || self::personPromptOnlyOnInputLine($after, $text, $agentId) !== true) {
-                return ['sent' => true, 'confirmed' => false, 'attempts' => $attempt, 'held' => 'foreign-text'];
-            }
+            return ['sent' => true, 'confirmed' => false, 'attempts' => $attempt, 'held' => 'foreign-text'];
         }
         return ['sent' => true, 'confirmed' => false, 'attempts' => $attempt];
     }
@@ -1955,9 +1965,9 @@ class TmuxService {
     public static function personPromptOnlyOnInputLine(string $capture, string $text, ?string $agentId = null): ?bool {
         $expected = self::squashSpace($text);
         if ($expected === '') return false;
-        $matchesPrompt = static function (string $actual) use ($expected): bool {
+        $matchesPrompt = static function (string $actual) use ($expected, $text): bool {
             $flat = self::squashSpace($actual);
-            return $flat === $expected;
+            return $flat === $expected || self::isSummaryOf($flat, $text);
         };
 
         $box = self::boxInteriorLines(rtrim($capture, "\r\n"));
@@ -1974,6 +1984,21 @@ class TmuxService {
             }
         }
         return $last === null ? null : $matchesPrompt($last);
+    }
+
+    /**
+     * PURE (#1461) — true when $flat (the whole input box without white space) is ONE short form that an agent shows for a long
+     * paste, and its number fits $text: "[Pasted ~3 lines]" (OpenCode 2: lines), "[Pasted text #1 +2 lines]" (Claude Code: line
+     * breaks; none for one line) or "[Pasted Content 1200 chars]" (Codex: characters). The box was empty just before the paste,
+     * so a short form with the right number, and nothing beside it, is our message.
+     */
+    private static function isSummaryOf(string $flat, string $text): bool {
+        $text = (string)preg_replace('/\r\n?/', "\n", $text);
+        $breaks = substr_count($text, "\n");
+        if (preg_match('/^\[Pasted~?(\d{1,6})lines?\]$/iD', $flat, $m) === 1) return (int)$m[1] === substr_count(trim($text), "\n") + 1;
+        if (preg_match('/^\[Pastedtext#\d{1,6}(?:\+(\d{1,6})lines?)?\]$/iD', $flat, $m) === 1) return (int)($m[1] ?? 0) === $breaks;
+        if (preg_match('/^\[PastedContent(\d{1,6})chars\]$/iD', $flat, $m) === 1) return (int)$m[1] === mb_strlen($text, 'UTF-8');
+        return false;
     }
 
     /**
@@ -2132,13 +2157,13 @@ class TmuxService {
 
     /**
      * R-107: PURE. True when the input line holds only the placeholder an agent draws for
-     * a long paste, such as "[Pasted text #1 +25 lines]" (Claude Code) or
-     * "[Pasted Content 1234 chars]" (Codex). The pasted words are then NOT on the line,
+     * a long paste, such as "[Pasted text #1 +25 lines]" (Claude Code),
+     * "[Pasted Content 1234 chars]" (Codex) or "[Pasted ~3 lines]" (OpenCode 2), with or without its spaces. The pasted words are then NOT on the line,
      * but the paste still waits there unsent. Without this the marker looked "gone" and a
      * swallowed Enter was reported as a submit.
      */
     public static function isPastePlaceholder(string $inputText): bool {
-        return (bool)preg_match('/^\s*\[\s*Pasted\s+(?:text|content)\b[^\]]*\]/i', $inputText);
+        return (bool)preg_match('/^\s*\[\s*Pasted\s*(?:text|content|~?\s*\d+\s*lines?)[^\]]*\]/i', $inputText);
     }
 
     /**
@@ -2348,7 +2373,7 @@ class TmuxService {
     /**
      * PURE (2026-09-30) — what is typed in the input box now: 'empty', 'own' (exactly
      * one plugin notice), 'foreign' (any other text: a person typing, or our notice with
-     * words after it), or 'unknown' (no input box can be read). Same readers, same order
+     * words after it), 'summary' (one short form of a long paste, alone: #1461), or 'unknown' (no input box can be read). Same readers, same order
      * as noticeStillOnInputLine(). Enter is never pressed on 'foreign'.
      */
     public static function inputBoxVerdict(string $capture, ?string $agentId = null): string {
@@ -2374,7 +2399,10 @@ class TmuxService {
         }
         if ($text === null) return 'unknown';
         if (self::squashSpace($text) === '') return 'empty';
-        return self::matchOwnNotice($text) !== null ? 'own' : 'foreign';
+        if (self::matchOwnNotice($text) !== null) return 'own';
+        // #1461: one short form of a long paste and nothing beside it. The words are not on the screen, so it is neither proof of our
+        // notice nor of other text. Right after our own paste into an empty box it is our notice, and the callers press Enter.
+        return (self::isPastePlaceholder($text) && preg_match('/^\s*\[[^\]]*\]\s*$/D', $text) === 1) ? 'summary' : 'foreign';
     }
 
     /** The fixed rows plus the rows of every Relay notice style (RELAY_NOTICE_WORDING.md R4). */
@@ -3292,7 +3320,12 @@ class TmuxService {
                 $boxBg = $bg;
                 $boxFg = $fg;                          // the box's own text colour
             } elseif ($bg !== $boxBg) {
-                break;                                 // sidebar / outer pane starts here
+                // #1461: OpenCode 2 shows a long paste as a badge with its own background. It is text in the box.
+                $badge = self::badgeInBox($rest, $i, $fg, $bg, $boxBg);
+                if ($badge === null) break;            // sidebar / outer pane starts here
+                [$label, $i, $fg, $bg] = $badge;
+                $text .= $label;
+                continue;
             }
             // #300: an empty box shows a placeholder hint ('Ask anything...') in
             // a muted colour. Typed text uses the full text colour. Skip a
@@ -3302,6 +3335,31 @@ class TmuxService {
         }
         if ($boxBg === null) return null;              // box never painted a background
         return trim($text);
+    }
+
+    /**
+     * PURE (#1461) — a badge in the input box, such as "[Pasted ~1 lines]": a text in square brackets on its own background, with
+     * the background of the box right after it. The text of a side panel never goes back to the box, so it is not a badge.
+     *
+     * @return array{0:string,1:int,2:string,3:string}|null the label, the position after it, and the colours there
+     */
+    private static function badgeInBox(string $rest, int $i, string $fg, string $bg, string $boxBg): ?array {
+        if (($rest[$i] ?? '') !== '[') return null;
+        $own = $bg; $label = ''; $len = strlen($rest);
+        while ($i < $len) {
+            $adv = self::sgrSequenceLength($rest, $i);
+            if ($adv > 0) {
+                if ($rest[$i + 1] === '[' && $rest[$i + $adv - 1] === 'm') {
+                    [$fg, $bg] = self::applySgrColours(substr($rest, $i + 2, $adv - 3), $fg, $bg);
+                }
+                $i += $adv;
+                continue;
+            }
+            if ($bg !== $own) return ($bg === $boxBg && substr($label, -1) === ']') ? [$label, $i, $fg, $bg] : null;
+            $label .= $rest[$i];
+            $i++;
+        }
+        return null;
     }
 
     /**

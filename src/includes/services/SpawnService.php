@@ -2455,11 +2455,13 @@ class SpawnService
             if (self::isHelper($record)) {
                 return self::closeHelper($id, empty($record['spawn']['auto_close']));
             }
+            // #1463: first the mark, then the check. A start that failed is tried again by the plugin service; without the mark
+            // the workspace would start again after "already stopped".
+            AutoLaunchSuppression::suppress($id);
             if (!ProcessManager::isRunning($id)) {
                 BackgroundJobService::workspaceClosed($id);
                 return ['workspaceId' => $id, 'name' => $name, 'stopped' => false, 'alreadyStopped' => true, 'removed' => false];
             }
-            AutoLaunchSuppression::suppress($id);
             $closed = self::closeProcess($id, (string)($record['agentId'] ?? ''), (string)($record['path'] ?? ''));
             if (($closed['status'] ?? '') !== 'ok') {
                 return ['error' => (string)($closed['message'] ?? "Workspace '$name' could not be closed.")];
