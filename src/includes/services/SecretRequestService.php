@@ -566,25 +566,40 @@ final class SecretRequestService {
      * #1323: the request file of the flash data folder (before this fix) is never read: a helper could write it. Once, on the
      * host, its open requests are closed in the Activity tray (so no tray entry stays that cannot be answered), the count is
      * logged, and the file is renamed. Its records are not taken over.
+     * #1454: the flash move also put the host store itself there (`data/secret-requests.json`); that file is retired the same way.
      */
     private static function retireLegacyStore(): void {
-        $old = SecretPaths::flashDataRoot() . '/secret-requests/requests.json';
+        self::retireStoreFile(SecretPaths::flashDataRoot() . '/secret-requests/requests.json');
+        self::retireStoreFile(SecretPaths::flashDataRoot() . '/' . basename(self::requestsPath()));
+    }
+
+    private static function retireStoreFile(string $old): void {
         if (!is_file($old) || is_link($old)) return;
         $raw = @file_get_contents($old);
         $d = is_string($raw) ? json_decode($raw, true) : null;
         $open = 0;
+        $known = self::readAll(); // a helper can write the data folder: its file must not close the card of a real request
         foreach ((is_array($d['requests'] ?? null) ? $d['requests'] : []) as $id => $r) {
-            if (!is_array($r) || (string)($r['state'] ?? '') !== 'open' || preg_match('/^sr_[0-9a-f]{12}$/D', (string)$id) !== 1) continue;
+            if (!is_array($r) || (string)($r['state'] ?? '') !== 'open' || preg_match('/^sr_[0-9a-f]{12}$/D', (string)$id) !== 1 || isset($known[$id])) continue;
             $open++;
-            try {
-                ActivityService::update('secret_' . $id, ['status' => 'done', 'progress' => 100, 'error' => null,
-                    'step' => 'This request was made before an update and is closed. The agent can ask again.',
-                    'meta' => ['kind' => 'notice', 'secretState' => 'cancelled']]);
-            } catch (\Throwable $e) { /* the tray entry may be gone */ }
+            self::closeLostCard((string)$id);
         }
         ConfigService::refuseLiveStateInTests($old);
         @rename($old, $old . '.retired-' . date('Ymd-His'));
         LogService::log("Secret request: the old request file was retired; $open open request(s) were closed. The agents can ask again.", LogService::LOG_INFO, 'SecretRequestService');
+    }
+
+    /** #1454: close the Activity card of a request that the store does not know. @return bool true when an open card was closed */
+    private static function closeLostCard(string $id): bool {
+        if (preg_match('/^sr_[0-9a-f]{12}$/D', $id) !== 1) return false;
+        try {
+            $e = ActivityService::get('secret_' . $id);
+            if (!is_array($e) || (string)($e['status'] ?? '') !== ActivityService::STATUS_PENDING_APPROVAL) return false;
+            ActivityService::update('secret_' . $id, ['status' => 'done', 'progress' => 100, 'error' => null,
+                'step' => 'The plugin no longer has this request, so it is closed. The agent can ask again.',
+                'meta' => ['kind' => 'notice', 'secretState' => 'cancelled']]);
+            return true;
+        } catch (\Throwable $e) { return false; /* the tray entry may be gone */ }
     }
 
     /** @return string|null null when the submission was taken in, else the reason of the refusal */
@@ -976,6 +991,8 @@ final class SecretRequestService {
     public static function decline(string $id): array {
         if (self::actorIsAgent()) return self::agentRefusal();
         $r = self::get($id);
+        // #1454: a card whose request is gone could never be closed. The person wants it away: close it.
+        if ($r === null && self::closeLostCard($id)) return ['status' => 'ok'];
         if ($r === null || (string)$r['state'] !== 'open' || !self::relationOk($r)) return self::closedError();
         $name = (string)$r['name'];
         if ((string)$r['purpose'] === 'remove') {

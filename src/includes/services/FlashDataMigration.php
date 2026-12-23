@@ -29,6 +29,9 @@ final class FlashDataMigration
         // The temporary names of AtomicWriteService (`<name>.tmp.<pid>.<time>`), of the fallback copy and of other writers.
         if (strpos($entry, '.tmp.') !== false || substr($entry, -4) === '.tmp' || substr($entry, -10) === '.aicli-tmp'
             || strncmp($entry, '.migrating-', 11) === 0 || strpos($entry, '.pre-reconcile-') !== false || strpos($entry, '.legacy-') !== false) return false;
+        foreach (SecretPaths::TOP_ONLY_NAMES as $n) {
+            if ($entry === $n || strncmp($entry, $n . '.', strlen($n) + 1) === 0) return false; // #1454: host-only, never moved
+        }
         foreach (SecretPaths::DATA_NAMES as $n) {
             if ($entry === $n || strncmp($entry, $n . '.', strlen($n) + 1) === 0) return true;
         }

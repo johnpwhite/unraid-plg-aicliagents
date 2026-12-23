@@ -165,6 +165,12 @@ class SecretPaths {
         'background-jobs', 'auto-continue-rules.json', 'versions.json', 'lifecycle.log', 'secret-requests'];
 
     /**
+     * #1454: host-only files at the top whose name looks like a sibling of a moved name. `secret-requests` is the folder of the
+     * signed submissions and moves; `secret-requests.json` is the request store of the host (#1323) and must stay at the top.
+     */
+    public const TOP_ONLY_NAMES = ['secret-requests.json'];
+
+    /**
      * #1009: folders at the top of the flash folder that the tools in a view write at their old paths: the captive agent
      * state (an absolute link of a generation layer points to it) and the agent temporary folder (TMPDIR on the boot disk).
      * The view binds each one read-write on itself; the host creates them, because a view cannot create them.
