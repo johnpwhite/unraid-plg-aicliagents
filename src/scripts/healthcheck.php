@@ -24,6 +24,11 @@ function aicli_job_result(string $status, string $summary, array $details = []):
 }
 
 try {
+    // #1470: start a missing supervisor first, so the check below reports the state after the repair.
+    $heal = \AICliAgents\Services\HealthService::healSupervisor();
+    if ($heal === 'started' || $heal === 'healed') {
+        aicli_log('Health check: the storage supervisor was not running; it was ' . $heal . '.', AICLI_LOG_WARN, 'HealthCheck');
+    }
     $result = \AICliAgents\Services\HealthService::checkAndNotify();
     echo "health: " . ($result['overall'] ?? 'unknown') . "\n";
     // #925: judge like the notifier does: a check flagged test_run (#892) does not count.

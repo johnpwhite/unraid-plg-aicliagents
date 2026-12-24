@@ -23,16 +23,21 @@ class AgentRelayHandler {
                 if ($dmProblem !== null && $dmMode === 'act') return ['status'=>'error','message'=>$dmProblem];
                 if ($dmProblem !== null) $dmCustom = RelayNoticeWording::DEFAULT_DM_ACT_CUSTOM;
                 $w = ['style' => $style, 'custom' => $custom, 'dm_mode' => 'act', 'dm_custom' => $dmCustom];
-                $actor = \AICliAgents\Services\TmuxService::relayActorNotice('project.review', 'request', 'req_0123456789abcdef', $w);
+                $actor = \AICliAgents\Services\TmuxService::relayActorNotice('project.review', 'request', '', $w);
                 $direct = (new \ReflectionMethod(\AICliAgents\Services\TmuxService::class, 'relayDirectNotice'));
                 $direct->setAccessible(true);
-                $directAct = (string)$direct->invoke(null, [['id' => 's1a2b3c', 'name' => 'Builder']], $w);
+                // One sender on this server and one on a linked server (a ready label: the preview needs no link record).
+                $sample = [['id' => 's1a2b3c', 'name' => 'Builder'], ['id' => 'peer_0123456789ab__s9z8y7', 'label' => 'Reviewer (prod01)']];
+                $directAct = (string)$direct->invoke(null, [$sample[0]], $w);
+                $directActLinked = (string)$direct->invoke(null, [$sample[1]], $w);
                 $w['dm_mode'] = 'data';
-                $directData = (string)$direct->invoke(null, [['id' => 's1a2b3c', 'name' => 'Builder']], $w);
+                $directData = (string)$direct->invoke(null, [$sample[0]], $w);
+                $directDataLinked = (string)$direct->invoke(null, [$sample[1]], $w);
                 $d = $dmMode === 'act' ? $directAct : $directData;
                 return [
                     'status'=>'ok', 'actor'=>$actor, 'direct'=>$d, 'direct_mode'=>$dmMode,
                     'direct_act'=>$directAct, 'direct_data'=>$directData,
+                    'direct_act_linked'=>$directActLinked, 'direct_data_linked'=>$directDataLinked,
                     'words_actor'=>str_word_count($actor), 'words_direct'=>str_word_count($d),
                     'words_direct_act'=>str_word_count($directAct), 'words_direct_data'=>str_word_count($directData),
                 ];

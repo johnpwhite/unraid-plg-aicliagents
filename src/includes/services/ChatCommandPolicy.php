@@ -85,9 +85,9 @@ final class ChatCommandPolicy
     /**
      * The text as the check reads it: invisible format characters (zero width space, joiner, BOM, and the like) are removed and
      * every leading space of any kind, such as a no-break space, is dropped. An agent may skip these characters, so the check must
-     * not be fooled by them. Null for text that is not valid UTF-8.
+     * not be fooled by them. Null for text that is not valid UTF-8. ChatGoalCommand reads "/goal" with the same clean-up.
      */
-    private static function normalised(string $text): ?string
+    public static function normalised(string $text): ?string
     {
         $t = preg_replace('/[\p{Cf}\x{2028}\x{2029}]+/u', '', $text);
         if (!is_string($t)) return null;

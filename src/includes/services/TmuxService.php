@@ -527,6 +527,8 @@ class TmuxService {
         }
         LogService::log("Pasted $bytes bytes into $name", LogService::LOG_INFO, "TmuxService");
         QuotaHoldService::noteTyped($sessionId);
+        // READABLE_AGENT_NOTICES.md: the one place where a notice is recorded. A null means "no record"; it never stops or repeats this paste.
+        self::writeNoticeRecord($sessionId, $text);
         return ['status' => 'ok', 'bytes' => $bytes];
     }
 
@@ -945,6 +947,71 @@ class TmuxService {
         }
     }
 
+    /** The subject of the text that is typed inside asNotice(), or null (a person, or a key). See docs/specs/READABLE_AGENT_NOTICES.md. */
+    private static ?array $noticeAbout = null;
+
+    /** The id of the record row that the last notice paste wrote, or null when it wrote none. */
+    private static ?string $lastNoticeId = null;
+
+    /**
+     * Run $work as the typing of one notice of the plugin. A paste inside it writes one row to the record of notices
+     * (AgentNoticeLog). A paste outside it is the person (or a key) and writes no row. The context is restored afterwards.
+     * @template T
+     * @param array<string,mixed> $about the `$about` array of the contract: kind, announce, from, messages, topic, item, facts
+     * @param callable():T $work
+     * @return T
+     */
+    public static function asNotice(array $about, callable $work) {
+        $previous = self::$noticeAbout;
+        self::$noticeAbout = $about;
+        try {
+            return $work();
+        } finally {
+            self::$noticeAbout = $previous;
+        }
+    }
+
+    /** The subject of the notice that is typed now, or null. A task that holds an item for later (QuotaHoldService) saves it. */
+    public static function currentNoticeAbout(): ?array {
+        return self::$noticeAbout;
+    }
+
+    /**
+     * A notice that the plugin skips (the first one is unread, or already waits in the agent): the new messages join the first
+     * record, so the page lists them. A null from the record means "no record" and changes nothing.
+     */
+    private static function noteSkippedNotice(string $sessionId): void {
+        $about = self::$noticeAbout;
+        if ($about === null || !is_array($about['messages'] ?? null) || $about['messages'] === []) return;
+        try {
+            // Only the notice that is open now (typed and unread) takes the messages: never an older notice that was read.
+            $open = RelayNoticeLedger::openNotice($sessionId);
+            if ($open === '') return;
+            AgentNoticeLog::addMessages($sessionId, $about['messages'], is_array($about['from'] ?? null) ? $about['from'] : [], $open);
+        } catch (\Throwable $e) {
+            // The record is a help. A lost row never stops a delivery.
+        }
+    }
+
+    /**
+     * The subject of a notice that has no Relay message: its kind and a few checked facts, and who sent it when a named workspace did.
+     * The record decides again whether the page shows a line above the terminal (announceFor).
+     * @param array<string,string> $facts
+     * @param list<array{name:string,server:string,remote:bool}> $from
+     * @return array<string,mixed>
+     */
+    public static function noticeAboutFor(string $kind, array $facts = [], array $from = []): array {
+        return ['kind' => $kind, 'announce' => self::announceFor($kind, $facts), 'from' => $from, 'messages' => [], 'topic' => '', 'item' => '', 'facts' => $facts];
+    }
+
+    /** Does a notice of this kind show as a line above the terminal? The others follow an action of a person, or a start of a task. */
+    private static function announceFor(string $kind, array $facts): bool {
+        if (in_array($kind, ['parent_changed', 'first_task', 'run_more_time', 'notebook_answer', 'notebook_comment', 'notebook_refresh'], true)) return false;
+        if ($kind === 'command_answer') return in_array((string)($facts['status'] ?? ''), ['expired', 'failed'], true);
+        if ($kind === 'continue') return (string)($facts['cause'] ?? '') !== 'button';
+        return true;
+    }
+
     /** How many senders wait in the pending Relay queue of a workspace (QUOTA_INJECTION_HOLD.md, the tray count). */
     public static function pendingRelaySenderCount(string $sessionId): int {
         $s = preg_replace('/[^A-Za-z0-9_-]/', '', $sessionId);
@@ -966,26 +1033,24 @@ class TmuxService {
         if (!preg_match('/^[a-z][a-z0-9_.-]{1,127}$/D',$topic)) return ['status'=>'error','message'=>'Invalid Relay topic.'];
         RelayDeliveryJournal::setContext('actor');   // #1109
         try {
-            return self::submitFixedRelayNotice($agentId, $sessionId, self::relayActorNotice($topic, $itemKind, $itemId, RelayNoticeWording::resolve($agentId)));
+            $about = ['kind' => $itemKind === 'request' ? 'topic_request' : 'topic_event', 'announce' => true, 'from' => [], 'messages' => [], 'topic' => $topic, 'item' => $itemId, 'facts' => []];
+            return self::asNotice($about, fn(): array => self::submitFixedRelayNotice($agentId, $sessionId, self::relayActorNotice($topic, $itemKind, $itemId, RelayNoticeWording::resolve($agentId))));
         } finally {
             RelayDeliveryJournal::clearContext();
         }
     }
 
     /**
-     * #111: the fixed actor notice names the waiting item (kind + id) so the agent
-     * can confirm it found the right thing, and never claims a generic "event is
-     * waiting" for a direct message. Only validated, plugin-generated ids are
-     * interpolated (never sender text). Pure, so the wording is unit-testable.
+     * The fixed actor notice names the kind of the waiting item (news or a request) and the topic. It holds no item id
+     * and no sender text: the inbox shows the item with its role. Pure, so the wording is unit-testable.
      */
     public static function relayActorNotice(string $topic, string $itemKind = '', string $itemId = '', ?array $wording = null): string {
+        // READABLE_AGENT_NOTICES.md: the notice names the kind and the topic. It holds no item id: the inbox shows the item.
         $kind = in_array($itemKind, ['event','request'], true) ? $itemKind : '';
-        // Topic events are 'rel_' ids (AgentRelayService::publish); accepting only
-        // msg_/req_ dropped the item id from every event notice (found 2026-09-24).
-        $id   = preg_match('/^(?:msg|req|rel)_[a-f0-9]{8,64}$/D', $itemId) ? $itemId : '';
-        $what = $kind !== '' && $id !== ''
-            ? "A Relay $kind ($id) is waiting on topic $topic"
-            : 'A durable event or request is waiting on topic ' . $topic;
+        $topic = (string)preg_replace('/[^a-z0-9_.-]/', '', $topic);
+        unset($itemId);
+        $what = $kind === 'request' ? "A request on the topic $topic, which you own, is waiting"
+            : ($kind === 'event' ? "News on the topic $topic, which you own, is waiting" : "A notice on the topic $topic, which you own, is waiting");
         // RELAY_NOTICE_WORDING.md: a resolved wording other than Full changes only the words.
         if ($wording !== null && $wording['style'] !== 'full') return RelayNoticeWording::actor($topic, $what, $wording);
         // Unquoted, and the tool named first — see relayDirectNotice() for why.
@@ -1015,10 +1080,11 @@ class TmuxService {
         // and may now be safe to surface. Opportunistic self-heal — every fresh
         // delivery attempt also drains the backlog for this session.
         self::drainPendingRelay($agentId, $sessionId);
-        $notice = self::relayDirectNotice([['id'=>$sender, 'name'=>$senderName]], RelayNoticeWording::resolve($agentId, null, $sessionId));
+        $plan = self::relayQueuedPlan($agentId, $sessionId, [['id'=>$sender, 'name'=>$senderName, 'actor'=>null, 'count'=>1, 'messages'=>[]]]);
+        $notice = $plan['text'];
         RelayDeliveryJournal::setContext('direct');   // #1109
         try {
-            $res = self::submitFixedRelayNotice($agentId, $sessionId, $notice);
+            $res = self::asNotice($plan['about'], fn(): array => self::submitFixedRelayNotice($agentId, $sessionId, $notice));
         } finally {
             RelayDeliveryJournal::clearContext();
         }
@@ -1086,49 +1152,152 @@ class TmuxService {
     }
 
     /**
-     * Display label for one sender: "<friendly-workspace-name> (<session-id>)",
-     * or just the id when no name is known. The name lets the operator tell which
-     * workspace sent the message without decoding a bare session id. It is
-     * DISPLAY-ONLY and sanitised — the recipient resolves it locally, but a
-     * fallback can come from the sender's own message (semi-trusted), so strip to
-     * printable ASCII (no newlines/control chars that could disturb the paste) and
-     * cap the length. The session id is still validated to the strict id charset.
-     * A sender on a linked box ("peer_…") is shown by id only (#664 R-151).
+     * How one sender is shown to a person and to the agent (READABLE_AGENT_NOTICES.md, "Rules for names").
+     * The id is never shown. A name that a linked server chose goes through the strict cleaning, and the server name
+     * comes from the link record, never from the message. A name on this server loses its round brackets.
+     * @return array{label:string,name:string,server:string,remote:bool}
      */
+    public static function relaySenderInfo(string $id, string $name): array {
+        $plain = static fn(string $label): array => ['label' => $label, 'name' => $label, 'server' => '', 'remote' => false];
+        if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $id)) return $plain('a workspace on this server');
+        if ($id === AgentRelayService::PLUGIN_SENDER) return $plain('The plugin');
+        if (preg_match('/^(peer_[a-f0-9]{12})__[A-Za-z0-9_-]{1,109}$/D', $id, $m) === 1) {
+            $row = null;
+            try { $row = RelayPeerStore::find($m[1]); } catch (\Throwable $e) { $row = null; }
+            if ($row === null || in_array((string)$row['state'], ['unlinked', 'unlinked_by_peer'], true)) return $plain('a workspace on a server that is no longer linked');
+            $server = RelayNameSanitizer::cleanStrict(RelayPeerStore::displayName($row), 24);
+            if ($server === '') $server = 'a linked server';
+            $clean = self::linkedName($name);
+            if ($clean === '') {
+                try {
+                    foreach (RelayPeerService::contactRows() as $c) {
+                        if ((string)($c['session_id'] ?? '') === $id) { $clean = self::linkedName((string)($c['name'] ?? '')); break; }
+                    }
+                } catch (\Throwable $e) { $clean = ''; }
+            }
+            if ($clean === '') return ['label' => "a workspace on $server", 'name' => "a workspace on $server", 'server' => '', 'remote' => false];
+            return ['label' => "$clean ($server)", 'name' => $clean, 'server' => $server, 'remote' => false];
+        }
+        if (strncmp($id, 'remote_', 7) === 0) {
+            $n = RelayNameSanitizer::forNotice(AgentRelayService::remoteName($id) !== '' ? AgentRelayService::remoteName($id) : $name);
+            return $n === '' ? $plain('a remote client') : ['label' => "$n (remote client)", 'name' => $n, 'server' => '', 'remote' => true];
+        }
+        // #1001: an agent chooses its own name. The cleaner keeps a safe character set and caps the length.
+        $n = $name === $id ? '' : RelayNameSanitizer::forNotice($name);
+        if ($n === '') $n = RelayNameSanitizer::forNotice(ConfigService::workspaceName($id));
+        return $n === '' ? $plain('a workspace on this server') : $plain($n);
+    }
+
+    /** A workspace name that came from a linked server: the added " @ server" part goes, then the strict cleaning. "workspace" is the placeholder of a missing name. */
+    private static function linkedName(string $name): string {
+        $at = strrpos($name, ' @ ');
+        if ($at !== false) $name = substr($name, 0, $at);
+        $clean = RelayNameSanitizer::cleanStrict($name);
+        return strcasecmp($clean, 'workspace') === 0 ? '' : $clean;
+    }
+
+    /** The label of one sender, for a notice. Never the id. */
     private static function relaySenderLabel(string $id, string $name): string {
-        $id   = preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $id) ? $id : 'a peer';
-        // #664 R-151: a sender on a LINKED BOX (id "peer_…") chose its own name on the other
-        // box, so no part of that name reaches the terminal. Only the id is shown. The name of
-        // a workspace on THIS box is the operator's own and is still shown.
-        if (strncmp($id, 'peer_', 5) === 0) return $id;
-        // #1001: an agent chooses its own name. RelayNameSanitizer keeps a safe character set and caps the length.
-        $name = RelayNameSanitizer::clean((string)$name);
-        return $name !== '' ? "$name ($id)" : $id;
+        return self::relaySenderInfo($id, $name)['label'];
     }
 
     /**
      * Build the fixed direct-message notice naming one or more validated senders.
-     * @param array $entries list of ['id'=>string, 'name'=>string] (name may be '').
+     * No word of a sender's message is in it: only cleaned names and a count.
+     * @param array $entries list of ['id'=>string, 'name'=>string (may be ''), 'count'=>int (optional)].
      */
     private static function relayDirectNotice(array $entries, ?array $wording = null): string {
         $labels = [];
+        $count = 0;
         foreach ($entries as $e) {
             $id = (string)($e['id'] ?? '');
             if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $id)) continue;
-            $labels[$id] = self::relaySenderLabel($id, (string)($e['name'] ?? ''));   // dedupe by id
+            // The preview passes a ready label. A delivery always works out the label from the id and the name.
+            $labels[$id] = isset($e['label']) && is_string($e['label']) && $e['label'] !== '' ? $e['label'] : self::relaySenderLabel($id, (string)($e['name'] ?? ''));   // dedupe by id
+            $count += max(1, (int)($e['count'] ?? 1));
         }
         $labels = array_values($labels);
-        $who = count($labels) > 1
-            ? count($labels) . ' direct messages (from ' . implode(', ', $labels) . ') are'
-            : 'A direct message from ' . ($labels[0] ?? 'a peer') . ' is';
-        // $AICLI_RELAY_COMMAND, not the resolved path: aicli-shell.sh exports it into
-        // $AICLI_RELAY_COMMAND is exported into every agent's shell. It stays correct for
-        // every vendor and survives the plugin moving. Keep it unquoted so an agent can
-        // copy the command, and keep the notice free of sender text.
+        $count = max($count, count($labels), 1);
+        // One message that the plugin wrote itself has a fixed subject (kinds 5 to 12). It comes from a closed list.
+        if ($count === 1 && count($entries) === 1) {
+            $ownSubject = self::pluginSentence(is_array($entries[0]['about'] ?? null) ? $entries[0]['about'] : null, $labels[0] ?? '');
+            if ($ownSubject !== null) return RelayNoticeWording::direct($ownSubject[0], $wording ?? RelayNoticeWording::resolve(), false, $ownSubject[1]);
+        }
+        $names = self::joinNames($labels);
+        $what = $count > 1 ? "$count messages from $names are waiting" : 'A message from ' . $names . ' is waiting';
+        // $AICLI_RELAY_COMMAND, not the resolved path: aicli-shell.sh exports it into every agent's shell. It stays correct
+        // for every vendor and survives the plugin moving. Keep it unquoted so an agent can copy the command.
         $wording = $wording ?? RelayNoticeWording::resolve();
-        return RelayNoticeWording::direct($who, $wording);
+        return RelayNoticeWording::direct($what, $wording, $count > 1);
     }
 
+    /**
+     * The fixed sentence for a message that the plugin wrote itself (kinds 5 to 12), and how the notice asks to read it.
+     * Only the kind and checked values go in: a status from a list, the name of a secret (NAME_PATTERN), and the cleaned
+     * name of the sender. No word of the message is used. Returns null for a value that is not in the list.
+     * @param array<string,mixed>|null $about
+     * @return array{0:string,1:string}|null [sentence, 'it' or 'more']
+     */
+    private static function pluginSentence(?array $about, string $label): ?array {
+        $about = AgentRelayService::cleanAbout($about);
+        if ($about === null || $label === '') return null;
+        $facts = $about['facts'];
+        $status = (string)($facts['status'] ?? '');
+        switch ($about['kind']) {
+            case 'secret_answer':
+                $secret = (string)($facts['secret'] ?? '');
+                return [preg_match(SecretRequestService::NAME_PATTERN, $secret) === 1
+                    ? "The plugin has the answer to your secret request for $secret" : 'The plugin has the answer to your secret request', 'it'];
+            case 'helper_report':
+                return [in_array($status, ['done', 'blocked', 'failed'], true)
+                    ? "Your sub-agent $label reported: $status" : "Your sub-agent $label reported", 'it'];
+            case 'helper_overdue':
+                return ["Your sub-agent $label passed its time limit", 'more'];
+            case 'helper_closed':
+                return ["Your sub-agent $label closed and its work folder is kept", 'more'];
+            case 'parent_changed':
+                // The sender of these two is the other workspace of the change, so the notice names no workspace.
+                if (in_array((string)($facts['change'] ?? ''), ['moved_you', 'promoted_you'], true)) return ['A person changed the parent of this workspace', 'more'];
+                return ["A person changed which workspace is the parent of $label", 'more'];
+            case 'command_answer':
+                $word = ['allowed' => 'allowed', 'blocked' => 'blocked', 'expired' => 'not answered', 'failed' => 'not typed'][$status] ?? '';
+                return [$word !== '' ? "Your command for sub-agent $label was $word" : "Your command for sub-agent $label has an answer", 'more'];
+            case 'helper_job':
+                return ["A background job of your sub-agent $label ended", 'more'];
+            case 'notebook_shared':
+                return ["$label shared a Notebook page with you", 'more'];
+        }
+        return null;
+    }
+
+    /**
+     * The subject of the one message behind a queue entry, read from the stored message and checked again.
+     * Null when the entry holds no message, more than one, or a message that is not for this workspace and from this sender.
+     * @param array<string,mixed> $entry
+     * @return array{kind:string,facts:array<string,string>}|null
+     */
+    private static function aboutOfEntry(string $sessionId, array $entry): ?array {
+        $messages = is_array($entry['messages'] ?? null) ? $entry['messages'] : [];
+        if (count($messages) !== 1 || (int)($entry['count'] ?? 1) > 1) return null;
+        $messageId = (string)array_key_first($messages);
+        try {
+            $m = AgentRelayService::directMessageRecord((string)$messages[$messageId], $messageId);
+        } catch (\Throwable $e) {
+            return null;
+        }
+        if (!is_array($m) || (string)($m['recipient_session'] ?? '') !== $sessionId || (string)($m['sender_session'] ?? '') !== (string)($entry['id'] ?? '')) return null;
+        return AgentRelayService::cleanAbout($m['about'] ?? null);
+    }
+
+    /** "A", "A and B", "A, B and C", and from four on "A, B and 2 others". */
+    private static function joinNames(array $labels): string {
+        $n = count($labels);
+        if ($n === 0) return 'a workspace on this server';
+        if ($n === 1) return $labels[0];
+        if ($n === 2) return $labels[0] . ' and ' . $labels[1];
+        if ($n === 3) return $labels[0] . ', ' . $labels[1] . ' and ' . $labels[2];
+        return $labels[0] . ', ' . $labels[1] . ' and ' . ($n - 2) . ' others';
+    }
     /**
      * Paste a fixed, plugin-authored notice and press Enter.
      *
@@ -1163,6 +1332,148 @@ class TmuxService {
     }
 
     /**
+     * Test seam for the Relay channel path: fn(string $agentId, string $sessionId): array with the keys mode ('now'|'wait'), binding (?array),
+     * channel (?ChatChannel), question (bool), limit (bool) and working (?bool). Null reads the live state.
+     * @var callable|null
+     */
+    public static $relayChannelSeam = null;
+
+    /** R13: true while a person's Send now runs. The mode of the workspace is then read as "now", and a Claude Code agent is not held. */
+    public static bool $relaySendNow = false;
+    /** R13: why the channel did not take the last notice: 'question', 'limit', 'no-binding' or null. The answer of Send now says it in words. */
+    public static ?string $relayChannelHold = null;
+
+    /** @return array{mode:string,binding:?array,channel:?ChatChannel,question:bool,limit:bool,working:?bool} */
+    private static function relayChannelState(string $agentId, string $sessionId, bool $needWorking, bool $screenReady = false): array {
+        if (is_callable(self::$relayChannelSeam)) return (self::$relayChannelSeam)($agentId, $sessionId);
+        $mode = self::relaySendModeOf($sessionId);
+        $state = ['mode' => $mode, 'binding' => null, 'channel' => null, 'question' => false, 'limit' => false, 'working' => null];
+        try {
+            $binding = ChannelSend::binding($sessionId, $agentId);
+            $state['binding'] = $binding;
+            $state['channel'] = ChatChannels::forWorkspace($sessionId, $agentId);
+            if ($binding !== null && !$needWorking) {
+                $state['question'] = ChannelSend::questionMayBeOpen($agentId, $sessionId, $binding['conversationId'], $binding['workspacePath']);
+                $state['limit'] = ChannelSend::atLimit($binding);
+            }
+            if ($needWorking && $state['channel'] !== null) {
+                $state['working'] = AgentWorkCheck::isWorking($state['channel'], $binding ?? ['workspaceId' => $sessionId, 'agent' => $agentId], $agentId, $sessionId, $screenReady);
+            }
+        } catch (\Throwable $e) {
+            // An unknown state sends as before.
+        }
+        return $state;
+    }
+
+    /** R9: may the channel of the agent take a notice now? The agent, the reason, the mode and the binding say so. */
+    private static function relayChannelMayTake(string $agentId, string $sessionId, string $reason): bool {
+        if (!in_array($reason, ['agent-busy', 'turn-active'], true) || !in_array($agentId, ['opencode2', 'codex-cli'], true)) return false;
+        $state = self::relayChannelState($agentId, $sessionId, false);
+        return $state['mode'] === 'now' && $state['binding'] !== null;
+    }
+
+    /** READABLE_AGENT_NOTICES.md: the one place where a notice is recorded. A null id means "no record"; it never stops or repeats a send. */
+    private static function writeNoticeRecord(string $sessionId, string $text): void {
+        self::$lastNoticeId = null;
+        if (self::$noticeAbout === null) return;
+        try { self::$lastNoticeId = AgentNoticeLog::write($sessionId, $text, self::$noticeAbout); } catch (\Throwable $e) { self::$lastNoticeId = null; /* a help, never a stop */ }
+    }
+
+    /** 'now' or 'wait': the Relay setting of the workspace (its override, else the server value). A failing lookup reads as 'wait'. */
+    private static function relaySendModeOf(string $sessionId): string {
+        if (self::$relaySendNow) return 'now';
+        try {
+            $record = SpawnService::findRecord($sessionId);
+            return WorkspaceOverrides::relaySendMode(is_array($record) ? $record : []);
+        } catch (\Throwable $e) {
+            return 'wait';
+        }
+    }
+
+    /**
+     * R13: which button the tray row of a waiting Relay message gets. 'send_now' when the message waits only because the agent works, the
+     * person chose to wait, and the agent has a way to take it. Every other row, and every genuine block, is 'look_then_force'.
+     */
+    public static function relayWaitingAction(string $agentId, string $sessionId, string $reasonCode): string {
+        if (!in_array($reasonCode, ['agent-busy', 'turn-active'], true)) return 'look_then_force';
+        if (!in_array($agentId, ChannelSend::AGENTS, true)) return 'look_then_force';
+        return self::relaySendModeOf($sessionId) === 'wait' ? 'send_now' : 'look_then_force';
+    }
+
+    /**
+     * R13: a person pressed Send now on a waiting row. It uses the normal drain with the normal gate (never the forced one) and the same lock as the
+     * automatic drain, so two taps send one notice. Only the reason that the agent works is let through; a genuine block sends nothing.
+     * @return array<string,mixed> the answer of the drain, plus 'hold' (why the channel did not take it)
+     */
+    public static function sendRelayNow(string $agentId, string $sessionId): array {
+        // The person origin passes the usage-limit hold of QuotaHoldService, so Send now looks at the limit itself, for every agent.
+        try {
+            if (ChannelSend::atLimit(['agent' => $agentId, 'workspaceId' => $sessionId])) {
+                return ['status' => 'deferred', 'reason' => 'quota-hold', 'hold' => 'limit'];
+            }
+        } catch (\Throwable $e) {
+            return ['status' => 'deferred', 'reason' => 'quota-hold', 'hold' => 'limit'];   // not sure: the notice waits
+        }
+        self::$relaySendNow = true;
+        self::$relayChannelHold = null;
+        try {
+            $r = self::asOrigin('person', static fn(): array => self::drainPendingRelay($agentId, $sessionId, false));
+        } finally {
+            self::$relaySendNow = false;
+        }
+        $r['hold'] = self::$relayChannelHold;
+        return $r;
+    }
+
+    /** R10: the mode "wait" holds a notice for a Claude Code agent whose turn runs. An unknown answer does not hold. */
+    private static function relayHoldsWhileWorking(string $agentId, string $sessionId): bool {
+        if ($agentId !== 'claude-code' || self::$relaySendNow) return false;
+        // Only called after the screen said ready: the idle rule of the page then applies (no event for 5 s and no turn on the screen = ready).
+        $state = self::relayChannelState($agentId, $sessionId, true, true);
+        return $state['mode'] === 'wait' && $state['working'] === true;
+    }
+
+    /**
+     * R9: give the fixed notice to a working OpenCode 2 or Codex agent through its own channel. Null means: use the way of today (defer).
+     * Never types into the terminal. The notice id is new for each notice; the channel repeats a lost answer once with the same id, and an
+     * answer that stays unclear is not repeated, so the agent reads the notice once at most.
+     */
+    private static function tryRelayChannelSend(string $agentId, string $sessionId, string $notice, string $reason): ?array {
+        if (!in_array($reason, ['agent-busy', 'turn-active'], true)) return null;
+        if (!in_array($agentId, ['opencode2', 'codex-cli'], true)) return null;
+        $state = self::relayChannelState($agentId, $sessionId, false);
+        if ($state['mode'] !== 'now' || $state['binding'] === null || !($state['channel'] instanceof ChatChannel)) {
+            if ($state['mode'] === 'now') self::$relayChannelHold = 'no-binding';
+            return null;
+        }
+        if ($state['question'] || $state['limit']) {
+            self::$relayChannelHold = $state['question'] ? 'question' : 'limit';
+            return null;
+        }
+        // The notice is recorded BEFORE the post, so a crash or a slow answer cannot leave a notice that went out with no ledger row (the
+        // next notice would then go out again at once). When nothing went out, the record is taken back.
+        $before = RelayNoticeLedger::snapshot($sessionId);
+        self::writeNoticeRecord($sessionId, $notice);
+        $rowId = (string)self::$lastNoticeId;
+        try { RelayNoticeLedger::noteNotice($sessionId, $rowId); } catch (\Throwable $e) { /* a help */ }
+        // The record says "sending" until the channel answers: a crash between the record and the post leaves a record that a later drain treats as not sent.
+        RelayNoticeLedger::recordSent($sessionId, [], null, null, true);
+        $answer = ChannelSend::deliver($state['channel'], $state['binding'], ['id' => bin2hex(random_bytes(16)), 'text' => $notice, 'whileWorking' => true, 'kind' => 'relay']);
+        $result = ($answer['supported'] ?? false) === true ? (string)($answer['result'] ?? '') : '';
+        if ($result !== 'submitted' && $result !== 'uncertain') {
+            RelayNoticeLedger::restoreSnapshot($sessionId, $before);
+            if ($rowId !== '') { try { AgentNoticeLog::retract($sessionId, $rowId); } catch (\Throwable $e) { /* a help */ } }
+            return null;
+        }
+        RelayNoticeLedger::finishSending($sessionId);
+        LogService::log("A Relay notice went to aicli-agent-$agentId-$sessionId through the channel of the agent while it works ($result)", LogService::LOG_INFO, 'TmuxService');
+        QuotaHoldService::noteTyped($sessionId);
+        $res = ['status' => 'ok', 'confirmed' => true, 'channel' => true];
+        if ($result === 'uncertain') $res['uncertain'] = true;
+        return $res;
+    }
+
+    /**
      * R-105: the per-session delivery lock (non-blocking flock). Returns the open handle,
      * or null when another delivery holds it. When the lock file cannot be created at all,
      * it returns a dummy handle: delivery then runs unlocked rather than never.
@@ -1190,6 +1501,7 @@ class TmuxService {
         // and the inbox was not read since, so type nothing; the item is saved already.
         if (!$force && !RelayNoticeLedger::shouldSend($sessionId)) {
             LogService::log("Relay notice for aicli-agent-$agentId-$sessionId skipped: an earlier notice is still unread", LogService::LOG_INFO, 'TmuxService');
+            self::noteSkippedNotice($sessionId);
             return ['status'=>'ok', 'confirmed'=>true, 'skipped'=>'notice-unread'];
         }
         // R14: Codex and OpenCode queue a message typed while they work. When our notice
@@ -1201,6 +1513,7 @@ class TmuxService {
                 if (($qCap['rc'] ?? -1) === 0 && self::ownNoticeQueued((string)($qCap['out'] ?? ''), $agentId) !== null) {
                     LogService::log("A Relay notice is already queued in aicli-agent-$agentId-$sessionId: the agent reads it when its current step ends — no second notice", LogService::LOG_INFO, 'TmuxService');
                     RelayNoticeLedger::recordSent($sessionId);
+                    self::noteSkippedNotice($sessionId);
                     return ['status'=>'ok', 'confirmed'=>true, 'queued'=>true];
                 }
             }
@@ -1224,6 +1537,10 @@ class TmuxService {
             // the bounded retry starts again from zero (the notice was sent, or a person
             // cleared it). The forced gate does not read the screen, so it proves nothing.
             if (!$force && $gate['ready'] === true) self::clearUnsentState($agentId, $sessionId);
+            // WEB_CHAT_SEND_WHILE_WORKING.md R10: in the mode "wait" a notice does not go to a Claude Code agent that works (its screen says ready).
+            if (!$force && $gate['ready'] === true && self::relayHoldsWhileWorking($agentId, $sessionId)) {
+                return ['status'=>'deferred', 'reason'=>'agent-busy'];
+            }
             // #371: our notice already waits in Claude Code's message queue. The agent is
             // busy; Claude Code sends the notice when the current step ends, and it tells
             // the agent to read the whole inbox. No paste, no Enter: this delivery is done.
@@ -1231,7 +1548,13 @@ class TmuxService {
                 self::clearUnsentState($agentId, $sessionId);
                 LogService::log("A Relay notice is already queued in aicli-agent-$agentId-$sessionId: the agent is busy, and Claude Code sends the notice when its current step ends — no second notice", LogService::LOG_INFO, 'TmuxService');
                 RelayNoticeLedger::recordSent($sessionId);
+                self::noteSkippedNotice($sessionId);
                     return ['status'=>'ok', 'confirmed'=>true, 'queued'=>true];
+            }
+            // WEB_CHAT_SEND_WHILE_WORKING.md R9: the only reason is that the agent works, so the channel of the agent takes the fixed notice.
+            if (!$force && $gate['ready'] !== true && !$ownUnsent) {
+                $viaChannel = self::tryRelayChannelSend($agentId, $sessionId, $notice, (string)($gate['reason'] ?? ''));
+                if ($viaChannel !== null) return $viaChannel;
             }
             if ($gate['ready'] !== true && !$ownUnsent) {
                 LogService::log("Deferred Relay notice for aicli-agent-$agentId-$sessionId (pane: {$gate['reason']})", LogService::LOG_INFO, 'TmuxService');
@@ -1263,6 +1586,7 @@ class TmuxService {
             // is sent this delivery is done. Its confirmed flag tells the caller to retry.
             if ($unsent['kind'] === 'relay') {
                 if ($enter['confirmed'] === true) RelayNoticeLedger::recordSent($sessionId);   // R9
+                self::noteSkippedNotice($sessionId);   // the earlier notice covers these messages too
                 return ['status'=>'ok', 'confirmed'=>$enter['confirmed'], 'resubmitted'=>true];
             }
             if ($enter['confirmed'] !== true) return ['status'=>'deferred', 'reason'=>'own-notice-unsent'];
@@ -1280,8 +1604,11 @@ class TmuxService {
             }
             LogService::log("Operator forced a Relay notice into aicli-agent-$agentId-$sessionId (readiness classifier bypassed)", LogService::LOG_INFO, 'TmuxService');
         }
+        self::$lastNoticeId = null;
         $pasted = self::pasteText($agentId, $sessionId, $notice);
         if (($pasted['status'] ?? '') !== 'ok') return $pasted;
+        // The row of this notice is now the open one: a notice that is skipped while it is unread joins it. '' forgets an older one.
+        try { RelayNoticeLedger::noteNotice($sessionId, (string)self::$lastNoticeId); } catch (\Throwable $e) { /* a help */ }
         [$name, $sock] = self::resolveSession($agentId, $sessionId);
         if ($name === '') return ['status'=>'error','message'=>'Session not found'];
         $enter = self::pressEnterAndConfirm($name, $sock, self::noticeMarker($notice), $agentId, $sessionId);
@@ -1419,7 +1746,12 @@ class TmuxService {
         return !in_array($origin, ['person', 'probe'], true) && self::isFinishedSubAgent($sessionId, $sessions);
     }
 
-    public static function submitContinueNudge(string $agentId, string $sessionId): array {
+    /**
+     * Type the Continue prompt. $cause says why the plugin does it: button, restart, upgrade, backup, limit or unknown. An empty
+     * cause is "limit" for the reset probe of a usage limit and "unknown" otherwise. The record of the notice keeps the cause.
+     */
+    public static function submitContinueNudge(string $agentId, string $sessionId, string $cause = ''): array {
+        if (!in_array($cause, AgentNoticeLog::CAUSES, true)) $cause = self::$injectionOrigin === 'probe' ? 'limit' : 'unknown';
         // #1268: a sub-agent that reported its task as done has no work in progress. An automatic Continue (after a
         // restart, a relaunch or a reboot) only made it say "complete" again, many times.
         if (self::continueSkipsFinishedHelper($sessionId, self::$injectionOrigin)) {
@@ -1449,7 +1781,7 @@ class TmuxService {
             if (!$enter['sent']) return ['status'=>'error','message'=>'Could not submit continue'];
             return self::continueResult($agentId, $sessionId, $enter) + ['resubmitted'=>$unsent['kind']];
         }
-        $pasted = self::pasteText($agentId, $sessionId, self::CONTINUE_PROMPT);
+        $pasted = self::asNotice(self::noticeAboutFor('continue', ['cause' => $cause]), static fn(): array => self::pasteText($agentId, $sessionId, self::CONTINUE_PROMPT));
         if (($pasted['status'] ?? '') !== 'ok') return $pasted;
         [$name, $sock] = self::resolveSession($agentId, $sessionId);
         if ($name === '') return ['status'=>'error','message'=>'Session not found'];
@@ -1625,6 +1957,7 @@ class TmuxService {
             'recovery'    => null,
             'reason'      => $text,
             'reasonCode'  => 'own-notice-unsent',
+            'action'      => 'look_then_force',
             'count'       => 1,
             'workspace'   => $workspace,
             'meta'        => ['agentId' => $agentId, 'sessionId' => $sessionId, 'senders' => [], 'count' => 1, 'workspace' => $workspace],
@@ -1670,6 +2003,116 @@ class TmuxService {
     }
 
     /**
+     * WEB_CHAT_GOAL.md R6: the most screen rows that a message may fill to be typed line by line into Claude Code. The check before
+     * Enter reads the input box from the last 24 rows of the screen, so a taller text could not be proven to be the only text in the
+     * box. A line counts as one row for each TYPED_ROW_WIDTH characters. Above the limit the message is pasted as before.
+     */
+    const TYPED_MAX_ROWS = 12;
+    const TYPED_ROW_WIDTH = 70;
+    /** One send-keys call types at most this many characters, so a very long line goes in several calls. */
+    const TYPED_CHUNK_CHARS = 400;
+
+    /**
+     * PURE (WEB_CHAT_GOAL.md R6): how a person message goes into Claude Code. A bracketed paste of several lines becomes
+     * "<pasted_content>" there: no command runs and the model does not read it as the words of the person. So a text with a line break is
+     * typed: `send-keys -l` for each line (with `--`, so a line that starts with "-" is no option) and `C-j` between the lines. A text of
+     * one line, and a text above TYPED_MAX_ROWS, is pasted. A message that is no /goal command and could open a menu of Claude Code
+     * (a later line that starts with "/", "#", "!" or "@", or a tab) is pasted too: a menu could swallow the Enter. A /goal command is
+     * typed anyway, because a pasted one does not run; its tabs become four spaces.
+     *
+     * @return array{mode:string,reason:string,segments:list<array{kind:string,value:string}>} mode: type|paste
+     */
+    public static function claudeLinePlan(string $text, bool $isGoal = false, ?int $paneWidth = null, ?int $paneHeight = null): array
+    {
+        // The size of the pane decides (a phone pane is about 45 to 55 columns). Without a size the old limits stay: 70 columns, 12 rows.
+        $width = $paneWidth !== null && $paneWidth > 0 ? $paneWidth : self::TYPED_ROW_WIDTH;
+        $maxRows = $paneHeight !== null && $paneHeight > 0 ? max(1, intdiv($paneHeight, 2)) : self::TYPED_MAX_ROWS;
+        $paste = static fn(string $reason): array => ['mode' => 'paste', 'reason' => $reason, 'segments' => []];
+        $text = (string)preg_replace('/\r\n?/', "\n", $text);
+        // A goal is always typed, also on one line (a pasted one does not run, and a long one would show as "[Pasted text]"). The end of it is
+        // trimmed, then one space is added: a last word that starts with "@" would keep a file list open that swallows the Enter.
+        if ($isGoal) $text = rtrim($text);
+        if (!$isGoal && !str_contains($text, "\n")) return $paste('one-line');
+        if (preg_match('//u', $text) !== 1) return $paste('not-utf8');
+        $lines = explode("\n", $text);
+        if (!$isGoal) {
+            if (str_contains($text, "\t")) return $paste('tab');
+            foreach ($lines as $i => $line) {
+                // The first line counts for "!" (bash mode), "#" (memory mode) and "@" (file list); a later line also for "/".
+                $first = ltrim($line)[0] ?? "\0";
+                if ($line !== '' && str_contains($i === 0 ? '#!@' : '/#!@', $first)) return $paste('menu-start');
+            }
+            // The last word of EVERY line: a typed line that ends in an @word keeps a file list open, and the line break or the Enter goes into it.
+            foreach ($lines as $line) {
+                if (preg_match('/(\S+)\s*$/u', $line, $last) === 1 && str_starts_with($last[1], '@')) return $paste('at-word');
+            }
+        } else {
+            $lines = array_map(static fn(string $l): string => str_replace("\t", '    ', $l), $lines);
+        }
+        $rows = 0;
+        // mb_strwidth: a wide character (Chinese, Japanese, many emoji) fills two columns.
+        foreach ($lines as $line) $rows += max(1, (int)ceil(mb_strwidth($line, 'UTF-8') / $width));
+        if ($rows > $maxRows) return $paste('too-tall');
+        $segments = [];
+        foreach ($lines as $i => $line) {
+            if ($i > 0) $segments[] = ['kind' => 'newline', 'value' => ''];
+            if ($line === '') continue;
+            foreach (mb_str_split($line, self::TYPED_CHUNK_CHARS, 'UTF-8') as $chunk) $segments[] = ['kind' => 'text', 'value' => $chunk];
+        }
+        if ($isGoal) $segments[] = ['kind' => 'text', 'value' => ' '];
+        return ['mode' => 'type', 'reason' => '', 'segments' => $segments];
+    }
+
+    /** The answer of tmux for `#{pane_width} #{pane_height}`: [columns, rows], or null when it cannot be read. */
+    public static function parsePaneSize(string $answer): ?array
+    {
+        if (preg_match('/^\s*(\d+)\s+(\d+)\s*$/D', $answer, $m) !== 1) return null;
+        $w = (int)$m[1];
+        $h = (int)$m[2];
+        return $w > 0 && $h > 0 ? [$w, $h] : null;
+    }
+
+    /** @return ?array{0:int,1:int} the size of the pane of the session, or null */
+    private static function paneSize(string $name, string $sock): ?array
+    {
+        $r = self::runTmuxAt($sock, ['display-message', '-p', '-t', $name, '#{pane_width} #{pane_height}']);
+        return ($r['rc'] ?? -1) === 0 ? self::parsePaneSize((string)($r['out'] ?? '')) : null;
+    }
+
+    /**
+     * Type the segments of claudeLinePlan() into the pane. The same quota check as pasteText(). Like pasteText(), the answer says
+     * `dispatch: may-have-sent` once a key went out, so the caller never sends the text a second time.
+     *
+     * @param list<array{kind:string,value:string}> $segments
+     * @return array{status:string,message?:string,dispatch?:string,reason?:string}
+     */
+    private static function typeLines(string $agentId, string $sessionId, string $name, string $sock, array $segments): array
+    {
+        $held = QuotaHoldService::refusal($sessionId, $agentId);
+        if ($held !== null) return $held;
+        if ($segments === []) return ['status' => 'error', 'message' => 'Nothing to type'];
+        self::leaveCopyMode($name, $sock);
+        // All keys of the message go in ONE tmux call (the commands are joined by ";"), so nothing can come between the lines. A piece of
+        // text that ends in ";" is escaped (tmuxLiteralArg), or tmux reads the ";" as the end of the command and drops it.
+        $args = [];
+        foreach ($segments as $segment) {
+            if ($args !== []) $args[] = ';';
+            array_push($args, ...($segment['kind'] === 'newline'
+                ? ['send-keys', '-t', $name, 'C-j']
+                : ['send-keys', '-t', $name, '-l', '--', self::tmuxLiteralArg((string)$segment['value'])]));
+        }
+        $r = self::runTmuxAt($sock, $args);
+        if (($r['rc'] ?? -1) !== 0) {
+            // The client did not run at all (-1): nothing was typed. Any other failure may have typed a part of the text.
+            if (($r['rc'] ?? -1) === -1) return ['status' => 'error', 'message' => 'Could not type the text'];
+            QuotaHoldService::noteTyped($sessionId);
+            return ['status' => 'error', 'message' => 'Could not type all of the text', 'dispatch' => 'may-have-sent', 'reason' => 'paste-error'];
+        }
+        QuotaHoldService::noteTyped($sessionId);
+        return ['status' => 'ok'];
+    }
+
+    /**
      * Paste one person's chat prompt only when the pane is ready. Before every Enter,
      * check that the input box still contains only this prompt. This path does not use
      * Relay notice wording or the Relay delivery queue.
@@ -1681,7 +2124,8 @@ class TmuxService {
         string $sessionId,
         string $text,
         int $expectedBindingRevision,
-        int $expectedRuntimeEpoch
+        int $expectedRuntimeEpoch,
+        bool $whileWorking = false
     ): array {
         if ($expectedBindingRevision < 1 || $expectedRuntimeEpoch < 1) return ['status' => 'changed'];
         if (!SessionLaunchLock::acquire($sessionId, 0.25)) {
@@ -1691,7 +2135,7 @@ class TmuxService {
             $target = self::personPromptTarget($agentId, $sessionId, $expectedBindingRevision, $expectedRuntimeEpoch);
             if (($target['status'] ?? '') !== 'ok') return $target;
 
-            $gate = self::personPromptReadiness($agentId, $sessionId);
+            $gate = self::personPromptReadiness($agentId, $sessionId, $whileWorking);
             if (($gate['ready'] ?? false) !== true) {
                 return ['status' => 'deferred', 'reason' => (string)($gate['reason'] ?? 'not-ready')];
             }
@@ -1700,14 +2144,27 @@ class TmuxService {
             if (($target['status'] ?? '') !== 'ok') return $target;
 
             // This is the last pane check before paste. A person may have started typing while the binding was checked.
-            $gate = self::personPromptReadiness($agentId, $sessionId);
+            $gate = self::personPromptReadiness($agentId, $sessionId, $whileWorking);
             if (($gate['ready'] ?? false) !== true) {
                 return ['status' => 'deferred', 'reason' => (string)($gate['reason'] ?? 'not-ready')];
             }
             $name = (string)$target['name'];
             $sock = (string)$target['sock'];
 
-            $pasted = self::pasteText($agentId, $sessionId, $text);
+            // WEB_CHAT_GOAL.md R6: Claude Code gets a text with line breaks as typed lines, never as one paste.
+            $plan = ['mode' => 'paste'];
+            if ($agentId === 'claude-code') {
+                $isGoalText = ChatGoalCommand::isGoal($text);
+                $size = self::paneSize($name, $sock);
+                $plan = self::claudeLinePlan($text, $isGoalText, $size[0] ?? null, $size[1] ?? null);
+                // A goal that is typed or it does not run. A goal that is too tall for this pane now is refused in plain words: nothing is sent.
+                if ($isGoalText && $plan['mode'] !== 'type') {
+                    return ['status' => 'blocked_by_channel', 'message' => 'Not sent: this goal is too tall for the terminal window now. Shorten it, or open the terminal and type it there.'];
+                }
+            }
+            $pasted = $plan['mode'] === 'type'
+                ? self::typeLines($agentId, $sessionId, $name, $sock, $plan['segments'])
+                : self::pasteText($agentId, $sessionId, $text);
             if (($pasted['status'] ?? '') !== 'ok') {
                 if (($pasted['status'] ?? '') === 'held_quota') {
                     return ['status' => 'deferred', 'reason' => 'agent-busy'];
@@ -1759,13 +2216,13 @@ class TmuxService {
     }
 
     /** Readiness has a test seam so the sender can be checked without a live agent process. */
-    private static function personPromptReadiness(string $agentId, string $sessionId): array
+    private static function personPromptReadiness(string $agentId, string $sessionId, bool $whileWorking = false): array
     {
         if (is_callable(self::$personPromptReadinessProbe)) {
-            $result = call_user_func(self::$personPromptReadinessProbe, $agentId, $sessionId);
+            $result = call_user_func(self::$personPromptReadinessProbe, $agentId, $sessionId, $whileWorking);
             return is_array($result) ? $result : ['ready' => false, 'reason' => 'capture-failed'];
         }
-        return self::paneAcceptsInput($agentId, $sessionId);
+        return self::paneAcceptsInput($agentId, $sessionId, $whileWorking);
     }
 
     /**
@@ -2669,7 +3126,7 @@ class TmuxService {
      *
      * @return array{ready:bool,reason:string}
      */
-    public static function paneAcceptsInput(string $agentId, string $sessionId): array {
+    public static function paneAcceptsInput(string $agentId, string $sessionId, bool $whileWorking = false): array {
         [$name, $sock, $why] = self::addressablePane($agentId, $sessionId);
         if ($why !== '') return ['ready'=>false, 'reason'=>$why];
         // -e keeps the colour attributes: a dim input line is Claude Code's suggested
@@ -2679,12 +3136,13 @@ class TmuxService {
             // Could not read the pane; do not risk a blind submit.
             return ['ready'=>false, 'reason'=>'capture-failed'];
         }
-        $state = self::paneStateFromCapture((string)($cap['out'] ?? ''), $agentId);
+        $state = self::paneStateFromCapture((string)($cap['out'] ?? ''), $agentId, null, $whileWorking);
         // #1270: the screen of OpenCode 2 can look idle between two steps of a turn (10 Dec 2026: a Relay notice typed at
         // 11:40 went into its queue and never ran). Its own server knows: a session in /api/session/active is a running turn.
-        if ($agentId === 'opencode2' && ($state['ready'] ?? false) === true && Opencode2StallCapture::serverBusy($sessionId) === true) {
-            // #1456: a turn that waits for an answer of the person is a question on every screen width.
-            return ['ready'=>false, 'reason'=>Opencode2StallCapture::questionWaits($sessionId) === true ? 'opencode-question' : 'agent-busy'];
+        if ($agentId === 'opencode2' && ($state['ready'] ?? false) === true && (!$whileWorking || ($state['reason'] ?? '') !== 'box-idle') && Opencode2StallCapture::serverBusy($sessionId) === true) {
+            // A turn runs. A question of another conversation also sits in the list of forms, so this screen check says only that the
+            // agent works. The message queue and the live line look at the questions of their own conversation (questionScope).
+            return ['ready'=>false, 'reason'=>'agent-busy'];
         }
 
         // #178: 'idle-unprofiled' means block-list-only AND the structural box
@@ -2928,7 +3386,7 @@ class TmuxService {
      *
      * @return array{ready:bool,reason:string}
      */
-    public static function paneStateFromCapture(string $capture, ?string $agentId = null, ?array $rules = null): array {
+    public static function paneStateFromCapture(string $capture, ?string $agentId = null, ?array $rules = null, bool $whileWorking = false): array {
         $raw = rtrim($capture, "\r\n");
         $capture = self::plainPaneText($raw, $agentId);
         // #349 (2026-09-29): a blank pane is NOT an idle agent. The launch script
@@ -2951,9 +3409,13 @@ class TmuxService {
         // #1259: OpenCode 2 puts text typed during a turn into its own queue, and that queue can stall (a compaction it
         // queued itself never runs; queued items are never sent; anomalyco/opencode #62531 #63376 #65993). Text that the
         // plugin types then waits for ever. So nothing is typed while a turn runs or while anything is queued.
-        if ($agentId === 'opencode2' && ($busy = self::opencode2NotReady($raw, $capture)) !== null) {
+        $workingBypass = false;
+        if ($agentId === 'opencode2' && ($busy = self::opencode2NotReady($raw, $capture, $whileWorking)) !== null) {
             return ['ready'=>false, 'reason'=>$busy];
         }
+        // WEB_CHAT_GOAL.md R4: for a /goal command a running turn does not hold it, but only an empty input box lets it go in. A box that
+        // cannot be read keeps the old answer.
+        if ($whileWorking && $agentId === 'opencode2' && self::opencode2NotReady($raw, $capture) === 'agent-busy') $workingBypass = true;
         $lines = preg_split('/\R/', $capture);
         $tailLines = array_slice($lines, -12);
         $tail = implode("\n", $tailLines);
@@ -3064,6 +3526,7 @@ class TmuxService {
         // there and every existing claude-code case above is unaffected.
         $box = self::boxInputState($raw);
         if ($box !== null) return $box ? ['ready'=>true, 'reason'=>'box-idle'] : ['ready'=>false, 'reason'=>'box-typing'];
+        if ($workingBypass) return ['ready'=>false, 'reason'=>'agent-busy'];
 
         if ($idle === []) return ['ready'=>true, 'reason'=>($agentId !== null && $agentId !== '') ? 'idle-unprofiled' : 'idle'];
         if ($lastIdle >= 0) return ['ready'=>true, 'reason'=>$blockAt >= 0 ? 'idle-history-above' : 'idle'];
@@ -3084,13 +3547,15 @@ class TmuxService {
      * rule, where a listed background shell alone does not count), "Compaction queued", or a queued message at the bottom
      * (OpenCode 2 draws a queued message with a grey bar, rgb 72,72,72; a sent one has a blue bar).
      */
-    public static function opencode2NotReady(string $raw, string $plain): ?string {
+    public static function opencode2NotReady(string $raw, string $plain, bool $ignoreRunning = false): ?string {
         $rows = preg_split('/\R/', $plain) ?: [];
         if (self::opencode2QuestionOnScreen($rows)) return 'opencode-question';
         $tail = implode("\n", array_slice($rows, -6));
         $listsShell = preg_match(self::BACKGROUND_SHELL_FOOTER_RE, $tail) === 1;
         $modelStatus = preg_match('/\x{25AA}\s+(?:Running|Working|Thinking|Starting|Stopping|Reconnecting)\b/iu', $tail) === 1;
-        if (preg_match(self::RUNNING_TURN_RE, $tail) === 1 && !($listsShell && preg_match(self::TURN_RETRY_RE, $tail) !== 1 && !$modelStatus)) {
+        // WEB_CHAT_GOAL.md R4: a /goal command may go in while a turn runs. $ignoreRunning skips only this running-turn check; the queue,
+        // dialog and question checks below stay.
+        if (!$ignoreRunning && preg_match(self::RUNNING_TURN_RE, $tail) === 1 && !($listsShell && preg_match(self::TURN_RETRY_RE, $tail) !== 1 && !$modelStatus)) {
             return 'agent-busy';
         }
         if (preg_match('/\bCompaction queued\b/u', implode("\n", array_slice($rows, -40))) === 1) return 'agent-queue';
@@ -3675,12 +4140,52 @@ class TmuxService {
     /**
      * #1110: the one notice for a drained queue. A direct message wins: its notice sends the agent to the whole inbox,
      * which holds the topic items too. When only topic-owner notices wait, the topic notice of the first one is typed.
+     * It gives the text, and the subject that goes with it into the record (the `$about` of the contract).
+     * Both come from the same entries, so the record always says what the typed text says.
+     * @param list<array<string,mixed>> $entries
+     * @return array{text:string,about:array<string,mixed>}
      */
-    private static function relayQueuedNotice(string $agentId, string $sessionId, array $entries): string {
+    private static function relayQueuedPlan(string $agentId, string $sessionId, array $entries): array {
         $direct = array_values(array_filter($entries, static fn(array $e): bool => !is_array($e['actor'] ?? null)));
-        if ($direct !== [] || $entries === []) return self::relayDirectNotice($direct, RelayNoticeWording::resolve($agentId, null, $sessionId));
+        if ($direct !== [] || $entries === []) {
+            $own = null;
+            if (count($direct) === 1) {
+                $own = self::aboutOfEntry($sessionId, $direct[0]);
+                $direct[0]['about'] = $own;
+            }
+            $text = self::relayDirectNotice($direct, RelayNoticeWording::resolve($agentId, null, $sessionId));
+            return ['text' => $text, 'about' => self::directAbout($direct, $own)];
+        }
         $a = (array)$entries[0]['actor'];
-        return self::relayActorNotice((string)($a['topic'] ?? ''), (string)($a['kind'] ?? ''), (string)($a['id'] ?? ''), RelayNoticeWording::resolve($agentId));
+        $kind = ((string)($a['kind'] ?? '')) === 'request' ? 'topic_request' : 'topic_event';
+        $text = self::relayActorNotice((string)($a['topic'] ?? ''), (string)($a['kind'] ?? ''), (string)($a['id'] ?? ''), RelayNoticeWording::resolve($agentId));
+        return ['text' => $text, 'about' => [
+            'kind' => $kind, 'announce' => true, 'from' => [], 'messages' => [],
+            'topic' => (string)($a['topic'] ?? ''), 'item' => (string)($a['id'] ?? ''), 'facts' => [],
+        ]];
+    }
+
+    /**
+     * The subject of a direct-message notice for the record: the cleaned sender names (as the page shows them), the Relay
+     * message ids with their threads, and, for one message that the plugin wrote itself, its kind and checked facts.
+     * @param list<array<string,mixed>> $direct queue entries
+     * @param array{kind:string,facts:array<string,string>}|null $own the subject that the typed text used
+     * @return array<string,mixed>
+     */
+    private static function directAbout(array $direct, ?array $own): array {
+        $from = [];
+        $messages = [];
+        foreach ($direct as $e) {
+            $id = (string)($e['id'] ?? '');
+            if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $id)) continue;
+            $info = self::relaySenderInfo($id, (string)($e['name'] ?? ''));
+            $row = ['name' => $info['name'], 'server' => $info['server'], 'remote' => $info['remote']];
+            if (!in_array($row, $from, true)) $from[] = $row;
+            foreach ((is_array($e['messages'] ?? null) ? $e['messages'] : []) as $messageId => $threadId) $messages[(string)$messageId] = (string)$threadId;
+        }
+        $kind = $own !== null && count($direct) === 1 ? $own['kind'] : 'relay_direct';
+        $facts = $own !== null && count($direct) === 1 ? $own['facts'] : [];
+        return ['kind' => $kind, 'announce' => self::announceFor($kind, $facts), 'from' => $from, 'messages' => $messages, 'topic' => '', 'item' => '', 'facts' => $facts];
     }
 
     /**
@@ -3834,12 +4339,16 @@ class TmuxService {
         $longWait = false;
         foreach ($senders as $s) { if (!empty($s['wait_notified'])) $longWait = true; }
         $longText = 'A Relay message for ' . ($workspace !== '' ? $workspace : 'a workspace') . ' waits behind an open menu. Open the workspace and close the menu.';
+        // R13: the server decides which button the row has.
+        $action = self::relayWaitingAction($agentId, $sessionId, $lastReason);
+        $waitsOnChoice = $action === 'send_now' && !$longWait;
+        $choiceText = 'The agent is working. You chose to wait.';
         return [
             'opId'        => "relay_waiting__{$agentId}__{$sessionId}",
             'type'        => 'relay_waiting',
             'label'       => $longWait ? $longText : self::relayWaitingLabel($senders, $workspace),
             // Row 60: the grey line carries the sender and the reason in one line.
-            'step'        => $longWait ? $longText : self::relayWaitingDetail($senders, self::relayHeldReasonLabel($lastReason)),
+            'step'        => $longWait ? $longText : ($waitsOnChoice ? trim(self::relayWaitingDetail($senders, '') . ' · ' . $choiceText, ' ·') : self::relayWaitingDetail($senders, self::relayHeldReasonLabel($lastReason))),
             'progress'    => 0,
             'status'      => 'relay_waiting',
             // Sort order only — no watchdog ever evaluates this entry.
@@ -3850,7 +4359,9 @@ class TmuxService {
             // Top-level (not just meta) because the framework-free tray
             // (activity-tray.js) renders straight off the entry and never
             // parses `meta` — only the React page (activityModel.ts) does.
-            'reason'      => $longWait ? $longText : self::relayHeldReasonLabel($lastReason),
+            'reason'      => $longWait ? $longText : ($waitsOnChoice ? $choiceText : self::relayHeldReasonLabel($lastReason)),
+            // R13: 'send_now' (one button) or 'look_then_force' (Open workspace, then Force inject or Press Enter).
+            'action'      => $action,
             // #320: the machine code beside the sentence, so the tray can offer
             // "Press Enter" instead of "Force inject" when our notice is already typed.
             'reasonCode'  => $lastReason,
@@ -3901,7 +4412,7 @@ class TmuxService {
         $data = json_decode((string)@file_get_contents($file), true);
         $sendersMap = is_array($data['senders'] ?? null) ? $data['senders'] : [];
         $entries = array_map(
-            static fn (array $s): array => ['id' => $s['id'], 'name' => $s['name'], 'actor' => $s['actor']],
+            static fn (array $s): array => ['id' => $s['id'], 'name' => $s['name'], 'actor' => $s['actor'], 'count' => $s['count'], 'messages' => $s['messages']],
             self::normalizeSenders($sendersMap)
         );
         if ($entries === []) { self::unlinkPendingFile($file); self::publishRelayWaitingCleared($agentId, $sessionId); return ['status'=>'empty']; }
@@ -3929,7 +4440,10 @@ class TmuxService {
         // second notice while one is still unsent, however many senders are queued.
         // #371: our notice already waits in Claude Code's message queue — it covers every
         // queued sender, so submitFixedRelayNotice() finishes this drain without a key.
-        if ($gate['ready'] !== true && !in_array($gate['reason'] ?? '', ['own-notice-unsent', 'own-notice-queued'], true)) {
+        // WEB_CHAT_SEND_WHILE_WORKING.md R9: a notice that waits only because the agent works goes to submitFixedRelayNotice(), which gives it to the
+        // channel of the agent. When the channel cannot take it, that call defers it again and the branch below keeps it.
+        $viaChannel = !$force && $gate['ready'] !== true && self::relayChannelMayTake($agentId, $sessionId, (string)($gate['reason'] ?? ''));
+        if ($gate['ready'] !== true && !$viaChannel && !in_array($gate['reason'] ?? '', ['own-notice-unsent', 'own-notice-queued'], true)) {
             self::markPendingReason($agentId, $sessionId, (string)($gate['reason'] ?? 'not-ready'), array_keys($sendersMap));
             self::noteRelayWait($sendersMap, (string)($gate['reason'] ?? ''));
             // #1109: counted once per reason change, not on every tick.
@@ -3944,7 +4458,8 @@ class TmuxService {
         }
         RelayDeliveryJournal::setContext('drain', (int)($firstAt ?? 0));   // #1109: a typed drain row has its wait
         try {
-            $res = self::submitFixedRelayNotice($agentId, $sessionId, self::relayQueuedNotice($agentId, $sessionId, $entries), $force);
+            $plan = self::relayQueuedPlan($agentId, $sessionId, $entries);
+            $res = self::asNotice($plan['about'], fn(): array => self::submitFixedRelayNotice($agentId, $sessionId, $plan['text'], $force));
         } finally {
             RelayDeliveryJournal::clearContext();
         }
@@ -3970,7 +4485,10 @@ class TmuxService {
             }
             self::removeDrainedPendingRelay($agentId, $sessionId, $sendersMap);
             LogService::log("Drained ".count($entries)." deferred Relay notice(s) to aicli-agent-$agentId-$sessionId", LogService::LOG_INFO, 'TmuxService');
-            return ['status'=>'ok', 'senders'=>count($entries)];
+            $done = ['status'=>'ok', 'senders'=>count($entries)];
+            // An earlier notice that is still unread covers these messages: nothing new went out. Send now says so in plain words.
+            if (!empty($res['skipped'])) $done['skipped'] = (string)$res['skipped'];
+            return $done;
         }
         $why = (string)($res['reason'] ?? $res['message'] ?? 'delivery-failed');
         self::markPendingReason($agentId, $sessionId, $why, array_keys($sendersMap));

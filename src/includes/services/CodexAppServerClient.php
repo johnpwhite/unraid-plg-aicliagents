@@ -8,7 +8,7 @@
  *     the pattern of WebChatService::readCodexPage() and does not change that file.</description>
  *     <dependencies>CodexRemoteRouter (WebSocket frames), CodexRemoteProcess (socket check). Tests inject the stream opener and the key.</dependencies>
  *     <constraints>It never starts a server and never connects to anything but the socket it is given. Only the methods in ALLOWED_METHODS
- *     can be sent: never turn/steer and never thread/queue/*. It never logs or returns message text. Every failure is a plain result array;
+ *     can be sent: turn/steer (a chat message while a turn runs) and thread/goal/get|set|clear (the /goal command of the chat) but never thread/queue/*. It never logs or returns message text. Every failure is a plain result array;
  *     nothing throws. The result says whether the call went out (sent), so a caller can tell "nothing happened" from "the answer is lost".</constraints>
  * </module_context>
  */
@@ -19,9 +19,11 @@ use Closure;
 
 class CodexAppServerClient
 {
-    /** The only requests this client sends. turn/steer and thread/queue/* are not here on purpose. */
+    /** The only requests this client sends. thread/queue/* is not here on purpose. */
     public const ALLOWED_METHODS = [
-        'initialize', 'thread/read', 'thread/turns/list', 'thread/items/list', 'model/list', 'turn/start', 'turn/interrupt',
+        'initialize', 'thread/read', 'thread/turns/list', 'thread/items/list', 'model/list', 'turn/start', 'turn/steer', 'turn/interrupt',
+        // WEB_CHAT_GOAL.md R5: the goal of a thread, for the plugin's own connection only. The phone router (CodexRemoteRouter) does not allow them.
+        'thread/goal/get', 'thread/goal/set', 'thread/goal/clear',
     ];
 
     private const MAX_MESSAGE_BYTES = 1048576;

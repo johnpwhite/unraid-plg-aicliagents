@@ -292,6 +292,44 @@ class SupervisorService {
     }
 
     /**
+     * #1470: like ensureReady(), but a supervisor that is still starting gets time first
+     * (waitWhileStarting). After that, ensureReady() repairs or starts one. Callables are test seams.
+     *
+     * @param callable|null $starting fn(): bool
+     */
+    public static function ensureReadyAfterStart(
+        int $graceMs = 20000,
+        int $timeoutMs = 10000,
+        ?callable $starting = null,
+        ?callable $ensure = null,
+        ?callable $healthy = null,
+        ?callable $pause = null
+    ): bool {
+        self::waitWhileStarting($graceMs, $starting, $pause);
+        return self::ensureReady($timeoutMs, $ensure, $healthy, $pause);
+    }
+
+    /**
+     * A new supervisor has no pidfile until it has the lock (up to 10 s), and its first heartbeat
+     * comes after that. ensureHealthy() would take it for a stuck one and kill it. So while a
+     * supervisor process runs that is not healthy yet, only watch, for at most $graceMs. A stuck
+     * one is still repaired after that time. Callables are test seams.
+     */
+    public static function waitWhileStarting(int $graceMs = 20000, ?callable $starting = null, ?callable $pause = null): void {
+        $starting = $starting ?? static function (): bool {
+            $h = self::singleInstanceHealth();
+            return $h['procs'] > 0 && !$h['healthy'];
+        };
+        $pause = $pause ?? static function (int $microseconds): void {
+            usleep($microseconds);
+        };
+        $deadline = microtime(true) + (max(0, $graceMs) / 1000);
+        while ($starting() && microtime(true) < $deadline) {
+            $pause(200000);
+        }
+    }
+
+    /**
      * Public READ-ONLY view of the supervisor process footprint — the same set
      * livePids() enumerates for the self-heal reaper, exposed (non-mutating) so
      * the state-invariant auditor (StorageStateAuditService, Feature #1382) can

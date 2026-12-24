@@ -14,6 +14,8 @@
        JetBrains Mono is the values/mono-token face. display=swap so the
        fallback stack paints instantly while the custom faces load. */
     @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=JetBrains+Mono:wght@400;500&display=swap');
+    /* #1484: Safari on an iPhone enlarges blocks of text after a turn of the phone. 100% switches that off; the person can still zoom. */
+    html { -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important; }
 
     /* Tab Navigation */
     .aicli-tabs { display: flex; gap: 2px; margin-bottom: 0; border-bottom: 1px solid var(--border-color, #333); padding-left: 10px; }

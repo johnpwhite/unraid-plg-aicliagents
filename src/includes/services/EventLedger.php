@@ -218,6 +218,8 @@ final class EventLedger {
             $event = (string)($payload['event'] ?? '');
             // AGENT_OPEN_LINK.md: a link an agent asks to open is routine. Keep no row (the URL stays out of the ledger).
             if ($event === 'open_link') return null;
+            // READABLE_AGENT_NOTICES.md: a typed notice tells an open chat page that a row is new. It is a page refresh, not an action. Keep no row.
+            if ($event === 'agent_notice') return null;
             return 'workspace.' . ($event !== '' ? $event : 'updated');
         }
         if ($channel === 'storage_status') {

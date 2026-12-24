@@ -9,6 +9,10 @@ use Closure;
 final class WebChatService
 {
     public const MAX_MESSAGES = 50;
+    /** The effective picture settings of the workspace of the read that runs now (set in read()). */
+    private static array $pictureSettings = ['pictures' => false, 'files' => false, 'agent' => false];
+    /** The folder of the workspace of the read that runs now: the block of sent files counts only for this folder. */
+    private static string $sentFolder = '';
     private const MAX_CURSOR_BYTES = 2048;
     private const MAX_MESSAGE_BYTES = 16384;
     private const MAX_PAGE_BYTES = 262144;
@@ -121,6 +125,24 @@ final class WebChatService
         ?int $expectedRuntimeEpoch = null,
         ?string $cursor = null
     ): array {
+        $result = $this->readPage($routeWorkspaceId, $requestedWorkspaceId, $expectedConversationId, $expectedBindingRevision, $expectedRuntimeEpoch, $cursor);
+        // READABLE_AGENT_NOTICES.md, package 3: one rule for every source marks the messages that the plugin typed. Only `messages` can change.
+        return AgentNoticeReader::decorate($result, (string)($result['workspaceId'] ?? ''));
+    }
+
+    /**
+     * The body of read(): one page for the source of the agent, before the notices are marked.
+     *
+     * @return array<string,mixed>
+     */
+    private function readPage(
+        string $routeWorkspaceId,
+        string $requestedWorkspaceId,
+        ?string $expectedConversationId = null,
+        ?int $expectedBindingRevision = null,
+        ?int $expectedRuntimeEpoch = null,
+        ?string $cursor = null
+    ): array {
         // The synthetic screen id is not a saved conversation: the binding check must not see it (checked below).
         $screenExpected = $expectedConversationId !== null && str_starts_with($expectedConversationId, 'screen:');
         $binding = $this->bindings->read(
@@ -133,6 +155,8 @@ final class WebChatService
         if (($binding['status'] ?? '') !== 'ok') {
             return self::emptyResult($binding, 'refused', true);
         }
+        self::$pictureSettings = WebChatPictureService::settingsFor((string)($binding['workspaceId'] ?? $requestedWorkspaceId));
+        self::$sentFolder = (string)($binding['workspacePath'] ?? '');
         $agent = (string)($binding['agent'] ?? '');
         $source = $agent === 'claude-code' ? 'claude' : ($agent === 'codex-cli' ? 'codex' : ($agent === 'opencode2' ? 'opencode2' : 'screen'));
         if (($binding['state'] ?? '') === 'bound'
@@ -211,10 +235,11 @@ final class WebChatService
         if (is_link($file) || ($resolvedFile = realpath($file)) === false || $resolvedFile !== $file) {
             return [null, 0, '', self::unavailableResult($binding, 'Claude history is not available because its file path changed.')];
         }
-        $handle = @fopen($resolvedFile, 'rb');
+        // Non-blocking, and a regular file only: a pipe in place of the transcript cannot hold the request (T8).
+        $handle = @fopen($resolvedFile, 'rbn');
         if (!is_resource($handle)) return [null, 0, '', self::unavailableResult($binding, 'Claude history is not available for this workspace.')];
         $stat = @fstat($handle);
-        if (!is_array($stat)) {
+        if (!is_array($stat) || ((int)$stat['mode'] & 0170000) !== 0100000) {
             fclose($handle);
             return [null, 0, '', self::unavailableResult($binding, 'Claude history is not available for this workspace.')];
         }
@@ -404,7 +429,7 @@ final class WebChatService
         $bytes = 0;
         for ($i = count($messages) - 1; $i >= 0; $i--) {
             if (count($messages) - $i > $this->pageLimit) break;
-            $bytes += strlen((string)($messages[$i]['text'] ?? ''));
+            $bytes += self::messageBytes($messages[$i]);
             if ($bytes > self::MAX_PAGE_BYTES && $keptFrom < count($messages)) break;
             $keptFrom = $i;
         }
@@ -549,7 +574,7 @@ final class WebChatService
                 $row = $r['row'];
                 $message = self::claudeMessage($row, $lineStart);
                 if ($message !== null) {
-                    $messageBytes = strlen($message['text']);
+                    $messageBytes = self::messageBytes($message);
                     if ($messages !== [] && $pageBytes + $messageBytes > self::MAX_PAGE_BYTES - strlen(self::CLAUDE_LONG_ROW_NOTICE)) {
                         @fseek($handle, $lineStart);
                         break;
@@ -643,8 +668,8 @@ final class WebChatService
             $id = is_string($item['id'] ?? null) ? (string)$item['id'] : '';
             $turnId = is_string($entry['turnId'] ?? null) ? (string)$entry['turnId']
                 : (is_string($item['turnId'] ?? null) ? (string)$item['turnId'] : '');
-            $message = self::codexMessage($item);
-            if (!$newestFirst && $message !== null && $pageBytes + strlen($message['text']) > self::MAX_PAGE_BYTES) {
+            $message = self::codexMessage($item, $turnId);
+            if (!$newestFirst && $message !== null && $pageBytes + self::messageBytes($message) > self::MAX_PAGE_BYTES) {
                 $stoppedForPageBytes = true;
                 break;
             }
@@ -663,12 +688,17 @@ final class WebChatService
                 $tool = ChatToolSummary::codexItem($item, $turnId !== '' ? $turnId : null, $workspacePath);
                 if ($tool !== null) {
                     $tool['after'] = $messages !== [] ? (string)$messages[count($messages) - 1]['id'] : null;
+                    $entries = WebChatPictureService::codexToolEntries($item);
+                    if ($entries !== []) {
+                        $tool['pictureCount'] = count($entries);
+                        $tool['pictures'] = WebChatPictureService::describe($entries, 'tool', $turnId, self::$pictureSettings, WebChatPictureService::itemTimeMs($item));
+                    }
                     $tools['rows'][$tool['id']] = $tool;
                 }
                 continue;
             }
             $messages[] = $message;
-            $pageBytes += strlen($message['text']);
+            $pageBytes += self::messageBytes($message);
         }
 
         $tooLarge = !empty($result['tooLarge']);
@@ -736,7 +766,7 @@ final class WebChatService
                 $message = is_array($entry) ? self::codexMessage(is_array($entry['item'] ?? null) ? $entry['item'] : $entry) : null;
                 if ($message === null) continue;
                 $count++;
-                $bytes += strlen($message['text']);
+                $bytes += self::messageBytes($message);
             }
             return [$count, $bytes];
         };
@@ -884,8 +914,7 @@ final class WebChatService
             if (!in_array($directory, $folders, true) || (is_string($parent) && $parent !== '')) {
                 return self::changedResult($binding, 'The saved conversation does not match this workspace. Refresh the chat before reading it.');
             }
-            $rows = @$handle->prepare('SELECT id, type, seq, time_created, data FROM session_message'
-                . ' WHERE session_id = :id AND seq < :before ORDER BY seq DESC LIMIT :limit');
+            $rows = self::opencode2RowStatement($handle, true);
             $parts = @$handle->prepare("SELECT data FROM session_part WHERE message_id = :message AND type = 'text' ORDER BY ordinal");
             if ($rows === false || $parts === false) return self::unavailableResult($binding, $unavailable);
             $toolParts = $this->opencode2ToolStatement($handle);
@@ -900,6 +929,7 @@ final class WebChatService
             $firstSeq = $before;
             $scanFloor = null;
             $collected = [];
+            $lastWasGoalContinue = false;
             while (is_array($row = $result->fetchArray(SQLITE3_ASSOC))) {
                 $seq = $row['seq'] ?? null;
                 if (!is_int($seq)) continue;
@@ -909,12 +939,29 @@ final class WebChatService
                 $type = (string)($row['type'] ?? '');
                 $text = '';
                 $role = '';
-                if ($type === 'user') {
+                $pictures = null;
+                $sent = null;
+                $goalRow = self::opencode2GoalNotice($type, $data);
+                if ($goalRow !== null && ($goalRow['hidden'] ?? false) === true) continue;
+                $planned = $goalRow ?? self::opencode2Notice($type, $data);
+                // Many continue rows in a row make one line on an older page too.
+                if ($planned !== null && ($planned['notice']['kind'] ?? '') === 'goal' && ($planned['notice']['line'] ?? '') === self::GOAL_CONTINUE_LINE) {
+                    if ($lastWasGoalContinue) continue;
+                    $lastWasGoalContinue = true;
+                } elseif ($planned !== null || $type === 'user' || $type === 'assistant') {
+                    $lastWasGoalContinue = false;
+                }
+                if ($planned !== null) {
+                    $role = 'notice';
+                    $text = $planned['text'];
+                } elseif ($type === 'user') {
                     $role = 'user';
                     $text = is_string($data['text'] ?? null) ? trim((string)$data['text']) : '';
-                    if ($text === '' && self::opencode2HasAttachment($handle, (string)($row['id'] ?? ''))) {
-                        $text = 'An image was attached (not shown here).';
-                    }
+                    $pictures = self::opencode2UserPictures($handle, $sessionId, (string)($row['id'] ?? ''), $seq);
+                    $sent = self::sentFilesIn($text, self::$sentFolder, self::$pictureSettings, (string)$seq);
+                    if ($sent !== null) $text = $sent['text'];
+                    // Files that are no picture: the message is not dropped (T6).
+                    if ($sent === null && $text === '' && $pictures === null && (int)($row['file_count'] ?? 0) > 0) $text = 'A file was attached (not shown here).';
                 } elseif ($type === 'assistant') {
                     $finish = $data['finish'] ?? null;
                     $failed = !empty($data['error']);
@@ -932,19 +979,24 @@ final class WebChatService
                     $text = implode("\n", $chunks);
                     if ($text === '' && ($finish === 'error' || $failed)) {
                         $role = 'system';
-                        $text = self::OPENCODE2_ERROR_NOTICE;
+                        $text = self::opencode2ErrorText($data['error'] ?? null);
                     }
                     // Skip in-progress replies in before reads too.
                     if ((!is_string($finish) || $finish === '') && !$failed && $text === '') continue;
                     if ($toolParts !== null) {
-                        $this->collectOpencode2Tools($toolParts, (string)($row['id'] ?? ''), $seq, (string)($binding['workspacePath'] ?? ''), $tools);
+                        $this->collectOpencode2Tools($toolParts, $handle, $sessionId, (string)($row['id'] ?? ''), $seq, (string)($binding['workspacePath'] ?? ''), $tools);
                     }
                 }
                 $text = $text === '' ? '' : self::limitText($text);
-                if ($text === '') continue;
-                if ($collected !== [] && $pageBytes + strlen($text) > self::MAX_PAGE_BYTES) { $scanFloor = null; break; }
-                $pageBytes += strlen($text);
-                $collected[] = ['id' => 'opencode2-' . (string)($row['id'] ?? $seq), 'role' => $role, 'format' => 'text', 'text' => $text, 'timestamp' => is_int($row['time_created'] ?? null) ? $row['time_created'] : null, '_seq' => $seq];
+                if ($text === '' && $pictures === null && $sent === null) continue;
+                $entry = ['id' => 'opencode2-' . (string)($row['id'] ?? $seq), 'role' => $role, 'format' => 'text', 'text' => $text, 'timestamp' => is_int($row['time_created'] ?? null) ? $row['time_created'] : null, '_seq' => $seq];
+                if ($planned !== null) $entry['notice'] = $planned['notice'];
+                if ($pictures !== null) $entry += $pictures;
+                if ($sent !== null) $entry['files'] = $sent['files'];
+                $entrySize = self::messageBytes($entry);
+                if ($collected !== [] && $pageBytes + $entrySize > self::MAX_PAGE_BYTES) { $scanFloor = null; break; }
+                $pageBytes += $entrySize;
+                $collected[] = $entry;
                 $firstSeq = min($firstSeq, $seq);
                 if (count($collected) >= $this->pageLimit) break;
             }
@@ -960,7 +1012,7 @@ final class WebChatService
             // A page with no text rows still points on past the rows it read.
             if ($collected === [] && $scanFloor !== null) $firstSeq = $scanFloor;
             if ($out !== [] || $scanFloor !== null) {
-                $older = @$handle->prepare("SELECT 1 FROM session_message WHERE session_id = :id AND seq < :seq AND (type = 'user' OR type = 'assistant') LIMIT 1");
+                $older = @$handle->prepare("SELECT 1 FROM session_message WHERE session_id = :id AND seq < :seq AND (type = 'user' OR type = 'assistant' OR (type = 'synthetic' AND id GLOB 'msg_aut_*')) LIMIT 1");
                 if ($older !== false) {
                     $older->bindValue(':id', $sessionId, SQLITE3_TEXT);
                     $older->bindValue(':seq', $firstSeq, SQLITE3_INTEGER);
@@ -1018,7 +1070,7 @@ final class WebChatService
             $beforeStart = 0;
             if (!is_array($cursor)) {
                 // #1386: the first read starts before the newest messages that have text, so a long conversation opens at its end.
-                $tail = @$handle->prepare("SELECT m.seq FROM session_message m WHERE m.session_id = :id AND (m.type = 'user'"
+                $tail = @$handle->prepare("SELECT m.seq FROM session_message m WHERE m.session_id = :id AND (m.type = 'user' OR (m.type = 'synthetic' AND m.id GLOB 'msg_aut_*')"
                     . " OR (m.type = 'assistant' AND EXISTS (SELECT 1 FROM session_part p WHERE p.message_id = m.id AND p.type = 'text')))"
                     . " ORDER BY m.seq DESC LIMIT 1 OFFSET :skip");
                 if ($tail === false) return self::unavailableResult($binding, $unavailable);
@@ -1029,7 +1081,7 @@ final class WebChatService
                 $after = is_array($tailRow) && is_int($tailRow[0] ?? null) ? max(0, $tailRow[0] - 1) : 0;
                 // The older page ends before the first message of this page, and only when older messages exist.
                 if (is_array($tailRow) && is_int($tailRow[0] ?? null) && $tailRow[0] > 1) {
-                    $olderQuery = @$handle->prepare("SELECT 1 FROM session_message WHERE session_id = :id AND seq < :seq AND (type = 'user' OR type = 'assistant') LIMIT 1");
+                    $olderQuery = @$handle->prepare("SELECT 1 FROM session_message WHERE session_id = :id AND seq < :seq AND (type = 'user' OR type = 'assistant' OR (type = 'synthetic' AND id GLOB 'msg_aut_*')) LIMIT 1");
                     if ($olderQuery !== false) {
                         $olderQuery->bindValue(':id', $sessionId, SQLITE3_TEXT);
                         $olderQuery->bindValue(':seq', $tailRow[0], SQLITE3_INTEGER);
@@ -1039,14 +1091,14 @@ final class WebChatService
                 }
             }
 
-            $rows = @$handle->prepare('SELECT id, type, seq, time_created, data FROM session_message'
-                . ' WHERE session_id = :id AND seq > :after ORDER BY seq LIMIT :limit');
+            $rows = self::opencode2RowStatement($handle, false);
             $parts = @$handle->prepare("SELECT data FROM session_part WHERE message_id = :message AND type = 'text' ORDER BY ordinal");
-            $later = @$handle->prepare("SELECT 1 FROM session_message WHERE session_id = :id AND seq > :seq AND type = 'user' LIMIT 1");
+            $later = @$handle->prepare("SELECT 1 FROM session_message WHERE session_id = :id AND seq > :seq AND (type = 'user' OR type = 'assistant') LIMIT 1");
             if ($rows === false || $parts === false || $later === false) return self::unavailableResult($binding, $unavailable);
             $toolParts = $this->opencode2ToolStatement($handle);
             $tools = self::emptyTools();
             $anchors = [];
+            $lastWasGoalContinue = false;
             $rows->bindValue(':id', $sessionId, SQLITE3_TEXT);
             $rows->bindValue(':after', $after, SQLITE3_INTEGER);
             $rows->bindValue(':limit', self::MAX_OPENCODE2_ROWS, SQLITE3_INTEGER);
@@ -1068,17 +1120,47 @@ final class WebChatService
                 $type = (string)($row['type'] ?? '');
                 $text = '';
                 $role = '';
-                if ($type === 'user') {
+                $pictures = null;
+                $sent = null;
+                // WEB_CHAT_GOAL.md R7: the rows that the goal of OpenCode 2 writes. An unknown goal row is hidden, never shown as a message.
+                $goalRow = self::opencode2GoalNotice($type, $data);
+                if ($goalRow !== null && ($goalRow['hidden'] ?? false) === true) {
+                    $position = $seq;
+                    continue;
+                }
+                $planned = $goalRow ?? self::opencode2Notice($type, $data);
+                if ($planned !== null && ($planned['notice']['kind'] ?? '') === 'goal' && ($planned['notice']['line'] ?? '') === self::GOAL_CONTINUE_LINE) {
+                    // Many continue rows in a row make one line.
+                    if ($lastWasGoalContinue) { $position = $seq; continue; }
+                    $lastWasGoalContinue = true;
+                } elseif ($planned !== null || $type === 'user' || $type === 'assistant') {
+                    $lastWasGoalContinue = false;
+                }
+                // A compaction that still runs: the page stops here, so its line comes when it is finished.
+                if ($type === 'compaction' && in_array((string)($data['status'] ?? ''), ['', 'pending', 'running'], true)) {
+                    $later->reset();
+                    $later->bindValue(':id', $sessionId, SQLITE3_TEXT);
+                    $later->bindValue(':seq', $seq, SQLITE3_INTEGER);
+                    $laterRows = @$later->execute();
+                    if ($laterRows === false || !is_array($laterRows->fetchArray(SQLITE3_NUM))) break;
+                }
+                if ($planned !== null) {
+                    $role = 'notice';
+                    $text = $planned['text'];
+                } elseif ($type === 'user') {
                     $role = 'user';
                     $text = is_string($data['text'] ?? null) ? trim((string)$data['text']) : '';
-                    if ($text === '' && self::opencode2HasAttachment($handle, (string)($row['id'] ?? ''))) {
-                        $text = 'An image was attached (not shown here).';
-                    }
+                    $pictures = self::opencode2UserPictures($handle, $sessionId, (string)($row['id'] ?? ''), $seq);
+                    $sent = self::sentFilesIn($text, self::$sentFolder, self::$pictureSettings, (string)$seq);
+                    if ($sent !== null) $text = $sent['text'];
+                    // Files that are no picture: the message is not dropped (T6).
+                    if ($sent === null && $text === '' && $pictures === null && (int)($row['file_count'] ?? 0) > 0) $text = 'A file was attached (not shown here).';
                 } elseif ($type === 'assistant') {
                     $finish = $data['finish'] ?? null;
                     $failed = !empty($data['error']);
                     if ((!is_string($finish) || $finish === '') && !$failed) {
-                        // Still being written, unless a later question shows that it was stopped and left.
+                        // Still being written, unless a later message of the person or a later reply shows that it was stopped and left. A
+                        // planned message is no proof: it can wait in the conversation while the agent still writes.
                         $later->reset();
                         $later->bindValue(':id', $sessionId, SQLITE3_TEXT);
                         $later->bindValue(':seq', $seq, SQLITE3_INTEGER);
@@ -1099,25 +1181,26 @@ final class WebChatService
                     $text = implode("\n", $chunks);
                     if ($text === '' && ($finish === 'error' || $failed)) {
                         $role = 'system';
-                        $text = self::OPENCODE2_ERROR_NOTICE;
+                        $text = self::opencode2ErrorText($data['error'] ?? null);
                     }
                 }
                 $text = $text === '' ? '' : self::limitText($text);
-                if ($text !== '' && $pageBytes + strlen($text) > self::MAX_PAGE_BYTES && $messages !== []) break;
+                $entrySize = strlen($text) + ($pictures === null ? 0 : self::messageBytes($pictures)) + ($sent === null ? 0 : strlen((string)json_encode($sent['files'])));
+                if (($text !== '' || $pictures !== null || $sent !== null) && $pageBytes + $entrySize > self::MAX_PAGE_BYTES && $messages !== []) break;
                 $position = $seq;
                 if ($toolParts !== null && $type === 'assistant') {
-                    $this->collectOpencode2Tools($toolParts, (string)($row['id'] ?? ''), $seq, (string)($binding['workspacePath'] ?? ''), $tools);
+                    $this->collectOpencode2Tools($toolParts, $handle, $sessionId, (string)($row['id'] ?? ''), $seq, (string)($binding['workspacePath'] ?? ''), $tools);
                 }
-                if ($text === '') continue;
+                if ($text === '' && $pictures === null && $sent === null) continue;
                 $messages[] = [
                     'id' => 'opencode2-' . (string)($row['id'] ?? $seq),
                     'role' => $role,
                     'format' => 'text',
                     'text' => $text,
                     'timestamp' => is_int($row['time_created'] ?? null) ? $row['time_created'] : null,
-                ];
+                ] + ($planned !== null ? ['notice' => $planned['notice']] : []) + ($pictures ?? []) + ($sent !== null ? ['files' => $sent['files']] : []);
                 $anchors[] = ['id' => 'opencode2-' . (string)($row['id'] ?? $seq), 'seq' => $seq];
-                $pageBytes += strlen($text);
+                $pageBytes += $entrySize;
             }
             $beforeCursor = null;
             if (!is_array($cursor) && $beforeStart > 0) {
@@ -1131,16 +1214,72 @@ final class WebChatService
         }
     }
 
+    /** The notice for a reply that ended with an error: the cause in the words of the agent program when it gives one, else a plain line. */
+    private static function opencode2ErrorText(mixed $error): string
+    {
+        // A stop (the Stop button, or the workspace was closed) is not an error. OpenCode 2.6.7 marks it with this type.
+        if (is_array($error) && ($error['type'] ?? '') === 'aborted') return 'The agent was stopped before it finished.';
+        $cause = is_array($error) ? ($error['message'] ?? ($error['data']['message'] ?? '')) : '';
+        $cause = is_string($cause) ? trim((string)preg_replace('/[\s\p{Cc}\p{Cf}]+/u', ' ', $cause)) : '';
+        if ($cause === '') return self::OPENCODE2_ERROR_NOTICE;
+        $cause = ChatToolSummary::mask($cause);
+        if (mb_strlen($cause) > 300) $cause = rtrim(mb_substr($cause, 0, 299)) . '…';
+        return 'The agent reply ended with an error: ' . $cause;
+    }
+
+    /** The grey line of a row that makes the agent go on with its goal. */
+    public const GOAL_CONTINUE_LINE = 'The agent goes on with its goal';
+
+    /**
+     * WEB_CHAT_GOAL.md R7: a `synthetic` row of OpenCode 2 with `metadata.source` "goal". A row that carries the objective in <untrusted_objective> is the grey line "Goal set: ..." with the objective. A row that
+     * starts "Continue working toward the active goal" is the line GOAL_CONTINUE_LINE. Any other goal row is hidden. The mark in the row decides,
+     * never the text alone, so a message of the person stays one. Null: this is no goal row. UNPROVEN names (to check in the live trial): the
+     * id field `metadata.goalID` (also read as `goalId`) and the two texts above.
+     *
+     * @param array<string,mixed> $data
+     * @return ?array<string,mixed> a notice (role, text, notice), `['hidden' => true]`, or null
+     */
+    private static function opencode2GoalNotice(string $type, array $data): ?array
+    {
+        if ($type !== 'synthetic') return null;
+        $meta = is_array($data['metadata'] ?? null) ? $data['metadata'] : [];
+        if (($meta['source'] ?? null) !== 'goal') return null;
+        $text = is_string($data['text'] ?? null) ? trim((string)$data['text']) : '';
+        $objective = preg_match('~<untrusted_objective>\s*(.*?)\s*</untrusted_objective>~s', $text, $m) === 1 ? trim($m[1]) : '';
+        $continues = stripos($text, 'Continue working toward the active goal') !== false;
+        if ($objective !== '' && !$continues) return AgentNoticeReader::goal(ChatGoalCommand::setLine($objective), self::limitText($objective));
+        if ($continues) return AgentNoticeReader::goal(self::GOAL_CONTINUE_LINE, '');
+        return ['hidden' => true];
+    }
+
+    /**
+     * A row of OpenCode 2 that shows as a grey line, or null: a finished compaction, or a planned message ("automation"). Older versions store it as a message of the person, newer ones as
+     * a `synthetic` row. The mark in the row decides, never the text, so a message of the person stays one.
+     *
+     * @param array<string,mixed> $data
+     * @return ?array{role:string,text:string,notice:array<string,mixed>}
+     */
+    private static function opencode2Notice(string $type, array $data): ?array
+    {
+        if ($type === 'compaction') return ($data['status'] ?? '') === 'completed' ? AgentNoticeReader::compaction(($data['reason'] ?? '') === 'manual') : null;
+        if ($type !== 'user' && $type !== 'synthetic') return null;
+        $meta = is_array($data['metadata'] ?? null) ? $data['metadata'] : [];
+        $automation = $meta['automation'] ?? null;
+        $text = is_string($data['text'] ?? null) ? trim((string)$data['text']) : '';
+        if (!is_array($automation) || !is_string($automation['id'] ?? null) || $automation['id'] === '' || $text === '') return null;
+        return AgentNoticeReader::automation(is_string($automation['name'] ?? null) ? $automation['name'] : '', self::limitText($text));
+    }
+
     /** The query for the tool parts of one message, or null while the part shape is not proven. */
     private function opencode2ToolStatement(\SQLite3 $db): ?\SQLite3Stmt
     {
         if (!$this->opencode2ToolRows) return null;
-        $statement = @$db->prepare("SELECT ordinal, data FROM session_part WHERE message_id = :message AND type = 'tool' ORDER BY ordinal LIMIT 100");
+        $statement = @$db->prepare("SELECT ordinal, CASE WHEN json_valid(data) THEN json_remove(data, '\$.state.content') ELSE data END AS data FROM session_part WHERE message_id = :message AND type = 'tool' ORDER BY ordinal LIMIT 100");
         return $statement === false ? null : $statement;
     }
 
     /** Add the tool steps of one OpenCode 2 assistant message. `_pos` and `_seq` hold the message seq. */
-    private function collectOpencode2Tools(\SQLite3Stmt $statement, string $messageId, int $seq, string $workspacePath, array &$tools): void
+    private function collectOpencode2Tools(\SQLite3Stmt $statement, \SQLite3 $db, string $sessionId, string $messageId, int $seq, string $workspacePath, array &$tools): void
     {
         if ($messageId === '') return;
         $statement->reset();
@@ -1154,6 +1293,12 @@ final class WebChatService
             $tool['after'] = null;
             $tool['_pos'] = $seq;
             $tool['_seq'] = $seq;
+            // The pictures that this tool read: counted here once, not again from the copy in the assistant row.
+            $entries = WebChatPictureService::opencode2Entries($db, 'tool', $sessionId, $messageId, (int)($part['ordinal'] ?? 0));
+            if ($entries !== []) {
+                $tool['pictureCount'] = count($entries);
+                $tool['pictures'] = WebChatPictureService::describe($entries, 'tool', $messageId . ':' . (string)($part['ordinal'] ?? 0), self::$pictureSettings, null);
+            }
             $tools['rows'][$tool['id']] = $tool;
             $name = strtolower((string)($data['tool'] ?? $data['name'] ?? ''));
             if ($name === 'todowrite' && is_array($data['state']['input'] ?? null)) {
@@ -1236,16 +1381,70 @@ final class WebChatService
         return self::attachToolData($result, $tools, 'acp');
     }
 
-    /** True when an OpenCode 2 message has an image or file part. */
-    private static function opencode2HasAttachment(\SQLite3 $db, string $messageId): bool
+    /**
+     * The row query of OpenCode 2 messages. The pictures of a person (`files`) and the copy of the tool content in an assistant
+     * row leave the row inside SQLite, so PHP never loads a picture for a history page (WEB_CHAT_PICTURES.md).
+     */
+    private static function opencode2RowStatement(\SQLite3 $db, bool $backward): \SQLite3Stmt|false
     {
-        $q = @$db->prepare("SELECT 1 FROM session_part WHERE message_id = :message AND type IN ('image', 'file', 'attachment', 'input_image') LIMIT 1");
-        if ($q === false) return false;
-        $q->bindValue(':message', $messageId, SQLITE3_TEXT);
-        $r = @$q->execute();
-        return $r !== false && is_array($r->fetchArray(SQLITE3_NUM));
+        $statement = @$db->prepare(self::opencode2RowSql($backward, true));
+        return $statement !== false ? $statement : @$db->prepare(self::opencode2RowSql($backward, false));
     }
 
+    /**
+     * The row query of OpenCode 2. The inner query picks the seq values from the index (session_id, seq) and limits them. Only
+     * then does the outer query read `data` of those rows, so the JSON of older rows is never parsed (security review T7).
+     * `file_count` is the number of `files` of a user row (T6).
+     */
+    public static function opencode2RowSql(bool $backward, bool $withJson): string
+    {
+        $data = $withJson
+            ? "CASE WHEN NOT json_valid(m.data) THEN m.data WHEN m.type = 'user' THEN json_remove(m.data, '\$.files') WHEN m.type = 'assistant' THEN json_remove(m.data, '\$.content') ELSE m.data END"
+            : 'm.data';
+        $count = $withJson ? "CASE WHEN m.type = 'user' AND json_valid(m.data) THEN json_array_length(m.data, '\$.files') END" : 'NULL';
+        $where = $backward ? 'seq < :before' : 'seq > :after';
+        $order = $backward ? 'DESC' : 'ASC';
+        return "SELECT m.id, m.type, m.seq, m.time_created, {$data} AS data, {$count} AS file_count"
+            . " FROM (SELECT id, seq FROM session_message WHERE session_id = :id AND {$where} ORDER BY seq {$order} LIMIT :limit) s"
+            . " JOIN session_message m ON m.id = s.id ORDER BY s.seq {$order}";
+    }
+    /**
+     * The picture fields of one OpenCode 2 user message, or null when it has none.
+     *
+     * @return ?array{pictureCount:int,pictures:list<array<string,mixed>>}
+     */
+    private static function opencode2UserPictures(\SQLite3 $db, string $sessionId, string $rowId, int $seq): ?array
+    {
+        if ($rowId === '') return null;
+        try {
+            $entries = WebChatPictureService::opencode2Entries($db, 'message', $sessionId, $rowId, 0);
+        } catch (\Throwable) {
+            return null;
+        }
+        if ($entries === []) return null;
+        return ['pictureCount' => count($entries), 'pictures' => WebChatPictureService::describe($entries, 'message', (string)$seq, self::$pictureSettings, null)];
+    }
+
+    /**
+     * True when the OpenCode 2 session of the binding is the session of this workspace: it exists, its folder is the folder
+     * of the workspace, and it is no sub-agent session. The picture route uses the same rule as the readers.
+     *
+     * @param array<string,mixed> $binding
+     */
+    public static function opencode2SessionMatches(\SQLite3 $db, array $binding): bool
+    {
+        $sessionId = (string)($binding['conversationId'] ?? '');
+        if ($sessionId === '') return false;
+        $statement = @$db->prepare('SELECT directory, parent_id FROM session_v2 WHERE id = :id LIMIT 1');
+        if ($statement === false) return false;
+        $statement->bindValue(':id', $sessionId, SQLITE3_TEXT);
+        $result = @$statement->execute();
+        $row = $result === false ? false : $result->fetchArray(SQLITE3_ASSOC);
+        if (!is_array($row)) return false;
+        $folders = array_map([self::class, 'normalisePath'], TerminalService::opencodeFolderForms((string)($binding['workspacePath'] ?? '')));
+        $parent = $row['parent_id'] ?? null;
+        return in_array(self::normalisePath((string)($row['directory'] ?? '')), $folders, true) && !(is_string($parent) && $parent !== '');
+    }
     private static function pathIsWithin(string $path, string $directory): bool
     {
         $path = rtrim(str_replace('\\', '/', $path), '/');
@@ -1270,6 +1469,111 @@ final class WebChatService
         $tools = is_array($result['_tools'] ?? null) ? $result['_tools'] : self::emptyTools();
         unset($result['_tools']);
         return $tools;
+    }
+
+    /**
+     * Take the block of sent files off the end of the words of a person (WEB_CHAT_ADD_MENU.md, "What the person sees afterwards").
+     * The block counts only in the exact form that WebChatFileService::block() writes, only for files in `chat-files` of this
+     * workspace folder. Any other text gives null and stays as it is. A file row has a name, never a path of the server.
+     *
+     * @param array{pictures:bool,files:bool,agent:bool} $settings
+     * @return ?array{text:string,files:list<array{index:int,hint:string,name:string,picture:bool,where:string,state:string}>}
+     */
+    public static function sentFilesIn(string $text, string $folder, array $settings, string $hint = ''): ?array
+    {
+        if ($folder === '' || $text === '' || !str_contains($text, WebChatFileService::BLOCK_HEADER)) return null;
+        $forms = [rtrim($folder, '/')];
+        try {
+            $pool = PoolPathService::resolvePoolPath($folder);
+            if (is_string($pool) && $pool !== '' && !in_array(rtrim($pool, '/'), $forms, true)) $forms[] = rtrim($pool, '/');
+        } catch (\Throwable $e) {
+            // The other form of the folder is optional.
+        }
+        $service = new WebChatFileService();
+        foreach ($forms as $form) {
+            $parsed = $service->parseBlock($text, $form);
+            if ($parsed === null) continue;
+            $files = [];
+            foreach ($parsed['files'] as $index => $file) {
+                $stored = (string)$file['stored'];
+                $info = @lstat($form . '/' . WebChatFileService::FOLDER . '/' . $stored);
+                $there = is_array($info) && ($info['mode'] & 0170000) === 0100000;
+                $state = !$there ? 'gone' : ((!empty($file['picture']) && (empty($settings['pictures']) || empty($settings['files']))) ? 'off' : 'ok');
+                $files[] = [
+                    'index' => (int)$index,
+                    // The place of the message for the picture route: the same hint as for a picture of the same message.
+                    'hint' => $hint,
+                    'name' => (string)preg_replace('/^\d{8}-\d{6}-[0-9a-f]{4}-/', '', $stored),
+                    'picture' => !empty($file['picture']),
+                    'where' => WebChatFileService::FOLDER . '/' . $stored,
+                    'state' => $state,
+                ];
+            }
+            return ['text' => trim((string)$parsed['text']), 'files' => $files];
+        }
+        return null;
+    }
+
+    /** A message time as milliseconds: a number is taken as it is, an ISO text is read. Null when there is no usable time. */
+    private static function timeMs($value): ?int
+    {
+        if (is_int($value)) return $value > 0 ? $value : null;
+        if (!is_string($value) || $value === '') return null;
+        $seconds = strtotime($value);
+        return $seconds === false ? null : $seconds * 1000;
+    }
+
+    /**
+     * The sent files of one Claude row, for the picture route: the message id, its file rows and its time. Null when the row is
+     * no visible message of a person with a block. It uses the same function as the history, so a hint reaches only what the chat shows.
+     *
+     * @param array<string,mixed> $row
+     * @return ?array{id:string,files:list<array<string,mixed>>,timeMs:?int}
+     */
+    public static function claudeSentFiles(array $row, int $offset, string $folder): ?array
+    {
+        $message = self::claudeMessage($row, $offset, $folder);
+        if ($message === null || $message['role'] !== 'user' || empty($message['files'])) return null;
+        return ['id' => $message['id'], 'files' => $message['files'], 'timeMs' => self::timeMs($message['timestamp'] ?? null)];
+    }
+
+    /**
+     * The sent files of one Codex item, for the picture route.
+     *
+     * @param array<string,mixed> $item
+     * @return ?array{id:string,files:list<array<string,mixed>>,timeMs:?int}
+     */
+    public static function codexSentFiles(array $item, string $folder): ?array
+    {
+        $message = self::codexMessage($item, '', $folder);
+        if ($message === null || $message['role'] !== 'user' || empty($message['files'])) return null;
+        return ['id' => $message['id'], 'files' => $message['files'], 'timeMs' => self::timeMs($message['timestamp'] ?? null)];
+    }
+
+    /**
+     * The sent files of one OpenCode 2 user message, for the picture route.
+     *
+     * @return ?array{id:string,files:list<array<string,mixed>>,timeMs:?int}
+     */
+    public static function opencode2SentFiles(\SQLite3 $db, string $sessionId, string $rowId, string $folder): ?array
+    {
+        $statement = @$db->prepare("SELECT json_extract(data, '\$.text'), time_created FROM session_message WHERE id = :id AND session_id = :sid AND type = 'user'");
+        if ($statement === false) return null;
+        $statement->bindValue(':id', $rowId, SQLITE3_TEXT);
+        $statement->bindValue(':sid', $sessionId, SQLITE3_TEXT);
+        $result = @$statement->execute();
+        $row = $result === false ? false : $result->fetchArray(SQLITE3_NUM);
+        if (!is_array($row) || !is_string($row[0])) return null;
+        $sent = self::sentFilesIn(trim($row[0]), $folder, self::$pictureSettings);
+        return $sent === null ? null : ['id' => 'opencode2-' . $rowId, 'files' => $sent['files'], 'timeMs' => self::timeMs($row[1] ?? null)];
+    }
+    /** The size of a message on a page: its text and its picture entries (security review S10). @param array<string,mixed> $message */
+    private static function messageBytes(array $message): int
+    {
+        $bytes = strlen((string)($message['text'] ?? ''));
+        if (isset($message['pictures']) && is_array($message['pictures'])) $bytes += strlen((string)json_encode($message['pictures']));
+        if (isset($message['files']) && is_array($message['files'])) $bytes += strlen((string)json_encode($message['files']));
+        return $bytes;
     }
 
     /** The newer read wins for every id and for the plan. */
@@ -1302,6 +1606,7 @@ final class WebChatService
         $content = is_array($row['message'] ?? null) ? ($row['message']['content'] ?? null) : null;
         if (!is_array($content) || !in_array($type, ['assistant', 'user'], true)) return;
         $time = is_string($row['timestamp'] ?? null) ? substr((string)$row['timestamp'], 0, 64) : null;
+        $grouped = null;
         foreach ($content as $block) {
             if (!is_array($block)) continue;
             $blockType = (string)($block['type'] ?? '');
@@ -1318,7 +1623,22 @@ final class WebChatService
                 }
             } elseif ($type === 'user' && $blockType === 'tool_result') {
                 $state = ChatToolSummary::claudeToolResult($block);
-                if ($state !== null) $tools['states'][$state['id']] = ['state' => $state['state'], 'pos' => $position];
+                if ($state !== null) {
+                    $earlier = $tools['states'][$state['id']] ?? null;
+                    $tools['states'][$state['id']] = ['state' => $state['state'], 'pos' => $position];
+                    // The pictures of the row for this tool id. The list and the count come from the same function as the route uses,
+                    // so an index means the same picture (never the copy in `toolUseResult`). A later result without a picture keeps
+                    // the pictures of an earlier result (security review S7).
+                    $grouped ??= WebChatPictureService::claudeToolEntriesById($row);
+                    $entries = $grouped[$state['id']] ?? [];
+                    if ($entries !== []) {
+                        $tools['states'][$state['id']]['pictureCount'] = count($entries);
+                        $tools['states'][$state['id']]['pictures'] = WebChatPictureService::describe($entries, 'tool', (string)$position, self::$pictureSettings, null);
+                    } elseif (is_array($earlier) && isset($earlier['pictures'])) {
+                        $tools['states'][$state['id']]['pictureCount'] = $earlier['pictureCount'];
+                        $tools['states'][$state['id']]['pictures'] = $earlier['pictures'];
+                    }
+                }
             }
         }
     }
@@ -1340,16 +1660,25 @@ final class WebChatService
             unset($row['_pos'], $row['_seq']);
             if (isset($states[$id])) {
                 $row['state'] = $states[$id]['state'];
+                if (isset($states[$id]['pictures'])) {
+                    $row['pictureCount'] = $states[$id]['pictureCount'];
+                    $row['pictures'] = $states[$id]['pictures'];
+                }
                 unset($states[$id]);
             }
             $rows[] = $row;
         }
         foreach ($states as $id => $state) {
-            $rows[] = ['kind' => 'tool', 'id' => (string)$id, 'title' => '', 'state' => $state['state']];
+            $update = ['kind' => 'tool', 'id' => (string)$id, 'title' => '', 'state' => $state['state']];
+            if (isset($state['pictures'])) {
+                $update['pictureCount'] = $state['pictureCount'];
+                $update['pictures'] = $state['pictures'];
+            }
+            $rows[] = $update;
         }
         if (count($rows) > self::MAX_TOOL_ROWS) $rows = array_slice($rows, -self::MAX_TOOL_ROWS);
         $bytes = 0;
-        foreach ($result['messages'] ?? [] as $message) $bytes += strlen((string)($message['text'] ?? ''));
+        foreach ($result['messages'] ?? [] as $message) $bytes += self::messageBytes($message);
         foreach ($rows as $row) $bytes += ChatToolSummary::rowBytes($row);
         while ($rows !== [] && $bytes > self::MAX_PAGE_BYTES) {
             $bytes -= ChatToolSummary::rowBytes((array)array_shift($rows));
@@ -1378,10 +1707,63 @@ final class WebChatService
         return [true, $attachment['prompt'] ?? null];
     }
 
+    /**
+     * WEB_CHAT_GOAL.md R7: the grey line for a row of Claude Code that belongs to /goal, or null when it does not, or false for a row of /goal
+     * that shows nothing. A row `<command-name>/goal</command-name>` with `<command-args>`: "Goal set: ..." for a goal text; for `clear` the
+     * answer row decides. A row `<local-command-stdout>` that starts "Goal cleared" gives "Goal cleared", "No goal" gives "There is no goal set",
+     * and any other answer of the command is hidden. UNPROVEN (live trial): the exact words of the answers.
+     *
+     * @param array<string,mixed> $row
+     * @return array<string,mixed>|false|null
+     */
+    private static function claudeGoalNotice(array $row)
+    {
+        $message = is_array($row['message'] ?? null) ? $row['message'] : [];
+        $content = $message['content'] ?? null;
+        $raw = '';
+        if (is_string($content)) $raw = $content;
+        elseif (is_array($content)) {
+            foreach ($content as $part) {
+                if (is_array($part) && ($part['type'] ?? '') === 'text' && is_string($part['text'] ?? null)) { $raw = (string)$part['text']; break; }
+                if (is_string($part)) { $raw = $part; break; }
+            }
+        }
+        // The end of the tag is looked for in the whole text; only what is shown is cut (a goal can be longer than 4000 bytes).
+        $raw = ltrim($raw);
+        if (preg_match('~^<command-name>\s*/goal\s*</command-name>~', substr($raw, 0, 4000)) === 1) {
+            $args = preg_match('~<command-args>(.*?)</command-args>~s', $raw, $m) === 1 ? trim($m[1]) : '';
+            $parsed = ChatGoalCommand::parse('/goal ' . $args);
+            if ($parsed['sub'] === 'set') return AgentNoticeReader::goal(ChatGoalCommand::setLine($parsed['objective']), self::limitText($parsed['objective']));
+            return false;
+        }
+        $raw = substr($raw, 0, 4000);
+        if (preg_match('~^<local-command-stdout>\s*(.{0,200})~s', $raw, $m) === 1) {
+            $out = trim($m[1]);
+            if (preg_match('~^Goal cleared~i', $out) === 1) return AgentNoticeReader::goal(ChatGoalCommand::actionLine('clear'));
+            if (preg_match('~^No goal\b~i', $out) === 1) return AgentNoticeReader::goal('There is no goal set');
+            if (preg_match('~^Goal (set|updated|paused|resumed)\b~i', $out) === 1) return false;
+        }
+        return null;
+    }
+
     /** Convert one Claude user or assistant row (or a queued message of a person) to plain text. */
-    private static function claudeMessage(array $row, int $offset): ?array
+    private static function claudeMessage(array $row, int $offset, ?string $folder = null): ?array
     {
         $role = (string)($row['type'] ?? '');
+        if ($role === 'system' && ($row['subtype'] ?? '') === 'compact_boundary' && empty($row['isSidechain'])) {
+            $note = AgentNoticeReader::compaction(($row['compactMetadata']['trigger'] ?? '') === 'manual');
+            return ['id' => is_string($row['uuid'] ?? null) && $row['uuid'] !== '' ? (string)$row['uuid'] : 'claude-' . $offset, 'format' => 'text',
+                'timestamp' => is_string($row['timestamp'] ?? null) ? substr((string)$row['timestamp'], 0, 64) : null] + $note;
+        }
+        // WEB_CHAT_GOAL.md R7: the rows of the command /goal become one grey line. They are internal rows, so this runs before the filter below.
+        if ($role === 'user' && empty($row['isSidechain'])) {
+            $goal = self::claudeGoalNotice($row);
+            if ($goal === false) return null;
+            if ($goal !== null) {
+                return ['id' => is_string($row['uuid'] ?? null) && $row['uuid'] !== '' ? (string)$row['uuid'] : 'claude-' . $offset, 'format' => 'text',
+                    'timestamp' => is_string($row['timestamp'] ?? null) ? substr((string)$row['timestamp'], 0, 64) : null] + $goal;
+            }
+        }
         $queuedPrompt = null;
         if ($role === 'attachment') {
             [$isQueued, $queuedPrompt] = self::queuedPersonPrompt($row);
@@ -1398,8 +1780,11 @@ final class WebChatService
         // typed stays (#1437). A skipped value gives its first bytes to the check, so internal text of any size is dropped.
         $text = self::textContent($content, false, $role === 'user');
         $pictures = $role === 'user' ? self::countPictures($content) : 0;
+        // The block that the plugin wrote for the files of this workspace leaves the text and becomes `files`.
+        $sent = $role === 'user' ? self::sentFilesIn($text, $folder ?? self::$sentFolder, self::$pictureSettings, (string)$offset) : null;
+        if ($sent !== null) $text = $sent['text'];
 
-        if ($role === 'user') {
+        if ($role === 'user' && $sent === null) {
             // #1397: tool-result rows are not person messages.
             if ($text === '' && self::contentHasToolResult($content)) return null;
             // A file that is not a picture keeps a plain note. A picture is counted (pictureCount) and the page draws it.
@@ -1408,7 +1793,7 @@ final class WebChatService
             }
         }
 
-        if ($text === '' && $pictures === 0) return null;
+        if ($text === '' && $pictures === 0 && $sent === null) return null;
         $message = [
             'id' => is_string($row['uuid'] ?? null) && $row['uuid'] !== '' ? (string)$row['uuid'] : 'claude-' . $offset,
             'role' => $role,
@@ -1416,20 +1801,46 @@ final class WebChatService
             'text' => self::limitText($text),
             'timestamp' => is_string($row['timestamp'] ?? null) ? substr((string)$row['timestamp'], 0, 64) : null,
         ];
-        if ($pictures > 0) $message['pictureCount'] = $pictures;
+        if ($sent !== null) $message['files'] = $sent['files'];
+        if ($pictures > 0) {
+            $message['pictureCount'] = $pictures;
+            // A picture beside a tool result is a picture of the agent, whatever its place in the row (security review S3).
+            $kind = self::contentHasToolResult($content) ? 'tool' : 'message';
+            $message['pictures'] = WebChatPictureService::describe(WebChatPictureService::contentEntries($content), $kind, (string)$offset, self::$pictureSettings, null);
+        }
         return $message;
     }
 
+    /**
+     * The id and the content of a visible Claude row that can hold a picture of a person, for the picture route. Null for
+     * any other row. It follows the same rules as claudeMessage(), so a hint can only reach a message that the chat shows.
+     *
+     * @param array<string,mixed> $row
+     * @return ?array{id:string,content:mixed,agent:bool}
+     */
+    public static function claudePictureContent(array $row, int $offset): ?array
+    {
+        // The same function that builds the message of the history decides whether the row is one (security review S3).
+        $message = self::claudeMessage($row, $offset);
+        if ($message === null || $message['role'] !== 'user' || !isset($message['pictureCount'])) return null;
+        [$isQueued, $queued] = (string)($row['type'] ?? '') === 'attachment' ? self::queuedPersonPrompt($row) : [false, null];
+        $content = $isQueued ? $queued : (is_array($row['message'] ?? null) ? ($row['message']['content'] ?? null) : null);
+        return ['id' => $message['id'], 'content' => $content, 'agent' => self::contentHasToolResult($content)];
+    }
+
     /** Convert only Codex user and assistant message items. Tool and reasoning items stay out of chat text. */
-    private static function codexMessage(array $item): ?array
+    private static function codexMessage(array $item, string $turn = '', ?string $folder = null): ?array
     {
         $type = (string)($item['type'] ?? '');
         $pictures = 0;
+        $sent = null;
         if ($type === 'userMessage') {
             $role = 'user';
             $text = self::textContent($item['content'] ?? null, false, true);
             $pictures = self::countPictures($item['content'] ?? null);
-            if ($text === '' && $pictures === 0 && self::contentHasAttachment($item['content'] ?? null)) {
+            $sent = self::sentFilesIn($text, $folder ?? self::$sentFolder, self::$pictureSettings, $turn);
+            if ($sent !== null) $text = $sent['text'];
+            if ($sent === null && $text === '' && $pictures === 0 && self::contentHasAttachment($item['content'] ?? null)) {
                 $text = self::FILE_ATTACHED_NOTE;
             }
         } elseif ($type === 'agentMessage') {
@@ -1440,7 +1851,7 @@ final class WebChatService
             return null;
         }
         $id = is_string($item['id'] ?? null) ? (string)$item['id'] : '';
-        if ($id === '' || ($text === '' && $pictures === 0)) return null;
+        if ($id === '' || ($text === '' && $pictures === 0 && $sent === null)) return null;
         $message = [
             'id' => $id,
             'role' => $role,
@@ -1448,7 +1859,11 @@ final class WebChatService
             'text' => self::limitText($text),
             'timestamp' => is_int($item['startedAtMs'] ?? null) ? $item['startedAtMs'] : null,
         ];
-        if ($pictures > 0) $message['pictureCount'] = $pictures;
+        if ($sent !== null) $message['files'] = $sent['files'];
+        if ($pictures > 0) {
+            $message['pictureCount'] = $pictures;
+            $message['pictures'] = WebChatPictureService::describe(WebChatPictureService::contentEntries($item['content'] ?? null), 'message', $turn, self::$pictureSettings, WebChatPictureService::itemTimeMs($item));
+        }
         return $message;
     }
 
@@ -1480,12 +1895,7 @@ final class WebChatService
     /** How many pictures a message holds: image blocks (Claude Code, Codex `image`) and local pictures (Codex `localImage`). */
     private static function countPictures($content): int
     {
-        if (!is_array($content)) return 0;
-        $count = 0;
-        foreach ($content as $part) {
-            if (is_array($part) && in_array((string)($part['type'] ?? ''), ['image', 'localImage', 'image_url', 'input_image'], true)) $count++;
-        }
-        return $count;
+        return count(WebChatPictureService::pictureBlocks($content));
     }
 
     /** True when the content contains a file that is not a picture (a document, a file, an attachment). */
@@ -1584,6 +1994,77 @@ final class WebChatService
         return ['status' => 'ok', 'items' => [], 'nextCursor' => null, 'olderCursor' => null, 'tooLarge' => true];
     }
 
+    /**
+     * The items of one turn of the bound thread that hold the wanted item, with its pictures kept whole, for the picture route.
+     * Null when the thread cannot be read or the item is not found. See findCodexTurnItem() for the way it reads.
+     *
+     * @param array<string,mixed> $binding
+     * @return ?list<mixed>
+     */
+    public static function codexTurnItems(array $binding, string $turnId, string $itemId = ''): ?array
+    {
+        $workspaceId = (string)($binding['workspaceId'] ?? '');
+        $threadId = (string)($binding['conversationId'] ?? '');
+        $path = (string)($binding['workspacePath'] ?? '');
+        return self::findCodexTurnItem(
+            static fn($cursor, int $limit, float $seconds, bool $keep): array => self::readCodexPageOnce($workspaceId, $threadId, $path, $cursor, $limit, null, $seconds, $keep),
+            $turnId,
+            $itemId
+        );
+    }
+
+    /**
+     * Find one item of a turn. The turn is read page by page, in the order of `nextCursor`, inside one time limit (security
+     * review S2). The first pass keeps no picture (a long value becomes a marker), so a page of large pictures costs no memory
+     * and a reply that is too large is asked again for fewer items. When the item is found, its page is read once more,
+     * only up to that item, and this second read keeps whole pictures.
+     *
+     * @param callable(mixed,int,float,bool):array<string,mixed> $read fn(native cursor, limit, seconds, keep pictures)
+     * @return ?list<mixed>
+     */
+    public static function findCodexTurnItem(callable $read, string $turnId, string $itemId, float $totalSeconds = self::CODEX_TOTAL_SECONDS, ?callable $clock = null): ?array
+    {
+        if ($turnId === '' || $itemId === '') return null;
+        $clock ??= static fn(): float => microtime(true);
+        $end = $clock() + $totalSeconds;
+        $cursor = null;
+        $native = null;
+        $index = null;
+        for ($pages = 0; $pages < 200 && $index === null; $pages++) {
+            $left = $end - $clock();
+            if ($left <= 0.05) return null;
+            $native = ['type' => 'turn', 'turnId' => $turnId] + ($cursor !== null ? ['cursor' => $cursor] : []);
+            $page = self::codexReadWithSmallerPages(static fn(int $count, float $seconds): array => $read($native, $count, $seconds, false), 50, $left, $clock);
+            if (($page['status'] ?? '') !== 'ok' || !is_array($page['items'] ?? null)) return null;
+            foreach (array_values($page['items']) as $position => $entry) {
+                $item = is_array($entry) ? (is_array($entry['item'] ?? null) ? $entry['item'] : $entry) : [];
+                if (($item['id'] ?? null) === $itemId) { $index = $position; break; }
+            }
+            if ($index !== null) break;
+            $next = $page['nextCursor'] ?? null;
+            if (!is_string($next) || $next === '' || $next === $cursor) return null;
+            $cursor = $next;
+        }
+        if ($index === null) return null;
+        // The items before the wanted one are read with no picture, and the cursor after them is kept. Then ONE item is read, with
+        // its picture whole, so a page of large pictures never decides the answer (security review T3).
+        $before = $index;
+        $at = $native;
+        while ($before > 0) {
+            $left = $end - $clock();
+            if ($left <= 0.05) return null;
+            $skip = self::codexReadWithSmallerPages(static fn(int $count, float $seconds): array => $read($at, $count, $seconds, false), $before, $left, $clock);
+            $taken = is_array($skip['items'] ?? null) ? count($skip['items']) : 0;
+            $next = $skip['nextCursor'] ?? null;
+            if (($skip['status'] ?? '') !== 'ok' || $taken < 1 || !is_string($next) || $next === '') return null;
+            $before -= $taken;
+            $at = ['type' => 'turn', 'turnId' => $turnId, 'cursor' => $next];
+        }
+        $left = $end - $clock();
+        if ($left <= 0.05) return null;
+        $page = self::codexReadWithSmallerPages(static fn(int $count, float $seconds): array => $read($at, $count, $seconds, true), 1, $left, $clock);
+        return ($page['status'] ?? '') === 'ok' && is_array($page['items'] ?? null) && empty($page['tooLarge']) && count($page['items']) >= 1 ? array_values($page['items']) : null;
+    }
     private static function readCodexPage(string $workspaceId, string $threadId, string $workspacePath, $cursor, int $limit, ?string $lastSeen = null): array
     {
         $page = self::codexReadWithSmallerPages(
@@ -1611,7 +2092,7 @@ final class WebChatService
             $item = is_array($entry) ? (is_array($entry['item'] ?? null) ? $entry['item'] : $entry) : [];
             $message = self::codexMessage($item);
             if ($message !== null) {
-                $size = strlen($message['text']);
+                $size = self::messageBytes($message);
                 if ($count > 0 && $bytes + $size > self::MAX_PAGE_BYTES) break;
                 $bytes += $size;
             }
@@ -1634,7 +2115,7 @@ final class WebChatService
         $length = 0;
         $text = $item['text'] ?? null;
         if (is_string($text)) $length += strlen($text);
-        elseif (LongValueSkipper::isMarker($text)) $length += (int)($text[LongValueSkipper::MARKER_KEY] ?? 0);
+        elseif (LongValueSkipper::isMarker($text)) $length += LongValueSkipper::markerLength($text);
         if (is_string($item['aggregatedOutput'] ?? null)) $length += strlen((string)$item['aggregatedOutput']);
         $print = $id . '|' . $status . '|' . $length;
         return strlen($print) <= 200 ? $print : null;
@@ -1677,7 +2158,7 @@ final class WebChatService
         return is_string($item['id'] ?? null) && $item['id'] !== '' ? (string)$item['id'] : null;
     }
 
-    private static function readCodexPageOnce(string $workspaceId, string $threadId, string $workspacePath, $cursor, int $limit, ?string $lastSeen = null, float $seconds = 4.0): array
+    private static function readCodexPageOnce(string $workspaceId, string $threadId, string $workspacePath, $cursor, int $limit, ?string $lastSeen = null, float $seconds = 4.0, bool $keepPictures = false): array
     {
         if ($workspaceId === '' || $threadId === '' || $workspacePath === ''
             || !CodexRemoteRouter::allowed('thread/read', 'client_request')
@@ -1721,7 +2202,8 @@ final class WebChatService
             if (!CodexRemoteRouter::websocketUpgradeAccepted($headers, $key)) return ['status' => 'unavailable'];
 
             // The reply frames go through a reader that skips pictures, so a large reply costs no memory (#1437).
-            $reader = new CodexReplyReader(self::CODEX_FRAME_BYTES, self::MAX_CLAUDE_SKIP_BYTES);
+            // The picture route reads one turn and keeps each picture whole (up to the size limit), so it can be served.
+            $reader = new CodexReplyReader(self::CODEX_FRAME_BYTES, self::MAX_CLAUDE_SKIP_BYTES, $keepPictures ? intdiv(PictureTypeCheck::MAX_BYTES * 4, 3) + 1024 : LongValueSkipper::PICTURE_VALUE_BYTES);
             $nextId = 1;
             $rpc = static function (string $method, array $params) use (
                 $client, &$buffer, $reader, &$nextId, $deadline
@@ -1818,6 +2300,10 @@ final class WebChatService
             if ($before) {
                 $params['sortDirection'] = 'desc';
                 $params['cursor'] = $cursor['cursor'];
+            } elseif (is_array($cursor) && ($cursor['type'] ?? '') === 'turn' && is_string($cursor['turnId'] ?? null) && $cursor['turnId'] !== '') {
+                // The picture route: the items of one turn, oldest first, and the cursor of the page when there is one.
+                $params['turnId'] = $cursor['turnId'];
+                if (is_string($cursor['cursor'] ?? null) && $cursor['cursor'] !== '') $params['cursor'] = $cursor['cursor'];
             } elseif (is_array($cursor)) {
                 if (($cursor['type'] ?? '') !== 'item'
                     || !is_string($cursor['itemId'] ?? null) || $cursor['itemId'] === ''

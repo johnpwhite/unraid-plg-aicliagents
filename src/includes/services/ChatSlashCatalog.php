@@ -86,7 +86,7 @@ final class ChatSlashCatalog
     /**
      * The commands for one workspace, as chat_commands returns them.
      *
-     * @return list<array{name:string,help:string,kind:string,source:string,confirm:bool,effect:string}>
+     * @return list<array{name:string,help:string,kind:string,source:string,confirm:bool,effect:string,args?:list<array{name:string,label:string,help:string,send:bool}>}>
      */
     public static function commands(string $workspaceId, string $agentId, string $level): array
     {
@@ -107,7 +107,7 @@ final class ChatSlashCatalog
      *
      * @param list<string> $hubNames        file names of the Config Hub commands, without the slash
      * @param bool         $hubTargeted     true when the agent is a target of the Hub commands
-     * @return list<array{name:string,help:string,kind:string,source:string,confirm:bool,effect:string}>
+     * @return list<array{name:string,help:string,kind:string,source:string,confirm:bool,effect:string,args?:list<array{name:string,label:string,help:string,send:bool}>}>
      */
     public static function build(string $agentId, string $level, array $hubNames, bool $hubTargeted): array
     {
@@ -118,6 +118,12 @@ final class ChatSlashCatalog
             if (isset($seen[$name])) continue;
             $seen[$name] = true;
             $out[] = ['name' => $name, 'help' => $help, 'kind' => $kind, 'source' => 'agent', 'confirm' => self::confirms($name), 'effect' => self::effectIfConfirm($name)];
+        }
+        // WEB_CHAT_GOAL.md R1, R2: /goal for the four agents that have it, with its second step (args).
+        if (ChatGoalCommand::supports($agentId) && !isset($seen[ChatGoalCommand::COMMAND])) {
+            $seen[ChatGoalCommand::COMMAND] = true;
+            $out[] = ['name' => ChatGoalCommand::COMMAND, 'help' => ChatGoalCommand::HELP, 'kind' => 'other', 'source' => 'agent', 'confirm' => false, 'effect' => '',
+                'args' => ChatGoalCommand::args($agentId)];
         }
         if ($hubTargeted) {
             foreach ($hubNames as $raw) {

@@ -723,7 +723,7 @@ class UpgradeRelaunchService
             if ($r === 'relaunched' && $nudger !== null && !empty($entry['working'])) {
                 $sid = (string)($entry['sessionId'] ?? '');
                 if ($sid !== '' && self::waitPaneReady($agentId, $sid, $paneReady, $sleeper)) {
-                    $nudger($agentId, $sid);
+                    $nudger($agentId, $sid, self::continueCauseFor($origin));
                     $nudged++;
                 }
             }
@@ -1085,6 +1085,19 @@ class UpgradeRelaunchService
         return $entry;
     }
 
+    /**
+     * The cause that the Continue nudge gives for a relaunch with this origin tag: a backup, an update (agent update or conversion),
+     * or a restart. The chat page says it in words.
+     */
+    public static function continueCauseFor(string $origin): string
+    {
+        return match ($origin) {
+            'backup_relaunch' => 'backup',
+            'upgrade_relaunch', 'convert_relaunch' => 'upgrade',
+            default => 'restart',
+        };
+    }
+
     /** The refused entries that still have retries left. */
     private static function withinRetryBudget(array $failed): array
     {
@@ -1176,7 +1189,7 @@ class UpgradeRelaunchService
                 $agentId = (string)($entry['agentId']   ?? '');
                 $sid     = (string)($entry['sessionId'] ?? '');
                 if ($agentId !== '' && $sid !== '' && self::waitPaneReady($agentId, $sid, $paneReady, $sleeper)) {
-                    $nudger($agentId, $sid);
+                    $nudger($agentId, $sid, self::continueCauseFor($origin));
                     $nudged++;
                 }
             }

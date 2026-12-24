@@ -8,7 +8,7 @@ namespace AICliAgents\Services;
  *
  * A pasted picture is a text value of hundreds of KiB. The skipper never keeps such a value: it passes the bytes
  * over and keeps the length and the first 256 bytes. The marker is an OBJECT, `{"@aicli_skipped":N,"head":"..."}`,
- * so it can never be mistaken for text that a person typed (a code that reads text sees an array, not a string).
+ * and `at` (the byte where the value starts, counted from the first byte that was fed), so it can never be mistaken for text that a person typed (a code that reads text sees an array, not a string).
  * A value of a picture key (`data`, `url`, ...) has a lower limit than other text. Feed the bytes in pieces; the
  * state (inside a string, after a backslash) is kept between pieces.
  */
@@ -19,7 +19,8 @@ final class LongValueSkipper
     /** The same for the value of a picture key (`data` of a base64 picture, a data URL). */
     public const PICTURE_VALUE_BYTES = 8192;
     public const HEAD_BYTES = 256;
-    public const MARKER_KEY = '@aicli_skipped';
+    /** The marker key is made once for each process (see markerKey()), so a transcript can never hold a marker of its own. */
+    private static ?string $markerKey = null;
     private const PICTURE_KEYS = ['data' => true, 'url' => true, 'base64' => true, 'result' => true, 'image_url' => true, 'b64_json' => true];
 
     private string $out = '';
@@ -36,8 +37,12 @@ final class LongValueSkipper
     private string $lastSignificant = '';
     private string $lastClosed = '';
     private string $currentKey = '';
+    /** Bytes fed so far. With it a marker names where its value starts, so a route can read just that range. */
+    private int $base = 0;
+    private int $valueAt = 0;
 
-    public function __construct(private int $keepLimit)
+    /** @param int $pictureLimit the limit for the value of a picture key. A route that must keep a whole picture raises it. */
+    public function __construct(private int $keepLimit, private int $pictureLimit = self::PICTURE_VALUE_BYTES)
     {
     }
 
@@ -65,10 +70,31 @@ final class LongValueSkipper
         return $this->out;
     }
 
-    /** True when the value is a marker that this class made. */
+    /**
+     * The key of a marker object. It is random for each process, so text that a person or an agent wrote into a
+     * transcript, even with the same words as a marker, is only data and never a marker (security review S1).
+     */
+    public static function markerKey(): string
+    {
+        return self::$markerKey ??= '@aicli_skipped_' . bin2hex(random_bytes(8));
+    }
+
+    /** True when the value is a marker that this class made: the process key holds a whole number of 0 or more. */
     public static function isMarker($value): bool
     {
-        return is_array($value) && array_key_exists(self::MARKER_KEY, $value);
+        return is_array($value) && isset($value[self::markerKey()]) && is_int($value[self::markerKey()]) && $value[self::markerKey()] >= 0;
+    }
+
+    /** The length of the skipped value, or 0 when the value is no marker. */
+    public static function markerLength($value): int
+    {
+        return self::isMarker($value) ? (int)$value[self::markerKey()] : 0;
+    }
+
+    /** The place where the skipped value starts in its row, or -1 when it is not known or not a whole number. */
+    public static function markerAt($value): int
+    {
+        return self::isMarker($value) && is_int($value['at'] ?? null) && $value['at'] >= 0 ? (int)$value['at'] : -1;
     }
 
     /** The first bytes of a skipped value (at most 256, valid text), or an empty string. */
@@ -96,6 +122,7 @@ final class LongValueSkipper
                 }
                 $this->out .= $segment . '"';
                 $i = $quote + 1;
+                $this->valueAt = $this->base + $i;
                 $this->inString = true;
                 $this->escape = false;
                 $this->skipping = false;
@@ -104,7 +131,7 @@ final class LongValueSkipper
                 $this->stringStart = strlen($this->out);
                 $isValue = $this->lastSignificant === ':';
                 $key = $isValue ? $this->currentKey : '';
-                $this->threshold = isset(self::PICTURE_KEYS[$key]) ? self::PICTURE_VALUE_BYTES : self::LONG_VALUE_BYTES;
+                $this->threshold = isset(self::PICTURE_KEYS[$key]) ? $this->pictureLimit : self::LONG_VALUE_BYTES;
                 continue;
             }
             if ($this->escape) {
@@ -152,6 +179,7 @@ final class LongValueSkipper
                 $this->startSkipping();
             }
         }
+        $this->base += $n;
         if ($this->kept() > $this->keepLimit) {
             $this->discard = true;
             $this->skipped += strlen($this->out);
@@ -182,7 +210,7 @@ final class LongValueSkipper
         if ($this->skipping) {
             // The opening quote is already in the buffer: the marker object replaces the whole string.
             $this->out = substr($this->out, 0, -1)
-                . '{"' . self::MARKER_KEY . '":' . $this->skipLength . ',"head":' . $this->headJson . '}';
+                . '{"' . self::markerKey() . '":' . $this->skipLength . ',"head":' . $this->headJson . ',"at":' . $this->valueAt . '}';
             $this->lastClosed = '';
         } else {
             $this->out .= '"';

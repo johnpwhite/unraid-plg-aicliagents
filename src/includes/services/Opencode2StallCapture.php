@@ -48,6 +48,30 @@ final class Opencode2StallCapture
         return self::hasData($sid, '/api/form');
     }
 
+    /**
+     * Where does an open question of this server belong? `none`: no form is open, or every open form belongs to another conversation.
+     * `here`: a form belongs to this conversation or to a sub-agent of it. `unknown`: a form is open and the server cannot say whose it
+     * is. null: no usable answer (no server, or a version without forms).
+     *
+     * @return 'none'|'here'|'unknown'|null
+     */
+    public static function questionScope(string $sid, string $conversation, string $folder): ?string
+    {
+        $server = is_callable(self::$serverFinder) ? call_user_func(self::$serverFinder, $sid) : Opencode2ServerClient::find($sid);
+        if (!is_array($server)) return null;
+        $reader = new Opencode2FormReader();
+        $forms = $reader->open($server);
+        if ($forms === null) return null;
+        $scope = 'none';
+        foreach ($forms as $form) {
+            $session = is_string($form['sessionID'] ?? null) ? $form['sessionID'] : '';
+            $relation = $session === '' ? 'unknown' : $reader->relation($server, $session, $conversation, $folder);
+            if ($relation === 'main' || $relation === 'sub') return 'here';
+            if ($relation === 'unknown') $scope = 'unknown';
+        }
+        return $scope;
+    }
+
     /** true = the list at $path holds something, false = it is empty, null = no usable answer. */
     private static function hasData(string $sid, string $path): ?bool
     {

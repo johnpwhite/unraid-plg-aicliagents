@@ -10,20 +10,36 @@ use AICliAgents\Services\WebChatActivityService;
 use AICliAgents\Services\WebChatControlService;
 use AICliAgents\Services\WebChatService;
 use AICliAgents\Services\WebChatPermissionService;
+use AICliAgents\Services\WebChatPictureService;
 
 /** Authenticated, POST-only chat actions for one workspace. */
 final class ChatHandler
 {
     /** Wave 2 (docs/specs/WEB_CHAT_VIEW.md, "Chat program, wave 2"): person-only controls. Each name starts with `chat_`, so the switch Chat view covers it. */
     private const WAVE2_ACTIONS = ['chat_stop', 'chat_queue_release', 'chat_model_state', 'chat_model_set', 'chat_commands', 'chat_changes'];
+    /**
+     * Person-only answers and files (docs/specs/WEB_CHAT_QUESTIONS.md and WEB_CHAT_ADD_MENU.md, package A1). The service of each
+     * action comes with another package, so the handler looks for it at call time and says so when it is not there yet.
+     */
+    private const ANSWER_ACTIONS = ['chat_questions', 'chat_question_answer', 'chat_question_decline', 'chat_files', 'chat_file_put', 'chat_file_remove'];
+    private const QUESTION_SERVICE = 'AICliAgents\\Services\\WebChatQuestionService';
+    private const FILE_SERVICE = 'AICliAgents\\Services\\WebChatFileService';
     private const NOT_AVAILABLE_YET = 'This part of the chat is not available yet.';
+
+    /**
+     * Tests only: a class name mapped to the object that stands in for it. Nothing in the plugin sets this.
+     *
+     * @var array<string,object>
+     */
+    public static array $serviceOverride = [];
 
     /** @return string[] */
     public static function actions(): array
     {
         return array_merge(
-            ['chat_history', 'chat_send', 'chat_delivery', 'chat_queue_edit', 'chat_queue_cancel', 'chat_approval_state', 'chat_approval_answer', 'chat_activity'],
-            self::WAVE2_ACTIONS
+            ['chat_history', 'chat_send', 'chat_delivery', 'chat_queue_edit', 'chat_queue_cancel', 'chat_queue_settle', 'chat_approval_state', 'chat_approval_answer', 'chat_activity', 'chat_picture'],
+            self::WAVE2_ACTIONS,
+            self::ANSWER_ACTIONS
         );
     }
 
@@ -35,11 +51,15 @@ final class ChatHandler
             return ['status' => 'error', 'message' => 'This action needs a POST request.'];
         }
         if (in_array($action, self::WAVE2_ACTIONS, true)) return self::wave2((string)$action, $id);
+        if (in_array($action, self::ANSWER_ACTIONS, true)) return self::answers((string)$action, $id);
+        // `chat_picture` sends picture bytes. The dispatcher routes it to rawPicture() before this handler runs.
+        if ($action === 'chat_picture') return ['status' => 'error', 'message' => 'This action sends a picture, not data.'];
 
         if ($action === 'chat_send') return self::send($id);
         if ($action === 'chat_delivery') return self::delivery($id);
         if ($action === 'chat_queue_edit') return self::editQueued($id);
         if ($action === 'chat_queue_cancel') return self::cancelQueued($id);
+        if ($action === 'chat_queue_settle') return self::settleQueued($id);
         if ($action === 'chat_activity') return self::activity($id);
         if ($action === 'chat_approval_state' || $action === 'chat_approval_answer') {
             return self::permissionAction($action, is_scalar($id) ? (string)$id : '');
@@ -75,6 +95,63 @@ final class ChatHandler
         );
     }
 
+    /**
+     * `chat_picture` (docs/specs/WEB_CHAT_PICTURES.md, section 4): find one picture and check it. The order of the checks is
+     * method, CSRF and the feature switch (the dispatcher), then here: person, binding, setting, message, picture, type, size.
+     * The browser names a message, an index and a hint. It never names a path.
+     *
+     * @return array{ok:true,picture:array<string,mixed>}|array{ok:false,reason:string,http:int}
+     */
+    public static function picture($id): array
+    {
+        $refuse = static function (string $reason): array {
+            $workspace = preg_replace('/[^A-Za-z0-9_.-]/', '', substr(self::postText('workspaceId'), 0, 64));
+            // The log line holds the action, the workspace and the reason code only: no name, path, message id or size.
+            if (function_exists('aicli_log')) aicli_log("chat_picture refused ($workspace): $reason", defined('AICLI_LOG_DEBUG') ? AICLI_LOG_DEBUG : 0, 'ChatHandler');
+            return ['ok' => false, 'reason' => $reason, 'http' => WebChatPictureService::FAIL_HTTP[$reason] ?? 403];
+        };
+        if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') return $refuse('refused');
+        try {
+            $person = (string)(EventActor::current()['type'] ?? '') === 'human';
+        } catch (\Throwable $e) {
+            $person = false;
+        }
+        if (!$person) return $refuse('refused');
+        $workspaceId = self::postText('workspaceId');
+        if ($workspaceId === '' || !is_string($_POST['expectedConversationId'] ?? null)) return $refuse('changed');
+        $revision = self::postOptionalInt('bindingRevision');
+        $epoch = self::postOptionalInt('runtimeEpoch');
+        $conversationId = self::postText('expectedConversationId');
+        if (!is_int($revision) || !is_int($epoch) || $conversationId === '') return $refuse('changed');
+        $index = self::postOptionalInt('index');
+        try {
+            $result = (new WebChatPictureService())->open(
+                is_scalar($id) ? (string)$id : '', $workspaceId, $conversationId, $revision, $epoch,
+                self::postText('kind'), self::postText('messageId'), is_int($index) ? $index : -1, self::postText('hint')
+            );
+        } catch (\Throwable $e) {
+            // Any failure is one reason code. No exception text reaches the browser (security review S1).
+            return $refuse('gone');
+        }
+        return $result['ok'] ? $result : $refuse((string)$result['reason']);
+    }
+
+    /** The raw answer of `chat_picture`: the picture bytes, or a small JSON failure with one reason code. */
+    public static function rawPicture($id): void
+    {
+        @set_time_limit(WebChatPictureService::SEND_SECONDS + 10);
+        $result = self::picture($id);
+        if (!$result['ok']) {
+            http_response_code($result['http']);
+            header('Content-Type: application/json');
+            header('Cache-Control: no-store');
+            header('X-Content-Type-Options: nosniff');
+            echo json_encode(['status' => 'error', 'reason' => $result['reason'], 'message' => 'Picture not available.']);
+            return;
+        }
+        (new WebChatPictureService())->send($result['picture']);
+    }
+
     /** Queue one prompt from a person. */
     private static function send($id): array
     {
@@ -84,20 +161,37 @@ final class ChatHandler
             || !is_string($_POST['clientRequestId']) || !is_string($_POST['text'])) {
             return ['status' => 'error', 'message' => 'Enter a message and refresh chat before sending it.'];
         }
+        // WEB_CHAT_ADD_MENU.md: a message can carry files. The ids are a JSON list of 1 to 10 texts of 32 hex characters.
+        $fileIds = [];
+        $rawFileIds = self::postText('fileIds');
+        if ($rawFileIds !== '') {
+            $fileIds = self::fileIdList($rawFileIds);
+            if ($fileIds === null) return ['status' => 'error', 'message' => 'Add the files again, then send the message.'];
+            if (str_starts_with(ltrim($_POST['text']), '/')) {
+                return ['status' => 'error', 'message' => 'A command cannot take files. Remove the files or the "/".'];
+            }
+            if (!isset(self::$serviceOverride[self::FILE_SERVICE]) && !class_exists(self::FILE_SERVICE)) {
+                return ['status' => 'error', 'message' => self::NOT_AVAILABLE_YET];
+            }
+        }
         // WEB_CHAT_VIEW.md, "Command palette" (W2-1): the server checks every message that starts with "/". The palette is only a help.
         $command = ChatCommandPolicy::checkForWorkspace($binding['workspaceId'], $_POST['text'], ($_POST['confirmed'] ?? '') === '1');
         if (!$command['allowed']) {
             return ['status' => 'error', 'message' => $command['message'], 'reason' => (string)$command['reason'], 'command' => $command['command']];
         }
-        $result = (new PersonPromptQueueService())->submit(
+        $arguments = [
             $binding['routeWorkspaceId'],
             $binding['workspaceId'],
             trim($_POST['clientRequestId']),
             $_POST['text'],
             $binding['conversationId'],
             $binding['bindingRevision'],
-            $binding['runtimeEpoch']
-        );
+            $binding['runtimeEpoch'],
+        ];
+        // Without files the call is the one of today. With files the list is the eighth argument.
+        if ($fileIds !== []) $arguments[] = $fileIds;
+        $queue = self::$serviceOverride[PersonPromptQueueService::class] ?? new PersonPromptQueueService();
+        $result = call_user_func_array([$queue, 'submit'], $arguments);
         // Activity holds the first word of the command only, never the message text.
         if (($result['status'] ?? '') === 'ok' && $command['command'] !== '') {
             WebChatControlService::recordCommand($binding['workspaceId'], $command['command']);
@@ -166,6 +260,69 @@ final class ChatHandler
         return ['status' => 'error', 'message' => 'Unknown chat action.'];
     }
 
+    /**
+     * Questions of the agent and files of the person. Order: person, the service exists, the binding, one service call.
+     * The service checks the person again; this check answers an actor that is not a person before any other work.
+     *
+     * @return array<string,mixed>
+     */
+    private static function answers(string $action, $id): array
+    {
+        try {
+            $person = (string)(EventActor::current()['type'] ?? '') === 'human';
+        } catch (\Throwable $e) {
+            $person = false;
+        }
+        if (!$person) return ['status' => 'error', 'message' => 'Only a person can use the chat controls.'];
+
+        $class = str_starts_with($action, 'chat_question') ? self::QUESTION_SERVICE : self::FILE_SERVICE;
+        if (!isset(self::$serviceOverride[$class]) && !class_exists($class)) {
+            return ['status' => 'error', 'message' => self::NOT_AVAILABLE_YET];
+        }
+        $binding = self::bindingPost($id);
+        if (isset($binding['error'])) return ['status' => 'error', 'message' => $binding['error']];
+        $service = self::$serviceOverride[$class] ?? new $class();
+        $head = [$binding['routeWorkspaceId'], $binding['workspaceId'], $binding['conversationId'], $binding['bindingRevision'], $binding['runtimeEpoch']];
+
+        switch ($action) {
+            case 'chat_questions':
+                $result = call_user_func_array([$service, 'state'], $head);
+                break;
+            case 'chat_question_answer':
+                $result = call_user_func_array([$service, 'answer'], array_merge($head, [self::postText('questionId'), self::postText('stamp'), self::postText('answers')]));
+                break;
+            case 'chat_question_decline':
+                $result = call_user_func_array([$service, 'decline'], array_merge($head, [self::postText('questionId'), self::postText('stamp')]));
+                break;
+            case 'chat_files':
+                $result = call_user_func_array([$service, 'drafts'], $head);
+                break;
+            case 'chat_file_put':
+                $index = self::postOptionalInt('chunkIndex');
+                $total = self::postOptionalInt('totalChunks');
+                if (!is_int($index) || !is_int($total)) return ['status' => 'error', 'message' => 'Add the file again.'];
+                $result = call_user_func_array([$service, 'put'], array_merge($head, [self::postText('uploadId'), self::postText('name'), $index, $total, self::postText('filedata')]));
+                break;
+            case 'chat_file_remove':
+                $result = call_user_func_array([$service, 'remove'], array_merge($head, [self::postText('fileId')]));
+                break;
+            default:
+                return ['status' => 'error', 'message' => 'Unknown chat action.'];
+        }
+        return is_array($result) ? $result : ['status' => 'error', 'message' => self::NOT_AVAILABLE_YET];
+    }
+
+    /** @return list<string>|null The ids of a JSON list of 1 to 10 texts of 32 hex characters, else null. */
+    private static function fileIdList(string $json): ?array
+    {
+        $list = json_decode($json, true);
+        if (!is_array($list) || !array_is_list($list) || $list === [] || count($list) > 10) return null;
+        foreach ($list as $one) {
+            if (!is_string($one) || preg_match('/^[0-9a-f]{32}$/D', $one) !== 1) return null;
+        }
+        return $list;
+    }
+
     /** Advance or read the queue for the page's current binding. */
     private static function delivery($id): array
     {
@@ -217,6 +374,24 @@ final class ChatHandler
             return ['status' => 'error', 'message' => 'Choose a message to cancel.'];
         }
         return (new PersonPromptQueueService())->cancel(
+            $binding['routeWorkspaceId'],
+            $binding['workspaceId'],
+            trim($_POST['itemId']),
+            $binding['conversationId'],
+            $binding['bindingRevision'],
+            $binding['runtimeEpoch']
+        );
+    }
+
+    /** The page saw the same text in the conversation: an uncertain message did arrive (person only). */
+    private static function settleQueued($id): array
+    {
+        $binding = self::bindingPost($id);
+        if (isset($binding['error'])) return ['status' => 'error', 'message' => $binding['error']];
+        if (!isset($_POST['itemId']) || !is_string($_POST['itemId'])) {
+            return ['status' => 'error', 'message' => 'Choose a message.'];
+        }
+        return (new PersonPromptQueueService())->settleSeen(
             $binding['routeWorkspaceId'],
             $binding['workspaceId'],
             trim($_POST['itemId']),

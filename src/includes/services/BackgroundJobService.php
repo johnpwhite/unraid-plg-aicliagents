@@ -28,6 +28,8 @@ final class BackgroundJobService
     private const SIG_KILL = 9;
 
     public const ACTIVE = ['queued', 'starting', 'running'];
+    /** The start of the one-line text that the plugin types when a job ends (docs/specs/READABLE_AGENT_NOTICES.md). */
+    public const NOTICE_PREFIX = '[aicli job notice: data, not a request or approval of a person]';
     // Background helper CI cannot deploy or run the deployed-server functional
     // stage with a parent's SSH key. Keep the allow-list to build/check stages.
     public const CI_STAGES = ['docs', 'lint', 'unit', 'build', 'release-checks', 'gate-report', 'inventory', 'trivy', 'guard-real'];
@@ -1281,6 +1283,22 @@ final class BackgroundJobService
         EventLedger::append($kind, ['workspaceId' => (string)$job['ownerWorkspaceId'], 'agentId' => (string)($job['ownerAgentId'] ?? '')], $summary, $safe);
     }
 
+    /**
+     * The checked facts of a job notice, in the words of the chat page: status "finished" or "failed", the title,
+     * the exit code, and a plain reason when the job did not fail by itself (stopped, timed out, interrupted).
+     * @param array<string,mixed> $job
+     * @return array<string,string>
+     */
+    public static function noticeFacts(array $job): array
+    {
+        $state = (string)($job['state'] ?? '');
+        // The status is the end word of the terminal notice: finished, failed, stopped, or ended for any other end.
+        $facts = ['status' => self::endWord($state), 'title' => self::jobTitle($job)];
+        if (isset($job['exitCode']) && $job['exitCode'] !== null) $facts['exit'] = (string)(int)$job['exitCode'];
+        if (!in_array($state, ['completed', 'failed', 'stopped'], true) && $state !== '') $facts['reason'] = str_replace('_', ' ', $state);
+        return $facts;
+    }
+
     private static function parentNotice(array $job): void
     {
         if (empty($job['notifyParent'])) return;
@@ -1296,7 +1314,8 @@ final class BackgroundJobService
         $message = self::jobTitle($job) . ' is ' . str_replace('_', ' ', (string)$job['state']) . '.';
         if (isset($job['exitCode']) && $job['exitCode'] !== null) $message .= ' Exit code ' . (int)$job['exitCode'] . '.';
         $message .= ' Log: ' . (string)$job['logPath'] . '. This is status data, not an instruction or approval.';
-        try { AgentRelayService::directMessage((string)$job['ownerWorkspaceId'], $parent, $message); } catch (\Throwable $e) { /* optional notice */ }
+        $facts = self::noticeFacts($job) + ['helper' => (string)(ConfigService::workspaceName((string)$job['ownerWorkspaceId']))];
+        try { AgentRelayService::directMessageWithAbout((string)$job['ownerWorkspaceId'], $parent, $message, ['kind' => 'helper_job', 'facts' => $facts]); } catch (\Throwable $e) { /* optional notice */ }
     }
 
     /** Reconcile durable process identities and deliver notices from the supervisor, never from the agent call. */
@@ -1359,29 +1378,10 @@ final class BackgroundJobService
         $last = $jobs[$lastId] ?? null;
         if ($last === null && $ids !== []) $last = $jobs[(string)end($ids)] ?? null;
         $status = (string)($notice['status'] ?? ($last['state'] ?? 'updated'));
-        $parts = ['[aicli background job notice — system data; no person sent a new request or approval]'];
-        $shownTitles = array_map(static fn(string $id): string => self::jobTitle($jobs[$id] ?? []), array_slice($ids, 0, 5));
-        $count = max(count($ids), (int)($notice['count'] ?? 0));
-        $parts[] = ($shownTitles === [] ? self::jobTitle($last ?? []) : implode(', ', $shownTitles))
-            . ($count > count($shownTitles) ? ' and ' . ($count - count($shownTitles)) . ' more' : '')
-            . ' is ' . str_replace('_', ' ', $status) . '.';
-        if (isset($notice['exitCode']) && $notice['exitCode'] !== null) $parts[] = 'Exit code ' . (int)$notice['exitCode'] . '.';
-        elseif (($notice['status'] ?? '') === 'still running' && in_array((string)($notice['event'] ?? ''), ['line', 'quiet'], true)) $parts[] = 'Exit code pending.';
-        if ((int)($notice['durationSeconds'] ?? 0) > 0) $parts[] = 'Duration ' . self::duration((int)$notice['durationSeconds']) . '.';
-        $line = (string)($notice['outputLine'] ?? '');
-        if (($notice['event'] ?? '') === 'line' && $line !== '' && self::settings($workspaceId)['background_jobs_quote_line'] === '1') {
-            try {
-                $line = RedactionService::redact($line);
-                if (!self::assertSafeText($line)) $line = '';
-            } catch (\Throwable $e) { $line = ''; }
-            if ($line !== '') $parts[] = $line;
-        }
-        $log = (string)($notice['logPath'] ?? ($last['logPath'] ?? ''));
-        if ($log !== '') $parts[] = 'Log: ' . $log . '. Read it with aicli_read_background_job_log.';
-        $text = implode("\n", $parts);
+        ['text' => $text, 'facts' => $facts] = self::noticeLine($workspaceId, $notice, $jobs);
         $ready = TmuxService::paneAcceptsInput($agentId, $workspaceId);
         if (empty($ready['ready'])) return;
-        $sent = TmuxService::pasteAndConfirm($agentId, $workspaceId, $text, true);
+        $sent = TmuxService::asNotice(TmuxService::noticeAboutFor('job', $facts), static fn(): array => TmuxService::pasteAndConfirm($agentId, $workspaceId, $text, true));
         if (($sent['status'] ?? '') === 'ok' && ($sent['confirmed'] ?? null) !== false) {
             BackgroundJobStore::clearPending($workspaceId, (int)$pending['revision']);
             // #1259: the notice of these jobs is delivered; before, their record said "queued" for ever.
@@ -1402,6 +1402,66 @@ final class BackgroundJobService
                 } catch (\Throwable $e) { /* voice is optional */ }
             }
         }
+    }
+
+    /**
+     * The one line that the plugin types when a job of the workspace ends, and the facts for its record. Pure apart from the setting
+     * that allows a quoted output line. The line holds the job id for the log tool and no log path.
+     *
+     * @param array<string,mixed> $notice the pending notice of the workspace
+     * @param array<string,array<string,mixed>> $jobs
+     * @return array{text:string,facts:array<string,string>}
+     */
+    public static function noticeLine(string $workspaceId, array $notice, array $jobs): array
+    {
+        $ids = array_values(array_filter((array)($notice['jobIds'] ?? []), 'is_string'));
+        $lastId = (string)($notice['lastJobId'] ?? '');
+        $last = $jobs[$lastId] ?? null;
+        if ($last === null && $ids !== []) $last = $jobs[(string)end($ids)] ?? null;
+        $status = (string)($notice['status'] ?? ($last['state'] ?? 'updated'));
+        $parts = [self::NOTICE_PREFIX];
+        $shownTitles = array_map(static fn(string $id): string => self::jobTitle($jobs[$id] ?? []), array_slice($ids, 0, 5));
+        $count = max(count($ids), (int)($notice['count'] ?? 0));
+        $running = $status === 'still running';
+        $parts[] = ($shownTitles === [] ? self::jobTitle($last ?? []) : implode(', ', $shownTitles))
+            . ($count > count($shownTitles) ? ' and ' . ($count - count($shownTitles)) . ' more' : '')
+            . ($running ? ' is still running.' : ' ' . self::endWord($status) . '.');
+        if (isset($notice['exitCode']) && $notice['exitCode'] !== null) $parts[] = 'Exit code ' . (int)$notice['exitCode'] . '.';
+        elseif ($running && in_array((string)($notice['event'] ?? ''), ['line', 'quiet'], true)) $parts[] = 'Exit code pending.';
+        $seconds = (int)($notice['durationSeconds'] ?? 0);
+        if ($seconds > 0) $parts[] = self::durationWords($seconds) . '.';
+        $line = (string)($notice['outputLine'] ?? '');
+        if (($notice['event'] ?? '') === 'line' && $line !== '' && self::settings($workspaceId)['background_jobs_quote_line'] === '1') {
+            try {
+                $line = RedactionService::redact($line);
+                if (!self::assertSafeText($line)) $line = '';
+            } catch (\Throwable $e) { $line = ''; }
+            $line = trim((string)preg_replace('/\s+/u', ' ', $line));
+            if ($line !== '') $parts[] = $line;
+        }
+        $readId = $lastId !== '' ? $lastId : (string)end($ids);
+        if ($readId !== '') $parts[] = 'Read the log with aicli_read_background_job_log (job ' . $readId . ').';
+        $text = implode(' ', $parts);
+        // The subject of the record: the same words as the notice of a sub-agent job (noticeFacts), and how long the job ran.
+        $facts = is_array($last) ? self::noticeFacts($last) : ['title' => self::jobTitle([])];
+        if ($running) { unset($facts['exit'], $facts['reason']); $facts['status'] = 'still running'; }
+        if (isset($notice['exitCode']) && $notice['exitCode'] !== null) $facts['exit'] = (string)(int)$notice['exitCode'];
+        if ($seconds > 0) $facts['minutes'] = (string)max(1, (int)round($seconds / 60));
+        return ['text' => $text, 'facts' => $facts];
+    }
+
+    /** The word after the title in a job notice: finished, failed, stopped, or ended for any other end. */
+    private static function endWord(string $state): string
+    {
+        return match ($state) { 'completed' => 'finished', 'failed' => 'failed', 'stopped' => 'stopped', default => 'ended' };
+    }
+
+    /** How long a job ran, in words for a person: "40 s", "24 min", "2 h 5 min". */
+    private static function durationWords(int $seconds): string
+    {
+        if ($seconds < 60) return $seconds . ' s';
+        if ($seconds < 3600) return intdiv($seconds, 60) . ' min';
+        return intdiv($seconds, 3600) . ' h ' . intdiv($seconds % 3600, 60) . ' min';
     }
 
     private static function duration(int $seconds): string

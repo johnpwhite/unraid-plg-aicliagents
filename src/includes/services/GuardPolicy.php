@@ -18,11 +18,17 @@ class GuardPolicy
     /** GitHub #46: `gitIndex` is an ALLOWANCE (on lets git ls-files and git grep through the guard), not a protection. It follows the same rules: a server default, an override for each workspace, only a person loosens it. It is not a share protection, so the master switch does not change it. */
     public const NAMES = ['shell', 'hooks', 'view', 'viewSsh', 'viewDocker', 'viewCaps', 'viewPidns', 'viewParentCheckout', 'gitIndex', 'secretMcp', 'secretSnapshot', 'secretSweep', 'credentials', 'helperSecrets', 'permissionAnswers',
         // WEB_CHAT_VIEW.md, "Wave 2 settings" (W2-1): what a person may do from the chat page. None is a share protection.
-        'chatStop', 'chatStopConfirm', 'chatModel', 'chatCommandConfirm', 'chatClaudeEvents'];
+        'chatStop', 'chatStopConfirm', 'chatModel', 'chatCommandConfirm', 'chatClaudeEvents',
+        // WEB_CHAT_PICTURES.md: what a person sees of pictures in the chat. Each is an allowance (On shows more), default On.
+        'chatPictures', 'chatPictureFiles', 'chatAgentPictures',
+        // WEB_CHAT_QUESTIONS.md and WEB_CHAT_ADD_MENU.md: answers to questions and files from the chat. Each is an allowance, default On.
+        'chatQuestions', 'chatFiles'];
     /** GitHub #46: the names whose On LOOSENS the guard (an allowance). Their stricter value is Off, so a value from a store that a workspace can edit may only switch them Off. */
-    public const ALLOWANCE_NAMES = ['gitIndex', 'permissionAnswers', 'chatStop', 'chatModel', 'chatClaudeEvents'];
+    public const ALLOWANCE_NAMES = ['gitIndex', 'permissionAnswers', 'chatStop', 'chatModel', 'chatClaudeEvents', 'chatPictures', 'chatPictureFiles', 'chatAgentPictures',
+        'chatQuestions', 'chatFiles'];
     /** The allowances whose server value must be exactly '1' to be On: a malformed value reads as Off, never as On. */
-    private const STRICT_ALLOWANCES = ['permissionAnswers', 'chatStop', 'chatModel', 'chatClaudeEvents'];
+    private const STRICT_ALLOWANCES = ['permissionAnswers', 'chatStop', 'chatModel', 'chatClaudeEvents', 'chatPictures', 'chatPictureFiles', 'chatAgentPictures',
+        'chatQuestions', 'chatFiles'];
 
     /** The value that makes a name stricter: On for a protection, Off for an allowance. */
     public static function stricterValue(string $name): string
@@ -41,6 +47,8 @@ class GuardPolicy
             if (!in_array($current, ChatCommandPolicy::LEVELS, true)) return $default;
             return ChatCommandPolicy::stricter($current, $default) === $current ? $current : $default;
         }
+        // WEB_CHAT_SEND_WHILE_WORKING.md: Wait until the agent is ready is the stricter value. A restore keeps it when the default is Send at once.
+        if ($configKey === 'chat_send_mode' || $configKey === 'relay_send_mode') return ($current === 'wait' && $default === 'now') ? 'wait' : $default;
         $name = array_search($configKey, self::SERVER_KEYS, true);
         if (!is_string($name)) return $default;
         $strictIsOn = self::stricterValue($name) === 'on';
@@ -92,6 +100,11 @@ class GuardPolicy
         'chatModel' => 'chat_allow_model',
         'chatCommandConfirm' => 'chat_confirm_commands',
         'chatClaudeEvents' => 'chat_claude_events',
+        'chatPictures' => 'chat_pictures',
+        'chatPictureFiles' => 'chat_picture_files',
+        'chatAgentPictures' => 'chat_agent_pictures',
+        'chatQuestions' => 'chat_question_answers',
+        'chatFiles' => 'chat_allow_files',
     ];
     public const KEY_VIEW_HELPERS = 'guard_view_helpers';
     public const KEY_VIEW_PARENTS = 'guard_view_parents';
@@ -121,6 +134,13 @@ class GuardPolicy
         'chat_allow_model'      => '1',
         'chat_confirm_commands' => '1',
         'chat_claude_events'    => '1',
+        // WEB_CHAT_PICTURES.md (John, 22 Dec 2026): all three picture settings are On by default.
+        'chat_pictures'         => '1',
+        'chat_picture_files'    => '1',
+        'chat_agent_pictures'   => '1',
+        // WEB_CHAT_QUESTIONS.md and WEB_CHAT_ADD_MENU.md (owner decision): both are On by default.
+        'chat_question_answers' => '1',
+        'chat_allow_files'      => '1',
     ];
 
     /** @return array<string,mixed> the plugin config (the ShfsView seam first, for tests) */

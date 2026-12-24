@@ -31,7 +31,7 @@ final class CodexReplyReader
     /** @var list<array{type:string,json:?array<string,mixed>}> */
     private array $messages = [];
 
-    public function __construct(private int $keepLimit, private int $skipBudget)
+    public function __construct(private int $keepLimit, private int $skipBudget, private int $pictureLimit = LongValueSkipper::PICTURE_VALUE_BYTES)
     {
     }
 
@@ -141,7 +141,7 @@ final class CodexReplyReader
             }
             if ($this->opcode !== 0) {
                 $this->messageOpcode = $this->opcode;
-                $this->skipper = new LongValueSkipper($this->keepLimit);
+                $this->skipper = new LongValueSkipper($this->keepLimit, $this->pictureLimit);
             }
         } else {
             $this->control = '';

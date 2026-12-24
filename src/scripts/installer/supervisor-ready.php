@@ -10,4 +10,4 @@
 
 require_once dirname(__DIR__, 2) . '/includes/AICliAgentsManager.php';
 
-exit(\AICliAgents\Services\SupervisorService::ensureReady(10000) ? 0 : 1);
+exit(\AICliAgents\Services\SupervisorService::ensureReadyAfterStart(20000, 10000) ? 0 : 1);

@@ -80,14 +80,14 @@ final class WorkspaceBindingService
             return self::refused($routeWorkspaceId, $agentId, 'This workspace is not available.');
         }
 
-        $binding = ($this->bindingLookup)($routeWorkspaceId);
+        $binding = $this->ownBinding($routeWorkspaceId, $agentId);
         // #1383: the link of a fresh Claude or Codex run is saved only when it closes. With no record at all and a
         // running agent, ask once for this workspace's own conversation since the run started, then read the record again.
         // The capture refuses a folder that another open workspace shares, so it never takes a sibling's conversation.
         if ($binding === null && in_array($agentId, self::LIVE_LINK_AGENTS, true)) {
             $since = ($this->runtimeEpochLookup)($routeWorkspaceId, $agentId);
             if ($since !== null && ($this->liveLinkCapture)($routeWorkspaceId, $agentId, $path, $since)) {
-                $binding = ($this->bindingLookup)($routeWorkspaceId);
+                $binding = $this->ownBinding($routeWorkspaceId, $agentId);
             }
         }
         if (is_array($binding)
@@ -145,6 +145,19 @@ final class WorkspaceBindingService
         }
 
         return self::result($routeWorkspaceId, $agentId, $path, $conversationId, $bindingRevision, $runtimeEpoch, 'bound', '');
+    }
+
+    /**
+     * The saved link of this workspace, or null. A link that was made while the workspace had another agent does not count: it names a
+     * conversation of that agent, and with it the chat stayed blocked after a change of the agent.
+     */
+    private function ownBinding(string $workspaceId, string $agentId): ?array
+    {
+        $binding = ($this->bindingLookup)($workspaceId);
+        if (!is_array($binding)) return null;
+        $other = (string)($binding['agent'] ?? '');
+        $own = !isset($binding['workspace_id']) || (string)$binding['workspace_id'] === $workspaceId;
+        return $own && $other !== '' && $other !== $agentId ? null : $binding;
     }
 
     private static function findWorkspace(string $workspaceId): ?array

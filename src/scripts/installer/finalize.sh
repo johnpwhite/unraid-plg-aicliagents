@@ -101,6 +101,9 @@ aicli_boot_resurrection();
 saveAICliConfig(['version' => '$VERSION']);
 " > /dev/null 2>&1
 
+# #1470: the teardown is over, so the health check may start a supervisor again.
+rm -f /var/run/aicli-maintenance.mark
+
 # #74: cleanup intentionally stops the old supervisor before replacing source.
 # Do not report install success until the new daemon owns its pidfile and has a
 # fresh heartbeat. A later WebUI request remains a self-heal backstop, not the

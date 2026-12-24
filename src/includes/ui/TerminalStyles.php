@@ -8,6 +8,8 @@
  */
 ?>
 <style>
+/* #1484: Safari on an iPhone enlarges blocks of text after a turn of the phone. 100% switches that off; the person can still zoom. */
+html { -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important; }
 /* Layout Resets scoped to terminal page to prevent global CSS pollution */
 .aicli-terminal-page, .aicli-terminal-page body {
     overflow: hidden !important; height: 100vh !important; max-height: 100vh !important;

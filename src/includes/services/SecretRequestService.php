@@ -979,7 +979,7 @@ final class SecretRequestService {
             } elseif ($answers !== []) {
                 foreach ($answers as $open) self::closeRecord((string)$open['id'], 'filled', self::savedText((string)$open['workspaceName'], $name, $purpose), self::savedNotice($name, $purpose, $later), $later);
             } elseif ($wasUsable) {
-                self::notify($workspaceId, self::savedNotice($name, 'refresh', $later));
+                self::notify($workspaceId, self::savedNotice($name, 'refresh', $later), $name, 'new_value');
             }
             return ['status' => 'ok', 'replaced' => $had, 'noteTrimmed' => $trimmed, 'later' => $later];
         } catch (\Throwable $e) {
@@ -1101,10 +1101,13 @@ final class SecretRequestService {
         self::writeCard($state, $closed);
         if ($notice !== null) {
             $to = (string)($closed['askedBy'] ?? '');
+            // The subject of the notice: a checked name and a word from a closed list.
+            $secret = preg_match(self::NAME_PATTERN, (string)$closed['name']) === 1 ? (string)$closed['name'] : '';
+            $status = $state === 'filled' ? ((string)($closed['purpose'] ?? '') === 'refresh' ? 'new_value' : 'saved') : $state;
             if ($to === '' || $to === (string)$closed['workspaceId']) {
-                self::notify((string)$closed['workspaceId'], $notice);
+                self::notify((string)$closed['workspaceId'], $notice, $secret, $status);
             } else {
-                self::notify($to, self::parentNotice($state, (string)$closed['name'], (string)$closed['workspaceName'], $later));
+                self::notify($to, self::parentNotice($state, (string)$closed['name'], (string)$closed['workspaceName'], $later), $secret, $status, (string)$closed['workspaceName']);
             }
         }
     }
@@ -1184,11 +1187,13 @@ final class SecretRequestService {
     }
 
     /** The Relay notice to the agent. It never holds a value. */
-    private static function notify(string $workspaceId, string $text): void {
+    private static function notify(string $workspaceId, string $text, string $name = '', string $status = '', string $helper = ''): void {
         try {
-            if (self::$notifier !== null) { (self::$notifier)($workspaceId, $text); return; }
+            if (self::$notifier !== null) { (self::$notifier)($workspaceId, $text, $name, $status, $helper); return; }
+            // $helper is the name of the sub-agent that the answer is for, when the parent asked for it.
+            $about = ['kind' => 'secret_answer', 'facts' => ['secret' => $name, 'status' => $status] + ($helper !== '' ? ['helper' => self::cleanText($helper, 60)] : [])];
             AgentRelayService::$pluginSend = true;
-            try { AgentRelayService::directMessage(self::NOTICE_SENDER, $workspaceId, $text); } finally { AgentRelayService::$pluginSend = false; }
+            try { AgentRelayService::directMessageWithAbout(self::NOTICE_SENDER, $workspaceId, $text, $about); } finally { AgentRelayService::$pluginSend = false; }
         } catch (\Throwable $e) { /* the tray is the record */ }
     }
 

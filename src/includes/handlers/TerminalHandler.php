@@ -111,7 +111,7 @@ class TerminalHandler {
         } else {
             // QUOTA_INJECTION_HOLD.md: the Continue button of the menu is a person's input and is never held. The automatic
             // continue of a page after a restart (trigger auto_restart) is automatic input and waits at a usage limit.
-            $result = \AICliAgents\Services\TmuxService::asOrigin($trigger === 'menu' ? 'person' : 'automatic', static fn(): array => \AICliAgents\Services\TmuxService::submitContinueNudge($agentId, $id));
+            $result = \AICliAgents\Services\TmuxService::asOrigin($trigger === 'menu' ? 'person' : 'automatic', static fn(): array => \AICliAgents\Services\TmuxService::submitContinueNudge($agentId, $id, $trigger === 'menu' ? 'button' : 'restart'));
             // Only a REAL delivery arms the cooldown — a 'busy' (agent still
             // booting) must not block the auto-restart ladder's own retries
             // (recordContinue()'s doc comment: up to 8 tries, 4s apart).
@@ -2504,7 +2504,7 @@ class TerminalHandler {
         $result = ['status' => 'error', 'message' => 'The plugin did not send "continue". Try Continue again.'];
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
             // QUOTA_INJECTION_HOLD.md: a person's own input is never held.
-            $result = \AICliAgents\Services\TmuxService::asOrigin('person', static fn(): array => \AICliAgents\Services\TmuxService::submitContinueNudge($agentId, $sessionId));
+            $result = \AICliAgents\Services\TmuxService::asOrigin('person', static fn(): array => \AICliAgents\Services\TmuxService::submitContinueNudge($agentId, $sessionId, 'restart'));
             if (($result['status'] ?? '') !== 'busy') break;
             if ($attempt < $maxAttempts) usleep($delayUs);
         }

@@ -108,7 +108,9 @@ final class NotebookCommentDelivery
             $f = NotebookService::commentFacts($ctx, $id, $commentId, $reply);
             if (isset($f['error']) || ($f['byKind'] ?? '') !== 'human') return;
             $ref = self::refFor($ctx, $id, $commentId, $reply);
-            $ok = self::enqueueNotice($ws, self::notice((string)$f['title'], (string)$f['path'], $id, $commentId, (string)$f['text']), $ref);
+            // The queue keeps the subject of the record with the item, so the typed notice has its kind when the drain types it.
+            $about = TmuxService::noticeAboutFor('notebook_comment', ['title' => trim((string)$f['title'])]);
+            $ok = TmuxService::asNotice($about, static fn(): bool => self::enqueueNotice($ws, self::notice((string)$f['title'], (string)$f['path'], $id, $commentId, (string)$f['text']), $ref));
             if (!$ok) self::mark($ref, 'failed', 'the plugin could not keep it for the agent');
         } catch (\Throwable $e) { /* advisory */ }
     }

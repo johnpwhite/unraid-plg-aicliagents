@@ -348,6 +348,8 @@ When several wake-ups are due at the same time, the plugin types one for each wo
 
 At the set time, the plugin types the message as carefully as **Continue now**. It never types into a question or a busy agent. If a wake-up waits behind a usage limit, it stays due and fires after the limit clears, even when more than six hours pass. A one-time wake-up ends after it fires. A daily or weekly one moves to the next time. If the workspace is closed, the plugin starts and resumes it, but only when **Restart all saved workspaces** is on for that agent. A wake-up missed for more than six hours for another reason is skipped. The Activity tray says it was missed by more than 6 hours, so it was not sent. Wake-ups survive a server restart and a plugin upgrade.
 
+On the chat page, a wake-up message shows as a small grey line, not as your own message. A wake-up that you set reads **Your planned message "heartbeat"**, with its reason in quotes and the start of the message as the subject. A wake-up that an agent set reads, for example, **media-library planned this message "heartbeat"**. A message that the plugin types after a restart, an update, a backup, a usage limit or a short model error reads, for example, **The plugin asked the agent to continue after a restart**. A **Continue** that you pressed reads **You pressed Continue**. The same short line shows for a few seconds above the terminal, except for **Continue** that you pressed. Select a line in the chat to read the full text. See [The chat page](web-chat.md).
+
 After **Continue now** succeeds, the page asks which overdue or near-term wake-ups to clear. It lists those that are overdue or due within 24 hours. It checks overdue one-time wake-ups by default. It leaves future and repeating ones unchecked. Select **Clear selected** to remove the checked ones, or **Keep all** to leave every one in place. Escape or a click outside keeps all. A wake-up that fires before you clear it is already gone and does not cause an error.
 
 #### The usage limit
@@ -398,6 +400,7 @@ The tool is called "send input". The plugin tells the agent to use it only when 
 
 - The text holds up to 4000 characters. Control characters other than the line break and the tab are refused.
 - The target workspace must be running.
+- The chat page of the target shows the text as a grey line that names the sender, for example **media-library wrote**, **The parent media-library wrote**, **The agent wrote to itself**, or **The script "Nightly check" sent a follow-up**. The line has the start of the text as its subject. The full text is in the details of the line.
 - The plugin waits until the terminal is idle at its prompt. If it is not, nothing is typed, and the agent is told that the delivery is deferred. Only the option "force" skips this check.
 - The same workspace gets at most one input every 3 seconds.
 - Each call goes to the Activity tray with the names of the agent and the target. The event record keeps a short excerpt, with known secrets hidden.
@@ -486,6 +489,7 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
+- **2026-12-24** — A wake-up message and a message that an agent types into another workspace show in the chat as a grey line with the sender and the reason, not as your own message. Spec `docs/specs/READABLE_AGENT_NOTICES.md`.
 - **2026-12-17** — A scheduled continue is now called a wake-up. The clock says why it is planned and who set it. Spec `docs/specs/SCHEDULED_CONTINUE.md`, issue #1348.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-16** — Continue now asks whether to clear overdue or near-term plans. A plan held by a usage limit stays due until the limit clears; stale plans use a cause-neutral message. Spec `docs/specs/DRAWER_JOBS_AND_PLANNED_CONTINUES.md`, issue #1361.

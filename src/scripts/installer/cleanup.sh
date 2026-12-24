@@ -181,46 +181,166 @@ _sqlite_checkpoint_section() {
 
 # HARD_STOP_RESILIENCE R6: a plugin update must not stop storage work while a
 # save is running. A save (bake) or a consolidate holds one lock file per entity:
-# /var/run/aicli-bake-<type>-<id>.lock. This function waits until no such lock is
-# held. It polls without blocking. It gives up after AICLI_BAKE_WAIT_S seconds
+# /var/run/aicli-bake-<type>-<id>.lock. The password check of a home folder (the
+# secret sweep) holds the lock of that home too. This function waits until no such
+# lock is held. It polls without blocking. It gives up after AICLI_BAKE_WAIT_S seconds
 # (default 600) and the caller goes on. It never fails the caller.
-# AICLI_BAKE_WAIT_POLL_S (default 2) sets the poll step; tests make it small.
+#
+# #1471: the lines it writes are plain English and name what the person waits for, never a
+# lock file: "the password check of the home folder" or "a save of Kilo Code". A new line
+# comes when the item changes. A progress line comes about every 30 s with the time so far.
+# The reconcile takes each lock for a moment, so a lock that is busy at one look only is not
+# announced: the function looks again after a short time first.
+# Test seams: AICLI_BAKE_LOCK_DIR, AICLI_BAKE_WAIT_S, AICLI_BAKE_WAIT_POLL_S (poll step, 2),
+# AICLI_BAKE_WAIT_SETTLE_S (second look, 1), AICLI_BAKE_WAIT_PROGRESS_S (progress step, 30),
+# AICLI_BAKE_LOCKS_FILE (the kernel lock list, /proc/locks).
+
+# Is this lock file held by someone? Returns 0 when held. Never blocks.
+_save_lock_busy() {
+    local lf="$1" fd=""
+    [ -e "$lf" ] || return 1
+    { exec {fd}>>"$lf"; } 2>/dev/null || return 1
+    if flock -n "$fd" 2>/dev/null; then
+        { exec {fd}>&-; } 2>/dev/null || true
+        return 1
+    fi
+    { exec {fd}>&-; } 2>/dev/null || true
+    return 0
+}
+
+# Print the first lock file that is held now, or nothing.
+_save_first_busy() {
+    local lockdir="$1" lf
+    for lf in "$lockdir"/aicli-bake-*.lock; do
+        _save_lock_busy "$lf" && { printf '%s\n' "$lf"; return 0; }
+    done
+    return 0
+}
+
+# Print the pid that holds a lock file (from the kernel lock list), or nothing.
+_save_lock_holder_pid() {
+    local lf="$1" ino
+    ino="$(stat -c %i "$lf" 2>/dev/null)" || return 0
+    awk -v ino="$ino" '$2 != "->" { n = split($6, a, ":"); if (a[n] == ino) { print $5; exit } }' \
+        "${AICLI_BAKE_LOCKS_FILE:-/proc/locks}" 2>/dev/null
+    return 0
+}
+
+# The name that a person knows for an agent id.
+_save_agent_name() {
+    case "$1" in
+        claude-code) echo "Claude Code" ;;       opencode) echo "OpenCode" ;;
+        opencode2) echo "OpenCode 2" ;;          kilocode) echo "Kilo Code" ;;
+        pi-coder) echo "Pi Coder" ;;             gh-copilot) echo "GitHub Copilot" ;;
+        codex-cli) echo "Codex CLI" ;;           gemini-cli) echo "Gemini CLI" ;;
+        factory-cli) echo "Factory CLI" ;;       nanocoder) echo "NanoCoder" ;;
+        goose) echo "Goose" ;;                   qwen-code) echo "Qwen Code" ;;
+        antigravity-cli) echo "Antigravity CLI" ;; grok-build) echo "Grok Build" ;;
+        kimi-code) echo "Kimi Code" ;;           muse-code) echo "Muse Code" ;;
+        *) echo "$1" | tr '_-' '  ' ;;
+    esac
+}
+
+# Print what the person waits for, in plain words, for one held lock file. A second line of
+# output carries the time limit in seconds of that item, or nothing.
+#   "the password check of the home folder"  (limit from the check's own time limit)
+#   "a save of the home folder" / "a save of Kilo Code"
+_save_describe() {
+    local lf="$1" name type id pid cmd ppid pcmd limit="" what
+    name="${lf##*/}"; name="${name#aicli-bake-}"; name="${name%.lock}"
+    type="${name%%-*}"; id="${name#*-}"
+    case "$type" in
+        home) if [ "$id" = "root" ] || [ "$id" = "$name" ]; then what="the home folder"; else what="the home folder of $id"; fi ;;
+        agent) what="$(_save_agent_name "$id")" ;;
+        *) what="$(_save_agent_name "$name")" ;;
+    esac
+    pid="$(_save_lock_holder_pid "$lf")"
+    cmd=""
+    if [ -n "$pid" ] && [ "$pid" != "0" ]; then cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"; fi
+    case "$cmd" in
+        *secret-guard*)
+            # The check runs under "timeout <seconds> bash secret-guard-sweep.sh". Read that limit.
+            ppid="$(awk '/^PPid:/{print $2; exit}' "/proc/$pid/status" 2>/dev/null)"
+            pcmd=""
+            [ -n "$ppid" ] && pcmd="$(tr '\0' ' ' < "/proc/$ppid/cmdline" 2>/dev/null)"
+            case "$pcmd" in
+                "timeout "[0-9]*) limit="${pcmd#timeout }"; limit="${limit%% *}" ;;
+            esac
+            case "$limit" in ''|*[!0-9]*) limit=330 ;; esac
+            printf 'the password check of %s\n%s\n' "$what" "$limit"
+            ;;
+        *)
+            printf 'a save of %s\n\n' "$what"
+            ;;
+    esac
+    return 0
+}
+
+# 75 -> "75 s", 192 -> "3 min 12 s"
+_save_fmt_time() {
+    local s="$1"
+    if [ "$s" -lt 120 ]; then printf '%s s' "$s"; else printf '%s min %s s' $((s / 60)) $((s % 60)); fi
+}
+
 _wait_for_running_save() {
     local lockdir="${AICLI_BAKE_LOCK_DIR:-/var/run}"
     local limit="${AICLI_BAKE_WAIT_S:-600}"
     local step="${AICLI_BAKE_WAIT_POLL_S:-2}"
+    local settle="${AICLI_BAKE_WAIT_SETTLE_S:-1}"
+    local every="${AICLI_BAKE_WAIT_PROGRESS_S:-30}"
     command -v flock >/dev/null 2>&1 || return 0
     case "$limit" in ''|*[!0-9]*) limit=600 ;; esac
     case "$step" in ''|*[!0-9.]*) step=2 ;; esac
+    case "$settle" in ''|*[!0-9.]*) settle=1 ;; esac
+    case "$every" in ''|*[!0-9]*) every=30 ;; esac
 
-    local start=$SECONDS held="" announced=0 lf fd
+    local start=$SECONDS held="" announced="" what="" desc="" lim="" note="" last_say=0 waited=0
     while :; do
+        # Keep the item that is announced while it still runs, so the lines do not jump between two locks.
         held=""
-        for lf in "$lockdir"/aicli-bake-*.lock; do
-            [ -e "$lf" ] || continue
-            fd=""
-            { exec {fd}>>"$lf"; } 2>/dev/null || continue
-            if flock -n "$fd" 2>/dev/null; then
-                { exec {fd}>&-; } 2>/dev/null || true
-            else
-                { exec {fd}>&-; } 2>/dev/null || true
-                held="${lf##*/}"
-                break
+        if [ -n "$announced" ] && _save_lock_busy "$announced"; then held="$announced"; fi
+        [ -n "$held" ] || held="$(_save_first_busy "$lockdir")"
+        if [ -n "$held" ] && [ "$held" != "$announced" ]; then
+            # A lock that is busy at one look only is a short take by the reconcile. Look again.
+            sleep "$settle" || true
+            if ! _save_lock_busy "$held"; then
+                if [ $((SECONDS - start)) -ge "$limit" ]; then
+                    [ -n "$announced" ] && log_status "    > Stopped waiting after $(_save_fmt_time $((SECONDS - start))). Going on with the update." || true
+                    return 0
+                fi
+                continue
             fi
-        done
-        [ -z "$held" ] && break
-        if [ "$announced" -eq 0 ]; then
-            log_status "    > waiting for a running save ($held)" || true
-            announced=1
+            desc="$(_save_describe "$held")"
+            what="${desc%%$'\n'*}"
+            # $(...) drops the empty second line of a save, so take a limit only from a real second line.
+            lim=""
+            case "$desc" in *$'\n'*) lim="${desc#*$'\n'}"; lim="${lim%%$'\n'*}" ;; esac
+            case "$lim" in *[!0-9]*) lim="" ;; esac
+            note=""
+            [ -n "$lim" ] && note=" (at most $(( (lim + 59) / 60 )) minutes)"
+            waited=$((SECONDS - start))
+            if [ -z "$announced" ]; then
+                log_status "    > Waiting until $what ends$note." || true
+            else
+                log_status "    > Now waiting until $what ends$note ($(_save_fmt_time "$waited") so far)." || true
+            fi
+            announced="$held"
+            last_say=$SECONDS
         fi
-        if [ $((SECONDS - start)) -ge "$limit" ]; then
-            log_status "    > gave up waiting for a running save ($held) after ${limit}s; going on." || true
+        [ -z "$held" ] && break
+        waited=$((SECONDS - start))
+        if [ "$waited" -ge "$limit" ]; then
+            log_status "    > Stopped waiting after $(_save_fmt_time "$waited"): $what still runs. Going on with the update." || true
             return 0
+        fi
+        if [ $((SECONDS - last_say)) -ge "$every" ]; then
+            log_status "    > Still waiting until $what ends ($(_save_fmt_time "$waited") so far)." || true
+            last_say=$SECONDS
         fi
         sleep "$step" || true
     done
-    if [ "$announced" -eq 1 ]; then
-        log_status "    > running save finished; waited $((SECONDS - start))s." || true
+    if [ -n "$announced" ]; then
+        log_status "    > Done waiting after $(_save_fmt_time $((SECONDS - start))). Going on with the update." || true
     fi
     return 0
 }
@@ -325,6 +445,10 @@ if [ "$OLD_LAYOUT_VERSION" != "$NEW_LAYOUT_VERSION" ]; then
     MIGRATION_NEEDED=1
     log_status "    > Layout version changed ($OLD_LAYOUT_VERSION -> $NEW_LAYOUT_VERSION) — running full teardown."
 fi
+
+# #1470: during a full teardown the health check must not start a supervisor. It reads this marker
+# (HealthService::maintenanceRunning) and ignores one that is older than 15 minutes.
+if [ "$MIGRATION_NEEDED" = "1" ]; then : > /var/run/aicli-maintenance.mark 2>/dev/null || true; fi
 
 # --- Bug #1043 one-off: close pre-TMUX_TMPDIR terminal sessions ------------
 # Versions before the private-tmux-socket change kept their sessions in the

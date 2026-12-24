@@ -447,18 +447,24 @@ final class QuotaHoldService
      * (docs/specs/NOTEBOOK_COMMENT_DELIVERY.md). The drain tells the owner of the ref when the text was typed (sent)
      * and when the item was dropped (failed), so the person sees the truth.
      *
+     * $about is the subject of the record of the notice (TmuxService::asNotice). An item keeps it, and the drain gives it back, so a
+     * held notice has the same kind when it is typed at last. Without $about the item takes the subject of the context, if there is one.
+     *
      * @param array<string,mixed>|null $ref
+     * @param array<string,mixed>|null $about
      * @return array{queued:bool,count:int}
      */
-    public static function enqueue(string $workspaceId, string $text, bool $enter, string $source, string $actor = '', ?array $ref = null, bool $pasted = false): array
+    public static function enqueue(string $workspaceId, string $text, bool $enter, string $source, string $actor = '', ?array $ref = null, bool $pasted = false, ?array $about = null): array
     {
+        $about = $about ?? TmuxService::currentNoticeAbout();
         $droppedItems = [];
         // The queue is a file on disk: the text goes through the redaction of the plugin first, like every text that is stored.
         try { $text = RedactionService::redact($text); } catch (\Throwable $e) { /* the text was checked by sendInput already */ }
-        $count = self::withQueueLock(function () use ($workspaceId, $text, $enter, $source, $actor, $ref, $pasted, &$droppedItems): int {
+        $count = self::withQueueLock(function () use ($workspaceId, $text, $enter, $source, $actor, $ref, $pasted, $about, &$droppedItems): int {
             $items = self::queueItems($workspaceId);
             $item = ['id' => bin2hex(random_bytes(6)), 'text' => $text, 'enter' => $enter, 'source' => $source, 'actor' => $actor, 'queued_at' => self::now()];
             if ($ref !== null) $item['ref'] = $ref;
+            if ($about !== null) $item['about'] = $about;
             // pasted: the text is already on the input line of the pane (sendInput said pasted_unsent). The drain sends Enter only.
             if ($pasted) $item['pasted'] = true;
             $items[] = $item;
@@ -621,7 +627,7 @@ final class QuotaHoldService
             } else {
                 $res = self::$drainSender !== null
                     ? (self::$drainSender)($wsId, (string)$item['text'], !empty($item['enter']))
-                    : TmuxService::asOrigin('drain', static fn(): array => AdminService::sendInput($wsId, (string)$item['text'], !empty($item['enter']), false, false, false, '', false, false, true));
+                    : self::sendQueuedItem($wsId, $item);
                 if (!empty($res['pasted'])) { self::markPasted($wsId, (string)$item['id']); continue; }
             }
             $failed = isset($res['error']) && strpos((string)$res['error'], 'too recently') === false && strpos((string)$res['error'], 'not running') === false;
@@ -735,6 +741,18 @@ final class QuotaHoldService
         } catch (\Throwable $e) {
             return false;     // the next tick tries again
         }
+    }
+
+    /**
+     * Type one waiting item. The item gives back the subject that it kept, so the record of the typed notice has its first kind.
+     * @param array<string,mixed> $item
+     * @return array<string,mixed>
+     */
+    private static function sendQueuedItem(string $workspaceId, array $item): array
+    {
+        $about = is_array($item['about'] ?? null) ? $item['about'] : null;
+        $send = static fn(): array => AdminService::sendInput($workspaceId, (string)$item['text'], !empty($item['enter']), false, false, false, '', false, false, true);
+        return TmuxService::asOrigin('drain', $about !== null ? static fn(): array => TmuxService::asNotice($about, $send) : $send);
     }
 
     /**

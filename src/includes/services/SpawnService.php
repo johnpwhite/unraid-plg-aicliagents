@@ -402,6 +402,16 @@ class SpawnService
         return ValidationService::refusedTrees();
     }
 
+    /**
+     * The one folder block of a helper (sub-agent). SpawnService and the admin tools (create as a child, move a helper) use it.
+     * @return string|null The plain refusal, or null when a helper may use the real folder.
+     */
+    public static function blockedFolderError(string $resolved, string $subject): ?string
+    {
+        if (!self::pathIsBlocked($resolved)) return null;
+        return "$subject is a system folder, the boot disk or one of the plugin's own folders. A sub-agent workspace can never use it.";
+    }
+
     private static function pathIsBlocked(string $path): bool
     {
         // The live state roots (the plugin's flash and RAM folders), resolved through links (#675).
@@ -426,9 +436,8 @@ class SpawnService
         if ($resolved === false || !is_dir($resolved) || !is_readable($resolved)) {
             return ['error' => "$what '$path' does not resolve to an existing, readable folder inside an allowed location."];
         }
-        if (self::pathIsBlocked($resolved)) {
-            return ['error' => "$what '$path' is a system folder, the boot disk or one of the plugin's own folders. A sub-agent workspace can never use it."];
-        }
+        $blocked = self::blockedFolderError($resolved, "$what '$path'");
+        if ($blocked !== null) return ['error' => $blocked];
         return ['path' => $resolved];
     }
 
@@ -1380,6 +1389,18 @@ class SpawnService
     }
 
     /**
+     * The subject of the record for the first line of a task: kind `first_task`, with the title of the task as the title.
+     * @return array<string,mixed>
+     */
+    private static function firstTaskAbout(string $id): array
+    {
+        // The title of the task (a sub-agent has one). A workspace with no task title gets a plain line without a title.
+        $record = self::findRecord($id);
+        $title = trim((string)(is_array($record['spawn'] ?? null) ? ($record['spawn']['task_title'] ?? '') : ''));
+        return TmuxService::noticeAboutFor('first_task', $title !== '' ? ['title' => $title] : []);
+    }
+
+    /**
      * How the first line reaches a workspace that was just started: with a prompt flag it is the initial prompt (the
      * launcher reads PROMPT.once); without one it is typed into the pane once the pane is ready (R22), then checked
      * (#966). aicli_spawn_workspace and aicli_create_and_start_workspace (#937) both deliver the first task here.
@@ -1398,7 +1419,7 @@ class SpawnService
             // The wait covers every OpenCode 2 start with a task: a helper, a script run and a top-level workspace that a tool made.
             // #1341: with no known model the footer must be steady first.
             $expect = $agentId === 'opencode2' ? (self::expectedOpencode2Model($id) ?? ['model' => '', 'names' => []]) : null;
-            $typed = self::typeFirstLine($agentId, $id, $firstLine, null, $closeReleaseNotes, $expect);
+            $typed = TmuxService::asNotice(self::firstTaskAbout($id), static fn(): bool => self::typeFirstLine($agentId, $id, $firstLine, null, $closeReleaseNotes, $expect));
             if (!$typed && self::$modelRefused !== null && $expect !== null) {
                 $delivery = 'pane_input_pending';
                 $wanted = $expect['names'] !== [] ? implode(' ', $expect['names']) : $expect['model'];
@@ -1415,7 +1436,7 @@ class SpawnService
                 $delivery = 'held_quota';
                 $name = ConfigService::workspaceName($id);
                 $label = $name !== '' ? $name : $id;
-                $queued = self::queueHeldFirstLine($id, $firstLine);
+                $queued = self::queueHeldFirstLine($id, $firstLine, self::firstTaskAbout($id));
                 $deliveryNote = self::heldFirstLineNote($agentId, $label, $queued, $firstLine);
                 LogService::log("The first line for $id was not typed: the agent is at its usage limit. " . ($queued ? 'It waits in the hold queue.' : 'The hold queue did not take it.'), LogService::LOG_WARN, 'SpawnService');
                 self::notify($label . ': the task was not typed, because the agent is at its usage limit.', $deliveryNote, $id, '', self::NOTICE_ACTION, $name);
@@ -1444,6 +1465,8 @@ class SpawnService
             $delivery = 'not_started';
             $deliveryNote = 'The ' . $noun . ' was saved but did not start (' . (string)($started['reason'] ?? 'unknown') . '). Use aicli_start_workspace to try again.';
         } else {
+            // The agent took the task at launch, so no paste writes the record. The plugin writes it now (a null from the record changes nothing).
+            AgentNoticeLog::write($id, $firstLine, self::firstTaskAbout($id));
             // #1390 #1391: the agent took the task at launch. Check that it shows on the screen and that the agent did not reject it.
             $check = self::launchPromptCheck($agentId, $id, $firstLine);
             if ($check !== null) {
@@ -1734,11 +1757,11 @@ class SpawnService
      * one check). CommandApprovalService types an approved command line through this method too.
      */
     /** #1388: keep a first line that the usage-limit hold refused, so the drain types it when the workspace has quota again. */
-    private static function queueHeldFirstLine(string $id, string $firstLine): bool
+    private static function queueHeldFirstLine(string $id, string $firstLine, ?array $about = null): bool
     {
         try {
             if (self::$heldQueue !== null) return (bool)(self::$heldQueue)($id, $firstLine);
-            return !empty(QuotaHoldService::enqueue($id, $firstLine, true, 'agent', self::callerId())['queued']);
+            return !empty(QuotaHoldService::enqueue($id, $firstLine, true, 'agent', self::callerId(), null, false, $about)['queued']);
         } catch (\Throwable $e) {
             return false;
         }
@@ -2597,11 +2620,13 @@ class SpawnService
             $notified = false;
             if ($parentId !== '') {
                 $text = "Sub-agent '$name' reports $status: " . $safe;
+                // The subject of the notice: a status from a closed list. The words of the report stay in the message.
+                $about = ['kind' => 'helper_report', 'facts' => ['status' => $status, 'helper' => $name, 'title' => (string)($spawn['task_title'] ?? '')]];
                 if (strlen($text) > 1800) $text = substr($text, 0, 1800);
                 try {
                     $res = self::$parentNotifier !== null
-                        ? (self::$parentNotifier)($callerId, $parentId, $text)
-                        : AgentRelayService::directMessage($callerId, $parentId, $text);
+                        ? (self::$parentNotifier)($callerId, $parentId, $text, $about)
+                        : AgentRelayService::directMessageWithAbout($callerId, $parentId, $text, $about);
                 } catch (\Throwable $e) {
                     // #975: a failed message must not leave an auto-close sub-agent open forever.
                     $res = ['status' => 'error'];
@@ -2832,8 +2857,9 @@ class SpawnService
         if ($parentId === '' || empty($worktree['kept'])) return;
         $text = "Sub-agent '$name' was closed. Its worktree '" . $worktree['branch'] . "' is kept: " . $worktree['reason'];
         try {
-            if (self::$parentNotifier !== null) (self::$parentNotifier)($id, $parentId, $text);
-            else AgentRelayService::directMessage($id, $parentId, $text);
+            $about = ['kind' => 'helper_closed', 'facts' => ['helper' => $name, 'reason' => (string)$worktree['reason']]];
+            if (self::$parentNotifier !== null) (self::$parentNotifier)($id, $parentId, $text, $about);
+            else AgentRelayService::directMessageWithAbout($id, $parentId, $text, $about);
         } catch (\Throwable $e) {
             // Best effort.
         }
@@ -3171,9 +3197,10 @@ class SpawnService
                     $text = !ProcessManager::isRunning($id)
                         ? "Sub-agent '$name' passed its time limit of $max minutes and has not reported. It no longer runs, so it ended without a report."
                         : "Sub-agent '$name' passed its time limit of $max minutes and has not reported. It still runs. Look at its screen, or stop it with aicli_stop_workspace.";
+                    $about = ['kind' => 'helper_overdue', 'facts' => ['helper' => $name, 'minutes' => (string)$max]];
                     try {
-                        if (self::$parentNotifier !== null) (self::$parentNotifier)($id, $parentId, $text);
-                        else AgentRelayService::directMessage($id, $parentId, $text);
+                        if (self::$parentNotifier !== null) (self::$parentNotifier)($id, $parentId, $text, $about);
+                        else AgentRelayService::directMessageWithAbout($id, $parentId, $text, $about);
                     } catch (\Throwable $e) { /* the event is the record */ }
                 }
                 self::notify('Sub-agent over its time limit: ' . $name, 'by ' . (string)($s['parent_name'] ?? '') . " · limit $max minutes", $id, $parentId, self::NOTICE_LIMIT, $name);

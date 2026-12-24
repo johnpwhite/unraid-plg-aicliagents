@@ -114,6 +114,13 @@
             + ' vvTop=' + Math.round(vv.offsetTop) + ' scrollY=' + Math.round(window.scrollY) + ' rootTop=' + Math.round(r.top)
             + ' rootH=' + Math.round(r.height), 2);
     }
+    // The mark and the room for Unraid's side menu go together (#1475): when the mark changes, aicli-content-box.js measures again at once.
+    // The keyboard pin alone never sets the mark, so it keeps the room for the menu.
+    function markFullScreen(el, on) {
+        const was = el.getAttribute('data-aicli-fullscreen') === '1';
+        if (on) el.setAttribute('data-aicli-fullscreen', '1'); else el.removeAttribute('data-aicli-fullscreen');
+        if (was !== on && window.aicliContentBox && typeof window.aicliContentBox.measure === 'function') window.aicliContentBox.measure();
+    }
     function pinToVisualViewport(el, vv) {
         if (!savedInline) {
             savedInline = {};
@@ -135,7 +142,7 @@
         el.style.setProperty('margin', '0', 'important');
         el.style.setProperty('background', fullScreenOn ? 'var(--background-color, #000)' : '#000', 'important');
         // TerminalStyles.php takes the frame (padding, round corners, shadow) away while this mark is set.
-        if (fullScreenOn) el.setAttribute('data-aicli-fullscreen', '1'); else el.removeAttribute('data-aicli-fullscreen');
+        markFullScreen(el, fullScreenOn);
         syncTrayLayer();
     }
     // The full screen pin follows the visible screen (the window when there is no visual viewport).
@@ -156,7 +163,7 @@
         });
         savedInline = null;
         el.style.height = lockedHeight + 'px';
-        el.removeAttribute('data-aicli-fullscreen');
+        markFullScreen(el, false);
         syncTrayLayer();
     }
     // The pinned root is its own stacking layer (z-index 10001), so the closed Activity pill (10003) lies over a drawer, the Notebook

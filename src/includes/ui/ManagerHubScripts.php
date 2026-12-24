@@ -1445,7 +1445,8 @@
             hubAjax('hub_git_restore_settings').then(function (res) {
                 if (res.status !== 'ok') { swal('Restore failed', res.message || 'unknown error', 'error'); return; }
                 var n = (res.restored || []).length;
-                swal('Restored', n ? ('Restored ' + n + ' settings file(s): ' + res.restored.join(', ') + '. Reload the page to see them.') : 'Nothing to restore.', 'success');
+                var extra = (res.notes && res.notes.length) ? ('\n\n' + res.notes.join('\n')) : '';
+                swal('Restored', (n ? ('Restored ' + n + ' settings file(s): ' + res.restored.join(', ') + '. Reload the page to see them.') : 'Nothing to restore.') + extra, extra ? 'warning' : 'success');
             });
         });
     };

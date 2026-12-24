@@ -23,6 +23,8 @@ final class WebChatActivityService
     private Closure $channelLookup;
     /** @var Closure():int */
     private Closure $clock;
+    /** @var Closure(string,string,string,string):?bool true when a question form of this conversation is open (or one that cannot be placed), false when none is, null when it cannot be read */
+    private Closure $questionLookup;
 
     /** The newest channel event may be at most this old (seconds); an older one falls back to the screen (W2-2). */
     private const CHANNEL_STALE_SECONDS = 600;
@@ -40,8 +42,17 @@ final class WebChatActivityService
         ?callable $channelLookup = null,
         ?callable $clock = null,
         ?callable $modelLookup = null,
-        ?callable $runningLookup = null
+        ?callable $runningLookup = null,
+        ?callable $questionLookup = null
     ) {
+        // Only OpenCode 2 has question forms that the plugin can read. Every other agent gives null: no answer, nothing changes.
+        $this->questionLookup = $questionLookup !== null
+            ? Closure::fromCallable($questionLookup)
+            : static function (string $agent, string $workspace, string $conversation = '', string $folder = ''): ?bool {
+                if ($agent !== 'opencode2') return null;
+                $scope = Opencode2StallCapture::questionScope($workspace, $conversation, $folder);
+                return $scope === null ? null : $scope !== 'none';
+            };
         $this->runningLookup = $runningLookup !== null
             ? Closure::fromCallable($runningLookup)
             : static fn(string $agent, string $workspace): ?bool => self::screenShowsATurn($agent, $workspace);
@@ -111,13 +122,15 @@ final class WebChatActivityService
             'state' => $state['state'],
             'label' => $state['label'],
             'resetAt' => $state['resetAt'],
+            // WEB_CHAT_QUESTIONS.md: what a waiting agent waits for. Empty when the state is not waiting.
+            'waitingFor' => $state['waitingFor'],
         ];
     }
 
     /**
      * Decide the one activity state the page should show.
      *
-     * @return array{state:string,label:string,resetAt:?int}
+     * @return array{state:string,label:string,resetAt:?int,waitingFor:string}
      */
     private function resolveState(string $agent, string $workspaceId, $runtimeEpoch, array $binding = []): array
     {
@@ -138,22 +151,32 @@ final class WebChatActivityService
         $isReady = is_array($ready) && ($ready['ready'] ?? false) === true;
         $reason = is_array($ready) ? (string)($ready['reason'] ?? '') : '';
 
+        // A question that waits for the person comes before the rest, and a stopped workspace has none. The order is: stopped, usage
+        // limit, the Claude Code question event, an open OpenCode 2 form, then the reason on the screen.
+        if (!self::isStoppedReason($reason)) {
+            // The event counts only while the screen is not idle: an interrupted question leaves an idle screen.
+            if ($channel !== null && $channel['question'] && !$isReady) {
+                return self::state('waiting', 'Waiting for you', null, 'question');
+            }
+            if ($this->questionSafe($agent, $workspaceId, (string)($binding['conversationId'] ?? ''), (string)($binding['workspacePath'] ?? '')) === true) {
+                return self::state('waiting', 'Waiting for you', null, 'question');
+            }
+        }
+
         // The agent's own events come first (W2-2). The screen still has two say-so rules: a stopped agent is Stopped, and a
         // question on the screen always beats Ready (and Working: the person has to answer it).
         if ($channel !== null && !self::isStoppedReason($reason)) {
             // Claude Code sends no Stop event after an Escape, an API error or a crash. An idle screen, with no event for more than a few
             // seconds, means the turn is over, so Working (or the idle reminder, read as Waiting) must not stay on.
-            if ($channel['state'] !== 'ready' && $isReady && $channel['age'] > self::CHANNEL_IDLE_GRACE_SECONDS
-                && !($channel['state'] === 'working' && $this->runningSafe($agent, $workspaceId) === true)) {
+            // The screen is read only when it can change the answer.
+            $turn = ($channel['state'] === 'working' && $isReady && $channel['age'] > self::CHANNEL_IDLE_GRACE_SECONDS) ? $this->runningSafe($agent, $workspaceId) : null;
+            if (self::channelIsIdle($channel['state'], $isReady, $channel['age'], $turn)) {
                 return self::state('ready', 'Ready', null);
             }
-            if ($channel['state'] === 'ready' && self::isWaitingReason($reason)) {
-                return self::state('waiting', 'Waiting for you', null);
+            if (($channel['state'] === 'ready' || $channel['state'] === 'working') && self::isWaitingReason($reason)) {
+                return self::state('waiting', 'Waiting for you', null, self::waitingFor($reason));
             }
-            if ($channel['state'] === 'working' && self::isWaitingReason($reason)) {
-                return self::state('waiting', 'Waiting for you', null);
-            }
-            return self::state($channel['state'], $channel['label'], null);
+            return self::state($channel['state'], $channel['label'], null, $channel['state'] === 'waiting' ? self::waitingFor($reason) : '');
         }
 
         if ($isReady) {
@@ -165,7 +188,12 @@ final class WebChatActivityService
         }
 
         if (self::isWaitingReason($reason)) {
-            return self::state('waiting', 'Waiting for you', null);
+            return self::state('waiting', 'Waiting for you', null, self::waitingFor($reason));
+        }
+
+        // Text that waits in the terminal box is not work: a failed turn puts the message back there, and a person can leave half a sentence.
+        if (in_array($reason, ['box-typing', 'typed-input'], true) && $this->runningSafe($agent, $workspaceId) === false) {
+            return self::state('ready', 'Ready', null);
         }
 
         return self::state('working', 'Working', null);
@@ -174,7 +202,7 @@ final class WebChatActivityService
     /**
      * The state that the channel reports, or null when it has none, it is too old, it is not one of the three, or it fails.
      * @param array<string,mixed> $binding
-     * @return ?array{state:string,label:string,age:int,open:bool,live:bool}
+     * @return ?array{state:string,label:string,age:int,open:bool,live:bool,question:bool}
      */
     private function channelStateSafe(array $binding): ?array
     {
@@ -194,7 +222,18 @@ final class WebChatActivityService
         $open = ($r['open'] ?? false) === true && $state === 'working';
         $live = ($r['live'] ?? false) === true && $state === 'working';
         if ($age === null || $age > ($open ? self::CHANNEL_OPEN_TURN_SECONDS : self::CHANNEL_STALE_SECONDS)) return null;
-        return ['state' => $state, 'label' => $labels[$state], 'age' => $age, 'open' => $open, 'live' => $live];
+        $question = ($r['question'] ?? false) === true && $state !== 'ready';
+        return ['state' => $state, 'label' => $labels[$state], 'age' => $age, 'open' => $open, 'live' => $live, 'question' => $question];
+    }
+
+    private function questionSafe(string $agent, string $workspaceId, string $conversation = '', string $folder = ''): ?bool
+    {
+        try {
+            $r = ($this->questionLookup)($agent, $workspaceId, $conversation, $folder);
+            return is_bool($r) ? $r : null;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     private function runningSafe(string $agent, string $workspaceId): ?bool
@@ -207,8 +246,21 @@ final class WebChatActivityService
         }
     }
 
+    /**
+     * The idle rule of the page and of the queue (AgentWorkCheck). Claude Code sends no Stop event after an Escape, an API error or a crash.
+     * A channel state that is not Ready, with a screen that says ready, no event for more than CHANNEL_IDLE_GRACE_SECONDS (an unknown age counts as
+     * old) and no running turn on the screen, means the turn is over.
+     * @param ?bool $screenTurn a running turn on the screen: true, false, or null when not looked at or not known
+     */
+    public static function channelIsIdle(string $channelState, bool $screenReady, ?int $age, ?bool $screenTurn): bool
+    {
+        if ($channelState === 'ready' || !$screenReady) return false;
+        if ($age !== null && $age <= self::CHANNEL_IDLE_GRACE_SECONDS) return false;
+        return !($channelState === 'working' && $screenTurn === true);
+    }
+
     /** True when the last rows of the screen show a running turn, false when they do not, null when the screen cannot be read. */
-    private static function screenShowsATurn(string $agent, string $workspaceId): ?bool
+    public static function screenShowsATurn(string $agent, string $workspaceId): ?bool
     {
         $raw = TmuxService::capturePaneTail($agent, $workspaceId, 40);
         if (!is_string($raw) || $raw === '') return null;
@@ -316,10 +368,24 @@ final class WebChatActivityService
             || strpos($reason, 'permission') !== false;
     }
 
-    /** @return array{state:string,label:string,resetAt:?int} */
-    private static function state(string $state, string $label, ?int $resetAt): array
+    /**
+     * What a waiting agent waits for: `question`, `permission`, `sign_in` or `unknown`. The two reasons that can be text that the
+     * person typed (a cursor in a list, a task list) say `unknown`, so the page does not claim a question.
+     */
+    private static function waitingFor(string $reason): string
     {
-        return ['state' => $state, 'label' => $label, 'resetAt' => $resetAt];
+        if ($reason === '') return 'unknown';
+        if (in_array($reason, ['opencode-question', 'option-selector', 'menu-nav-hint', 'yes-no'], true)) return 'question';
+        if ($reason === 'auth-pending') return 'sign_in';
+        if (in_array($reason, ['opencode-permission', 'do-you-want', 'proceed'], true) || strpos($reason, 'permission') !== false) return 'permission';
+        if (strpos($reason, 'question') !== false) return 'question';
+        return 'unknown';
+    }
+
+    /** @return array{state:string,label:string,resetAt:?int,waitingFor:string} */
+    private static function state(string $state, string $label, ?int $resetAt, string $waitingFor = ''): array
+    {
+        return ['state' => $state, 'label' => $label, 'resetAt' => $resetAt, 'waitingFor' => $state === 'waiting' ? $waitingFor : ''];
     }
 
     private function isPerson(): bool

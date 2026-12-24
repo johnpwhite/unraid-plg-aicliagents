@@ -51,6 +51,7 @@ paths:
               - chat_activity
               - chat_stop
               - chat_queue_release
+              - chat_queue_settle
               - chat_model_state
               - chat_model_set
               - chat_commands
@@ -189,7 +190,17 @@ paths:
                     expectedConversationId: { type: string }
                     bindingRevision: { type: integer }
                     runtimeEpoch: { type: integer }
-                    itemId: { type: string, description: A message that a Stop holds. This sends it now. }
+                    itemId: { type: string, description: A message that waits, that a Stop holds or that is not sure. This sends it now. }
+                - type: object
+                  required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch, itemId]
+                  properties:
+                    csrf_token: { type: string }
+                    action: { const: chat_queue_settle }
+                    workspaceId: { type: string }
+                    expectedConversationId: { type: string }
+                    bindingRevision: { type: integer }
+                    runtimeEpoch: { type: integer }
+                    itemId: { type: string, description: A message that is not sure and that the conversation shows. This marks it as sent. }
                 - type: object
                   required: [csrf_token, workspaceId, expectedConversationId, bindingRevision, runtimeEpoch]
                   properties:

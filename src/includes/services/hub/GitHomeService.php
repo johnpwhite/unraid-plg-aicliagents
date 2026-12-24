@@ -35,6 +35,8 @@ use AICliAgents\Services\ConfigService;
 use AICliAgents\Services\LogService;
 use AICliAgents\Services\ProtectionChangeRecorder;
 use AICliAgents\Services\SecretService;
+use AICliAgents\Services\SecretPaths;
+use AICliAgents\Services\ValidationService;
 
 class GitHomeService {
 
@@ -701,7 +703,7 @@ class GitHomeService {
     }
 
     /** #1413: read the backed-up settings file and save it through ConfigService::saveConfig(). True when it was saved. */
-    private static function restoreSettingsFile(string $file): bool {
+    private static function restoreSettingsFile(string $file, array &$notes = []): bool {
         $values = @parse_ini_file($file);
         if (!is_array($values)) {
             LogService::log('hub git: the backed-up plugin settings cannot be read; they were not restored', LogService::LOG_WARN, 'GitHomeService');
@@ -714,7 +716,20 @@ class GitHomeService {
         }
         // The stored form of the extra folders is one line with commas; the save path wants one folder on each line.
         if (isset($clean['extra_allowed_paths'])) {
-            $clean['extra_allowed_paths'] = implode("\n", ConfigService::splitExtraAllowedPaths($clean['extra_allowed_paths']));
+            // A restore never adds a folder of /boot/config or the webGUI plugin folder that the stored list does not hold now: the
+            // person must add it again on the Config tab, where the warning is shown (#1468).
+            $now = ConfigService::splitExtraAllowedPaths((string)(ConfigService::getConfig()['extra_allowed_paths'] ?? ''));
+            $keep = [];
+            foreach (ConfigService::splitExtraAllowedPaths($clean['extra_allowed_paths']) as $entry) {
+                $real = SecretPaths::resolveReal(rtrim($entry, '/'));
+                $inTree = ValidationService::extraBaseWarningKind($entry) !== null || ($real !== '' && ValidationService::extraBaseWarningKind($real) !== null);
+                if ($inTree && !in_array(rtrim($entry, '/'), $now, true)) {
+                    $notes[] = "$entry was not restored. It is in a folder that holds settings or program files, and it is not in your list now. Add it again in the Settings if you want it.";
+                    continue;
+                }
+                $keep[] = $entry;
+            }
+            $clean['extra_allowed_paths'] = implode("\n", $keep);
         }
         // A protection or limit that the backup does not hold goes back to its default: it may have been changed after the backup was
         // made, and the restore must bring the settings to the state of the backup. Storage and Config Hub backup keys are not touched.
@@ -753,6 +768,7 @@ class GitHomeService {
         $dst = self::pluginCfgDir();
         if (!is_dir($dst)) return ['status' => 'error', 'message' => 'plugin config dir missing'];
         $restored = [];
+        $notes = [];
         foreach (self::PLUGIN_BACKUP_FILES as $f) {
             $to = self::pluginCfgFile($f);
             // #1009: the flash data folder is writable by a helper: never copy through a link that it planted there.
@@ -764,14 +780,14 @@ class GitHomeService {
                 // #1413: the plugin settings go through the one save path, so a restored value gets the same checks as a typed one
                 // (a refused folder is dropped, a bad value is replaced), and each protection that changes is written to the
                 // Activity log with the restore named as the source. A protection that the backup does not hold goes back to its default.
-                $saved = self::restoreSettingsFile("$src/$f");
+                $saved = self::restoreSettingsFile("$src/$f", $notes);
                 if ($saved) $restored[] = $f;
                 continue;
             }
             if (is_file("$src/$f") && @copy("$src/$f", $to)) { @chmod($to, 0600); $restored[] = $f; }
         }
         LogService::log('hub git: restored plugin settings [' . implode(',', $restored) . ']', LogService::LOG_INFO, 'GitHomeService');
-        return ['status' => 'ok', 'restored' => $restored];
+        return ['status' => 'ok', 'restored' => $restored] + ($notes !== [] ? ['notes' => $notes] : []);
     }
 
     // ------------------------------------------------------------------

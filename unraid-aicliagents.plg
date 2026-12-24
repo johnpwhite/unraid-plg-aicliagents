@@ -1142,7 +1142,7 @@
 <!-- MANIFEST: Download Modular Scripts (Installer) -->
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-clean-2026.12.24.01.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/installer/cleanup.sh</URL>
-<SHA256>a1c41ec8c56a46472d9386ea1a88fee485b008c20029eb50c665f76bdd2ba5fb</SHA256>
+<SHA256>a4ea856782c01505372362bf754d92d381409f0d7bffba874f7483552e452365</SHA256>
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-legacy-2026.12.24.01.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/installer/migrate-from-geminicli.sh</URL>
@@ -1162,7 +1162,7 @@
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-finalize-2026.12.24.01.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/installer/finalize.sh</URL>
-<SHA256>7fccf775efa8d41e83b7d04e8610a45b8bb588ee4d4fff268b2daac81e794215</SHA256>
+<SHA256>21a1529a9f716a425dc5834f0ce901aae4c3dab7c06cc7dd771a1c4b1c89509f</SHA256>
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-repair-2026.12.24.01.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/user/repair-plugin.sh</URL>
@@ -1186,7 +1186,7 @@
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-uninstaller-2026.12.24.01.sh">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/scripts/uninstaller/uninstall-engine.sh</URL>
-<SHA256>7f4c0679d1f739ceb2f42ed70a3ffd6ed3bc30fd4c4b3ddcaf7a3847008277c2</SHA256>
+<SHA256>2e99e0090207f77abaa991214ef282aea04dbbce39f43bc0e6ded4d613f10425</SHA256>
 </FILE>
 
 <!-- MAIN INSTALL ENGINE -->
@@ -1414,6 +1414,16 @@ fi
 # 4&gt;&amp;- closes the installer progress pipe FD so PHP installer can exit at boot
 # (rc.local installs don't use SSH TTY but still inherit non-stdio FDs).
 if [ -f /usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/supervisor/aicli-supervisor.sh ]; then
+    # #1470: a supervisor that is healthy and runs the code of THIS install stays. The finalize
+    # step has just started one. Stopping it here made the next start wait 10 s for the lock and
+    # give up, and no supervisor ran after the update (24 Dec 2026). The check says "keep" only
+    # for a live supervisor with a fresh heartbeat that reads the installed script file.
+    _SUP_KEEP=0
+    if bash /usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/installer/supervisor-keep.sh check; then
+        _SUP_KEEP=1
+        log_status "The save service already runs this version. It stays on."
+    fi
+    if [ "$_SUP_KEEP" != "1" ]; then
     # Defensive stop-and-wait: cleanup.sh stops the old supervisor at the start
     # of the upgrade, but if cleanup was skipped (fresh install) or the old
     # supervisor respawned mid-install via the lazy backstop, ensure no
@@ -1456,6 +1466,23 @@ if [ -f /usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/supervisor/aicl
     log_status "Starting storage durability supervisor..."
     mkdir -p /tmp/unraid-aicliagents
     bash "$AICLI_DETACH" --log /tmp/unraid-aicliagents/supervisor.log --truncate -- bash /usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/supervisor/aicli-supervisor.sh start &gt;/dev/null
+    fi
+
+    # #1470: confirm that a supervisor runs. supervisor-ready.php starts or repairs one and waits
+    # at most 10 s for its heartbeat. It runs with every inherited descriptor closed and under a
+    # time limit, so the install cannot hang here. One more try after a short pause; then one
+    # plain warning. The install goes on: the plugin page and the health check start the
+    # supervisor too.
+    _sup_ready_check() {
+        timeout 40 bash "$AICLI_DETACH" --run -- php /usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/installer/supervisor-ready.php &gt;/dev/null 2&gt;&amp;1
+    }
+    if ! _sup_ready_check; then
+        log_status "The save service is not ready yet. Trying once more..."
+        sleep 3
+        if ! _sup_ready_check; then
+            log_warn "The service that saves your home and agents is not running, so changes are not saved yet. Open the AI CLI Agents page to start it. The health check also starts it."
+        fi
+    fi
 fi
 
 # Fix B: Populate the available-version cache for ALL agents (installed AND

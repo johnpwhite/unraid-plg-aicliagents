@@ -1916,7 +1916,8 @@ _secret_guard_limit_seconds() {
     esac
     configured="$default"
     if [ -f "$sweeper" ] && command -v php >/dev/null 2>&1; then
-        configured="$(php -d display_errors=0 "$sweeper" limit "$scope" 2>/dev/null)" || configured="$default"
+        configured="$(if [ -n "${SUP_LOCK_FD:-}" ]; then exec {SUP_LOCK_FD}>&-; fi
+            timeout 20 php -d display_errors=0 "$sweeper" limit "$scope" 2>/dev/null)" || configured="$default"
     fi
     case "$configured" in ''|*[!0-9]*) configured="$default" ;; esac
     if [ "$configured" -lt "$min" ] || [ "$configured" -gt "$max" ]; then configured="$default"; fi
@@ -3131,7 +3132,12 @@ _publish_storage_status() {
     [ -z "${AICLI_JOBS_DIR:-}" ] || return 0
     [ -f "$AICLI_PUBLISH_STORAGE_STATUS_PHP" ] || return 0
     command -v php >/dev/null 2>&1 || return 0
-    php -d display_errors=0 "$AICLI_PUBLISH_STORAGE_STATUS_PHP" >/dev/null 2>&1 &
+    # #1470: the child drops the single-instance lock first. A php child that kept it open held the
+    # lock after the supervisor stopped, and the next supervisor start gave up after 10 s.
+    (
+        if [ -n "${SUP_LOCK_FD:-}" ]; then exec {SUP_LOCK_FD}>&-; fi
+        exec php -d display_errors=0 "$AICLI_PUBLISH_STORAGE_STATUS_PHP" >/dev/null 2>&1
+    ) >/dev/null 2>&1 &
 }
 
 # ---------------------------------------------------------------------------
@@ -4668,13 +4674,16 @@ _has_pending_agent_upgrade() {
     local agent_id="$1"
     case "$agent_id" in ''|*[!a-z0-9-]*) return 1 ;; esac
     [ "$(command -v php)" ] || return 1
-    AICLI_RELAUNCH_AGENT="$agent_id" php -d display_errors=0 -r '
+    ( if [ -n "${SUP_LOCK_FD:-}" ]; then exec {SUP_LOCK_FD}>&-; fi
+      AICLI_RELAUNCH_AGENT="$agent_id" timeout 30 php -d display_errors=0 -r '
         $_SERVER["DOCUMENT_ROOT"]="/usr/local/emhttp";
         require_once "/usr/local/emhttp/plugins/unraid-aicliagents/src/includes/AICliAgentsManager.php";
         exit(\AICliAgents\Services\UpgradeRelaunchService::activationPending(
             (string)getenv("AICLI_RELAUNCH_AGENT")
         ) ? 0 : 1);
-    ' >/dev/null 2>&1
+    ' ) >/dev/null 2>&1
+    # Ended by the time limit (124, or 137 after a kill): no answer. Say "pending", so the job is not dropped.
+    case "$?" in 0|124|137) return 0 ;; *) return 1 ;; esac
 }
 
 _relaunch_pending_agent_upgrade() {
@@ -4746,7 +4755,8 @@ _check_queued_agent_upgrades() {
 _check_pending_agent_upgrades() {
     [ "$(command -v php)" ] || return 0
     local ids
-    ids="$(php -d display_errors=0 -r '
+    ids="$(if [ -n "${SUP_LOCK_FD:-}" ]; then exec {SUP_LOCK_FD}>&-; fi
+        timeout 30 php -d display_errors=0 -r '
         $_SERVER["DOCUMENT_ROOT"]="/usr/local/emhttp";
         require_once "/usr/local/emhttp/plugins/unraid-aicliagents/src/includes/AICliAgentsManager.php";
         // Closed-set manifests, plus pending-activation records without a closed
@@ -5111,9 +5121,13 @@ _relay_drain_tick() {
     _relay_pending_exists && interval=5
     [ $(( now - _RELAY_DRAIN_LAST )) -ge "$interval" ] || return 0
     _RELAY_DRAIN_LAST="$now"
-    timeout 20 php -d display_errors=0 \
-        "/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/relay-agent.php" drain-all \
-        >/dev/null 2>&1 || true
+    # #1470: the lock fd is closed for the child (a child that lives on keeps the lock after a stop).
+    (
+        if [ -n "${SUP_LOCK_FD:-}" ]; then exec {SUP_LOCK_FD}>&-; fi
+        timeout 20 php -d display_errors=0 \
+            "/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/relay-agent.php" drain-all \
+            >/dev/null 2>&1
+    ) || true
 }
 
 # Person prompts have their own queue and sender. This tick never passes prompt
@@ -5134,9 +5148,13 @@ _person_prompt_queue_tick() {
     local now; now=$(date +%s)
     [ $(( now - _PERSON_PROMPT_QUEUE_LAST )) -ge 5 ] || return 0
     _PERSON_PROMPT_QUEUE_LAST="$now"
-    timeout 20 php -d display_errors=0 \
-        "/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/person-prompt-queue.php" drain-all \
-        >/dev/null 2>&1 || true
+    # #1470: the lock fd is closed for the child.
+    (
+        if [ -n "${SUP_LOCK_FD:-}" ]; then exec {SUP_LOCK_FD}>&-; fi
+        timeout 20 php -d display_errors=0 \
+            "/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/person-prompt-queue.php" drain-all \
+            >/dev/null 2>&1
+    ) || true
 }
 
 # ---------------------------------------------------------------------------
@@ -5160,9 +5178,13 @@ _relay_peer_tick() {
     [ $(( now - _RELAY_PEER_LAST )) -ge 15 ] || return 0
     if [ -n "$_RELAY_PEER_PID" ] && kill -0 "$_RELAY_PEER_PID" 2>/dev/null; then return 0; fi
     _RELAY_PEER_LAST="$now"
-    timeout 60 php -d display_errors=0 \
-        "/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/relay-agent.php" peer-sync \
-        >/dev/null 2>&1 &
+    # #1470: the lock fd is closed for the child (it runs up to 60 s in the background).
+    (
+        if [ -n "${SUP_LOCK_FD:-}" ]; then exec {SUP_LOCK_FD}>&-; fi
+        exec timeout 60 php -d display_errors=0 \
+            "/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/relay-agent.php" peer-sync \
+            >/dev/null 2>&1
+    ) >/dev/null 2>&1 &
     _RELAY_PEER_PID=$!
 }
 
@@ -5182,9 +5204,14 @@ _relay_sweep_tick() {
     [ $(( now - _RELAY_SWEEP_LAST )) -ge 600 ] || return 0
     if [ -n "$_RELAY_SWEEP_PID" ] && kill -0 "$_RELAY_SWEEP_PID" 2>/dev/null; then return 0; fi
     _RELAY_SWEEP_LAST="$now"
-    timeout 60 php -d display_errors=0 \
-        "/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/relay-agent.php" sweep-orphans \
-        >/dev/null 2>&1 &
+    # #1470: the lock fd is closed for the child. This sweep runs on the first tick of EVERY supervisor
+    # start, so a child that kept the lock open blocked the start that followed a stop.
+    (
+        if [ -n "${SUP_LOCK_FD:-}" ]; then exec {SUP_LOCK_FD}>&-; fi
+        exec timeout 60 php -d display_errors=0 \
+            "/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/relay-agent.php" sweep-orphans \
+            >/dev/null 2>&1
+    ) >/dev/null 2>&1 &
     _RELAY_SWEEP_PID=$!
 }
 
@@ -5601,6 +5628,9 @@ _do_start() {
         log_warn "Stale pidfile (pid $stale_pid). Taking ownership."
         lifecycle_log "info" "supervisor" "supervisor_pidfile_stale" "{\"stale_pid\":$stale_pid}" 2>/dev/null || true
     fi
+    # #1470: the heartbeat file is fresh from the first moment. With an old one, a page load or the
+    # health check took a supervisor that still cleaned up for a stuck one and killed it.
+    touch "$TICKFILE" 2>/dev/null || true
     _write_pidfile || log_warn "Initial pidfile write failed — _ensure_pidfile will retry each tick."
 
     trap '_on_term' TERM INT

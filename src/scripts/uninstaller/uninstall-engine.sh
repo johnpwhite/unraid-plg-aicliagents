@@ -55,6 +55,10 @@ remove_link_into_plugin() {
 
 log_status "--- AICliAgents Complete Uninstall Start ---"
 
+# #1470: the health check must not start a supervisor while the uninstall runs. It reads this marker
+# (HealthService::maintenanceRunning) and ignores one that is older than 15 minutes.
+: > "$RUN_DIR/aicli-maintenance.mark" 2>/dev/null || true
+
 # Phase 1: the data-safe stop is authoritative. It captures resume identifiers,
 # stops the supervisor/retry loops/agents/secret-service/tmux, bakes dirty home
 # ZRAM data to persistence, and unmounts overlays + loop devices top-down.
@@ -137,6 +141,7 @@ rm -f "$CONFIG_DIR/agent-check.cron" "$CONFIG_DIR/health-check.cron" "$CONFIG_DI
 if [ "${AICLI_SKIP_SERVICE_RELOADS:-0}" != "1" ] && [ -x /usr/local/sbin/update_cron ]; then
     /usr/local/sbin/update_cron >/dev/null 2>&1 || true
 fi
+rm -f "$RUN_DIR/aicli-maintenance.mark"
 
 rm -f "$PROFILE_LINK"
 for link in "$LOCAL_BIN_DIR"/*; do

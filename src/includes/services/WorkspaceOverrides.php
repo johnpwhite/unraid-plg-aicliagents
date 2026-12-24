@@ -43,6 +43,12 @@ final class WorkspaceOverrides {
         // WEB_CHAT_VIEW.md wave 2 (#1405): the chat command level follows the pattern of the helper command level.
         'chatCommandLevel' => ['label' => 'Slash commands from chat', 'values' => ['all', 'safe', 'none'], 'server' => 'chat_command_level',
             'text' => 'Which commands that start with a slash a person may send from the chat of this workspace. All: every command. Safe commands only: a model switch or a read-only view. None: no command. A command that clears or ends a conversation asks you first unless the server setting turns that off.'],
+        // WEB_CHAT_SEND_WHILE_WORKING.md: when a chat message goes to the agent. Person-only; an agent may only choose wait.
+        // WEB_CHAT_SEND_WHILE_WORKING.md R9-R12: when a Relay notice goes to a working agent. Person-only; an agent may only choose wait.
+        'relaySendMode'   => ['label' => 'Relay messages when the agent works', 'values' => ['now', 'wait'], 'server' => 'relay_send_mode',
+            'text' => 'Whether the short notice about a Relay message goes to the agent at once, also while it works, or waits until the agent is ready. The notice always holds the same fixed words, never the text of the message. It works for Claude Code, Codex and OpenCode 2. Any other agent, and a question or a menu on the screen, always make it wait.'],
+        'chatSendMode'    => ['label' => 'When the agent works', 'values' => ['now', 'wait'], 'server' => 'chat_send_mode',
+            'text' => 'Whether a chat message goes to the agent at once, also while it works, or waits until the agent is ready. Send at once: the agent reads the message at its next step. It works for Claude Code, Codex and OpenCode 2. A message that starts with a slash, and any other agent, always waits.'],
         'spawnMax'        => ['label' => 'Sub-agents this workspace may run at once', 'values' => ['int:1-10'], 'server' => 'spawn_max_children',
             'text' => 'The most sub-agents that this workspace may run at the same time. It can never be more than the server limit for the whole server.'],
         'continueRestart' => ['label' => 'Continue after a restart', 'values' => ['off'], 'server' => 'auto_continue_on_restart',
@@ -303,7 +309,7 @@ final class WorkspaceOverrides {
      * whose override continueRestart is off. The call shape is the same as the nudger's: agent id, session id.
      * @return array<string,mixed>
      */
-    public static function restartContinueNudge(string $agentId, string $sessionId): array {
+    public static function restartContinueNudge(string $agentId, string $sessionId, string $cause = 'restart'): array {
         try {
             foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $w) {
                 if (is_array($w) && (string)($w['id'] ?? '') === $sessionId) {
@@ -316,7 +322,7 @@ final class WorkspaceOverrides {
         } catch (\Throwable $e) { /* the server setting decided already */ }
         // QUOTA_INJECTION_HOLD.md: the supervisor and the home backup call this after they relaunch workspaces. That is automatic input,
         // so it waits at a usage limit. (Restart and resume of a person goes through TerminalHandler::nudgeWithRetryLadder.)
-        return TmuxService::submitContinueNudge($agentId, $sessionId);
+        return TmuxService::submitContinueNudge($agentId, $sessionId, $cause);
     }
     /**
      * May this workspace move to another server? The server switch `move_enabled` is the master: off gives false whatever the
@@ -329,6 +335,30 @@ final class WorkspaceOverrides {
         if ($over === 'on' || $over === 'off') return $over;
         $config = self::config($config);
         return (string)($config['opencode2_session_tabs'] ?? 'off') === 'on' ? 'on' : 'off';
+    }
+
+    /** The server value of "Relay messages when the agent works": 'now' (the default) or 'wait'. @param array<string,mixed> $config */
+    public static function serverRelaySendMode(array $config): string {
+        return array_key_exists('relay_send_mode', $config) ? ((string)$config['relay_send_mode'] === 'now' ? 'now' : 'wait') : 'now';
+    }
+
+    /** 'now' or 'wait' for the Relay notices of one workspace: its override, else the server default. @param array<string,mixed> $record */
+    public static function relaySendMode(array $record, ?array $config = null): string {
+        $over = self::of($record)['relaySendMode'] ?? '';
+        if ($over === 'now' || $over === 'wait') return $over;
+        return self::serverRelaySendMode(self::config($config));
+    }
+
+    /** The server value of "When the agent works": 'now' (the default) or 'wait'. A bad value reads as 'wait'. @param array<string,mixed> $config */
+    public static function serverChatSendMode(array $config): string {
+        return array_key_exists('chat_send_mode', $config) ? ((string)$config['chat_send_mode'] === 'now' ? 'now' : 'wait') : 'now';
+    }
+
+    /** WEB_CHAT_SEND_WHILE_WORKING.md: 'now' or 'wait' for one workspace: its override, else the server default. @param array<string,mixed> $record */
+    public static function chatSendMode(array $record, ?array $config = null): string {
+        $over = self::of($record)['chatSendMode'] ?? '';
+        if ($over === 'now' || $over === 'wait') return $over;
+        return self::serverChatSendMode(self::config($config));
     }
 
     public static function moveAllowed(array $record, ?array $config = null): bool {
@@ -346,6 +376,8 @@ final class WorkspaceOverrides {
         'spawn'           => ['on' => 'On', 'off' => 'Off'],
         'commandLevel'    => HelperCommandLevel::WORDS,
         'chatCommandLevel' => ChatCommandPolicy::WORDS,
+        'chatSendMode'    => ['now' => 'Send at once', 'wait' => 'Wait until the agent is ready'],
+        'relaySendMode'   => ['now' => 'Send at once', 'wait' => 'Wait until the agent is ready'],
         'opencode2SessionTabs' => ['on' => 'On', 'off' => 'Off'],
         'continueRestart' => ['off' => 'Never'],
         'continueError'   => ['off' => 'Never'],
@@ -386,6 +418,8 @@ final class WorkspaceOverrides {
             'spawnMax' => $cfgNum('spawn_max_children', '8'),
             'commandLevel' => HelperCommandLevel::WORDS[HelperCommandLevel::serverLevel($config)],
             'chatCommandLevel' => ChatCommandPolicy::WORDS[ChatCommandPolicy::serverLevel($config)],
+            'chatSendMode' => self::VALUE_WORDS['chatSendMode'][self::serverChatSendMode($config)],
+            'relaySendMode' => self::VALUE_WORDS['relaySendMode'][self::serverRelaySendMode($config)],
             'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
             'move' => $cfgNum('move_enabled', '1') === '0' ? 'Off' : 'On',
             'secretRequest' => $cfgNum('secret_request_enabled', '1') === '0' ? 'Off' : 'On',

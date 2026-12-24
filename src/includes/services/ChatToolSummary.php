@@ -20,12 +20,13 @@ final class ChatToolSummary
     private const ID_PATTERN = '/^[A-Za-z0-9_\-:.]{1,200}$/D';
 
     /**
-     * The OpenCode 2 `tool` part shape (tool name, state, input) is not recorded from a live session yet.
-     * Until it is, the history reader does not turn OpenCode 2 tool parts into rows.
+     * The OpenCode 2 `tool` part shape is proven on two hosts: `session_part.type='tool'`, data keys `executed`, `id`, `name`,
+     * `native` (optional), `state`, `time`, `type`; state keys `content`, `input`, `metadata`, `status`. Tool names seen: read,
+     * shell, webfetch. The history reader turns these parts into rows.
      */
     public static function opencode2ToolShapeVerified(): bool
     {
-        return false;
+        return true;
     }
 
     /**
@@ -157,6 +158,11 @@ final class ChatToolSummary
                 return self::row($id, 'web', 'Searched the web', [], $state, $turn);
             case 'collabAgentToolCall':
                 return self::row($id, 'task', 'Started a helper', [], $state, $turn);
+            // WEB_CHAT_PICTURES.md: a picture that the agent looked at or made. The picture itself is described by WebChatPictureService.
+            case 'imageView':
+                return self::row($id, 'read', 'Looked at a picture', [], $state, $turn);
+            case 'imageGeneration':
+                return self::row($id, 'other', 'Made a picture', [], $state, $turn);
         }
         return null;
     }
@@ -196,7 +202,7 @@ final class ChatToolSummary
         $input = is_array($state['input'] ?? null) ? $state['input'] : [];
         $status = ['pending' => 'running', 'running' => 'running', 'completed' => 'done', 'error' => 'failed'][(string)($state['status'] ?? '')] ?? null;
         $lower = strtolower($name);
-        if ($lower === 'bash') {
+        if ($lower === 'bash' || $lower === 'shell') {
             $command = is_string($input['command'] ?? null) ? (string)$input['command'] : '';
             return self::row($partId, 'command', $command === '' ? 'Ran a command' : self::fit('Ran `', $command, '`'), [], $status);
         }
@@ -336,6 +342,8 @@ final class ChatToolSummary
     {
         $bytes = strlen((string)($row['title'] ?? ''));
         foreach (is_array($row['files'] ?? null) ? $row['files'] : [] as $file) $bytes += strlen((string)$file);
+        // The picture entries of a row count too (security review S10).
+        if (isset($row['pictures']) && is_array($row['pictures'])) $bytes += strlen((string)json_encode($row['pictures']));
         return $bytes;
     }
 

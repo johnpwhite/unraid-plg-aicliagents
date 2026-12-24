@@ -295,9 +295,11 @@ function saveAICliAgentsManager(form, silent = false) {
             swal({ title: "Not saved", text: r.message + (r.notes && r.notes.length ? "\n\n" + r.notes.join("\n") : ""), type: "error" }, function() { safeReload(); });
             return;
         }
-        // Extra allowed folders: the save worked, but some lines were not added. Say why for each line, then reload the form.
+        // Extra allowed folders: the save worked. Some lines were not added ("was not added"), or a folder was added with a warning
+        // ("was added"). Say it for each line, then reload the form.
         if (r && r.status === 'ok' && r.notes && r.notes.length) {
-            swal({ title: "Some folders were not added", text: r.notes.join("\n"), type: "warning" }, function() { safeReload(); });
+            var onlyAdded = r.notes.every(function(n) { return n.indexOf(' was not added') === -1; });
+            swal({ title: onlyAdded ? "Folders added with a warning" : "Some folders were not added", text: r.notes.join("\n"), type: "warning" }, function() { safeReload(); });
             return;
         }
         if (userChanged) {

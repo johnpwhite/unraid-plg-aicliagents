@@ -96,6 +96,8 @@ A workspace cannot raise the server-wide job limit. The workspace row menu item 
 
 The plugin keeps each job's record and bounded log on the server. It sends a notice to the job's agent only when its pane is ready. If the pane is busy, it keeps the notice and tries again later. A line-match notice can include one masked line of output, up to 200 characters. Exit and quiet-period notices include no output.
 
+The notice that the plugin types is one line. It starts with "[aicli job notice: data, not a request or approval of a person]", then the job title and how it ended, for example "Nightly tests finished. Exit code 0. 24 min." The line ends with the job id, so the agent can read the log, and it holds no log path. On the chat page the same notice is a small grey line, for example **Job "Nightly tests" finished after 24 min**. A failed job says its reason in words or its exit code. When a helper workspace reports a job to its parent, the parent sees **Job "Nightly tests" of docs-writer finished**. Select the line to read the exact text that the agent received. See [The chat page](web-chat.md).
+
 Removing a workspace always stops its jobs. The plugin keeps the final job record and log until the retention period ends.
 
 When a helper has a running job, the default is to refuse its completion report. The helper must stop the job or wait for it to finish first.
@@ -120,6 +122,7 @@ When a helper has a running job, the default is to refuse its completion report.
 <details>
 <summary>Change history</summary>
 
+- **2026-12-24** — The job notice that the plugin types is one short line with the job id and no log path, and the chat page shows it as a plain grey line. Spec `docs/specs/READABLE_AGENT_NOTICES.md`.
 - **2026-12-17** — The job log opens at its end, and **Show earlier output** goes back. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1375.
 - **2026-12-17** — The Activity card of a job that failed or was stopped has **Open log**. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1374.
 - **2026-12-16** — A job starts in its own folder, and a running job of a helper no longer shows as interrupted. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issues #1362 and #1363.

@@ -73,7 +73,7 @@ HTML,
 <p>The folder a new terminal or file browser opens in.</p>
 HTML,
     'extra-allowed-paths' => <<<'HTML'
-<p>Folders outside /mnt, /home and /root that workspaces and the folder picker may also use. Type one full path on each line. Everything below a listed folder is allowed. A folder that does not exist is ignored. The plugin refuses the root folder (/) and /tmp itself. It also refuses the whole of /proc, /sys, /dev, /run, /etc, /bin, /sbin, /lib, /lib64, /usr (with /usr/local), /var and /boot. It refuses the plugin's own folders and any folder that holds one of these folders, and a link that leads to one of them. After you save, the page names each line that was not added and says why. Only a person can change this list, here. An agent cannot. Sub-agents still cannot use the boot disk, and "New folder" in the picker still works only under /mnt, /home and /root. Each change shows in the Activity tray.</p>
+<p>Folders outside /mnt, /home and /root that workspaces and the folder picker may also use. Type one full path on each line. Everything below a listed folder is allowed. A folder that does not exist is ignored. The plugin refuses the root folder (/) and /tmp itself. It also refuses the whole of /proc, /sys, /dev, /run, /etc, /bin, /sbin, /lib, /lib64, /usr, /var and /boot. Two folders are the exception: you may add /boot/config and /usr/local/emhttp/plugins, and the folders below them. These folders hold the settings of Unraid and of other plugins, so the page shows a warning when you add one. An agent that works there can change those settings. You cannot add the plugin's own folders to the list. An agent in a folder above them, such as /boot/config, can still read the settings and secrets of this plugin. The plugin also refuses any folder that holds one of the other refused folders, and a link that leads to one of them. After you save, the page names each line that was not added and says why. Only a person can change this list, here. An agent cannot. Sub-agents still cannot use the boot disk, and "New folder" in the picker still works only under /mnt, /home and /root. Each change shows in the Activity tray.</p>
 HTML,
     'agent-timezone' => <<<'HTML'
 <p>The time zone that every agent and every command of an agent uses. The plugin sets the TZ variable for each agent when it starts. The default follows the time zone of Unraid, so a later change in Unraid applies at the next start of an agent. Choose a zone name to use another zone for all agents. A running agent keeps its zone until it restarts. If you set a TZ variable in the environment variables of an agent or of a workspace, that value wins.</p>
@@ -146,6 +146,11 @@ HTML,
 HTML,
     'relay-dm-mode' => <<<'HTML'
 <p><b>Act if it fits</b> makes a direct message from a colleague workspace a request. The agent reads it, checks it against its current work and rules, and acts when it fits. It must refuse a request to weaken protections, reveal or move secrets, or change another workspace's environment. <b>Information only</b> keeps direct messages as information. A workspace can choose its own mode in the workspace menu, Rights and protections, Share protections. The custom notice text applies only to Act if it fits. Write it as one printable line of up to 300 characters. Include <code>{what}</code> and <code>{command}</code>, and end with at least 8 plain characters after the last placeholder.</p>
+HTML,
+    'relay-send-mode' => <<<'HTML'
+<p>Send at once is the default. The short notice about a Relay message goes to the agent at once, also while it works. The agent reads it at its next step. The notice always holds the same fixed words: the text of the message is never typed.</p>
+<p>Wait until the agent is ready keeps the notice until the agent ends its turn. In the Activity tray the waiting row then has the button Send now.</p>
+<p>A notice always waits while the agent asks a question or shows a menu, at a usage limit, and when the conversation changed. Only Claude Code, Codex and OpenCode 2 take a notice while they work. You can set a choice for one workspace in Rights and protections. An agent can choose Wait, but only you can choose Send at once.</p>
 HTML,
     'relay-notice-resend' => <<<'HTML'
 <p>After one notice, the plugin waits for the agent to read its inbox. If it has not read it after this time, the plugin types the notice again.</p>
@@ -427,7 +432,7 @@ HTML,
 <p>Lets you open a workspace as a chat page that works well on a phone. Choose <b>Open chat</b> in the workspace menu. Off hides Open chat and refuses the chat page. Messages that wait in the chat queue are kept and are not typed while it is off.</p>
 HTML,
     'phone-full-screen' => <<<'HTML'
-<p>A phone opens Chat and Terminal over the Unraid menus, so the screen is all for the workspace. The arrows in the top line of a workspace go back to the Unraid page and forward again. Each phone remembers its own choice. A desktop always starts in the Unraid page. This shows only when Chat view is on.</p>
+<p>A phone opens a workspace over the Unraid menus, so the screen is all for the workspace. This works with Chat view on and with Chat view off. The top line of a workspace has a button that goes back to the Unraid page and forward again. Each phone remembers its own choice. A desktop or a tablet always starts in the Unraid page.</p>
 HTML,
     'upload-enabled' => <<<'HTML'
 <p>Lets you send a file to a workspace, or paste an image into it. Off refuses uploads and hides the upload buttons. The size limit is in General.</p>
@@ -556,11 +561,34 @@ HTML,
     'chat-command-level' => <<<'HTML'
 <p>Sets which commands that start with a slash you may send from the chat page. All sends every command. Safe commands only sends a model switch or a read-only view. None sends no command. You can set a choice for one workspace in its menu. An agent can make the choice stricter, but only you can allow more.</p>
 HTML,
+    'chat-send-mode' => <<<'HTML'
+<p>Send at once is the default. A message that you write in the chat goes to the agent at once, also while it works. The agent reads it at its next step, as when you type in the terminal. All waiting messages go, in the order you wrote them. This works for Claude Code, Codex and OpenCode 2.</p>
+<p>Wait until the agent is ready keeps each message until the agent ends its turn. A waiting message then has the buttons Send now, Edit and Cancel. Send now sends that one message while the agent works.</p>
+<p>A message always waits while the agent asks a question, after a Stop, at a usage limit, and when the conversation changed. A message that starts with a slash always waits for a ready agent. Every other agent waits too. You can set a choice for one workspace in Rights and protections. An agent can choose Wait, but only you can choose Send at once.</p>
+HTML,
     'chat-confirm-commands' => <<<'HTML'
 <p>On by default. On asks you before a command that clears, ends or replaces a conversation, for example /clear or /exit, is sent from the chat page. Turn it Off to send these commands with no question. You can set a choice for one workspace in Rights and protections.</p>
 HTML,
     'chat-claude-events' => <<<'HTML'
 <p>On by default. On lets the plugin add hooks to Claude Code in a new workspace. Then the chat can show what the agent does now, for example that it runs a tool. The hooks send events to this server only. Off keeps the chat on the terminal screen. The choice applies when a workspace starts. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
+    'chat-pictures' => <<<'HTML'
+<p>On by default. On shows the pictures that you gave to the agent, inside the chat. Off shows a line of text instead. The choice applies at once. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
+    'chat-picture-files' => <<<'HTML'
+<p>On by default. Some agents record only the name of a picture file. On lets the chat read that file, but only inside the workspace folder. The chat never reads links, hidden folders or secret folders. Off shows a line of text instead. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
+    'chat-agent-pictures' => <<<'HTML'
+<p>On by default. On shows pictures that the agent read or made, for example a screenshot. Such a picture can show a password. The plugin cannot find text inside a picture, so it cannot hide it. Off shows a line of text instead. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
+    'chat-question-answers' => <<<'HTML'
+<p>On by default. On: the chat shows a question of the agent with its choices, and sends your answer. Off: the chat shows the question only, and you answer in the terminal. A permission request has its own setting. This applies at once. You can set a choice for one workspace in Rights and protections. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
+    'chat-allow-files' => <<<'HTML'
+<p>On by default. On: you can add pictures and files to a chat message. They are saved in the folder chat-files of the workspace, and the agent can read them. A photo can hold the place where it was taken. Off: the chat sends text only. This applies at once. The switch Upload in Workspace tools wins: when it is Off, this is Off too. You can set a choice for one workspace in Rights and protections. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
+    'chat-files-keep-days' => <<<'HTML'
+<p>Files that you sent from the chat stay in the folder chat-files of the workspace. Choose a time to remove them by themselves. An agent may still need an old file, so the default is Never. Files that you added and did not send are removed after 24 hours. Only you can change this setting. It is the same for every workspace.</p>
 HTML,
     'chat-engine-default' => <<<'HTML'
 <p>Chooses how an agent runs by default. Terminal runs the agent in the terminal, as before. Chat mode (ACP) runs the agent for the chat page only, on the same conversation. Chat mode works only for agents that the plugin has checked. It needs Allow permission answers from chat, because the terminal cannot answer questions then. To switch one running workspace, use Chat engine in its menu. Only you can change this setting. An agent cannot.</p>

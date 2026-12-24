@@ -638,6 +638,14 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <?=aicli_help_panel('chat-command-level')?>
                         </dd>
+                        <dt>When the agent works <?=aicli_help_btn('chat-send-mode', 'When the agent works')?></dt>
+                        <dd>
+                            <select name="chat_send_mode" data-aicli-weaker="now" data-aicli-protection="When the agent works" data-aicli-confirm-title="Send chat messages at once?" data-aicli-confirm-text="A message from the chat then goes to the agent at once, also while it works. The agent reads it at its next step. This applies at once." data-aicli-confirm-button="Send at once" aria-label="When the agent works" data-testid="chat-send-mode" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_send_mode'] ?? 'now', "now", _('Send at once (default)'))?>
+                                <?=mk_option($config['chat_send_mode'] ?? 'now', "wait", _('Wait until the agent is ready'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-send-mode')?>
+                        </dd>
                         <dt>Confirm commands that clear or end a conversation <?=aicli_help_btn('chat-confirm-commands', 'Confirm commands that clear or end a conversation')?></dt>
                         <dd>
                             <select name="chat_confirm_commands" data-aicli-weaker="0" data-aicli-protection="Confirm commands that clear or end a conversation" data-aicli-confirm-text="A command such as /clear or /exit then runs from chat with no question first." aria-label="Confirm commands that clear or end a conversation" data-testid="chat-confirm-commands" style="width: 100%;" onchange="aicliProtectionChanged(this)">
@@ -653,6 +661,56 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['chat_claude_events'] ?? '1', "0", _('Off'))?>
                             </select>
                             <?=aicli_help_panel('chat-claude-events')?>
+                        </dd>
+                        <dt>Show pictures in chat <?=aicli_help_btn('chat-pictures', 'Show pictures in chat')?></dt>
+                        <dd>
+                            <select name="chat_pictures" data-aicli-weaker="1" data-aicli-protection="Show pictures in chat" data-aicli-confirm-title="Show pictures in the chat?" data-aicli-confirm-text="The chat then shows the pictures that you gave to the agent. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Show pictures in chat" data-testid="chat-pictures" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_pictures'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_pictures'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-pictures')?>
+                        </dd>
+                        <dt>Show picture files from the workspace folder <?=aicli_help_btn('chat-picture-files', 'Show picture files from the workspace folder')?></dt>
+                        <dd>
+                            <select name="chat_picture_files" data-aicli-weaker="1" data-aicli-protection="Show picture files from the workspace folder" data-aicli-confirm-title="Show picture files from the workspace folder?" data-aicli-confirm-text="The chat then reads picture files inside the workspace folder, when an agent records only the file name. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Show picture files from the workspace folder" data-testid="chat-picture-files" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_picture_files'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_picture_files'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-picture-files')?>
+                        </dd>
+                        <dt>Show pictures that the agent read or made <?=aicli_help_btn('chat-agent-pictures', 'Show pictures that the agent read or made')?></dt>
+                        <dd>
+                            <select name="chat_agent_pictures" data-aicli-weaker="1" data-aicli-protection="Show pictures that the agent read or made" data-aicli-confirm-title="Show pictures that the agent read or made?" data-aicli-confirm-text="Such a picture can show a password. The plugin cannot find text inside a picture. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Show pictures that the agent read or made" data-testid="chat-agent-pictures" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_agent_pictures'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_agent_pictures'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-agent-pictures')?>
+                        </dd>
+                        <dt>Answer questions of the agent from chat <?=aicli_help_btn('chat-question-answers', 'Answer questions of the agent from chat')?></dt>
+                        <dd>
+                            <select name="chat_question_answers" data-aicli-weaker="1" data-aicli-protection="Answer questions of the agent from chat" data-aicli-confirm-title="Answer questions of the agent from the chat?" data-aicli-confirm-text="The chat then shows a question of the agent with its choices, and sends your answer. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Answer questions of the agent from chat" data-testid="chat-question-answers" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_question_answers'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_question_answers'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-question-answers')?>
+                        </dd>
+                        <dt>Add pictures and files from chat <?=aicli_help_btn('chat-allow-files', 'Add pictures and files from chat')?></dt>
+                        <dd>
+                            <select name="chat_allow_files" data-aicli-weaker="1" data-aicli-protection="Add pictures and files from chat" data-aicli-confirm-title="Add pictures and files from the chat?" data-aicli-confirm-text="You can then add pictures and files to a chat message. They are saved in the folder chat-files of the workspace, and the agent can read them. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Add pictures and files from chat" data-testid="chat-allow-files" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_allow_files'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_allow_files'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-allow-files')?>
+                        </dd>
+                        <dt>Remove files sent from chat after <?=aicli_help_btn('chat-files-keep-days', 'Remove files sent from chat after')?></dt>
+                        <dd>
+                            <select name="chat_files_keep_days" data-aicli-weaker="30,90,365" data-aicli-protection="Remove files sent from chat after" data-aicli-confirm-title="Remove files sent from the chat after {label}?" data-aicli-confirm-text="The files are deleted from the server and cannot come back." data-aicli-confirm-button="Remove after {label}" aria-label="Remove files sent from chat after" data-testid="chat-files-keep-days" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_files_keep_days'] ?? '0', "0", _('Never (default)'))?>
+                                <?=mk_option($config['chat_files_keep_days'] ?? '0', "30", _('30 days'))?>
+                                <?=mk_option($config['chat_files_keep_days'] ?? '0', "90", _('90 days'))?>
+                                <?=mk_option($config['chat_files_keep_days'] ?? '0', "365", _('1 year'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-files-keep-days')?>
                         </dd>
                         <dt>Chat engine <?=aicli_help_btn('chat-engine-default', 'Chat engine')?></dt>
                         <dd>
@@ -1278,7 +1336,16 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('relay-dm-mode')?>
                             <label for="aicli-relay-dm-act-custom" style="display:block; margin-top:8px;">Act mode notice text</label>
                             <textarea id="aicli-relay-dm-act-custom" aria-label="Act mode notice text" data-testid="relay-dm-act-custom" rows="3" maxlength="300" style="width:100%; margin-top:4px;" onchange="aicliRelayDmChanged()"><?=htmlspecialchars((string)($config['relay_dm_act_custom'] ?? \AICliAgents\Services\RelayNoticeWording::DEFAULT_DM_ACT_CUSTOM), ENT_QUOTES)?></textarea>
-                            <div style="font-size:11px; opacity:.75; margin-top:3px;">Use {what} and {command}. Keep one line. End with at least 8 plain characters after the last placeholder. This text is used in Act if it fits mode.</div>
+                            <div style="font-size:11px; opacity:.75; margin-top:3px;">Use {what} and {command}. Keep one line. End with at least 8 plain characters after the last placeholder. {what} holds a sentence such as "A message from media-library is waiting". It holds the name of the sender, never the words of the message. This text is used in Act if it fits mode.</div>
+                        </dd>
+
+                        <dt>Relay messages when the agent works <?=aicli_help_btn('relay-send-mode', 'Relay messages when the agent works')?></dt>
+                        <dd>
+                            <select name="relay_send_mode" data-aicli-weaker="now" data-aicli-protection="Relay messages when the agent works" data-aicli-confirm-title="Send Relay notices at once?" data-aicli-confirm-text="The short notice about a Relay message then goes to the agent at once, also while it works. The agent reads it at its next step. This applies at once." data-aicli-confirm-button="Send at once" aria-label="Relay messages when the agent works" data-testid="relay-send-mode" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['relay_send_mode'] ?? 'now', "now", _('Send at once (default)'))?>
+                                <?=mk_option($config['relay_send_mode'] ?? 'now', "wait", _('Wait until the agent is ready'))?>
+                            </select>
+                            <?=aicli_help_panel('relay-send-mode')?>
                         </dd>
 
                         <dt>Notice typed into an agent <?=aicli_help_btn('relay-notice-style', 'Notice typed into an agent')?></dt>
@@ -1333,7 +1400,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             if (seq !== window.aicliRelayNoticeSeq) return;
                             if (r.status !== 'ok') { pv.style.color = '#d03b3b'; pv.textContent = r.message || 'This text cannot be used.'; aicliRelayNoticeShow(true); return; }
                             pv.style.color = '';
-                            pv.textContent = 'Actor notice (' + r.words_actor + ' words): ' + r.actor + '\nDirect message notice (Act if it fits, ' + r.words_direct_act + ' words): ' + r.direct_act + '\nDirect message notice (Information only, ' + r.words_direct_data + ' words): ' + r.direct_data;
+                            pv.textContent = 'Actor notice (' + r.words_actor + ' words): ' + r.actor + '\nDirect message notice (Act if it fits, ' + r.words_direct_act + ' words): ' + r.direct_act + '\nDirect message notice from a linked server (Act if it fits): ' + r.direct_act_linked + '\nDirect message notice (Information only, ' + r.words_direct_data + ' words): ' + r.direct_data;
                             autoSaveConfig();
                         }).fail(function () { pv.textContent = 'Could not check the text. Nothing was saved.'; aicliRelayNoticeShow(true); });
                     }
@@ -1356,7 +1423,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 if (seq !== window.aicliRelayNoticeSeq) return;
                                 if (!saved || saved.status !== 'ok') { pv.style.color = '#d03b3b'; pv.textContent = (saved && saved.message) || 'Could not save the direct-message settings.'; aicliRelayNoticeShow(true); return; }
                                 pv.style.color = '';
-                                pv.textContent = 'Actor notice (' + r.words_actor + ' words): ' + r.actor + '\nDirect message notice (Act if it fits, ' + r.words_direct_act + ' words): ' + r.direct_act + '\nDirect message notice (Information only, ' + r.words_direct_data + ' words): ' + r.direct_data;
+                                pv.textContent = 'Actor notice (' + r.words_actor + ' words): ' + r.actor + '\nDirect message notice (Act if it fits, ' + r.words_direct_act + ' words): ' + r.direct_act + '\nDirect message notice from a linked server (Act if it fits): ' + r.direct_act_linked + '\nDirect message notice (Information only, ' + r.words_direct_data + ' words): ' + r.direct_data;
                                 aicliRelayNoticeShow(true);
                             }, 'json').fail(function () { if (seq === window.aicliRelayNoticeSeq) { pv.style.color = '#d03b3b'; pv.textContent = 'Could not save the direct-message settings.'; aicliRelayNoticeShow(true); } });
                         }).fail(function () { if (seq === window.aicliRelayNoticeSeq) { pv.style.color = '#d03b3b'; pv.textContent = 'Could not check the direct-message text. Nothing was saved.'; aicliRelayNoticeShow(true); } });
@@ -1373,7 +1440,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                         $.getJSON('/plugins/unraid-aicliagents/AICliAjax.php?action=relay_get_notice_preview&style=' + encodeURIComponent(st.value) + '&custom=' + encodeURIComponent(tx ? tx.value : '') + '&dm_mode=' + encodeURIComponent(dmMode ? dmMode.value : 'act') + '&dm_custom=' + encodeURIComponent(dmCustom ? dmCustom.value : '') + '&csrf_token=' + csrf, function (r) {
                             if (seq !== window.aicliRelayNoticeSeq) return;
                             var pv = document.getElementById('aicli-relay-notice-preview');
-                            if (pv && r.status === 'ok') pv.textContent = 'Actor notice (' + r.words_actor + ' words): ' + r.actor + '\nDirect message notice (Act if it fits, ' + r.words_direct_act + ' words): ' + r.direct_act + '\nDirect message notice (Information only, ' + r.words_direct_data + ' words): ' + r.direct_data;
+                            if (pv && r.status === 'ok') pv.textContent = 'Actor notice (' + r.words_actor + ' words): ' + r.actor + '\nDirect message notice (Act if it fits, ' + r.words_direct_act + ' words): ' + r.direct_act + '\nDirect message notice from a linked server (Act if it fits): ' + r.direct_act_linked + '\nDirect message notice (Information only, ' + r.words_direct_data + ' words): ' + r.direct_data;
                         });
                     }
                     </script>

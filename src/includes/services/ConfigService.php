@@ -62,13 +62,17 @@ class ConfigService {
 
     /**
      * Check what a person typed in "Extra allowed folders": one folder on each line (only a line break ends a folder). Returns the
-     * folders to keep and one plain message for each entry that was not added.
+     * folders to keep, one plain message for each entry that was not added (notes), and one warning for each entry that was added
+     * inside /boot/config or the webGUI plugin folder (warnings). A warning says "was added"; a refusal says "was not added".
      * @param mixed $raw
-     * @return array{kept:list<string>,notes:list<string>}
+     * @param list<string>|null $stored The folders of the stored list now. A warning comes only for a folder that is not in it.
+     * @return array{kept:list<string>,notes:list<string>,warnings:list<string>}
      */
-    public static function checkExtraAllowedPaths($raw): array {
+    public static function checkExtraAllowedPaths($raw, ?array $stored = null): array {
+        $storedSet = array_flip(array_map(static fn(string $p): string => rtrim($p, '/'), $stored ?? []));
         $kept = [];
         $notes = [];
+        $warnings = [];
         foreach (preg_split('/\r\n|\r|\n/', is_scalar($raw) ? (string)$raw : '') ?: [] as $line) {
             $entry = rtrim(trim($line), '/');
             if (trim($line) === '') continue;
@@ -89,9 +93,17 @@ class ConfigService {
                 $notes[] = "$shown was not added: it is a system folder, a folder above one, or a folder of this plugin.";
             } else {
                 $kept[$entry] = $entry;
+                $real = SecretPaths::resolveReal($entry);
+                $kind = ValidationService::extraBaseWarningKind($entry) ?? ($real !== '' ? ValidationService::extraBaseWarningKind($real) : null);
+                // A warning only for a folder that is not in the stored list yet: a second save of the same list is quiet.
+                if ($kind !== null && !isset($storedSet[$entry])) {
+                    $warnings[$entry] = $kind === 'settings'
+                        ? "$shown was added. It holds the settings of Unraid and of all plugins, also passwords and keys. An agent that works there can read and change them, also the commands that run when the server starts."
+                        : "$shown was added. It holds the program files of the plugins. An agent that works there can change them. The changes are lost when the server restarts.";
+                }
             }
         }
-        return ['kept' => array_values($kept), 'notes' => $notes];
+        return ['kept' => array_values($kept), 'notes' => $notes, 'warnings' => array_values($warnings)];
     }
 
     /**
@@ -273,8 +285,20 @@ class ConfigService {
             'chat_confirm_stop'                    => '1',
             'chat_allow_model'                     => '1',
             'chat_command_level'                   => 'all',
+            // WEB_CHAT_SEND_WHILE_WORKING.md: a chat message goes to the agent at once ('now') or waits until it is ready ('wait').
+            'chat_send_mode'                       => 'now',
+            // WEB_CHAT_SEND_WHILE_WORKING.md R9-R12: a Relay notice goes to a working agent at once ('now') or waits until it is ready ('wait').
+            'relay_send_mode'                      => 'now',
             'chat_confirm_commands'                => '1',
             'chat_claude_events'                   => '1',
+            'chat_pictures'                        => '1',
+            'chat_picture_files'                   => '1',
+            'chat_agent_pictures'                  => '1',
+            // WEB_CHAT_QUESTIONS.md and WEB_CHAT_ADD_MENU.md: answers to questions and files from the chat are On by default.
+            // Files sent from the chat stay until a person removes them: 0 = never, or 30, 90 or 365 days.
+            'chat_question_answers'                => '1',
+            'chat_allow_files'                     => '1',
+            'chat_files_keep_days'                 => '0',
             'chat_engine_default'                  => 'terminal',
             // HUB_SECRET_LAUNCHER.md (#1126): a Config Hub server that uses a vault secret starts through the plugin launcher, so the
             // secret is not written into the shared agent files. A person turns it off on Settings only.
@@ -876,17 +900,26 @@ class ConfigService {
         // R18: each protection default posts only 1 or 0 (a missing value keeps the stored one).
         foreach (\AICliAgents\Services\GuardPolicy::serverKeys() as $guardKey) {
             // The chat allowances read as On only for exactly '1' (just below); the generic rule would turn a bad value into On.
-            if (in_array($guardKey, ['chat_allow_stop', 'chat_allow_model', 'chat_claude_events'], true)) continue;
+            if (in_array($guardKey, ['chat_allow_stop', 'chat_allow_model', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_question_answers', 'chat_allow_files'], true)) continue;
             if (array_key_exists($guardKey, $newConfig)) $newConfig[$guardKey] = ((string)$newConfig[$guardKey] === '0') ? '0' : '1';
         }
         // WEB_CHAT_VIEW.md wave 2 (#1405): an allowance is On only for exactly '1' (a bad value fails closed); the level and the
         // engine take only their listed values. A restore and the Settings form both pass here before saveConfig() runs its own copy.
-        foreach (['chat_allow_stop', 'chat_allow_model', 'chat_claude_events'] as $chatAllow) {
+        foreach (['chat_allow_stop', 'chat_allow_model', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_question_answers', 'chat_allow_files'] as $chatAllow) {
             if (array_key_exists($chatAllow, $newConfig)) $newConfig[$chatAllow] = ((string)$newConfig[$chatAllow] === '1') ? '1' : '0';
         }
+        // WEB_CHAT_ADD_MENU.md: the days to keep sent files are 0 (never), 30, 90 or 365. Anything else is 0.
+        if (array_key_exists('chat_files_keep_days', $newConfig)) $newConfig['chat_files_keep_days'] = (!is_array($newConfig['chat_files_keep_days']) && in_array((string)$newConfig['chat_files_keep_days'], ['30', '90', '365'], true)) ? (string)$newConfig['chat_files_keep_days'] : '0';
         if (array_key_exists('chat_command_level', $newConfig)) {
             $chatLevel = is_array($newConfig['chat_command_level']) ? '' : strtolower(trim((string)$newConfig['chat_command_level']));
             $newConfig['chat_command_level'] = in_array($chatLevel, ['all', 'safe', 'none'], true) ? $chatLevel : 'safe';
+        }
+        // WEB_CHAT_SEND_WHILE_WORKING.md: only 'now' or 'wait'. A bad value keeps the safe side (wait).
+        if (array_key_exists('chat_send_mode', $newConfig)) {
+            $newConfig['chat_send_mode'] = (!is_array($newConfig['chat_send_mode']) && strtolower(trim((string)$newConfig['chat_send_mode'])) === 'now') ? 'now' : 'wait';
+        }
+        if (array_key_exists('relay_send_mode', $newConfig)) {
+            $newConfig['relay_send_mode'] = (!is_array($newConfig['relay_send_mode']) && strtolower(trim((string)$newConfig['relay_send_mode'])) === 'now') ? 'now' : 'wait';
         }
         if (array_key_exists('chat_engine_default', $newConfig)) {
             $newConfig['chat_engine_default'] = (!is_array($newConfig['chat_engine_default']) && strtolower(trim((string)$newConfig['chat_engine_default'])) === 'acp') ? 'acp' : 'terminal';
@@ -1053,9 +1086,10 @@ class ConfigService {
             $newConfig['chat_permission_answers'] = ((string)$newConfig['chat_permission_answers'] === '1') ? '1' : '0';
         }
         // WEB_CHAT_VIEW.md wave 2 (#1405): an allowance reads as On only for exactly '1'. A bad level or engine keeps the safe value.
-        foreach (['chat_allow_stop', 'chat_allow_model', 'chat_claude_events'] as $chatFlag) {
+        foreach (['chat_allow_stop', 'chat_allow_model', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_question_answers', 'chat_allow_files'] as $chatFlag) {
             if (array_key_exists($chatFlag, $newConfig)) $newConfig[$chatFlag] = ((string)$newConfig[$chatFlag] === '1') ? '1' : '0';
         }
+        if (array_key_exists('chat_files_keep_days', $newConfig)) $newConfig['chat_files_keep_days'] = (!is_array($newConfig['chat_files_keep_days']) && in_array((string)$newConfig['chat_files_keep_days'], ['30', '90', '365'], true)) ? (string)$newConfig['chat_files_keep_days'] : '0';
         // A confirm is the stricter side when On: a bad value keeps the confirm On.
         foreach (['chat_confirm_stop', 'chat_confirm_commands'] as $chatConfirm) {
             if (array_key_exists($chatConfirm, $newConfig)) $newConfig[$chatConfirm] = ((string)$newConfig[$chatConfirm] === '0') ? '0' : '1';
@@ -1063,6 +1097,12 @@ class ConfigService {
         if (array_key_exists('chat_command_level', $newConfig)) {
             $level = strtolower(trim((string)$newConfig['chat_command_level']));
             $newConfig['chat_command_level'] = in_array($level, ['all', 'safe', 'none'], true) ? $level : 'safe';
+        }
+        if (array_key_exists('chat_send_mode', $newConfig)) {
+            $newConfig['chat_send_mode'] = (!is_array($newConfig['chat_send_mode']) && strtolower(trim((string)$newConfig['chat_send_mode'])) === 'now') ? 'now' : 'wait';
+        }
+        if (array_key_exists('relay_send_mode', $newConfig)) {
+            $newConfig['relay_send_mode'] = (!is_array($newConfig['relay_send_mode']) && strtolower(trim((string)$newConfig['relay_send_mode'])) === 'now') ? 'now' : 'wait';
         }
         if (array_key_exists('chat_engine_default', $newConfig)) {
             $newConfig['chat_engine_default'] = strtolower(trim((string)$newConfig['chat_engine_default'])) === 'acp' ? 'acp' : 'terminal';
@@ -3582,7 +3622,7 @@ class ConfigService {
      * by where it came from. Additive only in this slice: the record says it; no rule reads it yet.
      */
     public const BINDING_CONFIDENCE = ['native-api' => 'high', 'hook' => 'high', 'person' => 'high', 'moved' => 'high',
-        'screen' => 'medium', 'disk-guess' => 'low', 'unknown' => 'low'];
+        'screen' => 'medium', 'launch' => 'medium', 'disk-guess' => 'low', 'unknown' => 'low'];
 
     /**
      * #1116: the v2 fields of a workspace's binding record, from the previous record and this save.
@@ -3676,6 +3716,25 @@ class ConfigService {
         $chatId = \AICliAgents\Handlers\TerminalHandler::discoverLatestSessionId($agentId, $path, null, $since);
         if ($chatId === null || $chatId === '') return false;
         return self::saveDiskFallbackResumeId($path, $agentId, $chatId, $sessionId);
+    }
+
+    /**
+     * #1486: the start opens a conversation again. When the link of the workspace names another agent, or there is none, that
+     * conversation becomes the link, so the chat works at once after a change of the agent. A link of the same agent is not touched.
+     */
+    public static function linkResumedConversation(string $sessionId, string $agentId, string $path, ?string $chatId): bool {
+        if ($path === '' || preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId) !== 1) return false;
+        if (!self::launchLinkWanted(self::readResumeJson(self::getSessionResumeFilePath($sessionId)), $agentId, $chatId)) return false;
+        // The conversation must still be there: true only when the store of the agent says so.
+        if (self::conversationExistsOnDisk($agentId, (string)$chatId, $path) !== true) return false;
+        return (bool)self::saveResumeId($path, $agentId, $chatId, $sessionId, 'launch');
+    }
+
+    /** Pure: does the start save the conversation that it opens again as the link of the workspace? @param array<string,mixed>|null $saved */
+    public static function launchLinkWanted(?array $saved, string $agentId, ?string $chatId): bool {
+        if (!in_array($agentId, WorkspaceBindingService::LIVE_LINK_AGENTS, true)) return false;
+        if ($chatId === null || in_array($chatId, ['auto', '_fresh_'], true) || preg_match('/^[A-Za-z0-9_.:-]{1,200}$/D', $chatId) !== 1) return false;
+        return $saved === null || (string)($saved['agent'] ?? '') !== $agentId;
     }
 
     public static function saveDiskFallbackResumeId($path, $agentId, $chatId, ?string $sessionId = null): bool {
@@ -3978,6 +4037,26 @@ class ConfigService {
         return $tag . ($reason !== '' ? '[Scheduled: ' . $reason . '] ' : '') . ($ownMessage ? $message : TmuxService::CONTINUE_PROMPT);
     }
 
+    /**
+     * The subject of the record for the text that scheduledContinueText() types: a planned message of a person, or of an agent
+     * with the name of that agent. The reason of the entry is the one fact.
+     *
+     * @param array<string,mixed> $entry
+     * @return array<string,mixed>
+     */
+    public static function scheduledContinueAbout(array $entry): array
+    {
+        $reason = trim((string)($entry['reason'] ?? ''));
+        $facts = $reason !== '' ? ['reason' => $reason] : [];
+        // The wake-up of the usage-limit feature always has a reason, but it is the plugin that asks the agent to continue.
+        if ((string)($entry['source'] ?? 'user') === 'quota-detect') return TmuxService::noticeAboutFor('continue', $facts + ['cause' => 'limit']);
+        if ((string)($entry['source'] ?? 'user') === 'agent') {
+            $name = AgentChangeGuard::senderName((string)($entry['createdBy'] ?? ''));
+            return TmuxService::noticeAboutFor('planned_agent', $facts, $name !== '' ? [['name' => $name, 'server' => '', 'remote' => false]] : []);
+        }
+        return TmuxService::noticeAboutFor('planned_person', $facts);
+    }
+
     /** How long a writer waits for the scheduled-continue lock before it goes on without it. */
     private const SCHEDULED_CONTINUE_LOCK_WAIT_S = 2.0;
 
@@ -4064,7 +4143,51 @@ class ConfigService {
         });
         if ($failure !== null) { $error = $failure; return null; }
         if (!$ok) { $error = 'Write failed.'; return null; }
+        if (in_array($source, ['user', 'agent'], true) && trim((string)($entry['message'] ?? '')) !== '') self::notePlannedText($sessionId, (string)$entry['message']);
         return $id;
+    }
+
+    /** Where the plugin keeps the hashes of the planned messages that it saved, for the chat page (AgentNoticeReader). */
+    private static function plannedTextsPath(): string
+    {
+        return self::getUserStatePath() . '/scheduled_continue_texts.json';
+    }
+
+    /**
+     * Remember that the plugin saved this planned message for this workspace. Only a hash is kept (the newest 50 for each workspace).
+     * A plan that was used and removed stays known, so the chat page can still show its typed text as a plan.
+     */
+    private static function notePlannedText(string $sessionId, string $message): void
+    {
+        try {
+            $file = self::plannedTextsPath();
+            $all = is_file($file) ? json_decode((string)@file_get_contents($file), true) : [];
+            $all = is_array($all) ? $all : [];
+            $list = is_array($all[$sessionId] ?? null) ? $all[$sessionId] : [];
+            $hash = AgentNoticeLog::hashOf($message);
+            $list = array_values(array_filter($list, static fn($h): bool => $h !== $hash));
+            $list[] = $hash;
+            $all[$sessionId] = array_slice($list, -50);
+            AtomicWriteService::writeJson($file, $all);
+        } catch (\Throwable $e) {
+            // A help for the chat page only.
+        }
+    }
+
+    /** Did the plugin save this text as a planned message of this workspace (a plan that is set now, or one that was used before)? */
+    public static function plannedTextKnown(string $sessionId, string $text): bool
+    {
+        try {
+            $hash = AgentNoticeLog::hashOf($text);
+            foreach (self::getScheduledContinues($sessionId) as $e) {
+                if (in_array((string)($e['source'] ?? 'user'), ['user', 'agent'], true) && AgentNoticeLog::hashOf((string)($e['message'] ?? '')) === $hash) return true;
+            }
+            $file = self::plannedTextsPath();
+            $all = is_file($file) ? json_decode((string)@file_get_contents($file), true) : [];
+            return is_array($all) && is_array($all[$sessionId] ?? null) && in_array($hash, $all[$sessionId], true);
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 
     /** Add one entry. Kept for the callers that need only a yes or no. */

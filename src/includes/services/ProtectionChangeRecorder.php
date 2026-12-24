@@ -40,8 +40,16 @@ final class ProtectionChangeRecorder {
         'chat_confirm_stop'             => 'Confirm Stop in chat',
         'chat_allow_model'              => 'Allow model change from chat',
         'chat_command_level'            => 'Slash commands from chat',
+        'chat_send_mode'                => 'When the agent works',
+        'relay_send_mode'               => 'Relay messages when the agent works',
         'chat_confirm_commands'         => 'Confirm commands that clear or end a conversation',
         'chat_claude_events'            => 'Live activity from Claude Code hooks',
+        'chat_pictures'                 => 'Show pictures in chat',
+        'chat_picture_files'            => 'Show picture files from the workspace folder',
+        'chat_agent_pictures'           => 'Show pictures that the agent read or made',
+        'chat_question_answers'         => 'Answer questions of the agent from chat',
+        'chat_allow_files'              => 'Add pictures and files from chat',
+        'chat_files_keep_days'          => 'Remove files sent from chat after',
         'chat_engine_default'           => 'Chat engine',
         'hub_secret_launcher'           => 'Keep Config Hub secrets out of shared agent files',
         'guard_allow_git_index'         => 'Allow git index reads through the guard',
@@ -250,6 +258,9 @@ final class ProtectionChangeRecorder {
         'quota_injection_hold' => ['0' => 'Off', '1' => 'On'],
         'spawn_command_level' => HelperCommandLevel::WORDS,
         'chat_command_level' => ['all' => 'All', 'safe' => 'Safe commands only', 'none' => 'None'],
+        'chat_send_mode' => ['now' => 'Send at once', 'wait' => 'Wait until the agent is ready'],
+        'relay_send_mode' => ['now' => 'Send at once', 'wait' => 'Wait until the agent is ready'],
+        'chat_files_keep_days' => ['0' => 'Never', '30' => '30 days', '90' => '90 days', '365' => '1 year'],
         'chat_engine_default' => ['terminal' => 'Terminal', 'acp' => 'Chat mode (ACP)'],
         'codex_tool_questions' => ['changes' => 'For changes only', 'always' => 'Always', 'never' => 'Never'],
         'approval_max_open_per_workspace' => ['0' => 'No limit'],
@@ -375,7 +386,7 @@ final class ProtectionChangeRecorder {
     }
 
     private static function isFlag(string $key): bool {
-        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|hub_secret_launcher|chat_permission_answers|chat_(allow_stop|confirm_stop|allow_model|confirm_commands|claude_events)|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|auto_update_script_agents|notice_push_approvals|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
+        return (bool)preg_match('/(_enabled|_notify_routine|_allow_unattended|_allow_prod_secrets|_on_restart|_sampling_enabled)$|^(run_stray_sweep|shfs_guard|guard_.*|hub_secret_launcher|chat_permission_answers|chat_(allow_stop|confirm_stop|allow_model|confirm_commands|claude_events|pictures|picture_files|agent_pictures|question_answers|allow_files)|secret_(mcp_only|snapshot_redaction|live_sweep)|keep_previous_version|screen_read_default|screen_type_default|spawn_allow_nested|confirm_close_busy|auto_update_script_agents|notice_push_approvals|codex_remote_(show|share|restrict|ip_pin))$/D', $key);
     }
 
     /** @return array{who:string,by:array<string,string>} */

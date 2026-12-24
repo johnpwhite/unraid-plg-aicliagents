@@ -383,7 +383,8 @@
         var m = a.meta || {};
         var p = secretPurpose(a);
         var h = '<div class="card" data-testid="secret-card">'
-            + '<div class="c-name" data-testid="secret-headline">' + esc(secretHeadline(a)) + '</div>'
+            // The row above the card has the same words as its title: say them once.
+            + (secretHeadline(a) === String(a.label || '') ? '' : '<div class="c-name" data-testid="secret-headline">' + esc(secretHeadline(a)) + '</div>')
             + '<div class="c-path c-secretname" data-testid="secret-name">' + esc(secretName(a)) + '</div>';
         var chips = '';
         if (m.readOnly === true && p !== 'remove') chips += '<span class="c-chip">read-only is enough</span> ';
@@ -1371,7 +1372,8 @@
             }
             // A reply that is not OK must show in the row. The person pressed a button
             // (often Approve on a destructive change) and has to know what happened.
-            var isDeliver = action === 'deliver_relay_waiting';
+            var isSendNow = action === 'send_relay_now';
+            var isDeliver = action === 'deliver_relay_waiting' || isSendNow;
             var isDismiss = action === 'dismiss_activity';
             if (isDismiss) {
                 // #1274: hide the row at the click. It comes back only if the server refuses.
@@ -1383,7 +1385,7 @@
                 if (isDismiss) { delete self._dismissing[opId]; self._emit(); }
                 if (unreadable) {
                     self._relayNote[opId] = isDeliver
-                        ? 'Could not reach the server — nothing was injected.'
+                        ? (isSendNow ? 'Could not reach the server. Nothing was sent.' : 'Could not reach the server — nothing was injected.')
                         : 'Could not reach the server.';
                 } else {
                     var m = (res && typeof res.message === 'string') ? res.message.trim() : '';
@@ -1414,8 +1416,8 @@
                     // instead of leaving an unchanged pill to be read as failure.
                     if (isDeliver) {
                         self._relayNote[opId] = res.delivered
-                            ? 'Injected into the session.'
-                            : (res.message || 'Nothing was injected.');
+                            ? (isSendNow ? 'Sent.' : 'Injected into the session.')
+                            : (res.message || (isSendNow ? 'Nothing was sent.' : 'Nothing was injected.'));
                     } else {
                         delete self._relayNote[opId];
                         window.dispatchEvent(new Event('aicli-background-jobs-refresh'));
@@ -2179,7 +2181,12 @@
             if (relayWaiting) {
                 var session = (a.meta && a.meta.sessionId) || '';
                 var ws = a.workspace || (a.meta && a.meta.workspace) || '';
-                if (this._relayArmed[a.opId] && (a.reasonCode === 'own-notice-unsent' || a.reasonCode === 'own-notice-stuck')) {
+                if (a.action === 'send_now' && a.reasonCode !== 'own-notice-unsent' && a.reasonCode !== 'own-notice-stuck') {
+                    // WEB_CHAT_SEND_WHILE_WORKING.md R13: the message waits only because the agent works and you chose to wait. One tap sends it.
+                    // The server decides this (the entry says action: send_now) and checks again at the tap. Open workspace stays in the menu.
+                    primary.push(D('send_relay_now', 'Send now', 'Sends the message to the agent now, while it works. The agent reads it at its next step. A question or a menu on the screen stops it.', 'deliver'));
+                    menu.push(D('goto_relay_workspace', 'Open workspace', 'Opens ' + (ws ? 'the workspace "' + ws + '"' : 'this workspace') + ' so you can see what the agent is doing. Nothing is sent.', '', { session: session }));
+                } else if (this._relayArmed[a.opId] && (a.reasonCode === 'own-notice-unsent' || a.reasonCode === 'own-notice-stuck')) {
                     // #320: the notice is already typed in the agent's input box. The
                     // server presses Enter only for this case, so say exactly that.
                     primary.push(D('deliver_relay_waiting', 'Press Enter', 'The notice is already typed in the agent\'s input box. This presses Enter only. Nothing is typed again.', 'deliver'));

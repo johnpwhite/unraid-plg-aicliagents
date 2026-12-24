@@ -184,9 +184,9 @@ final class Opencode2ServerClient
      * @param array{port:int,password:string} $server
      * @return ?array{status:int,body:string,json:?array}
      */
-    public static function get(array $server, string $path): ?array
+    public static function get(array $server, string $path, ?int $timeout = null): ?array
     {
-        return self::request('GET', $server, $path, null);
+        return self::request('GET', $server, $path, null, $timeout);
     }
 
     /**
@@ -202,10 +202,20 @@ final class Opencode2ServerClient
     }
 
     /**
+     * One DELETE with no body. Null when the server gave no answer.
+     * @param array{port:int,password:string} $server
+     * @return ?array{status:int,body:string,json:?array}
+     */
+    public static function delete(array $server, string $path): ?array
+    {
+        return self::request('DELETE', $server, $path, null);
+    }
+
+    /**
      * The raw transport: one request on the loopback port with the basic login. Returns the status and the body, or null.
      * @return ?array{status:int,body:string}
      */
-    public static function fetch(string $method, int $port, string $password, string $path, ?string $body): ?array
+    public static function fetch(string $method, int $port, string $password, string $path, ?string $body, ?int $timeout = null): ?array
     {
         if (is_callable(self::$transport)) {
             $r = call_user_func(self::$transport, $method, $port, $password, $path, $body);
@@ -213,7 +223,7 @@ final class Opencode2ServerClient
         }
         $header = 'Authorization: Basic ' . base64_encode('opencode:' . $password);
         if ($body !== null) $header .= "\r\nContent-Type: application/json";
-        $opts = ['method' => $method, 'timeout' => self::TIMEOUT, 'ignore_errors' => true, 'header' => $header];
+        $opts = ['method' => $method, 'timeout' => $timeout ?? self::TIMEOUT, 'ignore_errors' => true, 'header' => $header];
         if ($body !== null) $opts['content'] = $body;
         $ctx = stream_context_create(['http' => $opts]);
         // A stream keeps the answer headers in its metadata, so no magic variable is needed.
@@ -229,6 +239,135 @@ final class Opencode2ServerClient
             if (preg_match('#^HTTP/\S+\s+(\d{3})#', (string)$line, $m) === 1) $status = (int)$m[1];
         }
         return ['status' => $status, 'body' => $text];
+    }
+
+    /** @var array<string,bool> the answer of promptRoute() for each server process (pid and port), kept for this PHP process */
+    private static array $promptRouteCache = [];
+
+    /** Forget the kept answers (tests, and a server that was replaced). */
+    public static function resetPromptRouteCache(): void
+    {
+        self::$promptRouteCache = [];
+        if (self::$promptRouteFileForTests !== null && is_file(self::$promptRouteFileForTests)) @unlink(self::$promptRouteFileForTests);
+    }
+
+    /**
+     * Does THIS server describe the prompt route and both delivery values that the plugin sends? The description of the server itself
+     * (DOC_PATHS, an OpenAPI document) decides: no flag file is needed. The answer is kept for each server process. No answer from the
+     * server is not kept, so the next call asks again.
+     * @param array{pid?:int,port:int,password:string} $server
+     */
+    public static function promptRoute(array $server): bool
+    {
+        $key = (int)($server['pid'] ?? 0) . ':' . (int)$server['port'];
+        if (isset(self::$promptRouteCache[$key])) return self::$promptRouteCache[$key];
+        // Each web request is a new PHP process, so the answer is also kept in the state folder (one row for each server pid and port).
+        $file = self::promptRouteFile();
+        $kept = self::readPromptRouteFile($file);
+        if (isset($kept[$key])) return self::$promptRouteCache[$key] = $kept[$key];
+        $doc = null;
+        foreach (self::DOC_PATHS as $path) {
+            $r = self::get($server, $path, self::DOC_TIMEOUT);
+            if ($r !== null && $r['status'] === 200 && is_array($r['json'])) { $doc = $r['json']; break; }
+        }
+        if ($doc === null) return false;
+        $answer = self::docHasPromptRoute($doc);
+        self::$promptRouteCache[$key] = $answer;
+        if ($file !== null) {
+            $kept[$key] = $answer;
+            // Newest rows last; the file never grows past MAX_ROUTE_ROWS rows (a server that restarts gets a new pid).
+            $kept = array_slice($kept, -self::MAX_ROUTE_ROWS, null, true);
+            try { AtomicWriteService::write($file, (string)json_encode($kept), 0600); } catch (\Throwable) { /* the answer is kept in memory */ }
+        }
+        return $answer;
+    }
+
+    /** The time limit of the description request. A server that does not answer in 2 seconds has no route for this request. */
+    public const DOC_TIMEOUT = 2;
+    /** OpenCode 2.6.7 gives its description at /openapi.json (measured); its /doc is a web page for people. Older versions gave the description at /doc. */
+    private const DOC_PATHS = ['/openapi.json', '/doc'];
+    private const MAX_ROUTE_ROWS = 20;
+    private const MAX_ROUTE_BYTES = 4096;
+    /** @var ?string test seam: the file of the kept answers */
+    public static ?string $promptRouteFileForTests = null;
+
+    private static function promptRouteFile(): ?string
+    {
+        if (self::$promptRouteFileForTests !== null) return self::$promptRouteFileForTests;
+        // A test that replaces the transport talks to no real server and must write no real state.
+        if (self::$transport !== null) return null;
+        try {
+            $root = rtrim(SecretPaths::stateRoot(), '/');
+        } catch (\Throwable) {
+            return null;
+        }
+        return $root === '' ? null : $root . '/opencode2-prompt-route.json';
+    }
+
+    /** @return array<string,bool> */
+    private static function readPromptRouteFile(?string $file): array
+    {
+        if ($file === null || is_link($file) || !is_file($file) || (int)@filesize($file) > self::MAX_ROUTE_BYTES) return [];
+        $data = json_decode((string)@file_get_contents($file), true);
+        if (!is_array($data)) return [];
+        $out = [];
+        foreach ($data as $k => $v) {
+            if (is_string($k) && preg_match('/^\d{1,10}:\d{1,5}$/D', $k) === 1 && is_bool($v)) $out[$k] = $v;
+        }
+        return $out;
+    }
+
+    /**
+     * Pure: the OpenAPI document has `POST /api/session/{id}/prompt` and its body names a field `delivery` with the values steer and queue.
+     * @param array<string,mixed> $doc
+     */
+    public static function docHasPromptRoute(array $doc): bool
+    {
+        $paths = is_array($doc['paths'] ?? null) ? $doc['paths'] : [];
+        foreach ($paths as $path => $methods) {
+            if (!is_string($path) || preg_match('#^/api/session/\{[^}/]+\}/prompt$#D', $path) !== 1) continue;
+            $post = is_array($methods) && is_array($methods['post'] ?? null) ? $methods['post'] : null;
+            if ($post === null) continue;
+            $body = $post['requestBody']['content']['application/json']['schema'] ?? null;
+            if (!is_array($body)) continue;
+            $delivery = self::findField(self::resolveRefs($body, $doc, 0), 'delivery', 0);
+            if ($delivery === null) continue;
+            $text = (string)json_encode(self::resolveRefs($delivery, $doc, 0));
+            if (strpos($text, '"steer"') !== false && strpos($text, '"queue"') !== false) return true;
+        }
+        return false;
+    }
+
+    /** @param mixed $node @param array<string,mixed> $doc @return mixed */
+    private static function resolveRefs($node, array $doc, int $depth)
+    {
+        if (!is_array($node) || $depth > 8) return $node;
+        if (isset($node['$ref']) && is_string($node['$ref']) && strpos($node['$ref'], '#/') === 0) {
+            $target = $doc;
+            foreach (explode('/', substr($node['$ref'], 2)) as $part) {
+                $part = str_replace(['~1', '~0'], ['/', '~'], $part);
+                if (!is_array($target) || !array_key_exists($part, $target)) return [];
+                $target = $target[$part];
+            }
+            return self::resolveRefs($target, $doc, $depth + 1);
+        }
+        $out = [];
+        foreach ($node as $k => $v) $out[$k] = self::resolveRefs($v, $doc, $depth + 1);
+        return $out;
+    }
+
+    /** @param mixed $node @return ?array<string,mixed> the schema of the property $name, found in properties, allOf, anyOf or oneOf */
+    private static function findField($node, string $name, int $depth): ?array
+    {
+        if (!is_array($node) || $depth > 8) return null;
+        if (is_array($node['properties'][$name] ?? null)) return $node['properties'][$name];
+        foreach (['allOf', 'anyOf', 'oneOf'] as $group) {
+            foreach (is_array($node[$group] ?? null) ? $node[$group] : [] as $part) {
+                $found = self::findField($part, $name, $depth + 1);
+                if ($found !== null) return $found;
+            }
+        }
+        return null;
     }
 
     /** Whether the write route was proven on this box (flag file in the state folder). False for a missing or broken file. */
@@ -249,9 +388,9 @@ final class Opencode2ServerClient
      * @param array{port:int,password:string} $server
      * @return ?array{status:int,body:string,json:?array}
      */
-    private static function request(string $method, array $server, string $path, ?string $body): ?array
+    private static function request(string $method, array $server, string $path, ?string $body, ?int $timeout = null): ?array
     {
-        $r = self::fetch($method, (int)$server['port'], (string)$server['password'], $path, $body);
+        $r = self::fetch($method, (int)$server['port'], (string)$server['password'], $path, $body, $timeout);
         if ($r === null) return null;
         $json = json_decode($r['body'], true);
         return ['status' => $r['status'], 'body' => $r['body'], 'json' => is_array($json) ? $json : null];

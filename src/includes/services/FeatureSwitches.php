@@ -176,7 +176,7 @@ final class FeatureSwitches {
             'card' => 'workspace-tools', 'cardTitle' => 'Workspace tools', 'help' => 'phone-full-screen',
             'file' => 'includes/ui/ManagerConfigTab.php', 'row' => 'name="phone_full_screen"',
             'actions' => [], 'tools' => [],
-            'desc' => 'Open workspaces in full screen on a phone: a phone opens Chat and Terminal over the Unraid menus. 1 is on (default), 0 is off. The arrows in the top line change it for one phone. Only shows when the chat view is on. Changes only on the Settings page, Workspace tools — an agent cannot change it.'],
+            'desc' => 'Open workspaces in full screen on a phone: a phone opens a workspace over the Unraid menus, with the chat view on or off. 1 is on (default), 0 is off. The Full screen button in the top line changes it for one phone. Changes only on the Settings page, Workspace tools — an agent cannot change it.'],
         'favourites' => ['key' => 'favourites_enabled', 'default' => '1', 'new' => true,
             'label' => 'Favourites', 'title' => 'Keep favourite workspaces',
             'card' => 'workspace-tools', 'cardTitle' => 'Workspace tools', 'help' => 'favourites-enabled',

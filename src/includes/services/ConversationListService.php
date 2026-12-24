@@ -139,7 +139,8 @@ class ConversationListService
                 $row = json_decode($line, true);
                 if (!is_array($row) || ($row['type'] ?? '') !== 'user') continue;
                 $text = self::textOf($row['message']['content'] ?? '');
-                if ($text !== '') return self::clip($text);
+                // A message that the plugin typed (a notice) is no question of the person: a later text gives the title.
+                if ($text !== '' && !AgentNoticeReader::isNoticeText($text)) return self::clip($text);
             }
         } finally {
             fclose($fh);
@@ -180,6 +181,8 @@ class ConversationListService
                     if (!is_array($p)) continue;
                     if (($row['type'] ?? '') === 'event_msg' && ($p['type'] ?? '') === 'user_message') $title = self::textOf($p['message'] ?? '');
                     elseif (($row['type'] ?? '') === 'response_item' && ($p['type'] ?? '') === 'message' && ($p['role'] ?? '') === 'user') $title = self::textOf($p['content'] ?? '');
+                    // A message that the plugin typed (a notice) is no question of the person.
+                    if ($title !== '' && AgentNoticeReader::isNoticeText($title)) $title = '';
                     if ($title !== '') break;
                 }
                 $out[] = ['id' => $id, 'title' => self::clip($title), 'updated' => $mtime];

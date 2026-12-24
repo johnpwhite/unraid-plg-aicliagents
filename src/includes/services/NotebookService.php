@@ -364,7 +364,8 @@ class NotebookService {
                 if (!class_exists('AICliAgents\Services\AdminService', false)) require_once __DIR__ . '/AdminService.php';
                 return AdminService::sendInput($ws, $t, true, false, false, false, '', false, true);   // QUOTA_INJECTION_HOLD.md: queued at a usage limit
             };
-            $r = $send((string)$ctx['workspaceId'], $text);
+            $about = TmuxService::noticeAboutFor('notebook_refresh', ['title' => $title]);
+            $r = TmuxService::asNotice($about, static fn() => $send((string)$ctx['workspaceId'], $text));
             if (isset($r['error'])) return ['error' => (string)$r['error']];
             // NOTEBOOK_COMMENT_DELIVERY.md R6: a busy agent does not lose the request. A quota hold already queued it inside sendInput.
             $queued = !empty($r['queued']);
@@ -372,7 +373,7 @@ class NotebookService {
                 // The text was pasted but Enter was not pressed (pasted_unsent): it is on the input line already, so the drain presses Enter only.
                 $pasted = !empty($r['pasted']);
                 $enq = $seams['enqueue'] ?? static fn(string $ws, string $t, bool $p): bool => NotebookCommentDelivery::enqueueNotice($ws, $t, null, true, $p);
-                $queued = (bool)$enq((string)$ctx['workspaceId'], $text, $pasted);
+                $queued = (bool)TmuxService::asNotice($about, static fn() => $enq((string)$ctx['workspaceId'], $text, $pasted));
             }
             if ($queued) $r['reason'] = 'Queued: the agent gets it when it is free.';
             return [
@@ -2138,10 +2139,11 @@ class NotebookService {
             $t = trim((string)preg_replace('/[\x00-\x1f\x7f]+/', ' ', $title));
             $text = 'A Notebook page was shared with you: "' . mb_substr($t, 0, 120) . '" (it is in your Notebook inbox, id ' . $newId . '). '
                 . 'Your project and the sender project are in the same git repository, so the sender may have new commits. Run "git pull" to get them.';
-            if (self::$relaySink !== null) $r = (self::$relaySink)($from, $to, $text);
+            $about = ['kind' => 'notebook_shared', 'facts' => ['title' => mb_substr($t, 0, 100)]];
+            if (self::$relaySink !== null) $r = (self::$relaySink)($from, $to, $text, $about);
             else {
                 if (!class_exists('AICliAgents\Services\AgentRelayService', false)) require_once __DIR__ . '/AgentRelayService.php';
-                $r = AgentRelayService::directMessage($from, $to, $text);
+                $r = AgentRelayService::directMessageWithAbout($from, $to, $text, $about);
             }
             if (!is_array($r)) return ['sent' => false, 'reason' => 'refused'];
             if (!AgentRelayService::isAccepted($r)) return ['sent' => false, 'reason' => (string)($r['message'] ?? $r['error'] ?? 'refused')];

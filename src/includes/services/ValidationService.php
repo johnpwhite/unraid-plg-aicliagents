@@ -257,15 +257,31 @@ class ValidationService {
      * cannot add a base.
      */
     public static function allowedPathBases(): array {
-        $bases = [
+        $bases = self::fixedPathBases();
+        foreach (self::extraPathBases() as $real) {
+            if (!in_array($real, $bases, true)) $bases[] = $real;
+        }
+        return $bases;
+    }
+
+    /** The bases that always exist: the plugin's flash and state folders and the three home trees. */
+    private static function fixedPathBases(): array {
+        return [
             '/mnt',
             '/home',
             '/root',
             SecretPaths::flashRoot(),
             SecretPaths::stateRoot(),
         ];
-        // "Extra allowed folders" (Config tab, set by a person only): each folder is resolved through links, and a
-        // missing folder or a refused system folder is skipped. A hand-edited config file gets the same check.
+    }
+
+    /**
+     * The real folders of the setting "Extra allowed folders" (Config tab, set by a person only): each folder is resolved through links,
+     * and a missing folder or a refused folder is skipped. A hand-edited config file gets the same check.
+     * @return list<string>
+     */
+    private static function extraPathBases(): array {
+        $out = [];
         try {
             $setting = (string)(ConfigService::getConfig()['extra_allowed_paths'] ?? '');
         } catch (\Throwable $e) {
@@ -275,9 +291,101 @@ class ValidationService {
             $extra = trim($extra);
             if ($extra === '' || $extra[0] !== '/' || self::containsNulByte($extra)) continue;
             $real = realpath($extra);
-            if ($real !== false && is_dir($real) && !self::isRefusedExtraBase($real) && !in_array($real, $bases, true)) $bases[] = $real;
+            if ($real !== false && is_dir($real) && !self::isRefusedExtraBase($real) && !in_array($real, $out, true)) $out[] = $real;
         }
-        return $bases;
+        return $out;
+    }
+
+    /**
+     * THE use-time check of every reader of the allowed bases (validatePath, validateIntendedPath, the folder picker).
+     * $resolved is a real path. It is allowed when a fixed base holds it. A path that only an extra folder holds is also
+     * refused when it is, or is below, one of the plugin's own folders (see isOwnPluginPath).
+     */
+    private static function resolvedPathIsAllowed(string $resolved, ?array $override = null): bool {
+        $hold = static fn(string $base): bool => $resolved === $base || strpos($resolved, $base . '/') === 0;
+        if ($override !== null) {
+            foreach ($override as $base) if ($hold($base)) return true;
+            return false;
+        }
+        foreach (self::fixedPathBases() as $base) if ($hold($base)) return true;
+        foreach (self::extraPathBases() as $base) {
+            if ($hold($base)) return !self::isOwnPluginPath($resolved);
+        }
+        return false;
+    }
+
+    /** @var list<string>|null Test only: replaces the two approved trees. */
+    public static ?array $extraAllowedTreesForTests = null;
+    /** @var string|null Test only: replaces the installed code folder of the plugin. */
+    public static ?string $pluginCodeDirForTests = null;
+    /** @var string|null Test only: replaces the plugin's flash folder. */
+    public static ?string $pluginFlashDirForTests = null;
+
+    /** The installed code folder of the plugin in the webGUI. */
+    public const PLUGIN_CODE_DIR = '/usr/local/emhttp/plugins/unraid-aicliagents';
+
+    /**
+     * The only trees where an extra allowed folder may sit in a place that the sub-agent limits refuse. A person may add them.
+     * @return list<string>
+     */
+    public static function extraAllowedTrees(): array {
+        return self::$extraAllowedTreesForTests ?? ['/boot/config', '/usr/local/emhttp/plugins'];
+    }
+
+    /**
+     * The plugin's own folders, each as written and with its real path: the flash folder (settings and secrets), the state
+     * folder and the installed code folder.
+     * @return list<string>
+     */
+    private static function ownPluginFolders(): array {
+        $roots = [
+            SecretPaths::flashRoot(), SecretPaths::liveFlashRoot(), SecretPaths::stateRoot(), SecretPaths::liveStateRoot(),
+            self::$pluginCodeDirForTests ?? self::PLUGIN_CODE_DIR,
+        ];
+        if (self::$pluginFlashDirForTests !== null) $roots[] = self::$pluginFlashDirForTests;
+        $out = [];
+        foreach ($roots as $root) {
+            $root = rtrim($root, '/');
+            if ($root === '') continue;
+            $out[] = $root;
+            $real = SecretPaths::resolveReal($root);
+            if ($real !== '' && $real !== $root) $out[] = $real;
+        }
+        return array_values(array_unique($out));
+    }
+
+    /** True when the path is, or is below, an own folder of the plugin (the path as written and its real path). */
+    private static function isOwnPluginPath(string $path): bool {
+        $candidates = [rtrim($path, '/')];
+        $real = SecretPaths::resolveReal($candidates[0]);
+        if ($real !== '' && $real !== $candidates[0]) $candidates[] = $real;
+        foreach (self::ownPluginFolders() as $own) {
+            foreach ($candidates as $p) {
+                if ($p === $own || strpos($p, $own . '/') === 0) return true;
+                // /boot is a vfat disk: its names ignore letter case, so Unraid-AICliAgents is the same folder.
+                if (strncmp($own, '/boot/', 6) === 0 && (strcasecmp($p, $own) === 0 || strncasecmp($p, $own . '/', strlen($own) + 1) === 0)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when the path is, or is below, one of the two approved trees. */
+    private static function isInExtraAllowedTree(string $path): bool {
+        foreach (self::extraAllowedTrees() as $tree) {
+            $tree = rtrim($tree, '/');
+            if ($path === $tree || strpos($path, $tree . '/') === 0) return true;
+        }
+        return false;
+    }
+
+    /** The warning kind for a path in one of the approved trees: 'settings' (the first tree, /boot/config), 'programs' (the second), or null. */
+    public static function extraBaseWarningKind(string $path): ?string {
+        $path = rtrim($path, '/');
+        foreach (array_values(self::extraAllowedTrees()) as $i => $tree) {
+            $tree = rtrim($tree, '/');
+            if ($path === $tree || strpos($path, $tree . '/') === 0) return $i === 0 ? 'settings' : 'programs';
+        }
+        return null;
     }
 
     /** System folders that can never be an extra allowed folder: each folder here with all that is below it (and "/" itself). */
@@ -314,6 +422,11 @@ class ValidationService {
         $trees = self::refusedTrees();
         foreach ($candidates as $p) {
             if ($p === '' || $p === '/' || $p === '/tmp') return true;
+            // The two approved trees: accepted, except the plugin's own folders (checked again at use time).
+            if (self::isInExtraAllowedTree($p)) {
+                if (self::isOwnPluginPath($p)) return true;
+                continue;
+            }
             foreach ($trees as $tree) {
                 // Equal, inside, or above the tree.
                 if ($p === $tree || strpos($p, $tree . '/') === 0 || strpos($tree . '/', $p . '/') === 0) return true;
@@ -356,15 +469,8 @@ class ValidationService {
             $resolved = $parent . '/' . basename($path);
         }
 
-        $bases = $allowedBases ?? self::allowedPathBases();
-        foreach ($bases as $base) {
-            // Match exact path or path with trailing separator (prevents /mnt/users matching /mnt/user)
-            if ($resolved === $base || strpos($resolved, $base . '/') === 0) {
-                return $resolved;
-            }
-        }
-
-        return false;
+        // Match exact path or path with trailing separator (prevents /mnt/users matching /mnt/user)
+        return self::resolvedPathIsAllowed($resolved, $allowedBases) ? $resolved : false;
     }
 
     /**
@@ -455,12 +561,7 @@ class ValidationService {
             return false;
         }
         $intended = $baseReal . (empty($tail) ? '' : '/' . implode('/', array_reverse($tail)));
-        foreach (self::allowedPathBases() as $base) {
-            if ($intended === $base || strpos($intended, $base . '/') === 0) {
-                return $intended;
-            }
-        }
-        return false;
+        return self::resolvedPathIsAllowed($intended) ? $intended : false;
     }
 
     /**

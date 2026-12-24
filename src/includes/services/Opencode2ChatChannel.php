@@ -3,14 +3,14 @@
  * <module_context>
  *     <name>Opencode2ChatChannel</name>
  *     <description>The ChatChannel of an OpenCode 2 workspace (docs/specs/WEB_CHAT_VIEW.md, package W2-4, Forgejo #1405). Stop posts the
- *     interrupt route of the workspace's own loopback server. Send posts the prompt route with delivery "queue" and confirms the item
- *     in the session inbox. The model is read from the footer of the terminal screen, and a change runs the plugin's model-list flow.
+ *     interrupt route of the workspace's own loopback server. Send posts the prompt route with its own message id (delivery "steer" while the agent works, else "queue") and
+ *     confirms the item in the session inbox or the messages. The model is read from the footer of the terminal screen, and a change runs the plugin's model-list flow.
  *     The activity has no event source of its own: the plugin already reads the server's active-session list in the screen gate.</description>
  *     <dependencies>Opencode2ServerClient (finder, HTTP, verified-route flag), ScreenChatChannel (fallback for Stop), Opencode2ModelState,
  *     SpawnService (screenOf, switchOpencode2Model), TmuxService (paneAcceptsInput), PersonPromptQueueService (a queued command item).</dependencies>
- *     <constraints>Each write route is used only when Opencode2ServerClient::routeVerified() says it was proven on this box; until then Stop
- *     uses the screen channel and deliver() says supported:false (the guarded paste). A call that was sent is never followed by another
- *     channel in the same action: a lost answer is "unavailable" or "uncertain". Messages always wait their turn (queue delivery, never the mid-turn kind). Never starts a server or an
+ *     <constraints>Stop is used only when Opencode2ServerClient::routeVerified() says it was proven on this box; until then Stop
+ *     uses the screen channel. The prompt route is used when the description of the server itself (GET /openapi.json) has it, else deliver() says supported:false (the guarded paste). A call that was sent is never followed by another
+ *     channel in the same action: a lost answer is "unavailable" or "uncertain". A message goes in the middle of a turn (delivery steer) only when the queue says so (item.whileWorking). Never starts a server or an
  *     agent. A slash command is never posted as a prompt (the model would read it as words). The login never leaves the client.</constraints>
  * </module_context>
  */
@@ -22,6 +22,12 @@ use Closure;
 final class Opencode2ChatChannel implements ChatChannel
 {
     private const ID_RE = '/^[A-Za-z0-9_-]{1,80}$/D';
+    /**
+     * The prompt route of OpenCode 2 can take files, but this repository does not hold its schema (docs/specs/WEB_CHAT_ADD_MENU.md, check 5).
+     * Until a person has read the schema from a running server and set this to true, the body holds the text only. The text with the
+     * paths of the files always goes, so the agent has the files either way.
+     */
+    public const PROMPT_FILES_PROVEN = false;
     private const MAX_CHOICES = 40;
 
     private ChatChannel $fallback;
@@ -108,23 +114,56 @@ final class Opencode2ChatChannel implements ChatChannel
         $ws = (string)($binding['workspaceId'] ?? '');
         $session = (string)($binding['conversationId'] ?? '');
         $folder = rtrim((string)($binding['workspacePath'] ?? ''), '/');
-        if (!Opencode2ServerClient::routeVerified('prompt')) return ['supported' => false];
         // A command is typed in the terminal. Posted as a prompt, the model would read "/clear" as words.
-        if (($item['kind'] ?? '') === 'command' || ($text !== '' && $text[0] === '/')) return ['supported' => false];
+        // ChatCommandPolicy::isCommand() also sees a command behind a leading space or an invisible character.
+        if (($item['kind'] ?? '') === 'command' || ChatCommandPolicy::isCommand($text)) return ['supported' => false];
         if ($text === '' || $folder === '' || preg_match(self::ID_RE, $session) !== 1) return ['supported' => false];
         $server = Opencode2ServerClient::find($ws);
         if ($server === null) return ['supported' => false];
+        // WEB_CHAT_SEND_WHILE_WORKING.md: the server itself says whether it has the route and both delivery values. No flag file.
+        if (!Opencode2ServerClient::promptRoute($server)) return ['supported' => false];
 
         // The live check: the session exists on this server and belongs to this workspace's folder (the session list is shared).
         if (!self::ownsSession($server, $session, $folder)) return ['supported' => false];
 
-        // The call goes out here. From now on a failure is "uncertain" and never retried.
-        $post = Opencode2ServerClient::post($server, '/api/session/' . rawurlencode($session) . '/prompt', ['text' => $text, 'delivery' => 'queue']);
-        if ($post === null || $post['status'] < 200 || $post['status'] > 299) return ['supported' => true, 'result' => 'uncertain'];
-        $id = (string)($post['json']['data']['id'] ?? '');
-        if (preg_match(self::ID_RE, $id) !== 1) return ['supported' => true, 'result' => 'uncertain'];
-        // Confirm: the item waits in the inbox, or an idle agent already took it and it is a message of the session now.
-        $base = '/api/session/' . rawurlencode($session);
+        // The item has its own message id, made once and saved on the item before the first post (the queue does it). The server returns the
+        // original item for the same id, so one repeat after a lost answer is safe. Without a saved id (the Relay), a new id is made here.
+        $saved = (string)($item['sendId'] ?? '');
+        $messageId = preg_match(self::MESSAGE_ID_RE, $saved) === 1 ? $saved : self::newMessageId();
+        $body = self::promptBody($text, $messageId, ($item['whileWorking'] ?? false) === true);
+        $path = '/api/session/' . rawurlencode($session);
+
+        // The call goes out here. A rejected call (a 4xx answer) on the first post was not taken: the message waits. A lost answer is checked in
+        // the lists of the session, then the same id is posted once more. A 4xx after a lost answer proves nothing (the first post may have
+        // been taken), so it is "uncertain". After that a failure is "uncertain" and never retried.
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            $post = Opencode2ServerClient::post($server, $path . '/prompt', $body);
+            $status = $post === null ? 0 : $post['status'];
+            if ($status === 409) return ['supported' => true, 'result' => 'uncertain'];
+            if ($status >= 400 && $status < 500) {
+                if ($attempt > 1) return ['supported' => true, 'result' => 'uncertain'];
+                return ['supported' => true, 'result' => 'not_ready', 'reason' => 'channel-refused', 'message' => 'The agent did not take the message. It waits.'];
+            }
+            if ($status >= 200 && $status <= 299) {
+                $id = (string)($post['json']['data']['id'] ?? '');
+                if (preg_match(self::ID_RE, $id) !== 1) return ['supported' => true, 'result' => 'uncertain'];
+                // The server answered with our own id: it took the message. The lists are only for a lost answer.
+                if ($id === $messageId) return ['supported' => true, 'result' => 'submitted', 'ack' => $id];
+                return self::confirm($server, $path, $id);
+            }
+            // No answer, or a server error: did the item arrive anyway?
+            if (self::confirm($server, $path, $messageId)['result'] === 'submitted') return ['supported' => true, 'result' => 'submitted', 'ack' => $messageId];
+        }
+        return ['supported' => true, 'result' => 'uncertain'];
+    }
+
+    /**
+     * Confirm: the item waits in the inbox, or an idle agent already took it and it is a message of the session now.
+     * @param array{port:int,password:string} $server
+     * @return array<string,mixed>
+     */
+    private static function confirm(array $server, string $base, string $id): array
+    {
         foreach (['/inbox', '/message'] as $where) {
             $r = Opencode2ServerClient::get($server, $base . $where);
             if ($r !== null && $r['status'] === 200 && self::listHasId($r['json'], $id)) return ['supported' => true, 'result' => 'submitted', 'ack' => $id];
@@ -132,6 +171,62 @@ final class Opencode2ChatChannel implements ChatChannel
         return ['supported' => true, 'result' => 'uncertain'];
     }
 
+    /**
+     * After a lost answer: is the message with this id in the session? True: it is there. False: both lists answered and it is not there.
+     * Null: the plugin could not tell. The queue settles an `uncertain` item with this (the inbox first, then the messages).
+     * @param array<string,mixed> $binding
+     */
+    public function wasSent(array $binding, string $clientMessageId): ?bool
+    {
+        $session = (string)($binding['conversationId'] ?? '');
+        if (preg_match(self::MESSAGE_ID_RE, $clientMessageId) !== 1 || preg_match(self::ID_RE, $session) !== 1) return null;
+        $server = Opencode2ServerClient::find((string)($binding['workspaceId'] ?? ''));
+        if ($server === null) return null;
+        $unknown = false;
+        foreach (['/inbox', '/message'] as $where) {
+            $r = Opencode2ServerClient::get($server, '/api/session/' . rawurlencode($session) . $where);
+            if ($r === null || $r['status'] !== 200) { $unknown = true; continue; }
+            if (self::listHasId($r['json'], $clientMessageId)) return true;
+        }
+        return $unknown ? null : false;
+    }
+
+    private const MESSAGE_ID_RE = '/^msg_[A-Za-z0-9]{1,76}$/D';
+    private static int $lastIdValue = 0;
+
+    /** Tests only: forget the last id value, so a test can use a fixed time. */
+    public static function resetIdCounterForTests(): void
+    {
+        self::$lastIdValue = 0;
+    }
+
+    /**
+     * A new message id, in the shape that OpenCode 2 makes its own ids: "msg_", 12 hex characters of the time in milliseconds and a counter
+     * (so the ids sort by time), and 14 random letters and digits. The value rises with every call, also inside one millisecond and when the
+     * clock steps back, so five messages of one drain keep their order. The pattern is ^msg_[A-Za-z0-9]+$.
+     */
+    public static function newMessageId(?int $nowMs = null): string
+    {
+        $ms = $nowMs ?? (int)floor(microtime(true) * 1000);
+        $value = max($ms * 0x1000, self::$lastIdValue + 1);
+        self::$lastIdValue = $value;
+        $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+        $tail = '';
+        for ($i = 0; $i < 14; $i++) $tail .= $alphabet[random_int(0, 61)];
+        return 'msg_' . sprintf('%012x', $value & 0xFFFFFFFFFFFF) . $tail;
+    }
+
+    /**
+     * The body of the prompt route. It never holds files while PROMPT_FILES_PROVEN is false. The files of a message are named in the text.
+     * Delivery "steer" gives the message to the agent before its next model call, also in the middle of work. Delivery "queue" waits
+     * until the agent finishes its current work. A person who chose "Wait until the agent is ready" gets "queue".
+     *
+     * @return array<string,string>
+     */
+    private static function promptBody(string $text, string $messageId, bool $whileWorking): array
+    {
+        return ['id' => $messageId, 'text' => $text, 'delivery' => $whileWorking ? 'steer' : 'queue'];
+    }
     // ----------------------------------------------------------------- model
 
     public function modelState(array $binding): array
@@ -271,8 +366,8 @@ final class Opencode2ChatChannel implements ChatChannel
         if ($folder === '') return false;
         $info = Opencode2ServerClient::get($server, '/api/session/' . rawurlencode($session));
         if ($info === null || $info['status'] !== 200) return false;
-        $dir = rtrim((string)($info['json']['data']['location']['directory'] ?? $info['json']['data']['directory'] ?? ''), '/');
-        return $dir !== '' && $dir === $folder;
+        $dir = (string)($info['json']['data']['location']['directory'] ?? $info['json']['data']['directory'] ?? '');
+        return Opencode2FormReader::sameFolder($dir, $folder);
     }
 
     /**

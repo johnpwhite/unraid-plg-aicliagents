@@ -1299,6 +1299,9 @@ class TerminalService {
             LogService::log("Start fresh for $id: $agentId at $path is shared with another open workspace, so folder-wide conversation discovery cannot be trusted", LogService::LOG_INFO, "TerminalService");
         }
 
+        // Only a real start opens a conversation again. When tmux lives and only the bridge is attached, nothing is opened, so nothing is linked.
+        if (!$reattach) ConfigService::linkResumedConversation((string)$id, (string)$agentId, (string)$path, is_string($resolvedChatId) ? $resolvedChatId : null);
+
         if ($agentId === 'claude-code' && !$runUserView) {
             // For the run user, the child process of run-user-prepare.php does this as the run user (finding 4).
             ClaudePluginPathService::repairHome(UtilityService::getWorkDir($username) . '/home');

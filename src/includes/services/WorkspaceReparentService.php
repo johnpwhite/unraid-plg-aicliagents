@@ -146,9 +146,9 @@ final class WorkspaceReparentService
         // #1009: a person promoted it, so the helper mark of its protection record goes (the only path that lowers the mark).
         GuardRecordStore::clearHelper($id);
         self::event('promote', $id, $name, $oldParentId, '', $before);
-        self::note($oldParentId, $id, "A person made '$name' a top-level workspace. You are no longer its parent. These end for you: the parent tag on your text, direct commands with saved rules, closing it without approval, its time limit and its report to you. From now on you are like any other agent toward a top-level workspace.");
+        self::note($oldParentId, $id, "A person made '$name' a top-level workspace. You are no longer its parent. These end for you: the parent tag on your text, direct commands with saved rules, closing it without approval, its time limit and its report to you. From now on you are like any other agent toward a top-level workspace.", 'top_level', $name);
         if ($oldParentId !== '') {
-            self::note($id, $oldParentId, "A person made you a top-level workspace. '$oldParentName' is no longer your parent. You have no time limit or auto-close any more, and your report goes to no parent.$worktreeNote");
+            self::note($id, $oldParentId, "A person made you a top-level workspace. '$oldParentName' is no longer your parent. You have no time limit or auto-close any more, and your report goes to no parent.$worktreeNote", 'promoted_you', $name);
         }
         SpawnService::notify("Made top-level: $name", "A person made it a top-level workspace" . ($oldParentName !== '' ? " (it was a sub-agent of $oldParentName)" : '')
             . ($flagsRemoved ? ' · the unattended flags are removed from its saved arguments' : '') . ($flagsState === 'failed' ? ' · the unattended flags could NOT be removed from its saved arguments: check Session settings' : '') . ($ended > 0 ? " · $ended command request(s) ended" : '') . ($wt !== null ? ' · the worktree is kept' : ''), $id, '', SpawnService::NOTICE_MOVED, $name);
@@ -196,8 +196,8 @@ final class WorkspaceReparentService
         // R5: a request from anyone but the new parent cannot be typed.
         $ended = CommandApprovalService::endPendingForTarget($id, $parentId);
         self::event('move', $id, $name, '', $parentId, $before);
-        self::note($parentId, $id, "A person moved '$name' under you. You are its parent now. You can send it text with the parent tag, send it commands (a person still allows each one), answer its permission prompts and close it without approval. It has no task title, no time limit and no auto-close.");
-        self::note($id, $parentId, "A person moved you under '$parentName'. '$parentName' is your parent now. It can send you text with the parent tag. Your work and your session do not change.");
+        self::note($parentId, $id, "A person moved '$name' under you. You are its parent now. You can send it text with the parent tag, send it commands (a person still allows each one), answer its permission prompts and close it without approval. It has no task title, no time limit and no auto-close.", 'moved', $name);
+        self::note($id, $parentId, "A person moved you under '$parentName'. '$parentName' is your parent now. It can send you text with the parent tag. Your work and your session do not change.", 'moved_you', $parentName);
         SpawnService::notify("Moved under $parentName: $name", 'A person moved it under a parent' . ($ended > 0 ? " · $ended command request(s) ended" : ''), $id, $parentId, SpawnService::NOTICE_MOVED, $name);
         return ['status' => 'ok', 'action' => 'move', 'id' => $id, 'name' => $name, 'parentId' => $parentId, 'parentName' => $parentName, 'endedRequests' => $ended];
     }
@@ -307,12 +307,13 @@ final class WorkspaceReparentService
         return $pos >= $len ? rtrim($out, " \t") : $out;
     }
     /** R12: one Relay note. Best effort; the event and the tray row are the record. */
-    private static function note(string $recipient, string $sender, string $text): void
+    private static function note(string $recipient, string $sender, string $text, string $change = '', string $helper = ''): void
     {
         if ($recipient === '' || $sender === '' || $recipient === $sender) return;
+        $about = ['kind' => 'parent_changed', 'facts' => ['change' => $change, 'helper' => $helper]];
         try {
-            if (SpawnService::$parentNotifier !== null) (SpawnService::$parentNotifier)($sender, $recipient, $text);
-            else AgentRelayService::directMessage($sender, $recipient, $text);
+            if (SpawnService::$parentNotifier !== null) (SpawnService::$parentNotifier)($sender, $recipient, $text, $about);
+            else AgentRelayService::directMessageWithAbout($sender, $recipient, $text, $about);
         } catch (\Throwable $e) {
             // Best effort.
         }

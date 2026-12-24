@@ -157,7 +157,9 @@ final class ClaudeChatChannel implements ChatChannel
     /**
      * The state from the hook events, or null when this channel has no usable event source for the workspace: the setting is Off,
      * the file is missing or a link, no line is newer than the runtime epoch, or the newest line is too old.
-     * @return ?array{state:string,since:?int,last:int,open:bool}
+     * `question` is true while the question tool of Claude Code (`AskUserQuestion`) has started and nothing has ended it: no later
+     * tool end, Stop, prompt or other tool start of this conversation. A notification does not end it.
+     * @return ?array{state:string,since:?int,last:int,open:bool,question:bool}
      */
     public function activity(array $binding): ?array
     {
@@ -175,6 +177,7 @@ final class ClaudeChatChannel implements ChatChannel
         $since = null;
         $last = null;
         $open = false;
+        $question = false;
         $otherPrompt = null;
         foreach ($rows as $row) {
             if ($row['t'] < $epoch) continue;
@@ -187,6 +190,9 @@ final class ClaudeChatChannel implements ChatChannel
                 continue;
             }
             $last = $row['t'];
+            if (in_array($row['event'], ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'], true)) {
+                $question = $row['event'] === 'PreToolUse' && $row['tool'] === 'AskUserQuestion';
+            }
             $open = in_array($row['event'], ['UserPromptSubmit', 'PreToolUse'], true) ? true : (in_array($row['event'], ['PostToolUse', 'Stop'], true) ? false : $open);
             switch ($row['event']) {
                 case 'UserPromptSubmit':
@@ -215,7 +221,7 @@ final class ClaudeChatChannel implements ChatChannel
         if ($open && $otherPrompt !== null && $otherPrompt > $last) $open = false;
         if ($open && self::transcriptInterrupted(($this->transcriptPath)($binding))) $open = false;
         if (($this->clock)() - $last > ($open ? self::OPEN_TURN_MAX_SECONDS : self::STALE_SECONDS)) return null;
-        return ['state' => $state, 'since' => $since, 'last' => $last, 'open' => $open];
+        return ['state' => $state, 'since' => $since, 'last' => $last, 'open' => $open, 'question' => $question];
     }
 
     private function pendingPath(array $binding): ?string

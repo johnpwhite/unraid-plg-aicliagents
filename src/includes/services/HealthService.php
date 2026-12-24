@@ -219,6 +219,60 @@ class HealthService {
     }
 
     /**
+     * #1470: the health check starts a supervisor that is missing. A supervisor that did not start
+     * after a plugin update stayed down until a person opened the plugin page, and nothing was saved
+     * meanwhile. With supervisor_enabled on, this calls SupervisorService::ensureHealthy(). That
+     * method keeps its own guards: no start during an array stop, a shutdown or the smoke-test
+     * suppress marker, and no second supervisor while a healthy one runs. It does nothing while an
+     * uninstall or a full teardown runs. After a start it waits (at most 20 s) for the heartbeat, so
+     * the check that follows does not warn about a service that is just starting. Never throws.
+     *
+     * @param callable|null $ensure      fn(): string (test seam; default SupervisorService::ensureHealthy)
+     * @param bool|null     $enabled     test seam; default is the supervisor_enabled setting
+     * @param callable|null $ready       fn(): bool (test seam; default waits for the heartbeat)
+     * @param bool|null     $maintenance test seam; default is maintenanceRunning()
+     * @return string 'disabled', 'maintenance', the ensureHealthy() verdict ('ok', 'started', 'healed',
+     *                'suppressed', 'noop') or 'error'
+     */
+    public static function healSupervisor(?callable $ensure = null, ?bool $enabled = null, ?callable $ready = null, ?bool $maintenance = null): string {
+        try {
+            if ($enabled === null) {
+                $enabled = (string)(ConfigService::getConfig()['supervisor_enabled'] ?? '1') === '1';
+            }
+            if (!$enabled) {
+                return 'disabled';
+            }
+            if ($maintenance ?? self::maintenanceRunning()) {
+                return 'maintenance';
+            }
+            // A supervisor that the installer started a moment ago gets time; only then a repair.
+            $ensure = $ensure ?? static function (): string {
+                SupervisorService::waitWhileStarting();
+                return SupervisorService::ensureHealthy();
+            };
+            $ready = $ready ?? static fn(): bool => SupervisorService::ensureReady(20000, static fn() => null);
+            $verdict = (string)$ensure();
+            // ensureHealthy() looks only 0.2 s after the start, so a normal start reads as 'noop'.
+            if (in_array($verdict, ['started', 'healed', 'noop'], true) && $ready() && $verdict === 'noop') {
+                return 'started';
+            }
+            return $verdict;
+        } catch (\Throwable $e) {
+            return 'error';
+        }
+    }
+
+    /**
+     * #1470: true while an uninstall or a full-teardown update runs. uninstall-engine.sh and
+     * installer/cleanup.sh write the marker. A marker older than 15 minutes is left over and does not count.
+     */
+    public static function maintenanceRunning(string $marker = '/var/run/aicli-maintenance.mark'): bool {
+        clearstatcache(true, $marker);
+        $mtime = is_file($marker) ? @filemtime($marker) : false;
+        return $mtime !== false && (time() - $mtime) < 900;
+    }
+
+    /**
      * Dedup seam (unit-testable with crafted results): notify only when the
      * degradation fingerprint differs from the recorded one; clear on recovery.
      * Returns true if a notification was fired.

@@ -4,12 +4,12 @@
  *     <name>CodexChatChannel</name>
  *     <description>The ChatChannel of a Codex workspace (docs/specs/WEB_CHAT_VIEW.md, "Channel per agent" and "Structured send and live
  *     activity", package W2-3, Forgejo #1405). The Codex terminal is a client of the workspace's own app-server, so the chat uses the same
- *     server. Stop sends turn/interrupt with the running turn id. A chat message is sent with turn/start, only when no turn runs. The model
+ *     server. Stop sends turn/interrupt with the running turn id. A chat message is sent with turn/start when no turn runs. While a turn runs, a message that the queue marks as whileWorking (WEB_CHAT_SEND_WHILE_WORKING.md) is sent with turn/steer and the id of that turn; any other message waits. The model
  *     list comes from model/list. A model choice is saved for this workspace and conversation, and the next turn/start carries it.</description>
  *     <dependencies>CodexAppServerClient, CodexRemoteProcess (socket, record, policy), CodexRemoteRouter::pinEffectivePolicy, CodexRemoteService
  *     (folder check), ScreenChatChannel (fallback), SecretPaths (state folder for the saved choice).</dependencies>
- *     <constraints>It never starts a server, a terminal or a second Codex process. It sends only turn/start, turn/interrupt and read calls: never
- *     turn/steer and never thread/queue/*. The sandbox and approval of a turn are the recorded policy of the owning server, never a looser one;
+ *     <constraints>It never starts a server, a terminal or a second Codex process. It sends only turn/start, turn/steer, turn/interrupt and read calls: never
+ *     thread/queue/*. The sandbox and approval of a turn are the recorded policy of the owning server, never a looser one;
  *     with no recorded policy it sends nothing. It checks thread id and folder before it acts. A call that went out is never repeated or
  *     replaced by another channel in the same action. It falls back to the screen path only when nothing was sent. It never logs message text.</constraints>
  * </module_context>
@@ -22,6 +22,18 @@ use Closure;
 final class CodexChatChannel implements ChatChannel
 {
     private const MAX_TEXT_BYTES = 262144;
+    /** The plain words when a goal cannot go to Codex now (R5). */
+    public const GOAL_NO_SERVER = 'Codex cannot take a goal from the chat now. Open the terminal.';
+    /** Set and Resume start work, so the saved safety setting of the workspace must be known first. Pause and Clear start nothing. */
+    public const GOAL_NO_POLICY = 'Codex has no saved safety setting for this workspace yet, so the chat cannot start work for it. Send one message in the terminal first. Nothing was sent.';
+    public const GOAL_NOT_SURE = 'Goal set. It is not sure that the agent has started. Look at the chat before you send it again.';
+    /**
+     * A picture of a chat message goes to Codex as a `localImage` input after the text. It is off until a person has seen Codex take it
+     * (docs/specs/WEB_CHAT_ADD_MENU.md, check 4). The text with the paths always goes, so the agent has the files either way.
+     */
+    public const LOCAL_IMAGE_PROVEN = false;
+    /** @var ?bool test seam: replaces LOCAL_IMAGE_PROVEN */
+    public static ?bool $localImageProvenForTests = null;
     /** The turn status read of activity() is reused for this long (seconds). */
     private const ACTIVITY_CACHE_SECONDS = 3;
 
@@ -103,8 +115,11 @@ final class CodexChatChannel implements ChatChannel
     public function deliver(array $binding, array $item): array
     {
         $text = (string)($item['text'] ?? '');
-        $itemId = (string)($item['id'] ?? '');
+        // The id that goes out to the agent: the saved send id of the queue, else the id of the item.
+        $itemId = (string)(($item['sendId'] ?? '') !== '' ? $item['sendId'] : ($item['id'] ?? ''));
         if ($text === '' || $itemId === '' || strlen($text) > self::MAX_TEXT_BYTES) return ['supported' => false];
+        // WEB_CHAT_GOAL.md R5: a /goal command goes through the thread/goal calls, never as words and never through the terminal.
+        if (ChatGoalCommand::isGoal($text)) return $this->deliverGoal($binding, $item, $text);
         $policy = ($this->policyLookup)((string)$binding['workspaceId']);
         if (!is_array($policy)) return ['supported' => false];
 
@@ -121,8 +136,29 @@ final class CodexChatChannel implements ChatChannel
         $client = $conn['client'];
         try {
             if ($conn['turn']['running']) {
-                return ['supported' => true, 'result' => 'not_ready', 'reason' => 'agent-busy', 'message' => 'The agent is busy with a turn.'];
+                if (($item['whileWorking'] ?? false) !== true || $conn['turn']['waiting']) {
+                    return ['supported' => true, 'result' => 'not_ready', 'reason' => 'agent-busy', 'message' => 'The agent is busy with a turn.'];
+                }
+                $steered = $this->steer($client, $binding, $policy, $text, $itemId);
+                if ($steered !== null) return $steered;
+                // The turn ended before the steer: the server said no turn runs, so nothing was taken. Start a turn as for an idle agent.
             }
+            return $this->startTurn($client, $binding, $policy, $text, $itemId, $item);
+        } finally {
+            $client->close();
+        }
+    }
+
+    /**
+     * Start a turn with the text as the message of the person (turn/start), after a last read that no turn runs.
+     *
+     * @param array<string,mixed> $binding
+     * @param array<string,mixed> $policy
+     * @param array<string,mixed> $item
+     * @return array<string,mixed>
+     */
+    private function startTurn(CodexAppServerClient $client, array $binding, array $policy, string $text, string $itemId, array $item): array
+    {
             $params = [
                 'threadId' => (string)$binding['conversationId'],
                 'input' => [['type' => 'text', 'text' => $text, 'text_elements' => []]],
@@ -133,7 +169,15 @@ final class CodexChatChannel implements ChatChannel
                 if (is_string($choice['model'] ?? null) && $choice['model'] !== '') $params['model'] = $choice['model'];
                 if (is_string($choice['effort'] ?? null) && $choice['effort'] !== '') $params['effort'] = $choice['effort'];
             }
-            $pinned = CodexRemoteRouter::pinEffectivePolicy(['params' => $params], 'turn/start', $policy);
+            $pinned = null;
+            $images = self::localImages($item);
+            if ($images !== []) {
+                $withImages = $params;
+                foreach ($images as $path) $withImages['input'][] = ['type' => 'localImage', 'path' => $path];
+                $pinned = CodexRemoteRouter::pinEffectivePolicy(['params' => $withImages], 'turn/start', $policy);
+                // The router refused the pictures: the text with the paths goes alone.
+            }
+            if ($pinned === null) $pinned = CodexRemoteRouter::pinEffectivePolicy(['params' => $params], 'turn/start', $policy);
             if ($pinned === null || !is_array($pinned['params'] ?? null)) return ['supported' => false];
             // A turn can start in the terminal between the first read and the send. Read once more right before turn/start.
             $recheck = $client->request('thread/read', ['threadId' => (string)$binding['conversationId'], 'includeTurns' => false]);
@@ -150,16 +194,180 @@ final class CodexChatChannel implements ChatChannel
             }
             // The call went out, so a lost or refused reply is never retried here or by paste.
             return ['supported' => true, 'result' => 'uncertain', 'message' => 'The plugin could not confirm that Codex took the message.'];
+    }
+
+    /**
+     * WEB_CHAT_GOAL.md R5. A goal is set with thread/goal/set (origin "user", status active), paused or resumed with the same call and
+     * the other status (the objective is read first with thread/goal/get), and cleared with thread/goal/clear. Without an app-server
+     * nothing is sent and the item stops with the plain words GOAL_NO_SERVER. A call that went out is never repeated.
+     * The `note` of a submitted answer is the grey line of the queue item (R7).
+     *
+     * @param array<string,mixed> $binding
+     * @param array<string,mixed> $item
+     * @return array<string,mixed>
+     */
+    private function deliverGoal(array $binding, array $item, string $text): array
+    {
+        $blocked = static fn(string $message): array => ['supported' => true, 'result' => 'blocked', 'message' => $message];
+        $parsed = ChatGoalCommand::parse($text);
+        // The id that goes out to the agent is the same as for a message (deliver()): the saved send id of the queue, else the id of the item.
+        $itemId = (string)(($item['sendId'] ?? '') !== '' ? $item['sendId'] : ($item['id'] ?? ''));
+        // The queue refused these at enqueue. They are checked here again: nothing is ever sent for them.
+        if (ChatGoalCommand::check('codex-cli', $text) !== null) return $blocked((string)ChatGoalCommand::check('codex-cli', $text));
+        // A goal that starts work (Set, Resume) needs the recorded policy. Pause and Clear stay free.
+        $policy = null;
+        if (in_array($parsed['sub'], ['set', 'resume'], true)) {
+            $policy = ($this->policyLookup)((string)$binding['workspaceId']);
+            if (!is_array($policy)) return $blocked(self::GOAL_NO_POLICY);
+        }
+        $conn = $this->connect($binding);
+        if ($conn['status'] === 'refused') {
+            return $blocked('The conversation in the terminal changed. This goal was not sent. Copy it to the new conversation or cancel it.');
+        }
+        if ($conn['status'] === 'timeout') return ['supported' => true, 'result' => 'not_ready', 'reason' => 'read-timeout', 'message' => 'The plugin could not read the agent in time. The goal waits.'];
+        if ($conn['status'] !== 'ok') return $blocked(self::GOAL_NO_SERVER);
+        /** @var CodexAppServerClient $client */
+        $client = $conn['client'];
+        $threadId = (string)$binding['conversationId'];
+        $sub = $parsed['sub'];
+        try {
+            if ($sub === 'clear') {
+                $reply = $client->request('thread/goal/clear', ['threadId' => $threadId, 'origin' => 'user']);
+                return $this->goalAnswer($reply, self::goalStopLine('clear', !empty($conn['turn']['running'])));
+            }
+            if ($sub === 'pause' || $sub === 'resume') {
+                $read = $client->request('thread/goal/get', ['threadId' => $threadId]);
+                if (empty($read['ok'])) return isset($read['error']) ? $blocked('Codex could not read its goal. The goal was not changed.') : ['supported' => true, 'result' => 'not_ready', 'reason' => 'read-timeout', 'message' => 'The plugin could not read the agent in time. The message waits.'];
+                $goal = $read['result']['goal'] ?? null;
+                if (!is_array($goal) || !is_string($goal['objective'] ?? null) || $goal['objective'] === '') {
+                    return $blocked('Codex has no goal to ' . $sub . '.');
+                }
+                $params = ['threadId' => $threadId, 'objective' => $goal['objective'], 'status' => $sub === 'pause' ? 'paused' : 'active', 'origin' => 'user'];
+                if (is_int($goal['tokenBudget'] ?? null)) $params['tokenBudget'] = $goal['tokenBudget'];
+                return $this->goalAnswer($client->request('thread/goal/set', $params), self::goalStopLine($sub, !empty($conn['turn']['running'])));
+            }
+            // sub = set
+            $objective = $parsed['objective'];
+            // Send again: when the goal is there and active already (the first try set it, but its turn did not start), it is not set a second time.
+            // Only the turn is started. A goal that is not there, or has other words, is set as for the first try.
+            $goalIsThere = false;
+            if (($item['resent'] ?? false) === true) {
+                $read = $client->request('thread/goal/get', ['threadId' => $threadId]);
+                $there = !empty($read['ok']) && is_array($read['result']['goal'] ?? null) ? $read['result']['goal'] : null;
+                $goalIsThere = $there !== null && (string)($there['objective'] ?? '') === $objective && (string)($there['status'] ?? '') === 'active';
+            }
+            if ($goalIsThere) {
+                $answer = ['supported' => true, 'result' => 'submitted', 'note' => ChatGoalCommand::setLine($objective)];
+            } else {
+                $reply = $client->request('thread/goal/set', ['threadId' => $threadId, 'objective' => $objective, 'status' => 'active', 'origin' => 'user']);
+                $answer = $this->goalAnswer($reply, ChatGoalCommand::setLine($objective));
+                if (($answer['result'] ?? '') !== 'submitted') return $answer;
+            }
+            // The plugin starts one turn with the goal text as the message of the person, when no turn runs. Live trial with Codex 0.180
+            // (25 Dec 2026): the work ran once, so the server did not start a second turn by itself.
+            if (!$conn['turn']['running']) {
+                // startTurn() reads the thread once more right before turn/start: a turn that began by itself is never started twice.
+                $started = is_array($policy)
+                    ? $this->startTurn($client, $binding, $policy, $objective, $itemId, $item)
+                    : ['result' => 'unavailable'];
+                $result = (string)($started['result'] ?? '');
+                if ($result === 'uncertain') {
+                    return ['supported' => true, 'result' => 'uncertain', 'message' => self::GOAL_NOT_SURE, 'ownWords' => true];
+                }
+                // submitted: the work started. not_ready and agent-busy: the goal runs already, so only the line "Goal set" shows.
+                if ($result !== 'submitted' && !($result === 'not_ready' && (string)($started['reason'] ?? '') === 'agent-busy')) {
+                    $answer['note'] = ChatGoalCommand::setLine($objective) . ' (the agent starts with your next message)';
+                }
+            }
+            return $answer;
         } finally {
             $client->close();
         }
+    }
+
+    /** "Goal paused" and "Goal cleared" do not end the turn that runs now (seen live), so the line says how to end it. */
+    private static function goalStopLine(string $sub, bool $running): string
+    {
+        $line = ChatGoalCommand::actionLine($sub);
+        return $running && $sub !== 'resume' ? $line . '. The agent finishes its current work first. Stop ends it now.' : $line;
+    }
+
+    /**
+     * The answer of one goal call. Taken: submitted with the grey line. A refusal by the server: nothing changed, the item stops with plain
+     * words. No answer: uncertain, and the call is not repeated.
+     *
+     * @param array<string,mixed> $reply
+     * @return array<string,mixed>
+     */
+    private function goalAnswer(array $reply, string $line): array
+    {
+        if (!empty($reply['ok'])) return ['supported' => true, 'result' => 'submitted', 'note' => $line];
+        if (isset($reply['error']) && is_array($reply['error'])) {
+            return ['supported' => true, 'result' => 'blocked', 'message' => 'Codex did not take the goal command. Nothing changed. Open the terminal and try there.'];
+        }
+        return ['supported' => true, 'result' => 'uncertain', 'message' => 'The plugin could not confirm that Codex took the goal command.'];
+    }
+
+    /**
+     * WEB_CHAT_SEND_WHILE_WORKING.md: give the message to the running turn. The call is `turn/steer` with the thread id, the input and
+     * `expectedTurnId` (the id of the turn that runs now; the server refuses a turn that is not the active one). Null means the server
+     * said that no turn runs (the turn ended), so nothing was taken and the caller starts a turn. A refusal for another reason makes the
+     * message wait. A lost answer is `uncertain` and is never repeated.
+     *
+     * @param array<string,mixed> $binding
+     * @param array<string,mixed> $policy
+     * @return ?array<string,mixed>
+     */
+    private function steer(CodexAppServerClient $client, array $binding, array $policy, string $text, string $itemId): ?array
+    {
+        $threadId = (string)$binding['conversationId'];
+        $turnId = $this->runningTurnId($client, $threadId);
+        if ($turnId === null) {
+            // The list shows no turn in progress: the turn ended after the read.
+            return null;
+        }
+        $params = [
+            'threadId' => $threadId,
+            'input' => [['type' => 'text', 'text' => $text, 'text_elements' => []]],
+            'expectedTurnId' => $turnId,
+            'clientUserMessageId' => $itemId,
+        ];
+        // The same policy check as turn/start. turn/steer carries no sandbox or approval field, so nothing is added.
+        $pinned = CodexRemoteRouter::pinEffectivePolicy(['params' => $params], 'turn/steer', $policy);
+        if ($pinned === null || !is_array($pinned['params'] ?? null)) {
+            return ['supported' => true, 'result' => 'not_ready', 'reason' => 'agent-busy', 'message' => 'The agent is busy with a turn.'];
+        }
+        $reply = $client->request('turn/steer', $pinned['params']);
+        if (!empty($reply['ok'])) return ['supported' => true, 'result' => 'submitted', 'ack' => $turnId];
+        if (isset($reply['error']) && is_array($reply['error'])) {
+            $why = strtolower((string)($reply['error']['message'] ?? ''));
+            if ($why !== '' && preg_match('/\bno\s+(active|running|in[- ]progress)\s+turn\b|\bnot\s+(active|running)\b/', $why) === 1) return null;
+            // The server refused the steer (a turn that cannot take it, or another turn id): nothing was taken, the message waits.
+            return ['supported' => true, 'result' => 'not_ready', 'reason' => 'agent-busy', 'message' => 'The agent could not take the message now. It waits.'];
+        }
+        return ['supported' => true, 'result' => 'uncertain', 'message' => 'The plugin could not confirm that Codex took the message.'];
+    }
+    /**
+     * The full paths of the pictures of a message, only while the picture input is proven. Else an empty list: only the text goes out.
+     *
+     * @param array<string,mixed> $item
+     * @return list<string>
+     */
+    private static function localImages(array $item): array
+    {
+        if (!(self::$localImageProvenForTests ?? self::LOCAL_IMAGE_PROVEN)) return [];
+        $paths = [];
+        foreach ((array)($item['files'] ?? []) as $file) {
+            if (is_array($file) && !empty($file['picture']) && is_string($file['path'] ?? null) && $file['path'] !== '') $paths[] = $file['path'];
+        }
+        return $paths;
     }
 
     /**
      * After a lost reply: is the message with this client id in the thread? True means it was sent. Null means the plugin could not tell.
      * @param array<string,mixed> $binding
      */
-    public function wasSent(array $binding, string $clientMessageId): ?bool
+    public function wasSent(array $binding, string $clientMessageId, string $text = ''): ?bool
     {
         if ($clientMessageId === '') return null;
         $conn = $this->connect($binding);
@@ -167,6 +375,21 @@ final class CodexChatChannel implements ChatChannel
         /** @var CodexAppServerClient $client */
         $client = $conn['client'];
         try {
+            // A goal is not a message of the thread: the goal itself says whether it was taken (thread/goal/get).
+            if (ChatGoalCommand::isGoal($text)) {
+                $read = $client->request('thread/goal/get', ['threadId' => (string)$binding['conversationId']]);
+                if (empty($read['ok'])) return null;
+                $goal = is_array($read['result']['goal'] ?? null) ? $read['result']['goal'] : null;
+                $p = ChatGoalCommand::parse($text);
+                $status = $goal === null ? '' : (string)($goal['status'] ?? '');
+                return match ($p['sub']) {
+                    'set' => $this->goalSetArrived($client, $binding, $conn['turn']['running'], $goal, $p['objective'], $status, $clientMessageId),
+                    'pause' => $goal !== null && $status === 'paused',
+                    'resume' => $goal !== null && $status === 'active',
+                    'clear' => $goal === null,
+                    default => null,
+                };
+            }
             $r = $client->request('thread/items/list', ['threadId' => (string)$binding['conversationId'], 'limit' => 50, 'sortDirection' => 'desc']);
             if (empty($r['ok']) || !is_array($r['result']['data'] ?? null)) return null;
             foreach ($r['result']['data'] as $item) {
@@ -176,6 +399,29 @@ final class CodexChatChannel implements ChatChannel
         } finally {
             $client->close();
         }
+    }
+
+    /**
+     * Did a new goal arrive? The goal is not enough: the goal can be set while the turn start was lost, and then no work runs.
+     * True: a turn runs now, or the send id is in the thread, or the goal (same words) has an end status (it ran and ended). False: the goal is
+     * active, no turn runs and the send id is not in the thread (it is set, but the agent has not started). Null: the plugin cannot tell
+     * (no goal, other words, paused, or the thread cannot be read).
+     *
+     * @param array<string,mixed> $binding
+     * @param ?array<string,mixed> $goal
+     */
+    private function goalSetArrived(CodexAppServerClient $client, array $binding, bool $running, ?array $goal, string $objective, string $status, string $sendId): ?bool
+    {
+        if ($goal === null || (string)($goal['objective'] ?? '') !== $objective) return null;
+        if ($status === 'paused') return null;
+        if ($status !== 'active') return true;
+        if ($running) return true;
+        $r = $client->request('thread/items/list', ['threadId' => (string)$binding['conversationId'], 'limit' => 50, 'sortDirection' => 'desc']);
+        if (empty($r['ok']) || !is_array($r['result']['data'] ?? null)) return null;
+        foreach ($r['result']['data'] as $item) {
+            if (is_array($item) && (string)($item['clientId'] ?? '') === $sendId) return true;
+        }
+        return false;
     }
 
     // ---- model ----

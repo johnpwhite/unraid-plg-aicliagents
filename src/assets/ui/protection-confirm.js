@@ -30,7 +30,8 @@
     /** True when the new value is the weaker one and the value before was not. */
     function needsQuestion(el, newValue) {
         var weaker = el.getAttribute('data-aicli-weaker');
-        return weaker !== null && String(newValue) === weaker && previousValue(el) !== String(newValue);
+        // A select can name several weaker values, split by commas (the days to keep sent files: "30,90,365").
+        return weaker !== null && weaker.split(',').indexOf(String(newValue)) !== -1 && previousValue(el) !== String(newValue);
     }
 
     /** The words of the question for one select. */
@@ -40,6 +41,10 @@
         var text = el.getAttribute('data-aicli-confirm-text')
             || 'Workspaces that use the server default lose this protection at their next start.';
         var button = el.getAttribute('data-aicli-confirm-button') || 'Turn off';
+        // {label} stands for the words of the chosen option, for example "30 days".
+        var chosen = (el.options && el.selectedIndex >= 0 && el.options[el.selectedIndex]) ? String(el.options[el.selectedIndex].text) : String(el.value);
+        title = title.split('{label}').join(chosen);
+        button = button.split('{label}').join(chosen);
         return { title: title, text: text, button: button };
     }
 

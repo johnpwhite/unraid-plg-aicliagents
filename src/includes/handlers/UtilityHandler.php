@@ -180,7 +180,7 @@ class UtilityHandler {
         // WEB_CHAT_VIEW.md wave 2 (#1405): these settings are the person's. An agent-facing request cannot write any of them,
         // and cannot write the chat engine either (the workspace field `chatEngine` is refused in save_workspaces and the merge keeps it).
         if (!self::isHumanActor()) {
-            foreach (['chat_allow_stop', 'chat_confirm_stop', 'chat_allow_model', 'chat_command_level', 'chat_confirm_commands', 'chat_claude_events', 'chat_engine_default'] as $chatKey) {
+            foreach (['chat_allow_stop', 'chat_confirm_stop', 'chat_allow_model', 'chat_command_level', 'chat_send_mode', 'relay_send_mode', 'chat_confirm_commands', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_question_answers', 'chat_allow_files', 'chat_files_keep_days', 'chat_engine_default'] as $chatKey) {
                 if (array_key_exists($chatKey, $_POST)) {
                     return ['status' => 'error', 'message' => 'Only a person can change the chat settings.'];
                 }
@@ -202,8 +202,11 @@ class UtilityHandler {
         // Extra allowed folders: each refused line gets one plain message in the answer. The rest of the form still saves.
         $extraNotes = [];
         if (array_key_exists('extra_allowed_paths', $_POST)) {
-            $extraCheck = \AICliAgents\Services\ConfigService::checkExtraAllowedPaths($_POST['extra_allowed_paths']);
-            $extraNotes = $extraCheck['notes'];
+            $extraCheck = \AICliAgents\Services\ConfigService::checkExtraAllowedPaths(
+                $_POST['extra_allowed_paths'],
+                \AICliAgents\Services\ConfigService::splitExtraAllowedPaths((string)(\AICliAgents\Services\ConfigService::getConfig()['extra_allowed_paths'] ?? ''))
+            );
+            $extraNotes = array_merge($extraCheck['notes'], $extraCheck['warnings']);
             $_POST['extra_allowed_paths'] = implode("\n", $extraCheck['kept']);
         }
         saveAICliConfig($_POST);
@@ -428,7 +431,7 @@ class UtilityHandler {
         // WEB_CHAT_VIEW.md wave 2 (#1405): an actor that is not a person (an agent, or the system, such as the CLI) may change the chat
         // rows only to a stricter value. A system actor that names one of them gets the same patch and the same check as an agent.
         // A system actor that names none of them keeps the stored chat rows as they are, so a full map cannot clear one.
-        $chatRows = ['chatStop', 'chatStopConfirm', 'chatModel', 'chatCommandConfirm', 'chatClaudeEvents'];
+        $chatRows = ['chatStop', 'chatStopConfirm', 'chatModel', 'chatCommandConfirm', 'chatClaudeEvents', 'chatPictures', 'chatPictureFiles', 'chatAgentPictures', 'chatQuestions', 'chatFiles'];
         $namesChatRow = array_intersect($namedKeys, $chatRows) !== [];
         $strictPatch = $isAgent || (!$isHuman && $namesChatRow);
         if (!$isHuman && !$strictPatch) {
@@ -609,6 +612,32 @@ class UtilityHandler {
                 $effAfter = $levelAfter === 'default' ? $server : $levelAfter;
                 if (!\AICliAgents\Services\ChatCommandPolicy::agentMayChange($effBefore, $effAfter)) {
                     return ['status' => 'error', 'message' => 'Only a person can allow more chat commands. An agent can only make the setting stricter.'];
+                }
+            }
+        }
+        // WEB_CHAT_SEND_WHILE_WORKING.md: an agent may only make "When the agent works" stricter (wait), never looser (now).
+        if (!self::isHumanActor()) {
+            $sendBefore = $before['chatSendMode'] ?? 'default';
+            $sendAfter = $new['chatSendMode'] ?? 'default';
+            if ($sendBefore !== $sendAfter) {
+                $cfg = \AICliAgents\Services\ConfigService::getConfig();
+                $server = (string)($cfg['chat_send_mode'] ?? 'now') === 'wait' ? 'wait' : 'now';
+                $effAfter = $sendAfter === 'default' ? $server : $sendAfter;
+                if ($effAfter !== 'wait') {
+                    return ['status' => 'error', 'message' => 'Only a person can let chat messages go to a working agent. An agent can only make the setting stricter.'];
+                }
+            }
+        }
+        // WEB_CHAT_SEND_WHILE_WORKING.md R12: the same for the Relay setting.
+        if (!self::isHumanActor()) {
+            $relayBefore = $before['relaySendMode'] ?? 'default';
+            $relayAfter = $new['relaySendMode'] ?? 'default';
+            if ($relayBefore !== $relayAfter) {
+                $cfg = \AICliAgents\Services\ConfigService::getConfig();
+                $server = (string)($cfg['relay_send_mode'] ?? 'now') === 'wait' ? 'wait' : 'now';
+                $effAfter = $relayAfter === 'default' ? $server : $relayAfter;
+                if ($effAfter !== 'wait') {
+                    return ['status' => 'error', 'message' => 'Only a person can let Relay messages go to a working agent. An agent can only make the setting stricter.'];
                 }
             }
         }
@@ -1443,83 +1472,29 @@ class UtilityHandler {
 
         if ($chunkIndex === 0) {
             self::sweepStaleUploadParts($targetPath);
-            @unlink($part);
-            @unlink($idxFile);
             aicli_log("[Upload/Chunk] Start: uploadId=$uploadId '$filename' totalChunks=$totalChunks target='$targetPath'", AICLI_LOG_INFO, $logCtx);
-        } else {
-            $lastWritten = self::readPartIndex($idxFile);
-            if ($lastWritten === null || $chunkIndex !== $lastWritten + 1) {
-                @unlink($part);
-                @unlink($idxFile);
-                self::forgetUploadPart($uploadId);
-                aicli_log("[Upload/Chunk] REJECTED: chunk $chunkIndex out of order for uploadId $uploadId (expected " . ($lastWritten === null ? 'chunk 0 first' : $lastWritten + 1) . ")", AICLI_LOG_ERROR, $logCtx);
-                return ['status' => 'error', 'message' => 'Chunk received out of order. Restart the upload.'];
-            }
         }
 
-        $data = base64_decode($b64chunk, true);
-        if ($data === false) {
-            @unlink($part);
-            @unlink($idxFile);
+        // The one shared writer (UploadChunkWriter): the same order check, size cap and link rules as the chat files. The part sits next to the
+        // file here. It is made exclusive, and a growing part is checked before its first byte, so no write follows a link.
+        // S6 (REVIEW_2026-09-13_EVENTS_AND_SECURITY.md#S6): the part is refused, and removed, once it would grow past upload_max_bytes.
+        // S9: a part under a secrets folder is 0600 from its first byte.
+        $result = \AICliAgents\Services\UploadChunkWriter::write(
+            null, $targetPath, $filename, $b64chunk, $uploadId, $chunkIndex, $totalChunks,
+            self::getUploadLimits()['max_file_bytes'], true, null, true, $isSecret
+        );
+        if (($result['status'] ?? '') !== 'ok') {
             self::forgetUploadPart($uploadId);
-            aicli_log("[Upload/Chunk] REJECTED: base64_decode failed for chunk $chunkIndex (uploadId $uploadId)", AICLI_LOG_ERROR, $logCtx);
-            return ['status' => 'error', 'message' => 'Invalid base64 data in chunk'];
+            aicli_log("[Upload/Chunk] REJECTED: " . (string)($result['message'] ?? '') . " (chunk $chunkIndex, uploadId $uploadId)", AICLI_LOG_ERROR, $logCtx);
+            return ['status' => 'error', 'message' => (string)($result['message'] ?? 'Failed to write chunk to disk')];
         }
-
-        $mode = ($chunkIndex === 0) ? 'wb' : 'ab';
-        error_clear_last();
-        $fp = @fopen($part, $mode);
-        if ($fp === false) {
-            $phpErr = error_get_last();
-            aicli_log("[Upload/Chunk] FAILED: could not open part file $part (" . ($phpErr['message'] ?? 'unknown') . ")", AICLI_LOG_ERROR, $logCtx);
-            return ['status' => 'error', 'message' => 'Failed to open the upload for writing'];
-        }
-        $written = fwrite($fp, $data);
-        fclose($fp);
         if ($chunkIndex === 0) self::registerUploadPart($uploadId, $part);
-        if ($written === false) {
-            @unlink($part);
-            @unlink($idxFile);
-            self::forgetUploadPart($uploadId);
-            aicli_log("[Upload/Chunk] FAILED: write failed for chunk $chunkIndex to $part", AICLI_LOG_ERROR, $logCtx);
-            return ['status' => 'error', 'message' => 'Failed to write chunk to disk'];
-        }
-        // S9 (REVIEW_2026-09-13_EVENTS_AND_SECURITY.md#S9): a part file under a
-        // secrets dir stays owner-only while it grows, not just once finalized —
-        // the same $isSecret detection saveFile() and the finalize step below use.
-        if ($isSecret) @chmod($part, 0600);
-
-        // S6: refuse this chunk once the growing part would exceed the
-        // configured upload_max_bytes cap (0 = no cap), and remove the part so
-        // a retry starts clean instead of resuming an already-oversized file.
-        $maxFileBytes = self::getUploadLimits()['max_file_bytes'];
-        if ($maxFileBytes > 0) {
-            $partSize = @filesize($part);
-            if ($partSize !== false && $partSize > $maxFileBytes) {
-                @unlink($part);
-                @unlink($idxFile);
-                self::forgetUploadPart($uploadId);
-                aicli_log("[Upload/Chunk] REJECTED: part exceeded the upload_max_bytes limit ($maxFileBytes bytes) for uploadId $uploadId", AICLI_LOG_ERROR, $logCtx);
-                return ['status' => 'error', 'message' => 'This upload is larger than the configured limit.'];
-            }
-        }
-
-        @file_put_contents($idxFile, (string) $chunkIndex);
-        aicli_log("[Upload/Chunk] Chunk $chunkIndex/$totalChunks written: $written bytes to $part", AICLI_LOG_DEBUG, $logCtx);
-
-        if ($chunkIndex + 1 < $totalChunks) {
+        if (empty($result['complete'])) {
+            aicli_log("[Upload/Chunk] Chunk $chunkIndex/$totalChunks written to $part", AICLI_LOG_DEBUG, $logCtx);
             return ['status' => 'ok', 'filename' => $filename, 'complete' => false];
         }
-
-        // Last chunk: finalize by renaming the part onto the real destination.
-        if (!@rename($part, $dest)) {
-            aicli_log("[Upload/Chunk] FAILED: could not rename $part to $dest", AICLI_LOG_ERROR, $logCtx);
-            return ['status' => 'error', 'message' => 'Failed to finalize the upload'];
-        }
-        @unlink($idxFile);
         self::forgetUploadPart($uploadId);
-        if ($isSecret) @chmod($dest, 0600);
-        $finalSize = filesize($dest);
+        $finalSize = (int)($result['bytes'] ?? 0);
         aicli_log("[Upload/Chunk] Complete: $filename ($finalSize bytes, $totalChunks chunks) saved to $targetPath", AICLI_LOG_INFO, $logCtx);
         return ['status' => 'ok', 'filename' => $filename, 'bytes' => $finalSize, 'complete' => true];
     }
@@ -1577,14 +1552,6 @@ class UtilityHandler {
         return $removed;
     }
 
-    /** Reads the last-written chunk index from an `.idx` sidecar, or null if absent/unreadable. */
-    private static function readPartIndex(string $idxFile): ?int {
-        if (!is_file($idxFile)) return null;
-        $raw = @file_get_contents($idxFile);
-        if ($raw === false || $raw === '' || !ctype_digit(trim($raw))) return null;
-        return (int) trim($raw);
-    }
-
     /**
      * Removes `.part-*` files (and their `.idx` sidecars) older than 1 hour
      * from $dir. Runs on every chunk-0 request so an upload nobody ever
@@ -1597,7 +1564,7 @@ class UtilityHandler {
         if ($entries === false) return;
         $cutoff = time() - 3600;
         foreach ($entries as $entry) {
-            if (strpos($entry, '.part-') === false) continue;
+            if (preg_match('/\.part-[0-9a-f]{16}(\.idx)?$/iD', $entry) !== 1) continue;
             $path = rtrim($dir, '/') . '/' . $entry;
             $mtime = @filemtime($path);
             if ($mtime !== false && $mtime < $cutoff) {

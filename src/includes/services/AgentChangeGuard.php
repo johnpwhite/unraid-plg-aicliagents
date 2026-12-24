@@ -255,8 +255,8 @@ final class AgentChangeGuard
 
     /**
      * The fixed tag that the plugin puts in front of text that an agent types into a workspace (#992). The parent of
-     * a sub-agent keeps the shorter tag of AGENT_SPAWN_WORKSPACE.md R22; every other agent caller is named by name
-     * and id, so the reader can tell who typed. An empty caller (a person's shell) gets no tag.
+     * a sub-agent keeps the shorter tag of AGENT_SPAWN_WORKSPACE.md R22; every other agent caller is named by name,
+     * so the reader can tell who typed. An empty caller (a person's shell) gets no tag.
      *
      * @param array<string,mixed> $target
      */
@@ -269,14 +269,20 @@ final class AgentChangeGuard
         return self::namedTag($caller);
     }
 
-    /** "[from <name> (<id>)] " for a workspace id; "[from an agent] " when the id is empty. */
-    public static function namedTag(string $caller): string
+    /** The cleaned name of the workspace that a caller id names, or an empty string when there is none. */
+    public static function senderName(string $caller): string
     {
         $id = (string)preg_replace('/[^A-Za-z0-9_-]/', '', $caller);
-        if ($id === '') return '[from an agent] ';
+        if ($id === '') return '';
         $rec = null;
         try { $rec = SpawnService::findRecord($caller); } catch (\Throwable $e) { $rec = null; }
-        $name = $rec !== null ? trim((string)preg_replace('/[^A-Za-z0-9 ._-]/', '', (string)($rec['name'] ?? ''))) : '';
-        return '[from ' . ($name !== '' ? $name : 'an agent') . ' (' . $id . ')] ';
+        return $rec !== null ? trim((string)preg_replace('/[^A-Za-z0-9 ._-]/', '', (string)($rec['name'] ?? ''))) : '';
+    }
+
+    /** "[from <name>] " for a workspace id; "[from an agent] " when the id is empty or has no name. The tag holds no id. */
+    public static function namedTag(string $caller): string
+    {
+        $name = self::senderName($caller);
+        return '[from ' . ($name !== '' ? $name : 'an agent') . '] ';
     }
 }

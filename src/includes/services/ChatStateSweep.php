@@ -5,10 +5,10 @@
  *     <description>Removes the chat files of a workspace that no longer exists (docs/specs/WEB_CHAT_VIEW.md, "Chat files of a removed workspace",
  *     Forgejo #1421). The chat writes small files for each workspace in the plugin state folder: the Claude event log (`chat-events/`), the person
  *     prompt queue with its locks, results and work markers (`web-chat-queue/`), the Claude model choice (`web-chat-claude-model/`), the Codex model
- *     choice (`web-chat-codex-model/`), the Codex activity cache (`web-chat-codex-activity/`) and the chat engine folder (`acp/`). sweep() removes
+ *     choice (`web-chat-codex-model/`), the Codex activity cache (`web-chat-codex-activity/`), the list of chat message files (`chat-files/`) and the chat engine folder (`acp/`). sweep() removes
  *     the files of every workspace that is not in the live list.</description>
  *     <dependencies>SecretPaths (the state folder), CodexRemoteProcess::workspaceHash (the name of the Codex and engine files).</dependencies>
- *     <constraints>Only the six folders above, only under the state folder. A link is never followed and never removed: a link folder is skipped, and
+ *     <constraints>Only the seven folders above, only under the state folder. A link is never followed and never removed: a link folder is skipped, and
  *     so is a link inside a folder. Only plain files are removed, and an engine folder only when it holds plain files. A file younger than one hour stays
  *     in sweep() (a new workspace may not be saved yet). An empty list of live workspaces removes nothing. Best effort: it never throws.</constraints>
  * </module_context>
@@ -46,9 +46,10 @@ final class ChatStateSweep
      * The sweep with the live workspaces of this server (the saved workspaces and the managed ones). Called by the periodic sweep of the
      * supervisor. When the list cannot be read, nothing is removed.
      *
+     * @param ?callable $fileSweeper test seam: fn(list<string> $liveIds, int $now): int. Default: WebChatFileService::sweep().
      * @return array{removed:int}
      */
-    public static function sweepLive(?callable $liveLookup = null): array
+    public static function sweepLive(?callable $liveLookup = null, ?callable $fileSweeper = null): array
     {
         try {
             if ($liveLookup !== null) {
@@ -60,7 +61,18 @@ final class ChatStateSweep
                 foreach ($workspaces['sessions'] as $s) if (is_array($s) && (string)($s['id'] ?? '') !== '') $ids[] = (string)$s['id'];
                 foreach (array_keys(ConfigService::getManagedWorkspaces()) as $id) $ids[] = (string)$id;
             }
-            return self::sweep(is_array($ids) ? array_values($ids) : []);
+            $ids = is_array($ids) ? array_values($ids) : [];
+            $result = self::sweep($ids);
+            // The chat files of the workspaces that live: unsent files after 24 hours, sent files after the days of the setting.
+            // No list of live workspaces means nothing goes.
+            if ($ids !== []) {
+                try {
+                    $result['removed'] += $fileSweeper !== null ? (int)$fileSweeper($ids, time()) : (new WebChatFileService())->sweep($ids, time());
+                } catch (\Throwable $e) {
+                    // The file clean-up is best effort.
+                }
+            }
+            return $result;
         } catch (\Throwable $e) {
             return ['removed' => 0];
         }
@@ -97,6 +109,8 @@ final class ChatStateSweep
                 'web-chat-claude-model' => ['~^([A-Za-z0-9_-]{1,64})\.json$~D', false],
                 'web-chat-codex-model' => ['~^([a-f0-9]{24})\.json$~D', true],
                 'web-chat-codex-activity' => ['~^([a-f0-9]{24})\.json$~D', true],
+                // The list of the files that a person added to chat messages. The files themselves stay: they are in the project folder.
+                'chat-files' => ['~^([A-Za-z0-9_-]{1,64})\.(?:json|lock|pending|pending\.work)$~D', false],
             ];
             foreach ($folders as $rel => [$pattern, $isHash]) {
                 $dir = $root . '/' . $rel;

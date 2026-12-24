@@ -109,7 +109,11 @@ class NotebookNotifyService
                 if (!class_exists('AICliAgents\Services\AdminService', false)) require_once __DIR__ . '/AdminService.php';
                 return AdminService::sendInput($w, $t, true, false, false, false, '', false, true);   // QUOTA_INJECTION_HOLD.md: queued at a usage limit
             };
-            $r = $send($ws, $text);
+            $noticeFacts = ['title' => trim((string)($after['title'] ?? '')), 'status' => $event];
+            if ($event === 'checklist_done') {
+                $noticeFacts['counts'] = (int)($facts['pass'] ?? 0) . ' passed, ' . (int)($facts['fail'] ?? 0) . ' failed, ' . (int)($facts['blocked'] ?? 0) . ' blocked, ' . (int)($facts['skipped'] ?? 0) . ' skipped';
+            }
+            $r = TmuxService::asNotice(TmuxService::noticeAboutFor('notebook_answer', $noticeFacts), static fn() => $send($ws, $text));
             $reply['notify'] = isset($r['error'])
                 ? ['sent' => false, 'delivered' => false, 'deferred' => false, 'reason' => (string)$r['error']]
                 : ['sent' => true, 'delivered' => !empty($r['delivered']), 'deferred' => !empty($r['deferred']), 'reason' => (string)($r['reason'] ?? '')];

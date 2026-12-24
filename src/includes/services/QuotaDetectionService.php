@@ -62,13 +62,15 @@ final class QuotaDetectionService
      * would not help (the person must switch the model), so the detection plans no Continue. It holds automatic input for
      * GO_LIMIT_HOLD_SECONDS and writes one plain Activity notice (goLimitNotice). OpenCode 2 is not in OPENCODE_AGENTS: its
      * "[retry in ...]" countdown is not verified, so only this one limit applies to it.
-     * Fixtures: tests/fixtures/quota/opencode2-go-weekly-limit.txt, opencode2-go-monthly-limit.ansi (the box of v2.5.1).
+     * Newer versions leave out the word "usage": "OpenCode Go monthly limit reached".
+     * Fixtures: tests/fixtures/quota/opencode2-go-weekly-limit.txt, opencode2-go-monthly-limit.ansi (the box of v2.5.1),
+     * opencode2-go-monthly-limit-v267.ansi (v2.6.7).
      */
     public const OPENCODE_GO_AGENTS = ['opencode', 'opencode2'];
     public const GO_LIMIT_HOLD_SECONDS = 3600;
     /** #1388: the provider id of the OpenCode Go plan. Its limit does not hold a workspace that uses another provider. */
     public const GO_PROVIDER = 'opencode-go';
-    private const OPENCODE_GO_LIMIT = '~\bOpenCode[\s-]+Go\b.{0,40}?\busage\s+limit\s+reached\b|\bprovider\.go-limit\b~iu';
+    private const OPENCODE_GO_LIMIT = '~\bOpenCode[\s-]+Go\b.{0,40}?\b(?:usage\s+)?limit\s+reached\b|\bprovider\.go-limit\b~iu';
     /** Rows under the message that are screen chrome and not new work: the status line under the input box. */
     private const OPENCODE_GO_CHROME = '~\bctrl\+p\s+commands\b~iu';
 
@@ -82,7 +84,7 @@ final class QuotaDetectionService
     /** The period that a limit message names, for example "weekly" or "monthly"; '' when it names none. Pure. */
     private static function goLimitPeriod(string $line): string
     {
-        return preg_match('~\b(daily|weekly|monthly|\d{1,3}[\s-]hour)\s+usage\s+limit\b~iu', $line, $m) === 1 ? strtolower($m[1]) : '';
+        return preg_match('~\b(daily|weekly|monthly|\d{1,3}[\s-]hour)\s+(?:usage\s+)?limit\b~iu', $line, $m) === 1 ? strtolower($m[1]) : '';
     }
 
     /**

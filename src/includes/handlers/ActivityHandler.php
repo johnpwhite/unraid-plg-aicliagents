@@ -23,6 +23,7 @@ namespace AICliAgents\Handlers;
 
 use AICliAgents\Services\ActivityService;
 use AICliAgents\Services\AdminService;
+use AICliAgents\Services\EventActor;
 use AICliAgents\Services\ProcessManager;
 use AICliAgents\Services\RelayGateSampleService;
 use AICliAgents\Services\TerminalService;
@@ -40,6 +41,8 @@ class ActivityHandler
             case 'approve_activity': return self::approveActivity();
             case 'reject_activity':  return self::rejectActivity();
             case 'deliver_relay_waiting': return self::deliverRelayWaiting();
+            // WEB_CHAT_SEND_WHILE_WORKING.md R13: Send now on a row that waits only because the agent works. A person only.
+            case 'send_relay_now': return self::sendRelayNow();
             // AGENT_COMMAND_INJECTION.md R7, R8: the "Always allow" rules of one workspace. A person in the Manager UI only.
             case 'list_command_rules':  return self::listCommandRules($id);
             case 'remove_command_rule': return self::removeCommandRule($id);
@@ -57,7 +60,7 @@ class ActivityHandler
     /** Actions handled by this handler. */
     public static function actions(): array
     {
-        return ['list_activities', 'cancel_activity', 'dismiss_activity', 'retry_auto_launch', 'approve_activity', 'reject_activity', 'deliver_relay_waiting', 'list_command_rules', 'remove_command_rule', 'workspace_promote', 'workspace_move_under', 'run_close_workspace', 'run_always_close', 'run_extend_time_limit', 'run_close_time_limit'];
+        return ['list_activities', 'cancel_activity', 'dismiss_activity', 'retry_auto_launch', 'approve_activity', 'reject_activity', 'deliver_relay_waiting', 'send_relay_now', 'list_command_rules', 'remove_command_rule', 'workspace_promote', 'workspace_move_under', 'run_close_workspace', 'run_always_close', 'run_extend_time_limit', 'run_close_time_limit'];
     }
 
     /**
@@ -221,6 +224,50 @@ class ActivityHandler
             default:
                 return ['status' => 'error', 'message' => $r['message'] ?? 'delivery failed'];
         }
+    }
+
+    /**
+     * WEB_CHAT_SEND_WHILE_WORKING.md R13: Send now. One tap sends the waiting notice when the agent only works. It never forces the notice into the
+     * terminal: a question, a menu or text in the box sends nothing, and the answer says so in plain words.
+     */
+    private static function sendRelayNow(): array
+    {
+        $actor = (string)(EventActor::current()['type'] ?? '');
+        if ($actor !== 'human') return ['status' => 'error', 'message' => 'Only a person can press Send now.'];
+        $opId = (string)($_REQUEST['opId'] ?? '');
+        if (!preg_match('/^relay_waiting__([A-Za-z0-9_-]+)__([A-Za-z0-9_-]+)$/D', $opId, $m)) {
+            return ['status' => 'error', 'message' => 'invalid opId'];
+        }
+        $agentId = $m[1];
+        $sessionId = $m[2];
+        $r = TmuxService::sendRelayNow($agentId, $sessionId);
+        switch ($r['status'] ?? '') {
+            case 'ok':
+                // An earlier notice that is still unread covers this one: nothing new went out, and the row says so.
+                if (($r['skipped'] ?? '') === 'notice-unread') return ['status' => 'ok', 'delivered' => false, 'message' => 'The agent has this notice already.', 'senders' => $r['senders'] ?? 0];
+                return ['status' => 'ok', 'delivered' => true, 'senders' => $r['senders'] ?? 0];
+            case 'busy':
+                // A second tap while the first runs (the drain lock is taken).
+                return ['status' => 'ok', 'delivered' => false, 'message' => 'The message is being sent.', 'reason' => 'delivery-in-progress'];
+            case 'empty':
+                return ['status' => 'ok', 'delivered' => false, 'message' => 'Nothing left to send.'];
+            case 'unconfirmed':
+                return ['status' => 'ok', 'delivered' => false, 'message' => 'The notice is in the input box of the agent, but the agent has not taken it yet. Open the workspace.', 'reason' => $r['reason'] ?? ''];
+            default:
+                return ['status' => 'ok', 'delivered' => false, 'message' => self::sendNowRefusal((string)($r['reason'] ?? ''), (string)($r['hold'] ?? '')), 'reason' => $r['reason'] ?? ''];
+        }
+    }
+
+    /** The plain words when Send now sends nothing. The row changes to the two-step form at the next list. */
+    private static function sendNowRefusal(string $reason, string $hold): string
+    {
+        if ($hold === 'question' || in_array($reason, ['opencode-question', 'do-you-want', 'yes-no', 'proceed'], true)) return 'The agent asks a question now. Open the workspace first.';
+        if ($hold === 'limit') return 'The agent is at its usage limit. The message goes in after the reset.';
+        if (in_array($reason, ['option-selector', 'menu-nav-hint', 'selector-cursor', 'task-list-selection', 'modal-overlay', 'pager', 'agent-dialog'], true)) return 'A menu or a window is open in the workspace now. Open the workspace first.';
+        if ($reason === 'box-typing' || $reason === 'typed-input') return 'There is text in the input box of the agent. Open the workspace first.';
+        if (in_array($reason, ['delivery-in-progress'], true)) return 'The message is being sent.';
+        if (in_array($reason, ['agent-busy', 'turn-active', 'agent-queue'], true)) return 'The agent is working and cannot take the message now. It waits. Open the workspace to look.';
+        return 'The agent is not ready for the message now. Open the workspace first.';
     }
 
     private static function cancelActivity(): array

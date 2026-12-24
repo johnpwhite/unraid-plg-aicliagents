@@ -622,9 +622,10 @@ class CommandApprovalService
             default:
                 return;
         }
+        $about = ['kind' => 'command_answer', 'facts' => ['status' => $outcome === 'typed' ? 'allowed' : $outcome, 'helper' => $name]];
         try {
-            if (self::$callerNotifier !== null) (self::$callerNotifier)($targetId, $callerId, $text);
-            else AgentRelayService::directMessage($targetId, $callerId, $text);
+            if (self::$callerNotifier !== null) (self::$callerNotifier)($targetId, $callerId, $text, $about);
+            else AgentRelayService::directMessageWithAbout($targetId, $callerId, $text, $about);
         } catch (\Throwable $e) { /* the event is the record */ }
     }
 

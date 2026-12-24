@@ -1720,6 +1720,16 @@ class AgentRelayService {
         return ['status'=>'ok','request'=>$r,'needs_escalation'=>($r['state'] ?? '')==='timed_out'];
     }
 
+    /** One topic event (a published message `rel_...`) by id, or null. The id pattern keeps any path out of the file name. */
+    public static function topicEventRecord(string $id): ?array {
+        if (!preg_match('/^rel_[a-f0-9]{24}$/D',$id)) return null;
+        foreach (glob(self::path("messages/*/$id.json")) ?: [] as $file) {
+            $m=self::readJson($file,[]);
+            if (($m['id'] ?? '')===$id) return $m;
+        }
+        return null;
+    }
+
     /** One request file by id, or null. The id pattern keeps any path out of the file name. */
     public static function requestRecord(string $id): ?array {
         if (!preg_match(self::REQUEST_ID_PATTERN,$id)) return null;
@@ -2353,6 +2363,44 @@ class AgentRelayService {
     public const PLUGIN_SENDER = 'aicli-plugin';
     public static bool $pluginSend = false;
 
+    /** The kinds of notice that the plugin can name for a message that it wrote itself (READABLE_AGENT_NOTICES.md, kinds 5 to 12). */
+    public const ABOUT_KINDS = ['secret_answer', 'helper_report', 'helper_overdue', 'helper_closed', 'parent_changed', 'command_answer', 'helper_job', 'notebook_shared'];
+    /** The subject of the message that the plugin sends right now. Set only by directMessageWithAbout(), and always cleared again. */
+    private static ?array $pendingAbout = null;
+
+    /**
+     * A message that the plugin's own code writes, with a checked subject (`about`). This is the only way to set `about`:
+     * an agent tool, the CLI and a linked server call directMessage() or acceptDirect(), and neither takes the value.
+     * @param array{kind:string,facts?:array<string,mixed>} $about
+     */
+    public static function directMessageWithAbout(string $sender, string $recipient, string $summary, array $about): array {
+        self::$pendingAbout = $about;
+        try {
+            return self::directMessage($sender, $recipient, $summary);
+        } finally {
+            self::$pendingAbout = null;
+        }
+    }
+
+    /**
+     * Check an `about` value: a kind from the closed list, and facts with the keys and the length that the record allows.
+     * The words of a message never belong here. Returns null when the value is not fine.
+     * @return array{kind:string,facts:array<string,string>}|null
+     */
+    public static function cleanAbout(mixed $about): ?array {
+        if (!is_array($about) || !is_string($about['kind'] ?? null) || !in_array($about['kind'], self::ABOUT_KINDS, true)) return null;
+        $facts = [];
+        foreach (AgentNoticeLog::FACT_KEYS as $key) {
+            $v = is_array($about['facts'] ?? null) ? ($about['facts'][$key] ?? null) : null;
+            if (!is_string($v) && !is_int($v)) continue;
+            $v = trim((string)preg_replace('/[^\P{C}]+/u', ' ', (string)$v));
+            if ($v === '') continue;
+            if (mb_strlen($v) > AgentNoticeLog::FACT_MAX) $v = mb_substr($v, 0, AgentNoticeLog::FACT_MAX);
+            $facts[$key] = $v;
+        }
+        return ['kind' => $about['kind'], 'facts' => $facts];
+    }
+
     public static function directMessage(string $sender, string $recipient, string $summary, string $threadId = '', string $clientKey = ''): array {
         if ($sender === self::PLUGIN_SENDER && !self::$pluginSend) return ['status'=>'error','message'=>'The sender name aicli-plugin belongs to the plugin.'];
         // FEATURE_SWITCHES.md (#1010): with the Relay switch off nothing new is sent.
@@ -2528,6 +2576,10 @@ class AgentRelayService {
 
     public static function storeAndDeliverDirect(array $message): array {
         if (self::$onStoreAndDeliver !== null) (self::$onStoreAndDeliver)($message);
+        // The subject of a notice comes only from the plugin's own code. A value that came with the message is dropped.
+        unset($message['about']);
+        $about = self::$pendingAbout !== null ? self::cleanAbout(self::$pendingAbout) : null;
+        if ($about !== null) $message['about'] = $about;
         $id=(string)($message['id'] ?? ''); $threadId=(string)($message['thread_id'] ?? '');
         $sender=self::cleanId((string)($message['sender_session'] ?? '')); $recipient=self::cleanId((string)($message['recipient_session'] ?? ''));
         if ($sender==='' || $recipient==='') return ['status'=>'error','message'=>'Could not save private message.'];

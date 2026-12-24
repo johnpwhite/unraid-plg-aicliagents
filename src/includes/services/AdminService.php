@@ -1379,6 +1379,11 @@ class AdminService {
             if ($resolved === false || !is_dir($resolved) || !is_readable($resolved)) {
                 return ['error' => "'$path' does not resolve to an existing, readable folder inside an allowed location. Create the folder first (e.g. from the Manager UI), then try again."];
             }
+            // A child is a helper: it gets the folder block of SpawnService. A person's own top-level workspace is not limited.
+            if ($asChild) {
+                $blocked = SpawnService::blockedFolderError($resolved, "'$path'");
+                if ($blocked !== null) return ['error' => $blocked];
+            }
 
             $name = trim($name);
             if ($name === '') {
@@ -1482,6 +1487,10 @@ class AdminService {
                 $resolved = ValidationService::validatePath($path);
                 if ($resolved === false || !is_dir($resolved) || !is_readable($resolved)) {
                     return ['error' => "'$path' does not resolve to an existing, readable folder inside an allowed location."];
+                }
+                if (SpawnService::hasParent($record)) {
+                    $blocked = SpawnService::blockedFolderError($resolved, "'$path'");
+                    if ($blocked !== null) return ['error' => $blocked];
                 }
                 $record['path'] = $resolved;
             }
@@ -2726,6 +2735,31 @@ class AdminService {
     }
 
     /**
+     * The subject of the record for a text that sendInput() types: the one the sender set (a Notebook notice, a run follow-up, a held
+     * item that comes back from the queue), or else the sender tag of an agent. The text of a parent starts with its tag and is kind
+     * `parent_text`; the text of any other agent is `agent_text`. A text with no tag comes from a person and has no record.
+     *
+     * @param array<string,mixed> $session
+     * @return array<string,mixed>|null
+     */
+    private static function typedTextAbout(array $session, bool $fromAgentTool, string $caller): ?array
+    {
+        $set = TmuxService::currentNoticeAbout();
+        if ($set !== null) return $set;
+        $helper = SpawnService::isHelper($session);
+        if (!($fromAgentTool && $caller !== '') && !$helper) return null;
+        $callerId = $fromAgentTool ? $caller : SpawnService::callerId();
+        if ($helper && $callerId !== '' && (string)($session['createdBy'] ?? '') === $callerId) {
+            $name = trim((string)preg_replace('/[^A-Za-z0-9 ._-]/', '', (string)($session['spawn']['parent_name'] ?? '')));
+            return TmuxService::noticeAboutFor('parent_text', [], $name !== '' ? [['name' => $name, 'server' => '', 'remote' => false]] : []);
+        }
+        $name = AgentChangeGuard::senderName($callerId);
+        // An agent that types into its own workspace is "itself": the caller and the target are the same workspace.
+        $facts = $callerId !== '' && $callerId === (string)($session['id'] ?? '') ? ['status' => 'itself'] : [];
+        return TmuxService::noticeAboutFor('agent_text', $facts, $name !== '' ? [['name' => $name, 'server' => '', 'remote' => false]] : []);
+    }
+
+    /**
      * WORKSPACE_SEND_INPUT.md: type $text into a running workspace's terminal
      * pane and, unless $enter is false, press Enter — through the SAME unified
      * paste path the Relay uses (TmuxService::pasteText() plus the Enter-confirm
@@ -2823,6 +2857,7 @@ class AdminService {
             // QUOTA_INJECTION_HOLD.md: at a usage limit nothing automatic is typed. $queueIfHeld (a caller with no durable source of
             // its own: another agent, a Notebook notice) keeps the tagged text in the small queue of the workspace; the drain types it
             // after the limit clears. A caller that keeps its own item pending gets the held answer and tries again by itself.
+            $about = self::typedTextAbout($session, $fromAgentTool, $caller);
             $held = QuotaHoldService::refusal($workspaceId, $agentId);
             if ($held !== null) {
                 $queued = false;
@@ -2830,7 +2865,7 @@ class AdminService {
                     $heldText = ($fromAgentTool && $caller !== '')
                         ? AgentChangeGuard::senderTag($caller, $session) . $text
                         : SpawnService::tagForTarget($session, $text);
-                    $queued = QuotaHoldService::enqueue($workspaceId, $heldText, $enter, $fromAgentTool ? 'agent' : 'notice', $caller)['queued'];
+                    $queued = QuotaHoldService::enqueue($workspaceId, $heldText, $enter, $fromAgentTool ? 'agent' : 'notice', $caller, null, false, $about)['queued'];
                 }
                 return ['workspaceId' => $workspaceId, 'delivered' => false, 'deferred' => true, 'held' => true, 'queued' => $queued, 'forced' => $force,
                     'reason' => 'quota-hold', 'reset_at' => (int)$held['reset_at'], 'chars' => $chars];
@@ -2855,7 +2890,9 @@ class AdminService {
                 return ['workspaceId' => $workspaceId, 'delivered' => false, 'deferred' => true, 'forced' => $force, 'reason' => $gate['reason'], 'chars' => $chars];
             }
 
-            $delivery = TmuxService::pasteAndConfirm($agentId, $workspaceId, $text, $enter);
+            $delivery = $about !== null
+                ? TmuxService::asNotice($about, static fn(): array => TmuxService::pasteAndConfirm($agentId, $workspaceId, $text, $enter))
+                : TmuxService::pasteAndConfirm($agentId, $workspaceId, $text, $enter);
             if (($delivery['status'] ?? '') === 'pasted_unsent') {
                 // QUOTA_INJECTION_HOLD.md: typed but not sent. A caller that tries again must press Enter only, never type the text twice.
                 return ['workspaceId' => $workspaceId, 'delivered' => false, 'deferred' => true, 'pasted' => true, 'forced' => $force, 'reason' => 'enter-not-sent', 'chars' => $chars];

@@ -55,7 +55,7 @@ A health card leaves when its problem ends. A dismissed backup card returns afte
 
 | Check | What it looks at | Warn when | Fail when | What to do |
 | :-- | :-- | :-- | :-- | :-- |
-| **supervisor** | The background program that saves and merges storage layers (the supervisor). | Never. | It does not run, it has no heartbeat file, or the heartbeat is older than three ticks (15 seconds by default). A supervisor that you turned off by configuration counts as ok. | Open the Debug Console and look for supervisor lines. |
+| **supervisor** | The background program that saves and merges storage layers (the supervisor). | Never. | It does not run, it has no heartbeat file, or the heartbeat is older than three ticks (15 seconds by default). A supervisor that you turned off by configuration counts as ok. | Wait for the next health check: it starts the supervisor again. You can also open the plugin page, which starts it at once. Then open the Debug Console and look for supervisor lines. |
 | **manifest** | The list of saved layers that the plugin keeps. | The list comes from a newer plugin version. | The list cannot be read, or the boot check marks a home or an agent as lost or unmanaged. | Open **Settings, Storage**. See [Home and agent storage](storage.md). Restore from a backup when the home is lost. |
 | **mounts** | Homes and agents that are mounted now. | Never. | A mounted home or agent has saved layers that the list does not know. | Open **Settings, Storage** to see the state of each home and agent. Send a support bundle if it stays red. |
 | **defer_markers** | Storage jobs that were put off. | A put-off marker is older than 6 hours. | Never. | Look at the Activity tray for a waiting job and its reason. |
@@ -296,6 +296,7 @@ If the problem is not here, build a support bundle and ask on the forum thread f
 <details>
 <summary>Change history</summary>
 
+- **2026-12-24** — The health check starts the background program again when it is not running. The update window says in plain words what it waits for. Spec `docs/specs/HARD_STOP_RESILIENCE.md`, issues #1470, #1471.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-16** — Each health problem has a plain-language Activity card. A backup problem has one card per home, and the storage improvement has its own suggestion. The health panel uses the same titles and messages. Spec `docs/specs/HEALTH_AND_BACKUP_CARDS.md`, issue #1364.
 - **2026-12-14** — Added the boot disk write limit setting and a troubleshooting row for when the plugin refuses to write to a full boot disk. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1350.

@@ -2255,9 +2255,11 @@ final class AgentRunService
             $delivered = false;
             try {
                 $sender = self::seam('sender');
-                $sent = $sender !== null
+                // The kind says which text it is: the time limit, or more time after it.
+                $about = TmuxService::noticeAboutFor($text === self::TIME_LIMIT_CONTINUE_MESSAGE ? 'run_more_time' : 'run_limit');
+                $sent = TmuxService::asNotice($about, static fn() => $sender !== null
                     ? $sender($workspaceId, $text)
-                    : AdminService::sendInput($workspaceId, $text, true, false);
+                    : AdminService::sendInput($workspaceId, $text, true, false));
                 $delivered = !empty($sent['delivered']);
             } finally {
                 // Mark the line sent only while the claim, the state and the text are still the same. Always clear the claim.
@@ -3070,7 +3072,8 @@ final class AgentRunService
         }
         $text = "Follow-up from the script for this run:\n" . self::composeTask((string)$req['prompt'], $dataFile, (string)($record['mode'] ?? $req['mode']));
         try {
-            $sent = self::seam('sender') !== null ? (self::seam('sender'))($ws, $text) : AdminService::sendInput($ws, $text, true, false);
+            $about = TmuxService::noticeAboutFor('script_text', ['script' => (string)self::runNameParts($record)['label']]);
+            $sent = TmuxService::asNotice($about, static fn() => self::seam('sender') !== null ? (self::seam('sender'))($ws, $text) : AdminService::sendInput($ws, $text, true, false));
         } catch (\Throwable $e) {
             $sent = ['error' => self::safeText($e->getMessage(), 200)];
         }

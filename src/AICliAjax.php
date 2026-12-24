@@ -282,6 +282,11 @@ if (isset($_GET['action'])) {
             // assets/ folder; the path is validated inside the handler. CSRF-exempt (read only).
             ob_end_clean();
             \AICliAgents\Handlers\NotebookHandler::rawAsset();
+        } elseif ($action === 'chat_picture') {
+            // WEB_CHAT_PICTURES.md section 4: raw picture bytes. POST only, with the CSRF token (NOT exempt), and a person only.
+            // The page names a message, an index and a hint; the handler never reads a path from the request.
+            ob_end_clean();
+            \AICliAgents\Handlers\ChatHandler::rawPicture($id);
         } elseif ($action === 'notebook_export') {
             // Raw download. NOT CSRF-exempt: the link carries csrf_token in its query, like
             // workspace_export_download.
@@ -316,6 +321,7 @@ if (isset($_GET['action'])) {
                    ?? \AICliAgents\Handlers\StorageHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\AgentHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\AgentLinkHandler::handle($action, $id)
+                   ?? \AICliAgents\Handlers\AgentNoticeHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\TmuxHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\ArgsHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\AutoLaunchHandler::handle($action, $id)

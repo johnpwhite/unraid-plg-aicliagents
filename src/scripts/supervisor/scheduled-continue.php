@@ -157,7 +157,7 @@ try {
                 if (empty($gate['ready']) && !$ownUnsent) continue;
                 $res = $ownUnsent
                     ? TmuxService::submitContinueNudge($agentId, $sid)
-                    : TmuxService::pasteAndConfirm($agentId, $sid, TransientErrorService::continuePrompt((string)($entry['error_summary'] ?? '')));
+                    : TmuxService::asNotice(TmuxService::noticeAboutFor('continue_error'), static fn(): array => TmuxService::pasteAndConfirm($agentId, $sid, TransientErrorService::continuePrompt((string)($entry['error_summary'] ?? ''))));
                 if (($res['status'] ?? '') === 'ok') {
                     ConfigService::clearScheduledContinue($sid, $entryId);
                     TransientErrorService::recordSent($sid, $name, $agentId, $entry);
@@ -229,7 +229,7 @@ try {
             $isProbe = ((string)($entry['source'] ?? '') === 'quota-detect');
             $typeIt = static fn(): array => ($text === null || $ownUnsent)
                 ? TmuxService::submitContinueNudge($agentId, $sid)
-                : TmuxService::pasteAndConfirm($agentId, $sid, $text);
+                : TmuxService::asNotice(ConfigService::scheduledContinueAbout($entry), static fn(): array => TmuxService::pasteAndConfirm($agentId, $sid, $text));
             $res = $isProbe ? TmuxService::asOrigin('probe', $typeIt) : $typeIt();
             $ok = (($res['status'] ?? '') === 'ok');
             // A probe that typed its text but got no confirmed Enter (busy) still used up its occurrence: the verdict waits for it too.
