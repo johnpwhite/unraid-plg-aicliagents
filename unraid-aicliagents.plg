@@ -3,6 +3,26 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.24.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.24.01
+
+**New: chat with your agents**
+
+- **A calm chat page for your workspaces, on your phone and your desktop.** Read what your agent says as a normal conversation and answer it there, with no terminal text in the way. To try it, turn on **Chat view** in Settings, Configuration, card Workspace tools. Then open the menu of a workspace and select **Open chat**.
+- **Made for the phone.** The chat covers the whole screen, over the Unraid menus. One tap brings the Unraid page back, and one tap changes between chat and terminal.
+- **See what the agent does.** A live line says if it works, waits for you or is ready. Its steps fold into one grey line, for example "Ran 5 steps, edited 2 files". Tap the line to see the steps, and tap a file to see its changes.
+- **Stay in control.** Stop the agent, choose a command from a list, and edit or cancel a message that waits. For agents that allow it, change the model.
+- **Easy to read.** Replies show headings, lists, tables and code, and you can copy a reply.
+- **You decide what the chat may do.** Settings for the whole server and for each workspace choose if a person may stop an agent, change its model, send commands or answer permission questions from the chat.
+
+**Fixed**
+
+- The check that removes passwords from saved agent files no longer damages the Codex program. Before, Codex could crash at each start. If your Codex is damaged, rename the folder `~/.codex/packages/app-server-daemon`, and Codex downloads it again. Thanks to Joly0.
+- Codex gets its own temporary folder when it starts outside a workspace. Thanks to Joly0.
+- When an agent stops with an error, its command no longer runs a second time, and you see the first error.
+- A script run that ends in its first seconds can send its report, and workspaces of finished script runs no longer stay open after a server restart.
+- When an agent asks you for a secret, you can fill it in or decline it again. Before, the request could get lost right after the agent asked.
+- On a narrow screen, the plugin no longer types a message from another workspace into an open question of OpenCode 2.
+
 ## 2026.12.22.02
 
 **Important: Unraid 7.4.2**
