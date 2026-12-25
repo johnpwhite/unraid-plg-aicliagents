@@ -2010,7 +2010,7 @@ final class WebChatService
             static fn($cursor, int $limit, float $seconds, bool $keep): array => self::readCodexPageOnce($workspaceId, $threadId, $path, $cursor, $limit, null, $seconds, $keep),
             $turnId,
             $itemId
-        );
+        ) ?? CodexRolloutReader::item($threadId, $path, $turnId, $itemId);
     }
 
     /**
@@ -2067,10 +2067,16 @@ final class WebChatService
     }
     private static function readCodexPage(string $workspaceId, string $threadId, string $workspacePath, $cursor, int $limit, ?string $lastSeen = null): array
     {
+        $older = is_array($cursor) && ($cursor['type'] ?? '') === 'before' && CodexRolloutReader::offsetOf($cursor['cursor'] ?? null) !== null;
+        if ($older) return CodexRolloutReader::page($threadId, $workspacePath, $cursor, $limit);
+        // A cursor of the saved file means nothing to the server: it gives its newest items, and the page drops what it has.
+        $fromFile = CodexRolloutReader::offsetOf($cursor) !== null;
         $page = self::codexReadWithSmallerPages(
-            static fn(int $count, float $seconds = 4.0): array => self::readCodexPageOnce($workspaceId, $threadId, $workspacePath, $cursor, $count, $lastSeen, $seconds),
+            static fn(int $count, float $seconds = 4.0): array => self::readCodexPageOnce($workspaceId, $threadId, $workspacePath, $fromFile ? null : $cursor, $count, $fromFile ? null : $lastSeen, $seconds),
             $limit
         );
+        // A protected workspace (each helper) and a stopped one have no server: read the file that Codex saves (#1497).
+        if (($page['status'] ?? '') === 'unavailable') return CodexRolloutReader::page($threadId, $workspacePath, $cursor, $limit);
         if (($page['status'] ?? '') === 'ok' && !isset($page['threadId'])) {
             $page += ['threadId' => $threadId, 'cwd' => $workspacePath];
         }
