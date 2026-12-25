@@ -1243,6 +1243,12 @@ class TmuxService {
         if ($about === null || $label === '') return null;
         $facts = $about['facts'];
         $status = (string)($facts['status'] ?? '');
+        // #1505: a sub-agent that closed has left the workspace list, so its name is gone there. The plugin wrote the name into the facts of
+        // the message. It gets the same cleaning as every other name.
+        if (strncmp($about['kind'], 'helper_', 7) === 0 && $label === 'a workspace on this server') {
+            $label = RelayNameSanitizer::forNotice((string)($facts['helper'] ?? ''));
+        }
+        if ($label === '') return null;
         switch ($about['kind']) {
             case 'secret_answer':
                 $secret = (string)($facts['secret'] ?? '');
