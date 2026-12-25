@@ -1400,6 +1400,7 @@ final class WebChatService
             CASE WHEN type='tool' AND json_valid(data) THEN json_remove(data, '\$.state.content') ELSE '{}' END AS data,
             CASE WHEN json_valid(data) THEN json_extract(data, '\$.time.created') END AS created_at,
             CASE WHEN json_valid(data) THEN json_extract(data, '\$.time.completed') END AS completed_at
+            , EXISTS (SELECT 1 FROM session_part t WHERE t.message_id = session_part.message_id AND t.type = 'text' AND t.ordinal < session_part.ordinal) AS after_text
             FROM session_part WHERE message_id = :message AND type IN ('reasoning','tool') ORDER BY ordinal LIMIT 100");
         return $statement === false ? null : $statement;
     }
@@ -1477,7 +1478,7 @@ final class WebChatService
             if ($partType === 'reasoning') {
                 $seconds = $created !== null && $completed !== null ? (int)round(max(0, $completed - $created) / 1000) : 0;
                 $title = $seconds > 0 ? 'Thought for ' . $seconds . ' s' : 'Thought';
-                $tools['rows'][$detailId] = ['kind' => 'tool', 'id' => $detailId, 'tool' => 'thought', 'title' => $title, 'state' => 'done', 'detailId' => $detailId, 'time' => $partTime, 'durationMs' => $created !== null && $completed !== null ? max(0, $completed - $created) : null, '_seq' => $seq, '_pos' => $seq];
+                $tools['rows'][$detailId] = ['kind' => 'tool', 'id' => $detailId, 'tool' => 'thought', 'title' => $title, 'state' => 'done', 'detailId' => $detailId, 'time' => $partTime, 'durationMs' => $created !== null && $completed !== null ? max(0, $completed - $created) : null, '_seq' => $seq, '_pos' => $seq, '_own' => !empty($part['after_text'])];
                 continue;
             }
             $tool = ChatToolSummary::opencode2Part($data, 'opencode2-tool-' . $messageId . '-' . (string)($part['ordinal'] ?? '0'), $workspacePath);
@@ -1487,6 +1488,7 @@ final class WebChatService
             $tool['time'] = $partTime;
             $tool['_pos'] = $seq;
             $tool['_seq'] = $seq;
+            $tool['_own'] = !empty($part['after_text']);
             // The pictures that this tool read: counted here once, not again from the copy in the assistant row.
             $entries = WebChatPictureService::opencode2Entries($db, 'tool', $sessionId, $messageId, (int)($part['ordinal'] ?? 0));
             if ($entries !== []) {
@@ -1506,7 +1508,7 @@ final class WebChatService
     private static function opencode2TurnAtIdle(\SQLite3 $db, string $sessionId, int $idleSeq): ?array
     {
         $query = @$db->prepare("SELECT
-            (SELECT time_created FROM session_message WHERE session_id=:session AND seq > COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id=:session AND type='idle' AND seq < :idle),0) AND seq <= :idle ORDER BY seq LIMIT 1) AS turn_start,
+            (SELECT time_created FROM session_message WHERE session_id=:session AND type IN ('user','synthetic','assistant') AND seq > COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id=:session AND type='idle' AND seq < :idle),0) AND seq <= :idle ORDER BY seq LIMIT 1) AS turn_start,
             (SELECT m.id FROM session_message m WHERE m.session_id=:session AND m.type='assistant' AND m.seq > COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id=:session AND type='idle' AND seq < :idle),0) AND m.seq < :idle AND EXISTS (SELECT 1 FROM session_part p WHERE p.session_id=m.session_id AND p.message_id=m.id AND p.type='text' AND length(trim(COALESCE(json_extract(p.data,'$.text'),''))) > 0) ORDER BY m.seq DESC LIMIT 1) AS reply_id,
             (SELECT data FROM session_message WHERE session_id=:session AND type='assistant' AND seq > COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id=:session AND type='idle' AND seq < :idle),0) AND seq < :idle AND (json_extract(data,'$.tokens.input') IS NOT NULL OR json_extract(data,'$.tokens.output') IS NOT NULL OR json_extract(data,'$.tokens.reasoning') IS NOT NULL) ORDER BY seq DESC LIMIT 1) AS assistant_data,
             (SELECT time_created FROM session_message WHERE session_id=:session AND seq=:idle AND type='idle' LIMIT 1) AS turn_end");
@@ -1576,7 +1578,8 @@ final class WebChatService
     }
 
     /**
-     * A step follows the last message of the page that has a lower seq.
+     * A step follows the last message of the page that has a lower seq. One message can hold a text and then its commands:
+     * such a step (`_own`) follows the text of its own message.
      *
      * @param list<array{id:string,seq:int}> $anchors the messages of the page, oldest first
      */
@@ -1585,7 +1588,7 @@ final class WebChatService
         foreach ($tools['rows'] as $id => $row) {
             $after = null;
             foreach ($anchors as $anchor) {
-                if ($anchor['seq'] < (int)($row['_seq'] ?? 0)) $after = $anchor['id'];
+                if ($anchor['seq'] < (int)($row['_seq'] ?? 0) + (empty($row['_own']) ? 0 : 1)) $after = $anchor['id'];
             }
             $tools['rows'][$id]['after'] = $after;
         }
@@ -2018,7 +2021,7 @@ final class WebChatService
             if ($source === 'claude' && is_int($row['_pos'] ?? null)) {
                 if (!is_string($row['detailId'] ?? null)) $row['detailId'] = 'cla:' . $row['_pos'] . ':' . (string)$id;
             }
-            unset($row['_pos'], $row['_seq']);
+            unset($row['_pos'], $row['_seq'], $row['_own']);
             if (isset($states[$id])) {
                 $row['state'] = $states[$id]['state'];
                 if (isset($states[$id]['pictures'])) {
