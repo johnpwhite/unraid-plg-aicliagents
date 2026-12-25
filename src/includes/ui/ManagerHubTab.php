@@ -27,8 +27,8 @@ require_once __DIR__ . '/../Autoload.php';
 \AICliAgents\Autoload::register();
 ?>
 <?php
-// The drift compare dialog is a React part of the shared UI bundle. It loads on the first Compare click
-// (docs/specs/HUB_DRIFT_VIEW.md). The page only names the files and their version here.
+// The drift compare dialog and chat profile editor share the React bundle and this root. The bundle loads on first use.
+// The page only names the files and their version here.
 $hubCmpDir = '/usr/local/emhttp/plugins/unraid-aicliagents/assets/ui';
 $hubCmpCss = glob("$hubCmpDir/index*.css") ?: [];
 sort($hubCmpCss);

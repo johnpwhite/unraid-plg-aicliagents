@@ -49,6 +49,9 @@ final class WorkspaceOverrides {
             'text' => 'Whether the short notice about a Relay message goes to the agent at once, also while it works, or waits until the agent is ready. The notice always holds the same fixed words, never the text of the message. It works for Claude Code, Codex and OpenCode 2. Any other agent, and a question or a menu on the screen, always make it wait.'],
         'chatSendMode'    => ['label' => 'When the agent works', 'values' => ['now', 'wait'], 'server' => 'chat_send_mode',
             'text' => 'Whether a chat message goes to the agent at once, also while it works, or waits until the agent is ready. Send at once: the agent reads the message at its next step. It works for Claude Code, Codex and OpenCode 2. A message that starts with a slash, and any other agent, always waits.'],
+        // WEB_CHAT_THEMES.md R5: one visual choice per workspace; this is not a protection and never asks for confirmation.
+        'chatTheme'       => ['label' => 'Chat theme', 'values' => ['unraid'], 'server' => 'chat_theme',
+            'text' => 'The colours of the chat page for this workspace. Use the server setting to use the choice on the Settings page.'],
         'spawnMax'        => ['label' => 'Sub-agents this workspace may run at once', 'values' => ['int:1-10'], 'server' => 'spawn_max_children',
             'text' => 'The most sub-agents that this workspace may run at the same time. It can never be more than the server limit for the whole server.'],
         'continueRestart' => ['label' => 'Continue after a restart', 'values' => ['off'], 'server' => 'auto_continue_on_restart',
@@ -144,6 +147,7 @@ final class WorkspaceOverrides {
     public static function valueAllowed(string $name, $value): bool {
         if (!isset(self::SPEC[$name]) || !is_scalar($value)) return false;
         $v = strtolower(trim((string)$value));
+        if ($name === 'chatTheme') return $v === 'unraid' || (ChatThemesService::normaliseChoice($v) === $v && $v !== 'unraid');
         foreach (self::SPEC[$name]['values'] as $allowed) {
             if (strpos($allowed, 'int:') === 0) {
                 [$lo, $hi] = array_map('intval', explode('-', substr($allowed, 4)));
@@ -419,6 +423,7 @@ final class WorkspaceOverrides {
             'commandLevel' => HelperCommandLevel::WORDS[HelperCommandLevel::serverLevel($config)],
             'chatCommandLevel' => ChatCommandPolicy::WORDS[ChatCommandPolicy::serverLevel($config)],
             'chatSendMode' => self::VALUE_WORDS['chatSendMode'][self::serverChatSendMode($config)],
+            'chatTheme' => self::themeLabel((string)($config['chat_theme'] ?? 'unraid')),
             'relaySendMode' => self::VALUE_WORDS['relaySendMode'][self::serverRelaySendMode($config)],
             'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
             'move' => $cfgNum('move_enabled', '1') === '0' ? 'Off' : 'On',
@@ -462,7 +467,17 @@ final class WorkspaceOverrides {
             if (in_array($name, ['opencode2SessionTabs', 'modelWaitWarn'], true) && (string)($record['agentId'] ?? '') !== 'opencode2') continue;
             if ($name === 'codexToolQuestions' && (string)($record['agentId'] ?? '') !== 'codex-cli') continue;
             $options = []; $range = null;
-            foreach ($spec['values'] as $v) {
+            $values = $spec['values'];
+            if ($name === 'chatTheme') {
+                $values = array_map(static fn(array $profile): string => strncmp($profile['id'], 't', 1) === 0 ? 'own:' . $profile['id'] : $profile['id'], ChatThemesService::allProfiles());
+                $options[] = ['value' => 'unraid', 'label' => 'Follow Unraid'];
+            }
+            foreach ($values as $v) {
+                if ($name === 'chatTheme') {
+                    $profile = ChatThemesService::getProfile($v);
+                    if ($profile !== null) $options[] = ['value' => $v, 'label' => $profile['name']];
+                    continue;
+                }
                 if (strpos($v, 'int:') === 0) {
                     [$lo, $hi] = array_map('intval', explode('-', substr($v, 4)));
                     if ($hi - $lo <= 100) {
@@ -474,6 +489,7 @@ final class WorkspaceOverrides {
             }
             $row = ['name' => $name, 'label' => $spec['label'], 'text' => $spec['text'], 'current' => $stored[$name] ?? 'default',
                 'defaultLabel' => 'Use the server default (' . $server[$name] . ')', 'options' => $options];
+            if ($name === 'chatTheme') $row['defaultLabel'] = 'Use the server setting (' . $server[$name] . ')';
             if ($range !== null) $row += $range;
             if (in_array($name, self::TRAY_NAMES, true)) {
                 $row['section'] = 'Activity tray';
@@ -488,5 +504,11 @@ final class WorkspaceOverrides {
             $rows[] = $row;
         }
         return $rows;
+    }
+
+    /** Name shown beside "Use the server setting" for a saved chat theme. */
+    private static function themeLabel(string $choice): string {
+        if ($choice === 'unraid') return 'Follow Unraid';
+        return ChatThemesService::getProfile($choice)['name'] ?? 'Follow Unraid';
     }
 }

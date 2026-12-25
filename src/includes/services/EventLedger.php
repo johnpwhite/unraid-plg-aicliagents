@@ -228,6 +228,9 @@ final class EventLedger {
         if ($channel === 'deploy') {
             return 'deploy.activated';
         }
+        if ($channel === 'chat_theme') {
+            return 'chat.theme.changed';
+        }
         if ($channel === 'migrate_progress') {
             return 'storage.migrate';
         }
@@ -357,6 +360,8 @@ final class EventLedger {
                     $tool = (string)($payload['tool'] ?? 'an agent tool');
                     $outcome = (string)($payload['outcome'] ?? 'ran');
                     return trim("Agent action $outcome: $tool");
+                case $kind === 'chat.theme.changed':
+                    return 'The chat theme changed';
                 case strncmp($kind, 'workspace.', 10) === 0:
                     return trim('workspace ' . substr($kind, 10) . ($label !== '' ? ": $label" : ''));
                 case strncmp($kind, 'activity.', 9) === 0:

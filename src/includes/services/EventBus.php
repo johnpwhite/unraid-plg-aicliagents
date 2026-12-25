@@ -48,6 +48,7 @@ class EventBus {
         'voicemail'        => 1,
         // ARTEFACTS_CONTRACT.md section 5: one message per notebook change, any surface.
         'notebook'         => 8,
+        'chat_theme'       => 1,
     ];
 
     /**
@@ -132,6 +133,11 @@ class EventBus {
                 'artefact.restored', 'artefact.item_changed', 'artefact.answered',
                 'artefact.commented', 'artefact.secret_revealed',
             ],
+        ],
+        'chat.theme' => [
+            'channel'     => 'chat_theme',
+            'depth'       => 1,
+            'ledgerKinds' => ['chat.theme.changed'],
         ],
     ];
 

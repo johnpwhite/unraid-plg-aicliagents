@@ -287,6 +287,8 @@ class ConfigService {
             'chat_command_level'                   => 'all',
             // WEB_CHAT_SEND_WHILE_WORKING.md: a chat message goes to the agent at once ('now') or waits until it is ready ('wait').
             'chat_send_mode'                       => 'now',
+            // WEB_CHAT_THEMES.md (#1500): Follow Unraid until a person chooses a palette.
+            'chat_theme'                           => 'unraid',
             // WEB_CHAT_SEND_WHILE_WORKING.md R9-R12: a Relay notice goes to a working agent at once ('now') or waits until it is ready ('wait').
             'relay_send_mode'                      => 'now',
             'chat_confirm_commands'                => '1',
@@ -608,6 +610,8 @@ class ConfigService {
         $config = self::migrateSweepIntervalDefault($config);
 
         $merged = self::withStorageKinds(array_merge($defaults, $config), $config);
+        // WEB_CHAT_THEMES.md R1/R4: a missing, removed or malformed profile reads as Follow Unraid.
+        $merged['chat_theme'] = ChatThemesService::normaliseChoice($merged['chat_theme'] ?? 'unraid');
 
         // Migrate the legacy path only when the modern home key is absent. The
         // old cfg entry may still be present on disk after an upgrade, but it is
@@ -917,6 +921,9 @@ class ConfigService {
         // WEB_CHAT_SEND_WHILE_WORKING.md: only 'now' or 'wait'. A bad value keeps the safe side (wait).
         if (array_key_exists('chat_send_mode', $newConfig)) {
             $newConfig['chat_send_mode'] = (!is_array($newConfig['chat_send_mode']) && strtolower(trim((string)$newConfig['chat_send_mode'])) === 'now') ? 'now' : 'wait';
+        }
+        if (array_key_exists('chat_theme', $newConfig)) {
+            $newConfig['chat_theme'] = ChatThemesService::normaliseChoice(is_array($newConfig['chat_theme']) ? '' : (string)$newConfig['chat_theme']);
         }
         if (array_key_exists('relay_send_mode', $newConfig)) {
             $newConfig['relay_send_mode'] = (!is_array($newConfig['relay_send_mode']) && strtolower(trim((string)$newConfig['relay_send_mode'])) === 'now') ? 'now' : 'wait';

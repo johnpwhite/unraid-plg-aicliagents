@@ -11,6 +11,11 @@
 namespace AICliAgents\Handlers;
 
 use AICliAgents\Services\ValidationService;
+use AICliAgents\Services\ChatThemesService;
+use AICliAgents\Services\ConfigService;
+use AICliAgents\Services\EventBus;
+use AICliAgents\Services\NchanService;
+use AICliAgents\Services\WorkspaceOverrides;
 
 class UtilityHandler {
 
@@ -25,6 +30,10 @@ class UtilityHandler {
             case 'set_workspace_protections': return self::setWorkspaceProtections();
             case 'get_workspace_protections': return self::getWorkspaceProtections();
             case 'get_workspace_overrides': return self::getWorkspaceOverrides();
+            case 'get_chat_theme': return self::getChatTheme();
+            case 'set_chat_theme': return self::setChatTheme();
+            case 'save_chat_theme_profile': return self::saveChatThemeProfile();
+            case 'remove_chat_theme_profile': return self::removeChatThemeProfile();
             case 'get_move_targets': return self::moveTargets();
             case 'set_workspace_overrides': return self::setWorkspaceOverrides();
             case 'get_env':         return self::getEnv();
@@ -67,7 +76,8 @@ class UtilityHandler {
 
     /** Actions handled by this handler. */
     public static function actions() {
-        return ['debug', 'save', 'save_vault', 'get_workspaces', 'save_workspaces', 'set_guard_exempt', 'set_workspace_protections', 'get_workspace_protections', 'set_workspace_overrides', 'get_move_targets', 'get_workspace_overrides', 'get_env', 'save_env',
+        return ['debug', 'save', 'save_vault', 'get_workspaces', 'save_workspaces', 'set_guard_exempt', 'set_workspace_protections', 'get_workspace_protections', 'set_workspace_overrides', 'get_move_targets', 'get_workspace_overrides',
+                'get_chat_theme', 'set_chat_theme', 'save_chat_theme_profile', 'remove_chat_theme_profile', 'get_env', 'save_env',
                 'filetree', 'list_dir', 'create_dir', 'picker_create_folder', 'check_path', 'save_file', 'save_file_chunk',
                 'get_upload_limits', 'save_pasted_image', 'perf_log', 'log_client_error', 'get_secrets_dir'];
     }
@@ -180,7 +190,7 @@ class UtilityHandler {
         // WEB_CHAT_VIEW.md wave 2 (#1405): these settings are the person's. An agent-facing request cannot write any of them,
         // and cannot write the chat engine either (the workspace field `chatEngine` is refused in save_workspaces and the merge keeps it).
         if (!self::isHumanActor()) {
-            foreach (['chat_allow_stop', 'chat_confirm_stop', 'chat_allow_model', 'chat_command_level', 'chat_send_mode', 'relay_send_mode', 'chat_confirm_commands', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_question_answers', 'chat_allow_files', 'chat_files_keep_days', 'chat_engine_default'] as $chatKey) {
+            foreach (['chat_allow_stop', 'chat_confirm_stop', 'chat_allow_model', 'chat_command_level', 'chat_send_mode', 'chat_theme', 'relay_send_mode', 'chat_confirm_commands', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_question_answers', 'chat_allow_files', 'chat_files_keep_days', 'chat_engine_default'] as $chatKey) {
                 if (array_key_exists($chatKey, $_POST)) {
                     return ['status' => 'error', 'message' => 'Only a person can change the chat settings.'];
                 }
@@ -209,7 +219,12 @@ class UtilityHandler {
             $extraNotes = array_merge($extraCheck['notes'], $extraCheck['warnings']);
             $_POST['extra_allowed_paths'] = implode("\n", $extraCheck['kept']);
         }
+        $oldChatTheme = (string)(ConfigService::getConfig()['chat_theme'] ?? 'unraid');
         saveAICliConfig($_POST);
+        if (array_key_exists('chat_theme', $_POST)
+            && (string)(ConfigService::getConfig()['chat_theme'] ?? 'unraid') !== $oldChatTheme) {
+            self::publishChatThemeChange('');
+        }
         // HOME_BACKUP.md: the Manager UI no longer posts backup_* fields here
         // (#287: each home saves its own settings through
         // set_home_backup_setting, and the Storage tab is outside this form
@@ -640,6 +655,9 @@ class UtilityHandler {
                     return ['status' => 'error', 'message' => 'Only a person can let Relay messages go to a working agent. An agent can only make the setting stricter.'];
                 }
             }
+            if (($before['chatTheme'] ?? 'default') !== ($new['chatTheme'] ?? 'default')) {
+                return ['status' => 'error', 'message' => 'Only a person can change the chat theme.'];
+            }
         }
         $changed = [];
         foreach (\AICliAgents\Services\WorkspaceOverrides::names() as $name) {
@@ -652,7 +670,117 @@ class UtilityHandler {
         foreach ($changed as $name) {
             \AICliAgents\Services\WorkspaceOverrides::recordChange($id, $name, $before[$name] ?? 'default', $new[$name] ?? 'default');
         }
+        if (in_array('chatTheme', $changed, true)) self::publishChatThemeChange($id);
         return ['status' => 'ok', 'overrides' => (object)$new, 'changed' => $changed];
+    }
+
+    /** WEB_CHAT_THEMES.md R1/R5: read one workspace's effective palette and the available profiles. */
+    private static function getChatTheme(): array {
+        $id = trim((string)($_GET['id'] ?? $_POST['id'] ?? ''));
+        $server = ChatThemesService::normaliseChoice((string)(ConfigService::getConfig()['chat_theme'] ?? 'unraid'));
+        $override = 'default';
+        if ($id !== '') {
+            if (!preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $id)) return ['status' => 'error', 'message' => 'Workspace id is not valid.'];
+            $record = self::workspaceRecordById($id);
+            if ($record === null) return ['status' => 'error', 'message' => 'Workspace not found.'];
+            $raw = is_array($record['overrides'] ?? null) ? ($record['overrides']['chatTheme'] ?? 'default') : 'default';
+            if ($raw !== 'default' && WorkspaceOverrides::valueAllowed('chatTheme', $raw)) $override = (string)$raw;
+        }
+        $effective = $override === 'default' ? $server : $override;
+        return [
+            'status' => 'ok',
+            'server' => $server,
+            'override' => $override,
+            'effective' => $effective,
+            'profile' => $effective === 'unraid' ? null : ChatThemesService::getProfile($effective),
+            'profiles' => ChatThemesService::allProfiles(),
+            'uses' => array_map(static fn(array $profile): array => [
+                'id' => $profile['id'],
+                'name' => $profile['name'],
+                'uses' => ChatThemesService::uses($profile['id']),
+            ], ChatThemesService::listProfiles()),
+        ];
+    }
+
+    /** Only a person changes the server or workspace visual setting. A theme is not a protection and needs no confirm step. */
+    private static function setChatTheme(): array {
+        if (!self::isHumanActor()) return ['status' => 'error', 'message' => 'Only a person can change the chat theme.'];
+        $choice = (string)($_POST['theme'] ?? '');
+        $scope = (string)($_POST['scope'] ?? '');
+        $useServerSetting = $choice === 'default' && $scope === 'workspace';
+        if (!$useServerSetting && ChatThemesService::normaliseChoice($choice) !== $choice) {
+            return ['status' => 'error', 'message' => 'Choose Follow Unraid or a saved profile.'];
+        }
+        if ($scope === 'server') {
+            $before = (string)(ConfigService::getConfig()['chat_theme'] ?? 'unraid');
+            if ($before !== $choice) {
+                ConfigService::saveConfig(['chat_theme' => $choice]);
+                self::publishChatThemeChange('');
+            }
+            return ['status' => 'ok', 'theme' => $choice];
+        }
+        if ($scope !== 'workspace') return ['status' => 'error', 'message' => 'Choose all workspaces or this workspace.'];
+        $id = trim((string)($_POST['id'] ?? ''));
+        if ($id === '' || !preg_match('/^[A-Za-z0-9_.-]{1,128}$/D', $id)) return ['status' => 'error', 'message' => 'Workspace id is required.'];
+        if (self::workspaceRecordById($id) === null) return ['status' => 'error', 'message' => 'Workspace not found.'];
+        $before = ConfigService::getWorkspaceOverrides($id);
+        $next = $before;
+        $hadOverride = array_key_exists('chatTheme', $before);
+        $old = (string)($next['chatTheme'] ?? 'default');
+        if ($useServerSetting) unset($next['chatTheme']);
+        else $next['chatTheme'] = $choice;
+        $changed = $useServerSetting ? $hadOverride : $old !== $choice;
+        if ($changed) {
+            if (!ConfigService::setWorkspaceOverrides($id, $next)) return ['status' => 'error', 'message' => 'Could not save the setting for this workspace. Try again.'];
+            WorkspaceOverrides::recordChange($id, 'chatTheme', $old, $choice);
+            self::publishChatThemeChange($id);
+        }
+        return ['status' => 'ok', 'theme' => $choice];
+    }
+
+    /** Save one own profile. The server validates every value before it reaches a style. */
+    private static function saveChatThemeProfile(): array {
+        if (!self::isHumanActor()) return ['status' => 'error', 'message' => 'Only a person can save chat profiles.'];
+        $raw = $_POST['colours'] ?? '';
+        $colours = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($colours)) return ['status' => 'error', 'message' => 'The profile colours are not valid.'];
+        $saved = ChatThemesService::saveProfile((string)($_POST['profileId'] ?? ''), (string)($_POST['name'] ?? ''), $colours);
+        if (isset($saved['error'])) return ['status' => 'error', 'message' => $saved['error']];
+        self::publishChatThemeChange('');
+        return ['status' => 'ok', 'profile' => $saved['profile']];
+    }
+
+    /** Remove one own profile after its server and workspace choices go back to their defaults. */
+    private static function removeChatThemeProfile(): array {
+        if (!self::isHumanActor()) return ['status' => 'error', 'message' => 'Only a person can remove chat profiles.'];
+        $id = trim((string)($_POST['profileId'] ?? ''));
+        $profile = ChatThemesService::getProfile('own:' . $id);
+        if ($profile === null) return ['status' => 'error', 'message' => 'The profile was not found. Refresh the page and try again.'];
+        $choice = 'own:' . $id;
+        if ((string)(ConfigService::getConfig()['chat_theme'] ?? 'unraid') === $choice) {
+            ConfigService::saveConfig(['chat_theme' => 'unraid']);
+        }
+        foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $workspace) {
+            if (!is_array($workspace)) continue;
+            $workspaceId = (string)($workspace['id'] ?? '');
+            $overrides = ConfigService::getWorkspaceOverrides($workspaceId);
+            if (($overrides['chatTheme'] ?? '') !== $choice) continue;
+            unset($overrides['chatTheme']);
+            if (!ConfigService::setWorkspaceOverrides($workspaceId, $overrides)) {
+                return ['status' => 'error', 'message' => 'The profile is still used by a workspace. It was not removed.'];
+            }
+        }
+        if (!ChatThemesService::removeProfile($id)) return ['status' => 'error', 'message' => 'The profile could not be removed. Try again.'];
+        self::publishChatThemeChange('');
+        return ['status' => 'ok'];
+    }
+
+    /** One signal makes every open chat page read the current saved choice again. */
+    private static function publishChatThemeChange(string $workspaceId): void {
+        EventBus::publish('chat.theme', [], [
+            'workspaceId' => $workspaceId,
+            'changedAt' => NchanService::nowMs(),
+        ]);
     }
 
     /**

@@ -1192,21 +1192,21 @@
         });
     }
 
-    // ---------- drift compare dialog (React, loaded on the first Compare click) ----------
+    // ---------- shared Settings dialogs (React, loaded on the first open action) ----------
 
-    var hubCompareLoading = null;
+    var hubSettingsBundleLoading = null;
 
-    /** Add the bundle once. Resolves when the host says it is ready; fails after 15 s. */
-    function hubLoadCompareBundle() {
+    /** Add the shared bundle once. Resolves when its Settings host is ready; fails after 15 s. */
+    function hubLoadSettingsBundle() {
         if (window.aicliHubCompare) return Promise.resolve();
-        if (hubCompareLoading) return hubCompareLoading;
-        hubCompareLoading = new Promise(function (resolve, reject) {
+        if (hubSettingsBundleLoading) return hubSettingsBundleLoading;
+        hubSettingsBundleLoading = new Promise(function (resolve, reject) {
             var root = document.getElementById('aicli-hub-compare-root');
             var ver = root ? root.getAttribute('data-ver') : '';
             var css = root ? (root.getAttribute('data-css') || '') : '';
             var base = '/plugins/unraid-aicliagents/assets/ui/';
             var done = false;
-            var timer = setTimeout(function () { if (!done) { done = true; hubCompareLoading = null; reject(new Error('timeout')); } }, 15000);
+            var timer = setTimeout(function () { if (!done) { done = true; hubSettingsBundleLoading = null; reject(new Error('timeout')); } }, 15000);
             window.addEventListener('aicli:hub-compare-ready', function () {
                 if (done) return;
                 done = true; clearTimeout(timer); resolve();
@@ -1221,14 +1221,14 @@
             var s = document.createElement('script');
             s.type = 'module';
             s.src = base + 'index.js?v=' + encodeURIComponent(ver);
-            s.onerror = function () { if (!done) { done = true; clearTimeout(timer); hubCompareLoading = null; reject(new Error('load')); } };
+            s.onerror = function () { if (!done) { done = true; clearTimeout(timer); hubSettingsBundleLoading = null; reject(new Error('load')); } };
             document.head.appendChild(s);
         });
-        return hubCompareLoading;
+        return hubSettingsBundleLoading;
     }
 
     function hubOpenCompare(d, opener) {
-        hubLoadCompareBundle().then(function () {
+        hubLoadSettingsBundle().then(function () {
             window.aicliHubCompare.open(d.file, d.key, {
                 opener: opener,
                 resolve: function (mode) { return hubResolve(d, mode); }
@@ -1237,6 +1237,39 @@
             swal('Could not open the compare view', 'Reload the page and try again.', 'error');
         });
     }
+
+    window.aicliOpenChatThemeEditor = function (opener) {
+        var feedback = opener && opener.parentNode && opener.parentNode.querySelector('[data-testid="chat-theme-editor-error"]');
+        if (feedback) { feedback.hidden = true; feedback.textContent = ''; }
+        hubLoadSettingsBundle().then(function () {
+            window.dispatchEvent(new Event('aicli-chat-theme-edit'));
+        }).catch(function () {
+            if (!feedback) return;
+            feedback.hidden = false;
+            feedback.textContent = 'Could not load the profile editor. Reload the page and try again.';
+        });
+    };
+
+    window.addEventListener('aicli-chat-theme-profiles-changed', function (event) {
+        var select = document.querySelector('[data-testid="chat-theme-setting"]');
+        var detail = event && event.detail ? event.detail : {};
+        if (!select || !Array.isArray(detail.profiles)) return;
+        var selected = select.value;
+        while (select.options.length > 1) select.remove(1);
+        var available = { unraid: true };
+        detail.profiles.forEach(function (profile) {
+            if (!profile || typeof profile.id !== 'string' || typeof profile.name !== 'string') return;
+            var choice = profile.id.charAt(0) === 't' ? 'own:' + profile.id : profile.id;
+            var option = document.createElement('option');
+            option.value = choice;
+            option.textContent = profile.name;
+            select.appendChild(option);
+            available[choice] = true;
+        });
+        if (available[selected]) select.value = selected;
+        else if (typeof detail.server === 'string' && available[detail.server]) select.value = detail.server;
+        else select.value = 'unraid';
+    });
 
     // ---------- git history (OP #1365 / H-04) ----------
 

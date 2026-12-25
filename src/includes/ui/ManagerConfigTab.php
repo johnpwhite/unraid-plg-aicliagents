@@ -2330,6 +2330,19 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <?=aicli_help_panel('webchat-enabled')?>
                         </dd>
+                        <dt>Chat theme</dt>
+                        <dd>
+                            <?php $chatThemeValue = \AICliAgents\Services\ChatThemesService::normaliseChoice($config['chat_theme'] ?? 'unraid'); ?>
+                            <select name="chat_theme" aria-label="Chat theme" data-testid="chat-theme-setting" style="width: 100%;" <?=$autoSave?>>
+                                <option value="unraid" <?=$chatThemeValue === 'unraid' ? 'selected' : ''?>>Follow Unraid</option>
+                                <?php foreach (\AICliAgents\Services\ChatThemesService::allProfiles() as $chatProfile): ?>
+                                    <?php $chatProfileChoice = strncmp($chatProfile['id'], 't', 1) === 0 ? 'own:' . $chatProfile['id'] : $chatProfile['id']; ?>
+                                    <option value="<?=htmlspecialchars($chatProfileChoice, ENT_QUOTES, 'UTF-8')?>" <?=$chatThemeValue === $chatProfileChoice ? 'selected' : ''?>><?=htmlspecialchars($chatProfile['name'], ENT_QUOTES, 'UTF-8')?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <button type="button" class="aicli-btn-slim" data-testid="edit-chat-profiles" onclick="window.aicliOpenChatThemeEditor(this)">Edit profiles</button>
+                            <span data-testid="chat-theme-editor-error" role="alert" hidden></span>
+                        </dd>
                         <dt>Open workspaces in full screen on a phone <?=aicli_help_btn('phone-full-screen', 'Open workspaces in full screen on a phone')?></dt>
                         <dd>
                             <select name="phone_full_screen" aria-label="Open workspaces in full screen on a phone" data-testid="phone-full-screen" style="width: 100%;" <?=$autoSave?>>
