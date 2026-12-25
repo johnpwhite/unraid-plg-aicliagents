@@ -6,7 +6,7 @@
 
 ## In plain words
 
-The chat page shows the conversation of a workspace as messages that you read and answer. The agent's replies are plain text on the page. The steps that the agent takes fold into one grey line. A live line at the end of the conversation says what the agent does now. You can stop the agent, change its model, send a slash command and release a message that waited. You can add pictures and files to a message, and you can answer a question of the agent on the page. A message that the plugin typed into the agent shows as a small grey line, not as your own message. The page works on a phone and on a desktop. On a phone it fills the whole screen, so the conversation has most of the room. The terminal stays available for everything that the chat page does not cover. The chat page is behind the switch **Chat view**, which is Off at first.
+The chat page shows the conversation of a workspace as messages that you read and answer. The agent's replies are plain text on the page. Its commands, thoughts and other activity stay in calm grey lines until you open them. A live line at the end of the conversation says what the agent does now. You can stop the agent, change its model, send a slash command and release a message that waited. You can add pictures and files to a message, and you can answer a question of the agent on the page. A message that the plugin typed into the agent shows as a small grey line, not as your own message. The page works on a phone and on a desktop. On a phone it fills the whole screen, so the conversation has most of the room. The terminal stays available for everything that the chat page does not cover. The chat page is behind the switch **Chat view**, which is Off at first. The **Theme** menu lets you choose the Unraid colours, a ready colour set or one of your own profiles.
 
 ## Where to find it
 
@@ -17,7 +17,7 @@ The parts of the page, from the top:
 - **Top line**: one line at every width. It has the same buttons above the terminal.
   - **Workspaces** (the menu icon): opens the workspace drawer.
   - The workspace name. A wide window adds the agent name in grey after it. A window under 768 pixels wide does not show the agent name. A state that is not live work also shows in grey after the name: **Not linked**, **Stopped**, **Screen view** or **Chat mode**. A long name is cut with "…" first, so the buttons stay in view.
-  - **Open terminal**: changes to the terminal. In the terminal the same place shows **Open chat**. The Back button of the browser also goes from the chat to the terminal of the same workspace.
+  - **Open terminal**: changes to the terminal of this workspace. The same action in **Model and effort**, the live line and a question card returns to this terminal too. If a hidden terminal loses its drawing context, the page reloads that terminal frame and keeps the workspace running. In the terminal the same place shows **Open chat**. The Back button of the browser also goes from the chat to the terminal of the same workspace.
   - **Full screen**: covers the Unraid header, menus and footer with the workspace. While full screen is on, the button reads **Back to the panel**.
   - **More**: a menu. A red dot on **More** means a note waits for you.
 - The **More** menu:
@@ -25,23 +25,27 @@ The parts of the page, from the top:
   - **Model and effort**: opens the model choice. The item shows only when the page can read a model for the agent.
   - **Notebook**, with a red dot when a note waits for you.
   - **Search notes**.
+  - **Theme**: opens colour choices for the chat. Select a tile to preview it. Choose **All workspaces** or **Only this workspace**, then select **Use theme**. If this workspace has its own theme, the sheet starts with **Only this workspace** and shows **Use the server setting** with the server theme name. If you save for **All workspaces**, this workspace keeps its own theme; select **Use the server setting here too** to remove that override. **Cancel** restores the colours that were in use before the sheet opened. **Edit profiles** opens the profile editor.
   - After a line, the actions of the two tool strips. The chat page hides the strip with the workspace list and the strip with the Notebook tab, so their actions are in this menu: **Pin the workspace list** (or **Unpin the workspace list**), **Temporary terminal**, **Copy the SSH command** (or **Copy the session name**), **Paste to the terminal**, **Copy from the terminal**, **Turn voice on** (or **Turn voice off**), **Pin the Notebook** (or **Unpin the Notebook**; not on a phone) and **New note**. The menu lists only the actions that apply now.
 - **Conversation**: one column in the middle of the page, at most 760 pixels wide.
   - Your message is a soft bubble on the right. The pictures that you gave to the agent are in the same bubble, below your text. A message with only pictures has no empty text box.
   - An agent reply is plain text on the page. It has no box and no name.
   - A message that the plugin typed into the agent is a small grey line at the left, never a bubble and never "You". The sender name is in bold. The line is a button. Select it to see the full messages and the exact text that the agent received. See "Messages from the plugin".
   - The files that you sent show with your message. A picture shows as a picture. Any other file shows as a row with its name. Select the row to see its place in the workspace folder.
-  - A run of steps is one grey line, for example "Ran 5 steps, edited 2 files". A red "1 failed" shows after it when a step failed.
-  - The pictures that the agent read or made are in one group below the grey line of that run, in the order of the steps. You do not need to open the line to see them.
+  - Activity rows stay beside the messages where they happened. A grey line counts commands, file edits, tool use and thoughts, for example "Ran 5 commands, edited 2 files". It keeps the title of each command or file when you open the line. A completed background command joins the group. A failed background command, helper completion, restart, model change and failed or stopped turn each have their own line. A running tool keeps its name on the line.
+  - Select a short group to open it in place. On a phone, a group with more than five rows opens in a sheet. Select a row to open its masked details. Select **Back** to return to the list. Browser **Back** closes the sheet and keeps the chat open.
+  - The chat loads a thought, command, tool input, output or compaction summary only after you open its row. **Show the output of commands** controls output text. **Show thoughts** controls thought rows and text. The opened list or sheet says when a setting is Off.
+  - The pictures that the agent read or made are in one group below the activity line, in the order of the work. You do not need to open the line to see them.
   - A group of pictures shows one, two, three or four pictures. When there are more than four, the fourth picture has "+2" (or the number that is left) on it.
   - **Show earlier messages** at the top loads older messages.
-  - Under the last reply of each turn are the icons **Copy reply** and **Listen to reply**.
+  - Under the last reply of each turn are **Copy reply**, **Listen to reply** and, when the record has a duration, the turn time. Select the time to see the model, effort, token count and context use.
+  - When the model context size is known, a ring before **More** shows how much of it the conversation uses. Select the ring to open Details, tab **Usage**. At 80 % full, a notice above the message box offers to put **/compact** in the box. It does not send the command.
   - The **live line** is the last item. It shows the state of the agent.
 - **Round arrow**: **Go to the end** shows above the message box when you scroll up. A small dot on the arrow means that new messages came in.
 - **Message box**: one rounded box at the bottom, with the **+** button, the text "Type / for commands", a microphone and one round button. The **+** button opens a small menu (**Add pictures, files or commands**). The round button is **Send**. While the agent works and the box is empty, it is **Stop**. When you add files, a row of small previews shows above the text.
   - The menu on a phone has **Camera**, **Photos** and **Files**. The menu on a desktop has **Files…** and, on a secure page (https), **Paste a picture**. A line and the last row **Commands** follow. A row that does not apply shows grey, with the reason below its name.
   - When adding files is off, or the server has no upload, the **+** button is named **Commands**. It opens the command list at once.
-  - **Question card**: a card above the message box when the agent asks you a question. See step 19.
+  - **Question card**: a card above the message box when the agent asks you a question. See step 19 below.
 - **Details**: five tabs: **Tasks**, **Files**, **Notebook**, **Helpers** and **Usage**. The open tab has an orange line under it. On a window of 1024 pixels or more, Details open beside the conversation. They are closed at first, and the page remembers your choice. On a smaller window, Details open as a sheet with a **Close details** button. On a phone the sheet has a small bar at the top, and the row of tabs scrolls inside itself.
 
 Words used on this page:
@@ -49,7 +53,7 @@ Words used on this page:
 - **Full screen**: the workspace covers the whole screen of the browser, also the Unraid header, menus and footer.
 - **The panel**: the Unraid page with its header, menus and footer. **Back to the panel** shows them again.
 - **Held message**: a message that waited in the queue when you pressed **Stop**. The plugin never sends it by itself.
-- **Effort**: how much thinking the model does. In the model window you choose the level with one button for each level. Not every model has this choice.
+- **Effort**: how much thinking the model does. The model window shows effort buttons only when the agent can change them safely. OpenCode 2 keeps its effort choice for all workspaces, so change its effort in the terminal.
 - **Slash command**: a command that starts with **/**, for example **/help**.
 - **Image viewer**: the full-size view of a picture. It covers the whole screen, also in full screen.
 
@@ -74,11 +78,12 @@ Words used on this page:
    2. Choose a workspace in the drawer.
    3. Expect: the drawer opens over the page, and the page stays in full screen.
 
-4. **Read the steps of the agent**
-   1. Select the grey line, for example "Ran 5 steps, edited 2 files".
-   2. Expect: the steps show as grey text with a thin line at the left. A step that failed says **Failed** in red. The names of the edited files show as buttons under the steps.
-   3. Select a file name to read its changes. The changes open in **Details**, tab **Files**.
-   4. While a step runs, the line says what runs, for example "Running the test suite".
+4. **Read conversation activity**
+   1. Select the grey activity line, for example "Ran 5 commands, edited 2 files".
+   2. Select **Thought**, a command title or another row to open its details. The page reads full text only after you open a row.
+   3. A group with more than five rows opens in a sheet on a phone. Select **Back** to return to the list or **Done** to close it.
+   4. A compaction notice opens its summary. A successful background command stays in the group. A failed one has its own red line.
+   5. While the agent works, its line says what it does, for example "Running the test suite".
 
 5. **Send a message**
    1. Select the message box and type your message.
@@ -87,7 +92,7 @@ Words used on this page:
 
 6. **Send a message while the agent works**
    1. Type the message and select **Send**.
-   2. Expect: with the setting **When the agent works** on **Send at once** (the first choice), the message goes to the agent at once. The grey line says "Sending…". The agent reads it at its next step. This works with Claude Code, Codex and OpenCode 2. Any other agent waits until it is ready.
+   2. Expect: with the setting **When the agent works** on **Send at once** (the first choice), the message goes to the agent at once. The grey line says "Sending…". The agent reads it when it can. This works with Claude Code, Codex and OpenCode 2. Any other agent waits until it is ready.
    3. With the choice **Wait until the agent is ready**, the message shows as a paler bubble with the grey line "Sends when ready". The first waiting message has **Send now**, **Edit** and **Cancel**. **Send now** sends that one message while the agent works. **Cancel** asks "Cancel this message?" first.
    4. A message still waits while the agent asks a question, after a **Stop**, when the agent is at its usage limit ("Waits: the agent is at its usage limit. It goes in after the reset."), and when it is a slash command.
 
@@ -112,10 +117,11 @@ Words used on this page:
 10. **Change the model**
     1. Select the box so that it grows. The second row shows the model and the effort, for example "Opus · high". Select it.
     2. Or select **More**, then **Model and effort**.
-    3. Choose a model and an effort in the window **Model and effort**.
-    4. Select **Use this model**.
-    5. Expect: a busy agent changes the model when it is ready, and the page says so.
-    6. Claude Code is the exception. The page shows its model, and you change the model in the terminal.
+    3. Choose a model in the window **Model and effort**. If **Filter models** shows, type part of the name or id. The current model is first. On a phone, the list scrolls above the buttons.
+    4. Choose an effort when the window shows effort buttons. For OpenCode 2, change the effort in the terminal.
+    5. Select **Use this model**.
+    6. Expect: a busy agent changes the model when it is ready, and the page says so.
+    7. Claude Code is the exception. The page shows its model, and you change the model in the terminal.
 
 11. **Send a slash command**
     1. Select the **+** button in the message box, then **Commands** (the last row). Or type **/** as the first letter. The list opens while the text is only "/" and the start of a name. A text with a space, or with a second "/", does not open it. A path such as /mnt/user is not a command.
@@ -125,7 +131,7 @@ Words used on this page:
     5. Select **Send**.
     6. Expect: a choice writes "/name " in the box and does not send it. A command that clears or ends a conversation first asks "Send /clear?" and says what it does. With no match, the list says "No command matches. Your text stays as it is."
 
-    7. **/goal**: choose **/goal** (OpenCode 2, Codex, Claude Code, Qwen Code). A second list opens with **Set a goal…**, **Pause**, **Resume** and **Clear**. The list shows only what the agent has: Claude Code has **Set a goal…** and **Clear**. **Back to commands** (or Escape) goes one step back. **Set a goal…** puts "/goal " in the box: write the goal, also on several lines, and select **Send**. **Pause**, **Resume** and **Clear** send at once. A goal goes in at once also while the agent works. Type a part of a word, such as "/goal c", and press Enter: the list fills in the word (**Clear**) and does not send it. **Pause**, **Resume** and **Clear** go in front of the other messages that wait, also a message held after **Stop** or one that is not sure. They never go in front of a message that is being sent at that moment. A new goal text keeps its place in the order. **Pause** and **Clear** also work when the agent is at its usage limit; **Set a goal…** and **Resume** wait for the reset. A goal that waits has **Send now**. A goal text of one line goes to Claude Code as typed text, like a goal of several lines. A goal keeps your words; the command word is written in small letters.
+    7. **/goal**: choose **/goal** (OpenCode 2, Codex, Claude Code, Qwen Code). A second list opens with **Set a goal…**, **Pause**, **Resume** and **Clear**. The list shows only what the agent has: Claude Code has **Set a goal…** and **Clear**. **Back to commands** (or Escape) returns to the command list. **Set a goal…** puts "/goal " in the box: write the goal, also on several lines, and select **Send**. **Pause**, **Resume** and **Clear** send at once. A goal goes in at once also while the agent works. Type a part of a word, such as "/goal c", and press Enter: the list fills in the word (**Clear**) and does not send it. **Pause**, **Resume** and **Clear** go in front of the other messages that wait, also a message held after **Stop** or one that is not sure. They never go in front of a message that is being sent at that moment. A new goal text keeps its place in the order. **Pause** and **Clear** also work when the agent is at its usage limit; **Set a goal…** and **Resume** wait for the reset. A goal that waits has **Send now**. A goal text of one line goes to Claude Code as typed text, like a goal of several lines. A goal keeps your words; the command word is written in small letters.
     8. Expect: a grey line says what happened: **Goal set: "first words"** (select it to read the whole goal), **Goal paused**, **Goal resumed**, **Goal cleared**, **Goal met** or **The agent goes on with its goal**. Codex finishes its current work after Pause or Clear, and the line says so; Stop ends that work at once. "/goal" alone, and "/goal edit", send nothing and say why. An agent with no goal command says so and sends nothing. With **Slash commands from chat** at None or Safe commands only, a goal is refused. Codex needs its app-server for a goal. If it has none, the chat says "Codex cannot take a goal from the chat now. Open the terminal." Codex also needs its saved safety setting before **Set a goal…** or **Resume**; without it the chat says so and sends nothing. If Codex took the goal but the chat is not sure that it started to work, the message says "Goal set. It is not sure that the agent has started. Look at the chat before you send it again." **Send again** then first reads the goal of Codex: when the goal is there and active, nothing is sent a second time. When the conversation shows the grey line of the goal, the row of the sent message goes away. An agent that has no goal command of its own, but has a command named goal in your Config Hub, sends it as any other Hub command. When you send **Clear**, the goal messages that still wait before it do not go in later: they show "Not sent: you cleared the goal after it." **Pause** does the same for a waiting **Resume** ("Not sent: you paused the goal after it.") and for a waiting goal ("Not sent: you paused the goal after it. Send it again when you want it."). **Cancel** removes such a row. If Codex has set the goal but no work runs, the message says "Goal set. The agent has not started. Send it again to start it." **Send again** then starts the work and does not set the goal a second time. A grey goal line hides the sent row of that goal only: **Goal set: "first words"** for a goal text, **Goal cleared** for **Clear**; the row of **Pause** and **Resume** stays.
 
 12. **Copy or hear a reply**
@@ -150,7 +156,7 @@ Words used on this page:
     3. Expect: the words go into the box. The microphone shows only when **Speak to type into a workspace** is On.
 
 16. **Look at a picture**
-    1. Find a picture in your message, or below the grey line of a run of steps.
+    1. Find a picture in your message, or below the grey activity line.
     2. Select the picture. Its name says which one it is, for example "Open picture 2 of 6, 1200 by 800".
     3. Expect: the **Image viewer** opens over the whole screen and shows the picture at full size.
     4. To see the next or the earlier picture, select **Next image** or **Previous image**, or press the right or left arrow key.
@@ -186,7 +192,7 @@ Words used on this page:
     4. Select **Send answer**. While it goes, the button says "Sending…".
     5. Expect: a line under the card says "Your answer was sent." The card shows this result for a few seconds and then goes by itself. The **Close** button closes it at once.
     6. A field with a wrong answer shows its reason, for example "This question needs an answer." or "Enter a whole number." The focus goes to the first wrong field.
-    7. To give no answer, select **Do not answer**. The page asks "Do not answer this question?" and says "The agent is told that you gave no answer. It can stop its current step." Select **Do not answer** to confirm, or **Back**. Then the line says "The agent was told that you gave no answer."
+    7. To give no answer, select **Do not answer**. The page asks "Do not answer this question?" and says "The agent is told that you gave no answer. It can stop its current work." Select **Do not answer** to confirm, or **Back**. Then the line says "The agent was told that you gave no answer."
     8. To make the card small, select the arrow at its top right (**Fold the question**) or press Escape. Select it again (**Open the question**) to open it. Escape never answers and never reaches the agent.
     9. To answer in the terminal, select **Open terminal** on the card.
     10. Your typed answer stays in this browser tab until you send it, select **Close**, or 24 hours pass. A reload gives it back.
@@ -242,7 +248,7 @@ The live line is the last item of the conversation. It shows nothing when the ag
 
 | What it says | What it means |
 | --- | --- |
-| Three moving dots, **Working**, the time since the start, and for example "2 helpers" | The agent works. The time reads "under 1 min", "5 min" or "1 h 10 min". Helpers are other workspaces that this workspace started. Select the time to open Details. |
+| Three moving dots, **Working**, the time since the turn began, and for example "2 helpers" | The agent works. The time reads "under 1 min", "5 min" or "1 h 10 min". The page starts the time when it first sees **Working** if the agent does not give a start time. Helpers are other workspaces that this workspace started. Select the time to open Details. OpenCode 2 says **Making the conversation shorter** while it compacts the conversation. |
 | **The agent asks you a question** | A question waits and no card shows it. The live line has the button **Open terminal**. With a card, the card has this title and the live line says **Waiting for you**. |
 | **The agent asks for permission** | A permission request waits. The permission card has it. Without a card, an **Open terminal** button shows. |
 | **The agent waits for a sign-in** | The agent needs you to sign in. Select **Open terminal**. |
@@ -278,14 +284,16 @@ Until the page knows its settings and workspaces, it shows a turning ring and "O
 
 ## What you can change
 
-The Configuration tab, card Protections, has fifteen choices for the chat page: **When the agent works** (**Send at once** or **Wait until the agent is ready**), **Allow permission answers from chat**, **Allow Stop from chat**, **Confirm Stop in chat**, **Allow model change from chat**, **Slash commands from chat**, **Confirm commands that clear or end a conversation**, **Live activity from Claude Code hooks**, **Show pictures in chat**, **Show picture files from the workspace folder**, **Show pictures that the agent read or made**, **Answer questions of the agent from chat**, **Add pictures and files from chat**, **Remove files sent from chat after** and **Chat engine**. Each has a server default. All except **Chat engine**, **Slash commands from chat**, **When the agent works** and **Remove files sent from chat after** also have a choice for each workspace in **Rights and protections**: **Use server default**, **On** or **Off**. **Slash commands from chat** and **When the agent works** have their own choice for each workspace in **Agent rights and limits…**. The choice of **Chat engine** is shown for each agent. It stays off, with its reason, until the plugin has checked that agent's chat mode. No agent can use chat mode yet.
+The Configuration tab, card Protections, has seventeen choices for the chat page: **When the agent works** (**Send at once** or **Wait until the agent is ready**), **Allow permission answers from chat**, **Allow Stop from chat**, **Confirm Stop in chat**, **Allow model change from chat**, **Slash commands from chat**, **Confirm commands that clear or end a conversation**, **Live activity from Claude Code hooks**, **Show pictures in chat**, **Show picture files from the workspace folder**, **Show pictures that the agent read or made**, **Show the output of commands**, **Show thoughts**, **Answer questions of the agent from chat**, **Add pictures and files from chat**, **Remove files sent from chat after** and **Chat engine**. Each has a server default. All except **Chat engine**, **Slash commands from chat**, **When the agent works** and **Remove files sent from chat after** also have a choice for each workspace in **Rights and protections**: **Use server default**, **On** or **Off**. **Slash commands from chat** and **When the agent works** have their own choice for each workspace in **Agent rights and limits…**. The choice of **Chat engine** is shown for each agent. It stays off, with its reason, until the plugin has checked that agent's chat mode. No agent can use chat mode yet.
 
 The card **Workspace tools** has the setting **Open workspaces in full screen on a phone**. It is On at first. It shows with **Chat view** On and with **Chat view** Off. It sets what a phone does the first time. After that, each phone keeps its own choice from the buttons **Full screen** and **Back to the panel**. A desktop always starts in the panel. This is a display choice and not a protection.
+
+The same card has **Chat theme**. **Follow Unraid** is the default. The ready profiles and your saved profiles are also choices. **Edit profiles** opens the editor. It has fields for the profile name and seven colours, a complete chat preview, and a warning when text may be hard to read. The preview changes as you edit a colour. On a phone, it stays above the colour fields and uses no more than 45% of the screen height. Select **Save profile** to keep your changes. To make a profile from a ready profile, select it in the editor, change its name or colours, then save it. If you click the backdrop or close the editor with unsaved changes, it asks **Leave without saving?**. A workspace choice in **Workspace settings** takes priority over the server setting. Select **Use the server setting** there to return that workspace to the server choice. After you save or remove a profile, the Settings list updates without a reload and keeps the current choice when it is still available.
 
 Who may change a choice:
 
 - **When the agent works**: only a person turns **Send at once** On. An agent may choose **Wait until the agent is ready**, which is stricter.
-- **Allow Stop from chat**, **Allow model change from chat**, **Live activity from Claude Code hooks**, the three picture choices, **Answer questions of the agent from chat** and **Add pictures and files from chat**: only a person turns them On. An agent may turn them Off, which is stricter. All of them are On at first.
+- **Allow Stop from chat**, **Allow model change from chat**, **Live activity from Claude Code hooks**, the three picture choices, **Show the output of commands**, **Show thoughts**, **Answer questions of the agent from chat** and **Add pictures and files from chat**: only a person turns them On. An agent may turn them Off, which is stricter. All of them are On at first.
 - **Remove files sent from chat after**: only a person changes it, for the whole server. The choices are **Never (default)**, **30 days**, **90 days** and **1 year**. Turning it to a number of days asks for a confirmation, because the files are deleted from the server and cannot come back.
 - **Add pictures and files from chat** follows the switch **Upload files and paste images** in Workspace tools. When that switch is Off, adding files is Off too.
 - **Confirm Stop in chat** and **Confirm commands that clear or end a conversation**: only a person turns them Off. An agent may turn them On, which is stricter.
@@ -316,6 +324,7 @@ See [Settings reference](settings-reference.md).
 - The phone opens the panel and not full screen: the phone remembers an earlier choice of **Back to the panel**, or the setting **Open workspaces in full screen on a phone** is Off. Select **Full screen**.
 - **Picture not available** with no button: the plugin does not show this picture. The picture is too large (more than 10 MB), it is not a PNG, JPEG, GIF or WebP, the file is gone, the file changed after the message, or the file is outside the workspace folder. Use **Open terminal** to see the file.
 - **Picture not available** with **Try again**: the browser could not reach the server. Select **Try again**.
+- The chat still has an old colour choice: open **Theme** and choose a profile again. If a profile was removed, choose **Follow Unraid** or another profile. The change applies to every open chat page after the server sends its update.
 - A message says "3 pictures. Pictures are off in Settings.": a picture choice is Off, for the server or for this workspace. Turn on **Show pictures in chat** (your pictures), **Show picture files from the workspace folder** (a file that the agent names) or **Show pictures that the agent read or made** in the Configuration tab, card Protections, or in **Rights and protections** of the workspace.
 - A message says "1 picture (open the terminal to see it)": the page knows that a picture exists but has no way to show it. Use **Open terminal**.
 - A picture shows an old version: see **Current version of the file** above. The agent named a file, and the file changed.
@@ -329,11 +338,15 @@ See [Settings reference](settings-reference.md).
 <details>
 <summary>Change history</summary>
 
+- **2026-12-26** — The live line uses the server's turn age and says **Making the conversation shorter** during a current OpenCode 2 compaction. The newest history page keeps tool steps after its last message. Spec `docs/specs/WEB_CHAT_CALM_LAYOUT.md` and `docs/specs/WEB_CHAT_VIEW.md`, issue #1501.
+- **2026-12-26** — The chat has ready and saved colour profiles. A person can preview a profile in **Theme**, apply it to all workspaces or one workspace, return a workspace to the server setting, and edit profiles in **Workspace tools**. The editor shows a full chat preview and asks before it discards unsaved changes. Spec `docs/specs/WEB_CHAT_THEMES.md`, issue #1500.
+- **2026-12-26** — The model window filters long lists, and **Open terminal** returns to a redrawn terminal from the model window, live line or question card. OpenCode 2 effort stays in the terminal. Spec `docs/specs/WEB_CHAT_VIEW.md`, issues #1503 and #1504.
+- **2026-12-26** — Each activity row stays beside the message where it happened. The chat opens masked tool details on request, keeps successful background commands in their group, and preserves the chat route when a sheet closes with browser Back. Spec `docs/specs/WEB_CHAT_FULL_ACTIVITY.md`, issue #1502.
 - **2026-12-25** — The window of the pictures reads **Image viewer**, the settings list names **Allow permission answers from chat**, and the choices of one workspace for **Slash commands from chat** and **When the agent works** sit in **Agent rights and limits…**. Spec `docs/specs/WEB_CHAT_SEND_WHILE_WORKING.md`.
 - **2026-12-25** — **Edit** on a message that was sent again checks first whether the first send had arrived, and says "This message had arrived already. Write a new one." or "It is not sure that this message arrived. Cancel it and write a new one." A message of an old conversation no longer takes **Send now** or **Send again** from the new one. A goal that waits is ended by a later **Clear** or **Pause** ("Not sent: you cleared the goal after it."). Specs `docs/specs/WEB_CHAT_GOAL.md` and `docs/specs/WEB_CHAT_SEND_WHILE_WORKING.md`, issues #1483 and #1480.
 - **2026-12-25** — A goal keeps its words and its order: **Pause**, **Resume** and **Clear** pass the waiting messages, **Pause** and **Clear** ignore the usage limit, a goal of one line is typed for Claude Code, a part of a word plus Enter only fills in the word, and the sent row of a goal goes away when its grey line shows. Spec `docs/specs/WEB_CHAT_GOAL.md`, issue #1483.
 - **2026-12-24** — A new command **/goal** with a second list: **Set a goal…**, **Pause**, **Resume**, **Clear**. A goal goes in at once also while the agent works, and a message of several lines reaches Claude Code as typed lines. Spec `docs/specs/WEB_CHAT_GOAL.md`, issue #1483.
-- **2026-12-24** — A message that the plugin is not sure about has **Send again** (with one question first) and **Cancel**. A message behind it says "Waits: it is not sure that the message before it arrived." A message that goes at once says "Sending…" only while it is sent, and "Sent. The agent reads it at its next step." after. **Send now** on a Relay row says "The message is being sent." or "The agent has this notice already." when that is the case. Spec `docs/specs/WEB_CHAT_SEND_WHILE_WORKING.md`, issue #1480.
+- **2026-12-24** — A message that the plugin is not sure about has **Send again** (with one question first) and **Cancel**. A message behind it says "Waits: it is not sure that the message before it arrived." A message that goes at once says "Sending…" only while it is sent, and "Sent. The agent reads it when it can." after. **Send now** on a Relay row says "The message is being sent." or "The agent has this notice already." when that is the case. Spec `docs/specs/WEB_CHAT_SEND_WHILE_WORKING.md`, issue #1480.
 - **2026-12-24** — A message goes to the agent at once while it works. A new setting, **When the agent works**, can make it wait. A waiting message has **Send now**. Spec `docs/specs/WEB_CHAT_SEND_WHILE_WORKING.md`, issue #1480.
 - **2026-12-24** — A phone has the top line and **Full screen** also when **Chat view** is Off, without the **Open chat** button. In full screen the drawer and the dialogs use the whole width. Spec `docs/specs/WEB_CHAT_CALM_LAYOUT.md`, issues #1473 and #1475.
 - **2026-12-24** — The text of a question shows as formatted text and is left-aligned. The live line does not repeat the title of the card. The hint of the message box fits one line. A notice ends with an ellipsis. A table in a reply has room and scrolls inside its box. Issue #1477.
@@ -342,12 +355,12 @@ See [Settings reference](settings-reference.md).
 - **2026-12-24** — A message that the plugin typed into the agent shows as a small grey line with its sender and subject, and the same line shows for a few seconds above the terminal. Spec `docs/specs/READABLE_AGENT_NOTICES.md`.
 - **2026-12-24** — The page starts with "Opening your workspaces…", and "Stopped" shows only after the server said so. Spec `docs/specs/WEB_CHAT_CALM_LAYOUT.md`.
 - **2026-12-24** — Three new settings: **Answer questions of the agent from chat**, **Add pictures and files from chat** and **Remove files sent from chat after**. Specs `docs/specs/WEB_CHAT_QUESTIONS.md` and `docs/specs/WEB_CHAT_ADD_MENU.md`.
-- **2026-12-22** — The chat page shows pictures: yours in your message, and the ones that the agent read or made below the grey line of a run of steps. A group shows up to four pictures with "+N". The **Picture viewer** has next, earlier, zoom and close. The lines **Picture not available**, **Try again**, **Current version of the file** and **Pictures are off in Settings.** explain what is wrong. Spec `docs/specs/WEB_CHAT_PICTURES.md`, issue #1444.
+- **2026-12-22** — The chat page shows pictures: yours in your message, and the ones that the agent read or made below the grey activity line. A group shows up to four pictures with "+N". The **Picture viewer** has next, earlier, zoom and close. The lines **Picture not available**, **Try again**, **Current version of the file** and **Pictures are off in Settings.** explain what is wrong. Spec `docs/specs/WEB_CHAT_PICTURES.md`, issue #1444.
 - **2026-12-22** — Pictures also show for OpenCode 2 workspaces: pictures that you attached, and pictures that the agent read. The three picture choices apply to them as to the other agents. Spec `docs/specs/WEB_CHAT_PICTURES.md`, issue #1444.
 - **2026-12-22** — Three choices for pictures on the chat page (**Show pictures in chat**, **Show picture files from the workspace folder**, **Show pictures that the agent read or made**), all On at first. Spec `docs/specs/WEB_CHAT_PICTURES.md`, issue #1444.
-- **2026-12-22** — The chat page has one top line at every width (**Workspaces**, name, **Open terminal**, **Full screen**, **More**), full screen on a phone, replies as plain text, one grey line for steps, a live line, one rounded message box with **Send** and **Stop**, a round arrow to the end, and **Copy reply** and **Listen to reply**. Spec `docs/specs/WEB_CHAT_CALM_LAYOUT.md`, issue #1432.
+- **2026-12-22** — The chat page has one top line at every width (**Workspaces**, name, **Open terminal**, **Full screen**, **More**), full screen on a phone, replies as plain text, one grey activity line, a live line, one rounded message box with **Send** and **Stop**, a round arrow to the end, and **Copy reply** and **Listen to reply**. Spec `docs/specs/WEB_CHAT_CALM_LAYOUT.md`, issue #1432.
 - **2026-12-20** — The model chip of OpenCode 2 reads the real model from the agent, so a free model no longer shows the usage limit of the paid plan. The model chip of Claude Code is read-only again. On a phone, the Activity pill stays above the message box. Issues #1419, #1423, #1424. Spec `docs/specs/WEB_CHAT_VIEW.md`.
 - **2026-12-20** — The chat buttons look the same everywhere, with normal letters. A phone has a two-row top line with **Menu** and **More**. Issue #1415.
-- **2026-12-19** — The chat page gets Stop, step rows, a task list, the tab **Files** with a diff, a model chip and picker, a slash command list with a question for risky commands, and held messages with **Send now**. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1405.
+- **2026-12-19** — The chat page gets Stop, activity rows, a task list, the tab **Files** with a diff, a model chip and picker, a slash command list with a question for risky commands, and held messages with **Send now**. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1405.
 
 </details>
