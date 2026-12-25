@@ -115,7 +115,8 @@ final class WebChatControlService
                 $heldCount = 0;
             }
             $this->record('Stop from chat: ' . self::RESULT_TITLES[$result], $workspaceId, 'Stop from chat in ' . $this->nameOf($workspaceId) . ': ' . self::RESULT_WORDS[$result] . '.');
-            return ['status' => 'ok', 'result' => $result, 'message' => (string)($answer['message'] ?? ''), 'held' => $heldCount];
+            $message = $result === 'sent' ? 'Stop was sent. The agent is finishing its current work.' : (string)($answer['message'] ?? '');
+            return ['status' => 'ok', 'result' => $result, 'message' => $message, 'held' => $heldCount];
         });
     }
 

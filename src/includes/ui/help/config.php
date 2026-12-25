@@ -575,6 +575,12 @@ HTML,
     'chat-claude-events' => <<<'HTML'
 <p>On by default. On lets the plugin add hooks to Claude Code in a new workspace. Then the chat can show what the agent does now, for example that it runs a tool. The hooks send events to this server only. Off keeps the chat on the terminal screen. The choice applies when a workspace starts. An agent can turn it Off, but only you can turn it On.</p>
 HTML,
+    'chat-activity-output' => <<<'HTML'
+<p>On by default. On lets the chat show masked tool details, including command output, after you open a row. Off hides command output. The short command and file names on activity rows stay visible. Known secrets are masked, but the mask cannot find every secret. You can set a choice for one workspace in Rights and protections. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
+    'chat-activity-thoughts' => <<<'HTML'
+<p>On by default. On lets the chat show masked thoughts after you open a thought row. Off keeps thought text out of the chat history reply. You can set a choice for one workspace in Rights and protections. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
     'chat-pictures' => <<<'HTML'
 <p>On by default. On shows the pictures that you gave to the agent, inside the chat. Off shows a line of text instead. The choice applies at once. An agent can turn it Off, but only you can turn it On.</p>
 HTML,

@@ -20,15 +20,15 @@ class GuardPolicy
         // WEB_CHAT_VIEW.md, "Wave 2 settings" (W2-1): what a person may do from the chat page. None is a share protection.
         'chatStop', 'chatStopConfirm', 'chatModel', 'chatCommandConfirm', 'chatClaudeEvents',
         // WEB_CHAT_PICTURES.md: what a person sees of pictures in the chat. Each is an allowance (On shows more), default On.
-        'chatPictures', 'chatPictureFiles', 'chatAgentPictures',
+        'chatPictures', 'chatPictureFiles', 'chatAgentPictures', 'chatActivityOutput', 'chatActivityThoughts',
         // WEB_CHAT_QUESTIONS.md and WEB_CHAT_ADD_MENU.md: answers to questions and files from the chat. Each is an allowance, default On.
         'chatQuestions', 'chatFiles'];
     /** GitHub #46: the names whose On LOOSENS the guard (an allowance). Their stricter value is Off, so a value from a store that a workspace can edit may only switch them Off. */
     public const ALLOWANCE_NAMES = ['gitIndex', 'permissionAnswers', 'chatStop', 'chatModel', 'chatClaudeEvents', 'chatPictures', 'chatPictureFiles', 'chatAgentPictures',
-        'chatQuestions', 'chatFiles'];
+        'chatActivityOutput', 'chatActivityThoughts', 'chatQuestions', 'chatFiles'];
     /** The allowances whose server value must be exactly '1' to be On: a malformed value reads as Off, never as On. */
     private const STRICT_ALLOWANCES = ['permissionAnswers', 'chatStop', 'chatModel', 'chatClaudeEvents', 'chatPictures', 'chatPictureFiles', 'chatAgentPictures',
-        'chatQuestions', 'chatFiles'];
+        'chatActivityOutput', 'chatActivityThoughts', 'chatQuestions', 'chatFiles'];
 
     /** The value that makes a name stricter: On for a protection, Off for an allowance. */
     public static function stricterValue(string $name): string
@@ -103,6 +103,8 @@ class GuardPolicy
         'chatPictures' => 'chat_pictures',
         'chatPictureFiles' => 'chat_picture_files',
         'chatAgentPictures' => 'chat_agent_pictures',
+        'chatActivityOutput' => 'chat_activity_output',
+        'chatActivityThoughts' => 'chat_activity_thoughts',
         'chatQuestions' => 'chat_question_answers',
         'chatFiles' => 'chat_allow_files',
     ];
@@ -138,6 +140,8 @@ class GuardPolicy
         'chat_pictures'         => '1',
         'chat_picture_files'    => '1',
         'chat_agent_pictures'   => '1',
+        'chat_activity_output'  => '1',
+        'chat_activity_thoughts' => '1',
         // WEB_CHAT_QUESTIONS.md and WEB_CHAT_ADD_MENU.md (owner decision): both are On by default.
         'chat_question_answers' => '1',
         'chat_allow_files'      => '1',

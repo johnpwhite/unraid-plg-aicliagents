@@ -47,6 +47,8 @@ final class ProtectionChangeRecorder {
         'chat_pictures'                 => 'Show pictures in chat',
         'chat_picture_files'            => 'Show picture files from the workspace folder',
         'chat_agent_pictures'           => 'Show pictures that the agent read or made',
+        'chat_activity_output'          => 'Show the output of commands',
+        'chat_activity_thoughts'        => 'Show thoughts',
         'chat_question_answers'         => 'Answer questions of the agent from chat',
         'chat_allow_files'              => 'Add pictures and files from chat',
         'chat_files_keep_days'          => 'Remove files sent from chat after',

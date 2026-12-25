@@ -511,4 +511,14 @@ final class WorkspaceOverrides {
         if ($choice === 'unraid') return 'Follow Unraid';
         return ChatThemesService::getProfile($choice)['name'] ?? 'Follow Unraid';
     }
+
+    /** The two chat activity protections use the same trusted per-workspace guard record as other chat allowances. */
+    public static function chatActivitySettings(array $record, ?array $config = null): array
+    {
+        $effective = GuardPolicy::effectiveForLaunch($record, $config);
+        return [
+            'output' => ($effective['chatActivityOutput'] ?? false) === true,
+            'thoughts' => ($effective['chatActivityThoughts'] ?? false) === true,
+        ];
+    }
 }

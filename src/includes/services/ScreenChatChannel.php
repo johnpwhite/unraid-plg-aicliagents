@@ -169,7 +169,7 @@ final class ScreenChatChannel implements ChatChannel
     {
         $words = [
             'stopped' => 'Stopped. The agent is ready for a new message.',
-            'sent' => 'Stop was sent. The agent is finishing the current step.',
+            'sent' => 'Stop was sent. The agent is finishing its current work.',
             'not_running' => 'The agent had already finished. Nothing was stopped.',
             'waiting' => 'The agent waits for your answer. Stop does not answer questions. Answer it or open the terminal.',
             'unavailable' => 'The plugin could not reach the agent to stop it. Open the terminal and press Esc.',

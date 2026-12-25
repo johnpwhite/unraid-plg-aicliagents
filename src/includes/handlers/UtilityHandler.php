@@ -190,7 +190,7 @@ class UtilityHandler {
         // WEB_CHAT_VIEW.md wave 2 (#1405): these settings are the person's. An agent-facing request cannot write any of them,
         // and cannot write the chat engine either (the workspace field `chatEngine` is refused in save_workspaces and the merge keeps it).
         if (!self::isHumanActor()) {
-            foreach (['chat_allow_stop', 'chat_confirm_stop', 'chat_allow_model', 'chat_command_level', 'chat_send_mode', 'chat_theme', 'relay_send_mode', 'chat_confirm_commands', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_question_answers', 'chat_allow_files', 'chat_files_keep_days', 'chat_engine_default'] as $chatKey) {
+            foreach (['chat_allow_stop', 'chat_confirm_stop', 'chat_allow_model', 'chat_command_level', 'chat_send_mode', 'chat_theme', 'relay_send_mode', 'chat_confirm_commands', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_activity_output', 'chat_activity_thoughts', 'chat_question_answers', 'chat_allow_files', 'chat_files_keep_days', 'chat_engine_default'] as $chatKey) {
                 if (array_key_exists($chatKey, $_POST)) {
                     return ['status' => 'error', 'message' => 'Only a person can change the chat settings.'];
                 }
@@ -446,7 +446,7 @@ class UtilityHandler {
         // WEB_CHAT_VIEW.md wave 2 (#1405): an actor that is not a person (an agent, or the system, such as the CLI) may change the chat
         // rows only to a stricter value. A system actor that names one of them gets the same patch and the same check as an agent.
         // A system actor that names none of them keeps the stored chat rows as they are, so a full map cannot clear one.
-        $chatRows = ['chatStop', 'chatStopConfirm', 'chatModel', 'chatCommandConfirm', 'chatClaudeEvents', 'chatPictures', 'chatPictureFiles', 'chatAgentPictures', 'chatQuestions', 'chatFiles'];
+        $chatRows = ['chatStop', 'chatStopConfirm', 'chatModel', 'chatCommandConfirm', 'chatClaudeEvents', 'chatPictures', 'chatPictureFiles', 'chatAgentPictures', 'chatActivityOutput', 'chatActivityThoughts', 'chatQuestions', 'chatFiles'];
         $namesChatRow = array_intersect($namedKeys, $chatRows) !== [];
         $strictPatch = $isAgent || (!$isHuman && $namesChatRow);
         if (!$isHuman && !$strictPatch) {

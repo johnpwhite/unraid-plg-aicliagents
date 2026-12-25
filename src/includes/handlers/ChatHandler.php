@@ -11,6 +11,7 @@ use AICliAgents\Services\WebChatControlService;
 use AICliAgents\Services\WebChatService;
 use AICliAgents\Services\WebChatPermissionService;
 use AICliAgents\Services\WebChatPictureService;
+use AICliAgents\Services\WebChatFullActivityService;
 
 /** Authenticated, POST-only chat actions for one workspace. */
 final class ChatHandler
@@ -37,7 +38,7 @@ final class ChatHandler
     public static function actions(): array
     {
         return array_merge(
-            ['chat_history', 'chat_send', 'chat_delivery', 'chat_queue_edit', 'chat_queue_cancel', 'chat_queue_settle', 'chat_approval_state', 'chat_approval_answer', 'chat_activity', 'chat_picture'],
+            ['chat_history', 'chat_activity_detail', 'chat_send', 'chat_delivery', 'chat_queue_edit', 'chat_queue_cancel', 'chat_queue_settle', 'chat_approval_state', 'chat_approval_answer', 'chat_activity', 'chat_picture'],
             self::WAVE2_ACTIONS,
             self::ANSWER_ACTIONS
         );
@@ -61,6 +62,7 @@ final class ChatHandler
         if ($action === 'chat_queue_cancel') return self::cancelQueued($id);
         if ($action === 'chat_queue_settle') return self::settleQueued($id);
         if ($action === 'chat_activity') return self::activity($id);
+        if ($action === 'chat_activity_detail') return self::activityDetail($id);
         if ($action === 'chat_approval_state' || $action === 'chat_approval_answer') {
             return self::permissionAction($action, is_scalar($id) ? (string)$id : '');
         }
@@ -85,7 +87,7 @@ final class ChatHandler
         }
         $cursor = self::postText('cursor');
 
-        return (new WebChatService())->read(
+        $history = (new WebChatService())->read(
             is_scalar($id) ? (string)$id : '',
             $workspaceId,
             $expectedConversationId === '' ? null : $expectedConversationId,
@@ -93,6 +95,7 @@ final class ChatHandler
             $expectedEpoch,
             $cursor === '' ? null : $cursor
         );
+        return $history;
     }
 
     /**
@@ -426,6 +429,21 @@ final class ChatHandler
             $expectedConversationId === '' ? null : $expectedConversationId,
             $expectedRevision,
             $expectedEpoch
+        );
+    }
+
+    /** Read one activity detail after a person opens its summary line. The row id is resolved inside the checked binding. */
+    private static function activityDetail($id): array
+    {
+        try {
+            if ((string)(EventActor::current()['type'] ?? '') !== 'human') return ['status' => 'refused'];
+        } catch (\Throwable) { return ['status' => 'refused']; }
+        $binding = self::bindingPost($id);
+        if (isset($binding['error'])) return ['status' => 'changed', 'message' => $binding['error']];
+        if (!is_string($_POST['rowId'] ?? null) || trim($_POST['rowId']) === '' || strlen($_POST['rowId']) > 256) return ['status' => 'gone'];
+        return (new WebChatFullActivityService())->detail(
+            $binding['routeWorkspaceId'], $binding['workspaceId'], $binding['conversationId'],
+            $binding['bindingRevision'], $binding['runtimeEpoch'], trim($_POST['rowId'])
         );
     }
 

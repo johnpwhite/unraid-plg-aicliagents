@@ -136,7 +136,10 @@ final class ChatToolSummary
         switch ((string)($item['type'] ?? '')) {
             case 'commandExecution':
                 $command = is_string($item['command'] ?? null) ? (string)$item['command'] : '';
-                return self::row($id, 'command', $command === '' ? 'Ran a command' : self::fit('Ran `', $command, '`'), [], $state, $turn);
+                $row = self::row($id, 'command', $command === '' ? 'Ran a command' : self::fit('Ran `', $command, '`'), [], $state, $turn);
+                if (is_int($item['exitCode'] ?? null)) $row['exitCode'] = (int)$item['exitCode'];
+                if (is_int($item['durationMs'] ?? null)) $row['durationMs'] = max(0, (int)$item['durationMs']);
+                return $row;
             case 'fileChange':
                 $paths = [];
                 foreach (is_array($item['changes'] ?? null) ? $item['changes'] : [] as $change) {
@@ -204,7 +207,13 @@ final class ChatToolSummary
         $lower = strtolower($name);
         if ($lower === 'bash' || $lower === 'shell') {
             $command = is_string($input['command'] ?? null) ? (string)$input['command'] : '';
-            return self::row($partId, 'command', $command === '' ? 'Ran a command' : self::fit('Ran `', $command, '`'), [], $status);
+            $row = self::row($partId, 'command', $command === '' ? 'Ran a command' : self::fit('Ran `', $command, '`'), [], $status);
+            $exit = $state['exitCode'] ?? $state['metadata']['exit'] ?? null;
+            if (is_numeric($exit)) $row['exitCode'] = (int)$exit;
+            $created = is_numeric($data['time']['created'] ?? null) ? (int)$data['time']['created'] : null;
+            $completed = is_numeric($data['time']['completed'] ?? null) ? (int)$data['time']['completed'] : null;
+            if ($created !== null && $completed !== null) $row['durationMs'] = max(0, $completed - $created);
+            return $row;
         }
         if (in_array($lower, ['edit', 'write', 'patch', 'multiedit'], true)) {
             $paths = array_slice(self::pathsOf($input, $workspacePath), 0, self::MAX_FILES);
@@ -239,7 +248,7 @@ final class ChatToolSummary
 
     /**
      * WorkspaceScreenService::mask() with the list of known secrets loaded once for the request. A page holds up to
-     * 100 rows and each title, file name and plan text is masked; the vault is read once, not for every one.
+     * 300 rows and each title, file name and plan text is masked; the vault is read once, not for every one.
      */
     public static function mask(string $text): string
     {
@@ -291,7 +300,8 @@ final class ChatToolSummary
         if ($title === '') return ['kind' => 'tool', 'id' => $id, 'title' => '', 'state' => $state];
         $title = self::mask((string)preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $title));
         if (mb_strlen($title) > self::MAX_TITLE) $title = mb_substr($title, 0, self::MAX_TITLE - 1) . "\u{2026}";
-        $tool = in_array($row['tool'] ?? null, ['command', 'edit', 'read', 'search', 'web', 'mcp', 'task', 'other'], true) ? (string)$row['tool'] : 'other';
+        $allowedTools = ['command', 'edit', 'read', 'search', 'web', 'mcp', 'task', 'other', 'thought', 'background', 'helper', 'restart', 'model', 'turn_failed', 'turn_interrupted', 'compaction'];
+        $tool = in_array($row['tool'] ?? null, $allowedTools, true) ? (string)$row['tool'] : 'other';
         $text = static fn($value, int $max): ?string => is_string($value) && $value !== '' ? substr($value, 0, $max) : null;
         return [
             'kind' => 'tool',
@@ -301,8 +311,11 @@ final class ChatToolSummary
             'title' => $title,
             'state' => $state,
             'files' => self::cleanFiles(is_array($row['files'] ?? null) ? $row['files'] : []),
-            'time' => $text($row['time'] ?? null, 64),
+            'time' => is_int($row['time'] ?? null) ? (int)$row['time'] : $text($row['time'] ?? null, 64),
             'after' => $text($row['after'] ?? null, 200),
+            'detailId' => $text($row['detailId'] ?? null, 400),
+            'exitCode' => is_int($row['exitCode'] ?? null) ? (int)$row['exitCode'] : null,
+            'durationMs' => is_int($row['durationMs'] ?? null) ? max(0, (int)$row['durationMs']) : null,
         ];
     }
 
@@ -340,8 +353,11 @@ final class ChatToolSummary
     /** The bytes that a row adds to a page. The reader counts them against the page limit. */
     public static function rowBytes(array $row): int
     {
-        $bytes = strlen((string)($row['title'] ?? ''));
+        $bytes = strlen((string)($row['title'] ?? '')) + strlen((string)($row['detailId'] ?? ''));
         foreach (is_array($row['files'] ?? null) ? $row['files'] : [] as $file) $bytes += strlen((string)$file);
+        foreach (['input', 'path', 'range', 'pattern', 'code', 'oldString', 'newString', 'content', 'error'] as $key) {
+            if (is_string($row[$key] ?? null)) $bytes += strlen((string)$row[$key]);
+        }
         // The picture entries of a row count too (security review S10).
         if (isset($row['pictures']) && is_array($row['pictures'])) $bytes += strlen((string)json_encode($row['pictures']));
         return $bytes;

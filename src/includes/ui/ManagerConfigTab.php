@@ -686,6 +686,22 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <?=aicli_help_panel('chat-agent-pictures')?>
                         </dd>
+                        <dt>Show the output of commands <?=aicli_help_btn('chat-activity-output', 'Show the output of commands')?></dt>
+                        <dd>
+                            <select name="chat_activity_output" data-aicli-weaker="1" data-aicli-protection="Show the output of commands" data-aicli-confirm-title="Show the output of commands?" data-aicli-confirm-text="The chat can show masked command output after you open a detail line. Known secrets are masked, but the mask cannot find every secret. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Show the output of commands" data-testid="chat-activity-output" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_activity_output'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_activity_output'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-activity-output')?>
+                        </dd>
+                        <dt>Show thoughts <?=aicli_help_btn('chat-activity-thoughts', 'Show thoughts')?></dt>
+                        <dd>
+                            <select name="chat_activity_thoughts" data-aicli-weaker="1" data-aicli-protection="Show thoughts" data-aicli-confirm-title="Show thoughts?" data-aicli-confirm-text="The chat can show masked thoughts after you open a detail line. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Show thoughts" data-testid="chat-activity-thoughts" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_activity_thoughts'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_activity_thoughts'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-activity-thoughts')?>
+                        </dd>
                         <dt>Answer questions of the agent from chat <?=aicli_help_btn('chat-question-answers', 'Answer questions of the agent from chat')?></dt>
                         <dd>
                             <select name="chat_question_answers" data-aicli-weaker="1" data-aicli-protection="Answer questions of the agent from chat" data-aicli-confirm-title="Answer questions of the agent from the chat?" data-aicli-confirm-text="The chat then shows a question of the agent with its choices, and sends your answer. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Answer questions of the agent from chat" data-testid="chat-question-answers" style="width: 100%;" onchange="aicliProtectionChanged(this)">

@@ -296,6 +296,8 @@ class ConfigService {
             'chat_pictures'                        => '1',
             'chat_picture_files'                   => '1',
             'chat_agent_pictures'                  => '1',
+            'chat_activity_output'                 => '1',
+            'chat_activity_thoughts'               => '1',
             // WEB_CHAT_QUESTIONS.md and WEB_CHAT_ADD_MENU.md: answers to questions and files from the chat are On by default.
             // Files sent from the chat stay until a person removes them: 0 = never, or 30, 90 or 365 days.
             'chat_question_answers'                => '1',
@@ -904,12 +906,12 @@ class ConfigService {
         // R18: each protection default posts only 1 or 0 (a missing value keeps the stored one).
         foreach (\AICliAgents\Services\GuardPolicy::serverKeys() as $guardKey) {
             // The chat allowances read as On only for exactly '1' (just below); the generic rule would turn a bad value into On.
-            if (in_array($guardKey, ['chat_allow_stop', 'chat_allow_model', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_question_answers', 'chat_allow_files'], true)) continue;
+            if (in_array($guardKey, ['chat_allow_stop', 'chat_allow_model', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_activity_output', 'chat_activity_thoughts', 'chat_question_answers', 'chat_allow_files'], true)) continue;
             if (array_key_exists($guardKey, $newConfig)) $newConfig[$guardKey] = ((string)$newConfig[$guardKey] === '0') ? '0' : '1';
         }
         // WEB_CHAT_VIEW.md wave 2 (#1405): an allowance is On only for exactly '1' (a bad value fails closed); the level and the
         // engine take only their listed values. A restore and the Settings form both pass here before saveConfig() runs its own copy.
-        foreach (['chat_allow_stop', 'chat_allow_model', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_question_answers', 'chat_allow_files'] as $chatAllow) {
+        foreach (['chat_allow_stop', 'chat_allow_model', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_activity_output', 'chat_activity_thoughts', 'chat_question_answers', 'chat_allow_files'] as $chatAllow) {
             if (array_key_exists($chatAllow, $newConfig)) $newConfig[$chatAllow] = ((string)$newConfig[$chatAllow] === '1') ? '1' : '0';
         }
         // WEB_CHAT_ADD_MENU.md: the days to keep sent files are 0 (never), 30, 90 or 365. Anything else is 0.
@@ -1093,7 +1095,7 @@ class ConfigService {
             $newConfig['chat_permission_answers'] = ((string)$newConfig['chat_permission_answers'] === '1') ? '1' : '0';
         }
         // WEB_CHAT_VIEW.md wave 2 (#1405): an allowance reads as On only for exactly '1'. A bad level or engine keeps the safe value.
-        foreach (['chat_allow_stop', 'chat_allow_model', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_question_answers', 'chat_allow_files'] as $chatFlag) {
+        foreach (['chat_allow_stop', 'chat_allow_model', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_activity_output', 'chat_activity_thoughts', 'chat_question_answers', 'chat_allow_files'] as $chatFlag) {
             if (array_key_exists($chatFlag, $newConfig)) $newConfig[$chatFlag] = ((string)$newConfig[$chatFlag] === '1') ? '1' : '0';
         }
         if (array_key_exists('chat_files_keep_days', $newConfig)) $newConfig['chat_files_keep_days'] = (!is_array($newConfig['chat_files_keep_days']) && in_array((string)$newConfig['chat_files_keep_days'], ['30', '90', '365'], true)) ? (string)$newConfig['chat_files_keep_days'] : '0';

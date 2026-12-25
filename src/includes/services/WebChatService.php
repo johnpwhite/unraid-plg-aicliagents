@@ -46,7 +46,7 @@ final class WebChatService
     private const FILE_ATTACHED_NOTE = 'A file was attached (not shown here).';
     private const CLAUDE_LONG_ROW_NOTICE = 'A very long message was skipped.';
     /** A page holds at most this many tool rows; they count against MAX_PAGE_BYTES. */
-    private const MAX_TOOL_ROWS = 100;
+    private const MAX_TOOL_ROWS = 300;
     private const MAX_OPENCODE2_ROWS = 5000;
     private const OPENCODE2_ERROR_NOTICE = 'The agent reply ended with an error. Open the terminal to see it.';
 
@@ -59,6 +59,8 @@ final class WebChatService
     private Closure $screenReader;
     /** @var Closure(array<string,mixed>):(?string) */
     private Closure $opencode2DbResolver;
+    /** @var Closure(string,string):?int */
+    private Closure $contextSizeResolver;
     private int $pageLimit;
     /** Tool rows from OpenCode 2 `tool` parts: off until the part shape is proven live (ChatToolSummary). */
     private bool $opencode2ToolRows;
@@ -81,7 +83,8 @@ final class WebChatService
         ?callable $opencode2DbResolver = null,
         ?bool $opencode2ToolRows = null,
         ?callable $acpChecker = null,
-        ?callable $acpReader = null
+        ?callable $acpReader = null,
+        ?callable $contextSizeResolver = null
     ) {
         $this->opencode2ToolRows = $opencode2ToolRows ?? ChatToolSummary::opencode2ToolShapeVerified();
         $this->acpChecker = $acpChecker !== null
@@ -110,6 +113,17 @@ final class WebChatService
         $this->opencode2DbResolver = $opencode2DbResolver !== null
             ? Closure::fromCallable($opencode2DbResolver)
             : static fn(array $binding): ?string => self::opencode2DatabasePath($binding);
+        $this->contextSizeResolver = $contextSizeResolver !== null
+            ? Closure::fromCallable($contextSizeResolver)
+            : static function (string $databasePath, string $modelKey): ?int {
+                $class = __NAMESPACE__ . '\\Opencode2ModelCatalogReader';
+                if ($databasePath === '' || $modelKey === '' || !class_exists($class)) return null;
+                try {
+                    $catalog = $class::read($databasePath, '');
+                    $size = $class::contextSize($catalog, $modelKey);
+                    return is_int($size) && $size > 0 ? $size : null;
+                } catch (\Throwable) { return null; }
+            };
     }
 
     /**
@@ -126,6 +140,14 @@ final class WebChatService
         ?string $cursor = null
     ): array {
         $result = $this->readPage($routeWorkspaceId, $requestedWorkspaceId, $expectedConversationId, $expectedBindingRevision, $expectedRuntimeEpoch, $cursor);
+        if (($result['status'] ?? '') === 'ok' && ($result['state'] ?? '') === 'bound') {
+            $settings = WebChatFullActivityService::settingsFor((string)($result['workspaceId'] ?? $requestedWorkspaceId));
+            $result['showOutput'] = $settings['output'];
+            $result['showThoughts'] = $settings['thoughts'];
+            if (!$settings['thoughts'] && is_array($result['tools'] ?? null)) {
+                $result['tools'] = array_values(array_filter($result['tools'], static fn(array $row): bool => ($row['tool'] ?? '') !== 'thought'));
+            }
+        }
         // READABLE_AGENT_NOTICES.md, package 3: one rule for every source marks the messages that the plugin typed. Only `messages` can change.
         return AgentNoticeReader::decorate($result, (string)($result['workspaceId'] ?? ''));
     }
@@ -339,6 +361,7 @@ final class WebChatService
                     $positions = array_slice($positions, -self::CLAUDE_BACK_KEEP_MESSAGES);
                 }
             }
+            if ($message !== null) self::collectClaudeTurnRow($r['row'], $lineStart, $message, $tools);
             self::collectClaudeTools($r['row'], $lineStart, $workspacePath, $lastMessageId, $tools);
             if (count($tools['rows']) > self::CLAUDE_BACK_KEEP_TOOLS * 2) {
                 $tools['rows'] = array_slice($tools['rows'], -self::CLAUDE_BACK_KEEP_TOOLS, null, true);
@@ -590,6 +613,7 @@ final class WebChatService
                     $pageBytes += $messageBytes;
                     $lastMessageId = (string)$message['id'];
                 }
+                if ($message !== null) self::collectClaudeTurnRow($row, $lineStart, $message, $tools);
                 // The tool steps of the same row follow its text. A row that is read again is not collected twice.
                 self::collectClaudeTools($row, $lineStart, (string)($binding['workspacePath'] ?? ''), $lastMessageId, $tools);
             }
@@ -665,16 +689,24 @@ final class WebChatService
         $lastItemId = '';
         $lastTurnId = '';
         $lastPrint = null;
+        $lastAssistantByTurn = [];
         $stoppedForPageBytes = false;
         $cutShort = false;
         $tools = self::emptyTools();
-        foreach ($result['items'] as $entry) {
+        foreach ($result['items'] as $entryIndex => $entry) {
             if (!is_array($entry)) continue;
             $item = is_array($entry['item'] ?? null) ? $entry['item'] : $entry;
             $id = is_string($item['id'] ?? null) ? (string)$item['id'] : '';
             $turnId = is_string($entry['turnId'] ?? null) ? (string)$entry['turnId']
                 : (is_string($item['turnId'] ?? null) ? (string)$item['turnId'] : '');
             $message = self::codexMessage($item, $turnId);
+            $activityMessageId = is_array($message) && ($message['role'] ?? '') === 'assistant'
+                ? (string)$message['id'] : (string)($lastAssistantByTurn[$turnId] ?? '');
+            $usageFact = self::codexActivityUsage($entry, $item, $activityMessageId, $entryIndex);
+            if ($usageFact !== null) {
+                $usageFact['pos'] = $entryIndex;
+                $tools['usageRows'][] = $usageFact;
+            }
             if (count($messages) >= $this->pageLimit && $message !== null) { $cutShort = true; break; }
             if (!$newestFirst && $message !== null && $pageBytes + self::messageBytes($message) > self::MAX_PAGE_BYTES) {
                 $stoppedForPageBytes = true;
@@ -686,6 +718,18 @@ final class WebChatService
                 $lastPrint = self::codexItemFingerprint($item);
             }
             if ($message === null) {
+                if (in_array((string)($item['type'] ?? ''), ['reasoning', 'contextCompaction'], true) && $id !== '' && $turnId !== '') {
+                    $kind = (string)$item['type'] === 'reasoning' ? 'thought' : 'compaction';
+                    $detailId = self::codexActivityId($turnId, $id);
+                    $tools['rows'][$detailId] = [
+                        'kind' => 'tool', 'id' => $detailId, 'tool' => $kind,
+                        'title' => $kind === 'thought' ? 'Thought' : 'The conversation was compacted',
+                        'state' => 'done', 'detailId' => $detailId,
+                        'time' => $item['startedAtMs'] ?? $item['createdAtMs'] ?? $item['time']['created'] ?? null,
+                        'after' => $messages !== [] ? (string)$messages[count($messages) - 1]['id'] : null,
+                        '_pos' => $entryIndex,
+                    ];
+                }
                 // Not a message: a tool step or a plan (item type names from the codex app-server schema).
                 if (($item['type'] ?? '') === 'plan') {
                     $plan = ChatToolSummary::tasks('codex', ChatToolSummary::codexPlanItems($item));
@@ -695,6 +739,11 @@ final class WebChatService
                 $tool = ChatToolSummary::codexItem($item, $turnId !== '' ? $turnId : null, $workspacePath);
                 if ($tool !== null) {
                     $tool['after'] = $messages !== [] ? (string)$messages[count($messages) - 1]['id'] : null;
+                    $tool['detailId'] = self::codexActivityId($turnId, $id);
+                    $tool['time'] = $item['startedAtMs'] ?? $item['createdAtMs'] ?? $item['time']['created'] ?? null;
+                    if (is_int($item['exitCode'] ?? null)) $tool['exitCode'] = (int)$item['exitCode'];
+                    if (is_int($item['durationMs'] ?? null)) $tool['durationMs'] = max(0, (int)$item['durationMs']);
+                    $tool['_pos'] = $entryIndex;
                     $entries = WebChatPictureService::codexToolEntries($item);
                     if ($entries !== []) {
                         $tool['pictureCount'] = count($entries);
@@ -705,6 +754,7 @@ final class WebChatService
                 continue;
             }
             $messages[] = $message;
+            if (($message['role'] ?? '') === 'assistant' && $turnId !== '') $lastAssistantByTurn[$turnId] = (string)$message['id'];
             $pageBytes += self::messageBytes($message);
         }
 
@@ -750,7 +800,8 @@ final class WebChatService
         // The mark of the newest item (its id, its state and the length of its text): a later poll sees a change of it.
         $last = !empty($result['idle']) ? $lastSeen : ($lastItemId !== '' && !$cutShort ? $lastPrint : null);
         if (is_string($nextNativeCursor) && $last !== null && strlen($last) <= 200) $position['last'] = $last;
-        return self::attachToolData(self::historyResult($binding, 'history', $messages, self::encodeCursor('codex', $binding, $position), null, $beforeCursor), $tools, 'codex');
+        $history = self::attachToolData(self::historyResult($binding, 'history', $messages, self::encodeCursor('codex', $binding, $position), null, $beforeCursor), $tools, 'codex');
+        return $history;
     }
 
     /**
@@ -868,6 +919,52 @@ final class WebChatService
         return null;
     }
 
+    /** Read one Claude activity block from the transcript selected by this binding. */
+    public static function claudeActivityRecord(array $binding, int $position, string $toolId = ''): ?array
+    {
+        $file = self::claudeTranscriptPath($binding);
+        if ($file === null || $position < 0) return null;
+        [$handle, $size] = self::openClaudeTranscript($binding, $file);
+        if (!is_resource($handle) || $position >= $size || @fseek($handle, $position) !== 0) return null;
+        try {
+            $use = null;
+            $useTime = null;
+            $result = null;
+            $first = true;
+            $skip = self::MAX_CLAUDE_SKIP_BYTES;
+            for ($index = 0; $index < 64 && $skip > 0; $index++) {
+                $read = TranscriptRowReader::read($handle, self::MAX_CLAUDE_ROW_BYTES, $skip);
+                $skip -= max(1, (int)($read['skipped'] ?? 0));
+                if (($read['status'] ?? '') === 'eof' || ($read['status'] ?? '') === 'partial') break;
+                if (($read['status'] ?? '') === 'long' || ($read['status'] ?? '') === 'budget') {
+                    $rest = TranscriptRowReader::skipLine($handle, max(1, $skip));
+                    $skip -= max(1, (int)$rest['consumed']);
+                    if (!$rest['complete']) break;
+                    continue;
+                }
+                $row = is_array($read['row'] ?? null) ? $read['row'] : null;
+                if ($row === null) continue;
+                if ($first && $toolId === '') return $row;
+                $first = false;
+                $type = (string)($row['type'] ?? '');
+                $content = is_array($row['message'] ?? null) ? ($row['message']['content'] ?? null) : null;
+                if (!is_array($content)) continue;
+                foreach ($content as $block) {
+                    if (!is_array($block)) continue;
+                    if ($type === 'assistant' && ($block['type'] ?? '') === 'tool_use' && ($block['id'] ?? '') === $toolId) {
+                        $use = $block;
+                        $useTime = is_string($row['timestamp'] ?? null) ? (string)$row['timestamp'] : null;
+                    }
+                    if ($type === 'user' && ($block['type'] ?? '') === 'tool_result' && ($block['tool_use_id'] ?? '') === $toolId) $result = $block;
+                }
+                if ($use !== null && $result !== null) return ['tool' => $use, 'result' => $result, 'time' => $useTime];
+            }
+            return $use !== null ? ['tool' => $use, 'result' => $result, 'time' => $useTime] : null;
+        } finally {
+            fclose($handle);
+        }
+    }
+
     /** The OpenCode 2 database of the workspace's plugin home, or null when it is missing or a path part is a symlink. */
     public static function opencode2DatabasePath(array $binding): ?string
     {
@@ -965,6 +1062,7 @@ final class WebChatService
                 } elseif ($planned !== null || $type === 'user' || $type === 'assistant') {
                     $lastWasGoalContinue = false;
                 }
+                $this->collectOpencode2Facts($toolParts, $handle, $sessionId, $row, $type, $data, (string)($binding['workspacePath'] ?? ''), $tools);
                 if ($planned !== null) {
                     $role = 'notice';
                     $text = $planned['text'];
@@ -1000,12 +1098,12 @@ final class WebChatService
                 }
                 $text = $text === '' ? '' : self::limitText($text);
                 $hasMessage = $planned !== null || $text !== '' || $pictures !== null || $sent !== null;
-                if ($toolParts !== null && $type === 'assistant') {
-                    $this->collectOpencode2Tools($toolParts, $handle, $sessionId, (string)($row['id'] ?? ''), $seq, (string)($binding['workspacePath'] ?? ''), $tools);
-                }
                 if (!$hasMessage) { $consumedFloor = $seq; continue; }
                 $entry = ['id' => 'opencode2-' . (string)($row['id'] ?? $seq), 'role' => $role, 'format' => 'text', 'text' => $text, 'timestamp' => is_int($row['time_created'] ?? null) ? $row['time_created'] : null, '_seq' => $seq];
-                if ($planned !== null) $entry['notice'] = $planned['notice'];
+                if ($planned !== null) {
+                    $entry['notice'] = $planned['notice'];
+                    if ($type === 'compaction') $entry['notice']['detailId'] = 'ocm:' . (string)($row['id'] ?? '');
+                }
                 if ($pictures !== null) $entry += $pictures;
                 if ($sent !== null) $entry['files'] = $sent['files'];
                 $entrySize = self::messageBytes($entry);
@@ -1040,7 +1138,9 @@ final class WebChatService
             }
             $beforeCursor = $hasOlder ? self::encodeCursor('opencode2', $binding, ['before' => $beforePosition, 'position' => $beforePosition]) : null;
             $nextCursor = self::encodeCursor('opencode2', $binding, ['position' => $before]);
-            return self::attachToolData(self::historyResult($binding, 'opencode2', $out, $nextCursor, null, $beforeCursor), $tools, 'opencode2');
+            $history = self::historyResult($binding, 'opencode2', $out, $nextCursor, null, $beforeCursor);
+            $history['usage'] = $this->opencode2Usage($handle, $sessionId, (string)$db);
+            return self::attachToolData($history, $tools, 'opencode2');
         } finally {
             $handle->close();
         }
@@ -1163,6 +1263,7 @@ final class WebChatService
                     $laterRows = @$later->execute();
                     if ($laterRows === false || !is_array($laterRows->fetchArray(SQLITE3_NUM))) break;
                 }
+                $this->collectOpencode2Facts($toolParts, $handle, $sessionId, $row, $type, $data, (string)($binding['workspacePath'] ?? ''), $tools);
                 if ($planned !== null) {
                     $role = 'notice';
                     $text = $planned['text'];
@@ -1209,9 +1310,6 @@ final class WebChatService
                 $entrySize = strlen($text) + ($pictures === null ? 0 : self::messageBytes($pictures)) + ($sent === null ? 0 : strlen((string)json_encode($sent['files'])));
                 if ($hasMessage && $pageBytes + $entrySize > self::MAX_PAGE_BYTES && $messages !== []) break;
                 $position = $seq;
-                if ($toolParts !== null && $type === 'assistant') {
-                    $this->collectOpencode2Tools($toolParts, $handle, $sessionId, (string)($row['id'] ?? ''), $seq, (string)($binding['workspacePath'] ?? ''), $tools);
-                }
                 if (!$hasMessage) continue;
                 $messages[] = [
                     'id' => 'opencode2-' . (string)($row['id'] ?? $seq),
@@ -1219,7 +1317,7 @@ final class WebChatService
                     'format' => 'text',
                     'text' => $text,
                     'timestamp' => is_int($row['time_created'] ?? null) ? $row['time_created'] : null,
-                ] + ($planned !== null ? ['notice' => $planned['notice']] : []) + ($pictures ?? []) + ($sent !== null ? ['files' => $sent['files']] : []);
+                ] + ($planned !== null ? ['notice' => $planned['notice'] + ($type === 'compaction' ? ['detailId' => 'ocm:' . (string)($row['id'] ?? '')] : [])] : []) + ($pictures ?? []) + ($sent !== null ? ['files' => $sent['files']] : []);
                 $anchors[] = ['id' => 'opencode2-' . (string)($row['id'] ?? $seq), 'seq' => $seq];
                 $pageBytes += $entrySize;
                 if (count($messages) >= $this->pageLimit) $messageLimitReached = true;
@@ -1228,9 +1326,11 @@ final class WebChatService
             if (!is_array($cursor) && $beforeStart > 0) {
                 $beforeCursor = self::encodeCursor('opencode2', $binding, ['before' => $beforeStart, 'position' => $beforeStart]);
             }
-            return self::attachToolData(self::historyResult($binding, 'opencode2', $messages, self::encodeCursor('opencode2', $binding, [
+            $history = self::historyResult($binding, 'opencode2', $messages, self::encodeCursor('opencode2', $binding, [
                 'position' => $position,
-            ]), null, $beforeCursor), self::anchorToolsBySeq($tools, $anchors), 'opencode2');
+            ]), null, $beforeCursor);
+            $history['usage'] = $this->opencode2Usage($handle, $sessionId, (string)$db);
+            return self::attachToolData($history, self::anchorToolsBySeq($tools, $anchors), 'opencode2');
         } finally {
             $handle->close();
         }
@@ -1296,23 +1396,95 @@ final class WebChatService
     private function opencode2ToolStatement(\SQLite3 $db): ?\SQLite3Stmt
     {
         if (!$this->opencode2ToolRows) return null;
-        $statement = @$db->prepare("SELECT ordinal, CASE WHEN json_valid(data) THEN json_remove(data, '\$.state.content') ELSE data END AS data FROM session_part WHERE message_id = :message AND type = 'tool' ORDER BY ordinal LIMIT 100");
+        $statement = @$db->prepare("SELECT ordinal, type,
+            CASE WHEN type='tool' AND json_valid(data) THEN json_remove(data, '\$.state.content') ELSE '{}' END AS data,
+            CASE WHEN json_valid(data) THEN json_extract(data, '\$.time.created') END AS created_at,
+            CASE WHEN json_valid(data) THEN json_extract(data, '\$.time.completed') END AS completed_at
+            FROM session_part WHERE message_id = :message AND type IN ('reasoning','tool') ORDER BY ordinal LIMIT 100");
         return $statement === false ? null : $statement;
     }
 
-    /** Add the tool steps of one OpenCode 2 assistant message. `_pos` and `_seq` hold the message seq. */
-    private function collectOpencode2Tools(\SQLite3Stmt $statement, \SQLite3 $db, string $sessionId, string $messageId, int $seq, string $workspacePath, array &$tools): void
+    /** Add the activity rows that belong to one OpenCode 2 record. `_seq` keeps the source order until page anchors exist. */
+    private function collectOpencode2Facts(?\SQLite3Stmt $statement, \SQLite3 $db, string $sessionId, array $record, string $type, array $data, string $workspacePath, array &$tools): void
     {
-        if ($messageId === '') return;
+        $messageId = is_string($record['id'] ?? null) ? (string)$record['id'] : '';
+        $seq = is_int($record['seq'] ?? null) ? (int)$record['seq'] : 0;
+        $time = is_int($record['time_created'] ?? null) ? (int)$record['time_created'] : null;
+        if ($type === 'system') {
+            $description = is_string($data['description'] ?? null) ? ChatToolSummary::mask((string)$data['description']) : '';
+            if ($description !== '') $tools['instructions'][] = $description;
+            return;
+        }
+        if ($type === 'synthetic') {
+            $meta = is_array($data['metadata'] ?? null) ? $data['metadata'] : [];
+            $source = (string)($meta['source'] ?? '');
+            $id = 'ocm:' . $messageId;
+            if ($source === 'shell') {
+                $state = (string)($meta['state'] ?? $meta['status'] ?? 'done');
+                $exitCode = is_numeric($meta['exit'] ?? null) ? (int)$meta['exit'] : null;
+                $failed = in_array($state, ['failed', 'error'], true) || ($exitCode !== null && $exitCode !== 0)
+                    || (is_string($meta['signal'] ?? null) && $meta['signal'] !== '');
+                $title = $failed ? 'A background command failed' : 'A background command finished';
+                if ($failed && $exitCode !== null) $title .= ' (exit code ' . $exitCode . ')';
+                $tools['rows'][$id] = [
+                    'kind' => 'tool', 'id' => $id, 'tool' => 'background', 'title' => $title,
+                    'state' => $failed ? 'failed' : 'done', 'detailId' => $id, 'time' => $time,
+                    'exitCode' => $exitCode, '_seq' => $seq, '_pos' => $seq,
+                ];
+            } elseif ($source === 'subagent') {
+                $description = is_string($data['description'] ?? null) ? trim((string)$data['description']) : '';
+                $title = $description === '' ? 'The helper finished' : 'The helper finished: ' . $description;
+                $tools['rows'][$id] = [
+                    'kind' => 'tool', 'id' => $id, 'tool' => 'helper', 'title' => ChatToolSummary::mask($title),
+                    'state' => in_array((string)($meta['state'] ?? ''), ['failed', 'error'], true) ? 'failed' : 'done',
+                    'detailId' => $id, 'time' => $time, '_seq' => $seq, '_pos' => $seq,
+                ];
+            } elseif (($meta['notice'] ?? null) === 'restart') {
+                $tools['rows'][$id] = ['kind' => 'tool', 'id' => $id, 'tool' => 'restart', 'title' => 'The agent goes on after a restart', 'state' => 'done', 'detailId' => $id, 'time' => $time, '_seq' => $seq, '_pos' => $seq];
+            }
+            return;
+        }
+        if ($type === 'model-switched') {
+            $model = is_string($data['model']['id'] ?? null) ? ChatToolSummary::mask((string)$data['model']['id']) : '';
+            $id = 'ocm:' . $messageId;
+            $tools['rows'][$id] = ['kind' => 'tool', 'id' => $id, 'tool' => 'model', 'title' => $model !== '' ? 'The model changed to ' . $model : 'The model changed', 'state' => 'done', 'detailId' => $id, 'time' => $time, '_seq' => $seq, '_pos' => $seq];
+            return;
+        }
+        if ($type === 'idle' && in_array((string)($data['outcome'] ?? ''), ['failed', 'interrupted'], true)) {
+            $failed = (string)$data['outcome'] === 'failed';
+            $id = 'ocm:' . $messageId;
+            $tools['rows'][$id] = ['kind' => 'tool', 'id' => $id, 'tool' => $failed ? 'turn_failed' : 'turn_interrupted', 'title' => $failed ? 'The turn failed' : 'The turn was stopped', 'state' => $failed ? 'failed' : 'done', 'detailId' => $id, 'time' => $time, '_seq' => $seq, '_pos' => $seq];
+            return;
+        }
+        if ($type === 'idle') {
+            $turn = self::opencode2TurnAtIdle($db, $sessionId, $seq);
+            if ($turn !== null) $tools['turns'][] = $turn;
+            return;
+        }
+        if ($type !== 'assistant' || $statement === null || $messageId === '') return;
         $statement->reset();
         $statement->bindValue(':message', $messageId, SQLITE3_TEXT);
         $result = @$statement->execute();
         while ($result !== false && is_array($part = $result->fetchArray(SQLITE3_ASSOC))) {
             $data = json_decode((string)($part['data'] ?? ''), true);
             if (!is_array($data)) continue;
+            $ordinal = (int)($part['ordinal'] ?? 0);
+            $partType = (string)($part['type'] ?? '');
+            $detailId = 'ocp:' . $messageId . ':' . $ordinal;
+            $created = self::timeMs($part['created_at'] ?? $data['time']['created'] ?? null);
+            $completed = self::timeMs($part['completed_at'] ?? $data['time']['completed'] ?? null);
+            $partTime = $created ?? $time;
+            if ($partType === 'reasoning') {
+                $seconds = $created !== null && $completed !== null ? (int)round(max(0, $completed - $created) / 1000) : 0;
+                $title = $seconds > 0 ? 'Thought for ' . $seconds . ' s' : 'Thought';
+                $tools['rows'][$detailId] = ['kind' => 'tool', 'id' => $detailId, 'tool' => 'thought', 'title' => $title, 'state' => 'done', 'detailId' => $detailId, 'time' => $partTime, 'durationMs' => $created !== null && $completed !== null ? max(0, $completed - $created) : null, '_seq' => $seq, '_pos' => $seq];
+                continue;
+            }
             $tool = ChatToolSummary::opencode2Part($data, 'opencode2-tool-' . $messageId . '-' . (string)($part['ordinal'] ?? '0'), $workspacePath);
             if ($tool === null) continue;
             $tool['after'] = null;
+            $tool['detailId'] = $detailId;
+            $tool['time'] = $partTime;
             $tool['_pos'] = $seq;
             $tool['_seq'] = $seq;
             // The pictures that this tool read: counted here once, not again from the copy in the assistant row.
@@ -1328,6 +1500,79 @@ final class WebChatService
                 if ($plan !== null) $tools['tasks'] = $plan;
             }
         }
+    }
+
+    /** Find one finished turn from the last idle boundary to this idle row, using session-scoped indexes. */
+    private static function opencode2TurnAtIdle(\SQLite3 $db, string $sessionId, int $idleSeq): ?array
+    {
+        $query = @$db->prepare("SELECT
+            (SELECT time_created FROM session_message WHERE session_id=:session AND seq > COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id=:session AND type='idle' AND seq < :idle),0) AND seq <= :idle ORDER BY seq LIMIT 1) AS turn_start,
+            (SELECT m.id FROM session_message m WHERE m.session_id=:session AND m.type='assistant' AND m.seq > COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id=:session AND type='idle' AND seq < :idle),0) AND m.seq < :idle AND EXISTS (SELECT 1 FROM session_part p WHERE p.session_id=m.session_id AND p.message_id=m.id AND p.type='text' AND length(trim(COALESCE(json_extract(p.data,'$.text'),''))) > 0) ORDER BY m.seq DESC LIMIT 1) AS reply_id,
+            (SELECT data FROM session_message WHERE session_id=:session AND type='assistant' AND seq > COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id=:session AND type='idle' AND seq < :idle),0) AND seq < :idle AND (json_extract(data,'$.tokens.input') IS NOT NULL OR json_extract(data,'$.tokens.output') IS NOT NULL OR json_extract(data,'$.tokens.reasoning') IS NOT NULL) ORDER BY seq DESC LIMIT 1) AS assistant_data,
+            (SELECT time_created FROM session_message WHERE session_id=:session AND seq=:idle AND type='idle' LIMIT 1) AS turn_end");
+        if ($query === false) return null;
+        $query->bindValue(':session', $sessionId, SQLITE3_TEXT);
+        $query->bindValue(':idle', $idleSeq, SQLITE3_INTEGER);
+        $rows = @$query->execute();
+        $row = $rows === false ? false : $rows->fetchArray(SQLITE3_ASSOC);
+        $query->close();
+        if (!is_array($row) || !is_string($row['reply_id'] ?? null) || $row['reply_id'] === '') return null;
+        $start = is_numeric($row['turn_start'] ?? null) ? (int)$row['turn_start'] : null;
+        $end = is_numeric($row['turn_end'] ?? null) ? (int)$row['turn_end'] : null;
+        $assistant = is_string($row['assistant_data'] ?? null) ? json_decode((string)$row['assistant_data'], true) : null;
+        if (!is_array($assistant)) $assistant = [];
+        $model = is_string($assistant['model']['id'] ?? null) ? (string)$assistant['model']['id'] : '';
+        $provider = is_string($assistant['model']['providerID'] ?? null) ? (string)$assistant['model']['providerID'] : '';
+        $tokens = 0;
+        foreach (['input', 'output', 'reasoning', 'cache.read', 'cache.write'] as $path) {
+            $value = $assistant['tokens'] ?? [];
+            foreach (explode('.', $path) as $part) $value = is_array($value) ? ($value[$part] ?? null) : null;
+            if (is_numeric($value)) $tokens += max(0, (int)$value);
+        }
+        return [
+            'messageId' => 'opencode2-' . (string)$row['reply_id'],
+            'durationMs' => $start !== null && $end !== null ? max(0, $end - $start) : null,
+            'model' => $model, 'provider' => $provider,
+            'effort' => is_string($assistant['model']['variant'] ?? null) ? (string)$assistant['model']['variant'] : '',
+            'tokens' => $tokens,
+        ];
+    }
+
+    /** The newest assistant usage after the last completed compaction. This query is also used on an empty history poll. */
+    private function opencode2Usage(\SQLite3 $db, string $sessionId, string $databasePath): ?array
+    {
+        $query = @$db->prepare("SELECT json_extract(data,'$.model.id') AS model_id,
+            json_extract(data,'$.model.providerID') AS provider_id,
+            json_extract(data,'$.model.variant') AS effort,
+            json_extract(data,'$.tokens.input') AS token_input,
+            json_extract(data,'$.tokens.output') AS token_output,
+            json_extract(data,'$.tokens.reasoning') AS token_reasoning,
+            json_extract(data,'$.tokens.cache.read') AS token_cache_read,
+            json_extract(data,'$.tokens.cache.write') AS token_cache_write
+            FROM session_message WHERE session_id=:session AND type='assistant'
+            AND seq > COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id=:session AND type='compaction' AND json_extract(data,'$.status')='completed'),0)
+            AND (COALESCE(json_extract(data,'$.tokens.input'),0) > 0 OR COALESCE(json_extract(data,'$.tokens.output'),0) > 0 OR COALESCE(json_extract(data,'$.tokens.reasoning'),0) > 0 OR COALESCE(json_extract(data,'$.tokens.cache.read'),0) > 0 OR COALESCE(json_extract(data,'$.tokens.cache.write'),0) > 0)
+            ORDER BY seq DESC LIMIT 1");
+        if ($query === false) return null;
+        $query->bindValue(':session', $sessionId, SQLITE3_TEXT);
+        $rows = @$query->execute();
+        $row = $rows === false ? false : $rows->fetchArray(SQLITE3_ASSOC);
+        $query->close();
+        if (!is_array($row)) return null;
+        $tokens = 0;
+        foreach (['token_input', 'token_output', 'token_reasoning', 'token_cache_read', 'token_cache_write'] as $key) {
+            if (is_numeric($row[$key] ?? null)) $tokens += max(0, (int)$row[$key]);
+        }
+        $model = is_string($row['model_id'] ?? null) ? (string)$row['model_id'] : '';
+        $provider = is_string($row['provider_id'] ?? null) ? (string)$row['provider_id'] : '';
+        $contextSize = $model !== '' && $provider !== '' ? ($this->contextSizeResolver)($databasePath, $provider . '/' . $model) : null;
+        $contextSize = is_int($contextSize) && $contextSize > 0 ? $contextSize : null;
+        return [
+            'tokens' => $tokens, 'contextSize' => $contextSize,
+            'percentUsed' => $contextSize !== null ? (int)round($tokens / $contextSize * 100) : null,
+            'model' => $model, 'provider' => $provider,
+            'effort' => is_string($row['effort'] ?? null) ? (string)$row['effort'] : '',
+        ];
     }
 
     /**
@@ -1518,14 +1763,14 @@ final class WebChatService
      * The tool steps and the plan that one read collects. Rows are keyed by their source id; `_pos` is the file
      * position (or message seq) of the row and is removed before the page leaves.
      *
-     * @return array{rows:array<string,array<string,mixed>>,states:array<string,array{state:string,pos:int}>,tasks:?array<string,mixed>}
+     * @return array<string,mixed>
      */
     private static function emptyTools(): array
     {
-        return ['rows' => [], 'states' => [], 'tasks' => null];
+        return ['rows' => [], 'states' => [], 'tasks' => null, 'usageRows' => [], 'turns' => [], 'instructions' => [], 'turnRows' => []];
     }
 
-    /** @return array{rows:array<string,array<string,mixed>>,states:array<string,array{state:string,pos:int}>,tasks:?array<string,mixed>} */
+    /** @return array<string,mixed> */
     private static function takeTools(array &$result): array
     {
         $tools = is_array($result['_tools'] ?? null) ? $result['_tools'] : self::emptyTools();
@@ -1644,6 +1889,7 @@ final class WebChatService
         foreach ($b['rows'] as $id => $row) $a['rows'][$id] = $row;
         foreach ($b['states'] as $id => $state) $a['states'][$id] = $state;
         if ($b['tasks'] !== null) $a['tasks'] = $b['tasks'];
+        foreach (['usageRows', 'turns', 'instructions', 'turnRows'] as $key) $a[$key] = array_merge($a[$key] ?? [], $b[$key] ?? []);
         return $a;
     }
 
@@ -1652,7 +1898,23 @@ final class WebChatService
     {
         $tools['rows'] = array_filter($tools['rows'], static fn(array $row): bool => (int)($row['_pos'] ?? $position) >= $position);
         $tools['states'] = array_filter($tools['states'], static fn(array $state): bool => (int)($state['pos'] ?? $position) >= $position);
+        $tools['usageRows'] = array_values(array_filter($tools['usageRows'] ?? [], static fn(array $fact): bool => (int)($fact['pos'] ?? $position) >= $position));
+        $tools['turnRows'] = array_values(array_filter($tools['turnRows'] ?? [], static fn(array $fact): bool => (int)($fact['pos'] ?? $position) >= $position));
         return $tools;
+    }
+
+    /** Keep the prompt and assistant times needed for Claude turn duration. Tool-result rows never reach this method.
+     * @param array<string,mixed> $row @param array<string,mixed> $message
+     */
+    private static function collectClaudeTurnRow(array $row, int $position, array $message, array &$tools): void
+    {
+        $role = (string)($message['role'] ?? '');
+        if (!in_array($role, ['user', 'assistant'], true)) return;
+        $tools['turnRows'][] = [
+            'role' => $role, 'messageId' => (string)($message['id'] ?? ''),
+            'time' => is_string($row['timestamp'] ?? null) ? (string)$row['timestamp'] : null,
+            'pos' => $position,
+        ];
     }
 
     /**
@@ -1665,18 +1927,29 @@ final class WebChatService
     {
         if (!empty($row['isMeta']) || !empty($row['isSidechain']) || !empty($row['isCompactSummary'])) return;
         $type = (string)($row['type'] ?? '');
+        if ($type === 'system' && (string)($row['subtype'] ?? '') === 'compact_boundary') return;
         $content = is_array($row['message'] ?? null) ? ($row['message']['content'] ?? null) : null;
+        if ($type === 'assistant') {
+            $usageMessageId = is_string($row['uuid'] ?? null) && $row['uuid'] !== '' ? (string)$row['uuid'] : 'claude-' . $position;
+            $usage = self::claudeActivityUsage($row, $usageMessageId, $position);
+            if ($usage !== null) $tools['usageRows'][] = $usage;
+        }
         if (!is_array($content) || !in_array($type, ['assistant', 'user'], true)) return;
         $time = is_string($row['timestamp'] ?? null) ? substr((string)$row['timestamp'], 0, 64) : null;
         $grouped = null;
-        foreach ($content as $block) {
+        foreach ($content as $ordinal => $block) {
             if (!is_array($block)) continue;
             $blockType = (string)($block['type'] ?? '');
+            if ($type === 'assistant' && $blockType === 'thinking' && is_int($ordinal)) {
+                $id = 'cla-th:' . $position . ':' . $ordinal;
+                $tools['rows'][$id] = ['kind' => 'tool', 'id' => $id, 'tool' => 'thought', 'title' => 'Thought', 'state' => 'done', 'detailId' => $id, 'time' => $time, 'after' => $after, '_pos' => $position];
+            }
             if ($type === 'assistant' && $blockType === 'tool_use') {
                 $tool = ChatToolSummary::claudeToolUse($block, $workspacePath);
                 if ($tool === null) continue;
                 $tool['after'] = $after;
                 $tool['time'] = $time;
+                $tool['detailId'] = 'cla:' . $position . ':' . (string)$tool['id'];
                 $tool['_pos'] = $position;
                 $tools['rows'][$tool['id']] = $tool;
                 if (($block['name'] ?? '') === 'TodoWrite' && is_array($block['input'] ?? null)) {
@@ -1705,10 +1978,33 @@ final class WebChatService
         }
     }
 
+    /** @param array<string,mixed> $row @return ?array<string,mixed> */
+    private static function claudeActivityUsage(array $row, ?string $messageId, int $position): ?array
+    {
+        $message = is_array($row['message'] ?? null) ? $row['message'] : [];
+        $usage = is_array($message['usage'] ?? null) ? $message['usage'] : [];
+        $asInt = static fn(mixed $value): ?int => is_numeric($value) ? max(0, (int)$value) : null;
+        $tokens = 0;
+        foreach (['input_tokens', 'output_tokens', 'reasoning_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'] as $key) {
+            $tokens += $asInt($usage[$key] ?? null) ?? 0;
+        }
+        $contextSize = $asInt($message['modelContextWindow'] ?? $row['modelContextWindow'] ?? $usage['modelContextWindow'] ?? null);
+        $durationMs = $asInt($row['durationMs'] ?? $message['durationMs'] ?? $usage['durationMs'] ?? $row['duration'] ?? $message['duration'] ?? $usage['duration'] ?? null);
+        if ($tokens === 0 && ($contextSize === null || $contextSize === 0) && $durationMs === null) return null;
+        $model = $message['model'] ?? $row['model'] ?? '';
+        return [
+            'id' => 'cla-use:' . $position, 'kind' => 'usage', 'messageId' => $messageId ?? '',
+            'model' => is_string($model) ? $model : '', 'provider' => '',
+            'effort' => is_string($row['effort'] ?? $message['effort'] ?? null) ? (string)($row['effort'] ?? $message['effort']) : '',
+            'tokens' => $tokens, 'contextSize' => $contextSize !== null && $contextSize > 0 ? $contextSize : null,
+            'durationMs' => $durationMs,
+        ];
+    }
+
     /**
      * Put the collected tool rows and the plan on a history page. A state for a step that is not on this page goes out
      * as an update row (an id, an empty title and a state), so the page can finish a step that it showed earlier. At
-     * most 100 rows go out (the newest), and the text and the rows together stay inside the page size limit.
+     * most 300 rows go out (the newest), and the text and the rows together stay inside the page size limit.
      *
      * @param array<string,mixed> $result
      * @return array<string,mixed>
@@ -1719,6 +2015,9 @@ final class WebChatService
         $rows = [];
         $states = $tools['states'];
         foreach ($tools['rows'] as $id => $row) {
+            if ($source === 'claude' && is_int($row['_pos'] ?? null)) {
+                if (!is_string($row['detailId'] ?? null)) $row['detailId'] = 'cla:' . $row['_pos'] . ':' . (string)$id;
+            }
             unset($row['_pos'], $row['_seq']);
             if (isset($states[$id])) {
                 $row['state'] = $states[$id]['state'];
@@ -1747,7 +2046,91 @@ final class WebChatService
         }
         if ($rows !== []) $result['tools'] = $rows;
         if (is_array($tools['tasks'] ?? null)) $result['tasks'] = $tools['tasks'];
+        if (is_array($tools['turns'] ?? null) && $tools['turns'] !== []) $result['turns'] = array_values($tools['turns']);
+        if (is_array($tools['instructions'] ?? null) && $tools['instructions'] !== []) $result['instructions'] = array_values(array_unique($tools['instructions']));
+        if ($source === 'claude') {
+            $claudeTurns = self::claudeTurns($tools['turnRows'] ?? [], $tools['usageRows'] ?? []);
+            if ($claudeTurns !== []) $result['turns'] = $claudeTurns;
+        } elseif ($source === 'codex') {
+            $codexTurns = self::codexTurns($tools['usageRows'] ?? []);
+            if ($codexTurns !== []) $result['turns'] = $codexTurns;
+        }
+        if (in_array($source, ['claude', 'codex'], true)) {
+            $usage = self::lastUsage($tools['usageRows'] ?? []);
+            if ($usage !== null) $result['usage'] = $usage;
+        }
         return $result;
+    }
+
+    /** @param list<array<string,mixed>> $rows @param list<array<string,mixed>> $usageRows @return list<array<string,mixed>> */
+    private static function claudeTurns(array $rows, array $usageRows): array
+    {
+        usort($rows, static fn(array $a, array $b): int => (int)($a['pos'] ?? 0) <=> (int)($b['pos'] ?? 0));
+        $usageByMessage = [];
+        foreach ($usageRows as $usage) if (is_string($usage['messageId'] ?? null)) $usageByMessage[(string)$usage['messageId']] = $usage;
+        $turns = [];
+        $start = null;
+        $lastReply = null;
+        $lastUsage = null;
+        $finish = static function () use (&$turns, &$start, &$lastReply, &$lastUsage): void {
+            if (is_array($lastReply) && is_string($lastReply['messageId'] ?? null) && $lastReply['messageId'] !== '') {
+                $end = $lastReply['time'] ?? null;
+                $startMs = is_string($start) ? self::timeMs($start) : null;
+                $endMs = is_string($end) ? self::timeMs($end) : null;
+                $turns[] = [
+                    'messageId' => (string)$lastReply['messageId'],
+                    'durationMs' => $startMs !== null && $endMs !== null ? max(0, $endMs - $startMs) : null,
+                    'model' => is_string($lastUsage['model'] ?? null) ? (string)$lastUsage['model'] : '',
+                    'effort' => is_string($lastUsage['effort'] ?? null) ? (string)$lastUsage['effort'] : '',
+                    'tokens' => max(0, (int)($lastUsage['tokens'] ?? 0)),
+                ];
+            }
+            $start = null; $lastReply = null; $lastUsage = null;
+        };
+        foreach ($rows as $row) {
+            if (($row['role'] ?? '') === 'user') {
+                $finish();
+                $start = is_string($row['time'] ?? null) ? (string)$row['time'] : null;
+            } elseif (($row['role'] ?? '') === 'assistant') {
+                $lastReply = $row;
+                $lastUsage = $usageByMessage[(string)($row['messageId'] ?? '')] ?? null;
+            }
+        }
+        $finish();
+        return $turns;
+    }
+
+    /** @param list<array<string,mixed>> $usageRows @return ?array<string,mixed> */
+    private static function lastUsage(array $usageRows): ?array
+    {
+        if ($usageRows === []) return null;
+        $usage = $usageRows[count($usageRows) - 1];
+        $context = is_int($usage['contextSize'] ?? null) && $usage['contextSize'] > 0 ? (int)$usage['contextSize'] : null;
+        $tokens = max(0, (int)($usage['tokens'] ?? 0));
+        return [
+            'tokens' => $tokens, 'contextSize' => $context,
+            'percentUsed' => $context !== null ? (int)round($tokens / $context * 100) : null,
+            'model' => is_string($usage['model'] ?? null) ? (string)$usage['model'] : '',
+            'provider' => is_string($usage['provider'] ?? null) ? (string)$usage['provider'] : '',
+            'effort' => is_string($usage['effort'] ?? null) ? (string)$usage['effort'] : '',
+        ];
+    }
+
+    /** @param list<array<string,mixed>> $usageRows @return list<array<string,mixed>> */
+    private static function codexTurns(array $usageRows): array
+    {
+        $byMessage = [];
+        foreach ($usageRows as $usage) {
+            $messageId = is_string($usage['messageId'] ?? null) ? (string)$usage['messageId'] : '';
+            if ($messageId === '' || !is_int($usage['durationMs'] ?? null)) continue;
+            $byMessage[$messageId] = [
+                'messageId' => $messageId, 'durationMs' => max(0, (int)$usage['durationMs']),
+                'model' => is_string($usage['model'] ?? null) ? (string)$usage['model'] : '',
+                'effort' => is_string($usage['effort'] ?? null) ? (string)$usage['effort'] : '',
+                'tokens' => max(0, (int)($usage['tokens'] ?? 0)),
+            ];
+        }
+        return array_values($byMessage);
     }
 
     /**
@@ -1814,6 +2197,7 @@ final class WebChatService
         $role = (string)($row['type'] ?? '');
         if ($role === 'system' && ($row['subtype'] ?? '') === 'compact_boundary' && empty($row['isSidechain'])) {
             $note = AgentNoticeReader::compaction(($row['compactMetadata']['trigger'] ?? '') === 'manual');
+            if (is_array($note['notice'] ?? null)) $note['notice']['detailId'] = 'cla:' . $offset . ':compact';
             return ['id' => is_string($row['uuid'] ?? null) && $row['uuid'] !== '' ? (string)$row['uuid'] : 'claude-' . $offset, 'format' => 'text',
                 'timestamp' => is_string($row['timestamp'] ?? null) ? substr((string)$row['timestamp'], 0, 64) : null] + $note;
         }
@@ -2224,6 +2608,51 @@ final class WebChatService
         if (!is_array($first)) return null;
         $item = is_array($first['item'] ?? null) ? $first['item'] : $first;
         return is_string($item['id'] ?? null) && $item['id'] !== '' ? (string)$item['id'] : null;
+    }
+
+    /** An opaque, bounded id for one Codex item. */
+    private static function codexActivityId(string $turnId, string $itemId): string
+    {
+        $encode = static fn(string $value): string => rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+        return 'cdx:' . $encode($turnId) . ':' . $encode($itemId);
+    }
+
+    /** @param array<string,mixed> $entry @param array<string,mixed> $item @return ?array<string,mixed> */
+    private static function codexActivityUsage(array $entry, array $item, string $messageId, int $position): ?array
+    {
+        $turn = is_array($entry['turn'] ?? null) ? $entry['turn'] : [];
+        $usage = is_array($item['tokenUsage'] ?? null) ? $item['tokenUsage']
+            : (is_array($entry['tokenUsage'] ?? null) ? $entry['tokenUsage']
+                : (is_array($turn['tokenUsage'] ?? null) ? $turn['tokenUsage']
+                    : (is_array($item['usage'] ?? null) ? $item['usage'] : (is_array($entry['usage'] ?? null) ? $entry['usage'] : []))));
+        $asInt = static fn(mixed $value): ?int => is_numeric($value) ? max(0, (int)$value) : null;
+        $tokens = $asInt($usage['total'] ?? $usage['totalTokens'] ?? $usage['total_tokens'] ?? null);
+        if ($tokens === null) {
+            $tokens = 0;
+            foreach ([
+                $usage['input'] ?? $usage['inputTokens'] ?? $usage['input_tokens'] ?? null,
+                $usage['output'] ?? $usage['outputTokens'] ?? $usage['output_tokens'] ?? null,
+                $usage['reasoning'] ?? $usage['reasoningTokens'] ?? $usage['reasoning_tokens'] ?? null,
+                $usage['cachedInput'] ?? $usage['cachedInputTokens'] ?? $usage['cached_input_tokens'] ?? null,
+                $usage['cache']['read'] ?? null, $usage['cache']['write'] ?? null,
+            ] as $value) $tokens += $asInt($value) ?? 0;
+        }
+        $contextSize = $asInt($item['modelContextWindow'] ?? $entry['modelContextWindow'] ?? $turn['modelContextWindow'] ?? null);
+        $createdAt = $asInt($item['startedAtMs'] ?? $item['createdAtMs'] ?? $item['time']['created'] ?? $entry['startedAtMs'] ?? $entry['createdAtMs'] ?? $turn['startedAtMs'] ?? $turn['createdAtMs'] ?? null);
+        $completedAt = $asInt($item['completedAtMs'] ?? $item['time']['completed'] ?? $entry['completedAtMs'] ?? $turn['completedAtMs'] ?? null);
+        $durationMs = $asInt($item['durationMs'] ?? $entry['durationMs'] ?? $turn['durationMs'] ?? $item['duration'] ?? $entry['duration'] ?? $turn['duration'] ?? null);
+        if ($durationMs === null && $createdAt !== null && $completedAt !== null) $durationMs = max(0, $completedAt - $createdAt);
+        $model = $item['model'] ?? $entry['model'] ?? $turn['model'] ?? '';
+        if (is_array($model)) $model = $model['id'] ?? '';
+        $model = is_string($model) ? $model : '';
+        if ($tokens === 0 && ($contextSize === null || $contextSize === 0) && $durationMs === null) return null;
+        return [
+            'kind' => 'usage', 'messageId' => $messageId, 'model' => $model,
+            'provider' => is_string($item['provider'] ?? $turn['provider'] ?? null) ? (string)($item['provider'] ?? $turn['provider']) : '',
+            'effort' => is_string($item['effort'] ?? $turn['effort'] ?? null) ? (string)($item['effort'] ?? $turn['effort']) : '',
+            'tokens' => $tokens, 'contextSize' => $contextSize !== null && $contextSize > 0 ? $contextSize : null,
+            'durationMs' => $durationMs,
+        ];
     }
 
     private static function readCodexPageOnce(string $workspaceId, string $threadId, string $workspacePath, $cursor, int $limit, ?string $lastSeen = null, float $seconds = 4.0, bool $keepPictures = false): array

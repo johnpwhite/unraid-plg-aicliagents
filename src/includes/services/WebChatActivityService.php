@@ -125,6 +125,7 @@ final class WebChatActivityService
         ], $activityDetails);
         $workingAgeMs = null;
         $workingLabel = null;
+        $backgroundCommands = 0;
         if ($state['state'] === 'working') {
             $startedAtMs = $activityDetails['startedAtMs'] ?? null;
             if (!is_int($startedAtMs) && $agent === 'claude-code' && is_int($activityDetails['since'] ?? null)) {
@@ -140,6 +141,7 @@ final class WebChatActivityService
                 ]);
                 $candidate = $record['startedAtMs'] ?? null;
                 if (is_int($candidate)) $startedAtMs = $candidate;
+                $backgroundCommands = is_int($record['backgroundCommands'] ?? null) ? max(0, (int)$record['backgroundCommands']) : 0;
                 $nowMs = (int)($this->clock)() * 1000;
                 if (self::isCurrentOpenCompaction($record, $runtimeEpoch, $nowMs)) {
                     $workingLabel = 'Making the conversation shorter';
@@ -162,6 +164,7 @@ final class WebChatActivityService
             'waitingFor' => $state['waitingFor'],
             'workingAgeMs' => $workingAgeMs,
             'workingLabel' => $workingLabel,
+            'backgroundCommands' => $state['state'] === 'working' ? $backgroundCommands : 0,
         ];
     }
 
@@ -326,8 +329,30 @@ final class WebChatActivityService
             $latestRows = @$latest->execute();
             $latestRow = $latestRows === false ? false : $latestRows->fetchArray(SQLITE3_ASSOC);
             if (!is_array($latestRow)) return null;
+            $background = @$db->prepare("WITH runtime_start AS (
+                SELECT COALESCE(MAX(seq),0) AS seq FROM session_message WHERE session_id=:id AND type='synthetic' AND json_extract(data,'$.metadata.notice')='restart'
+            ), recent_messages AS (
+                SELECT id,seq FROM session_message WHERE session_id=:id ORDER BY seq DESC LIMIT 2000
+            ), started AS (
+                SELECT DISTINCT json_extract(p.data,'$.state.metadata.shellID') AS shell_id
+                FROM recent_messages m JOIN session_part p ON p.session_id=:id AND p.message_id=m.id
+                WHERE p.type='tool' AND json_extract(p.data,'$.state.metadata.status')='running'
+                    AND typeof(json_extract(p.data,'$.state.metadata.shellID'))='text'
+                    AND m.seq > (SELECT seq FROM runtime_start)
+            ), recent_shell_results AS (
+                SELECT data FROM session_message WHERE session_id=:id AND type='synthetic' AND seq > (SELECT seq FROM runtime_start) ORDER BY seq DESC LIMIT 2000
+            ), finished AS (
+                SELECT DISTINCT json_extract(data,'$.metadata.shellID') AS shell_id FROM recent_shell_results
+                WHERE json_extract(data,'$.metadata.source')='shell' AND typeof(json_extract(data,'$.metadata.shellID'))='text'
+            )
+            SELECT COUNT(*) FROM started s LEFT JOIN finished f ON f.shell_id=s.shell_id WHERE f.shell_id IS NULL");
+            if ($background === false) return null;
+            $background->bindValue(':id', $sessionId, SQLITE3_TEXT);
+            $backgroundRows = @$background->execute();
+            $backgroundRow = $backgroundRows === false ? false : $backgroundRows->fetchArray(SQLITE3_NUM);
             return [
                 'startedAtMs' => self::opencode2TurnStart($db, $sessionId),
+                'backgroundCommands' => is_array($backgroundRow) ? max(0, (int)($backgroundRow[0] ?? 0)) : 0,
                 'latestType' => is_string($latestRow['type'] ?? null) ? $latestRow['type'] : '',
                 'latestStatus' => is_string($latestRow['status'] ?? null) ? $latestRow['status'] : null,
                 'latestCreatedAtMs' => is_int($latestRow['time_created'] ?? null) ? $latestRow['time_created'] : null,
