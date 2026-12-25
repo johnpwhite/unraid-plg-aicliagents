@@ -25,6 +25,8 @@ final class WebChatActivityService
     private Closure $clock;
     /** @var Closure(string,string,string,string):?bool true when a question form of this conversation is open (or one that cannot be placed), false when none is, null when it cannot be read */
     private Closure $questionLookup;
+    /** @var Closure(array<string,mixed>):?array<string,mixed> the newest OpenCode 2 turn rows, or null when its database cannot be read */
+    private Closure $opencode2RecordLookup;
 
     /** The newest channel event may be at most this old (seconds); an older one falls back to the screen (W2-2). */
     private const CHANNEL_STALE_SECONDS = 600;
@@ -43,7 +45,8 @@ final class WebChatActivityService
         ?callable $clock = null,
         ?callable $modelLookup = null,
         ?callable $runningLookup = null,
-        ?callable $questionLookup = null
+        ?callable $questionLookup = null,
+        ?callable $opencode2RecordLookup = null
     ) {
         // Only OpenCode 2 has question forms that the plugin can read. Every other agent gives null: no answer, nothing changes.
         $this->questionLookup = $questionLookup !== null
@@ -74,6 +77,9 @@ final class WebChatActivityService
         $this->limitLookup = $limitLookup !== null
             ? Closure::fromCallable($limitLookup)
             : static fn(string $agent, ?int $now = null, ?string $model = null): ?array => QuotaDetectionService::activeLimit($agent, $now, null, null, null, $model);
+        $this->opencode2RecordLookup = $opencode2RecordLookup !== null
+            ? Closure::fromCallable($opencode2RecordLookup)
+            : static fn(array $binding): ?array => self::readOpencode2ActivityRecord($binding);
     }
 
     /**
@@ -108,6 +114,7 @@ final class WebChatActivityService
         $workspaceId = (string)($binding['workspaceId'] ?? $routeWorkspaceId);
         $runtimeEpoch = $binding['runtimeEpoch'] ?? null;
 
+        $activityDetails = [];
         $state = $this->resolveState($agent, $workspaceId, $runtimeEpoch, [
             'workspaceId' => $workspaceId,
             'agent' => $agent,
@@ -115,7 +122,36 @@ final class WebChatActivityService
             'conversationId' => (string)($binding['conversationId'] ?? ''),
             'bindingRevision' => (int)($binding['bindingRevision'] ?? 0),
             'runtimeEpoch' => is_int($runtimeEpoch) ? $runtimeEpoch : 0,
-        ]);
+        ], $activityDetails);
+        $workingAgeMs = null;
+        $workingLabel = null;
+        if ($state['state'] === 'working') {
+            $startedAtMs = $activityDetails['startedAtMs'] ?? null;
+            if (!is_int($startedAtMs) && $agent === 'claude-code' && is_int($activityDetails['since'] ?? null)) {
+                $startedAtMs = $activityDetails['since'] * 1000;
+            }
+            if ($agent === 'opencode2') {
+                $record = $this->opencode2RecordSafe([
+                    'workspaceId' => $workspaceId,
+                    'agent' => $agent,
+                    'workspacePath' => (string)($binding['workspacePath'] ?? ''),
+                    'conversationId' => (string)($binding['conversationId'] ?? ''),
+                    'runtimeEpoch' => is_int($runtimeEpoch) ? $runtimeEpoch : 0,
+                ]);
+                $candidate = $record['startedAtMs'] ?? null;
+                if (is_int($candidate)) $startedAtMs = $candidate;
+                $nowMs = (int)($this->clock)() * 1000;
+                if (self::isCurrentOpenCompaction($record, $runtimeEpoch, $nowMs)) {
+                    $workingLabel = 'Making the conversation shorter';
+                }
+            } else {
+                $nowMs = (int)($this->clock)() * 1000;
+            }
+            $runtimeStartMs = is_int($runtimeEpoch) && $runtimeEpoch > 0 ? $runtimeEpoch * 1000 : null;
+            if (is_int($startedAtMs) && $startedAtMs > 0 && ($runtimeStartMs === null || $startedAtMs >= $runtimeStartMs)) {
+                $workingAgeMs = max(0, $nowMs - $startedAtMs);
+            }
+        }
         return [
             'status' => 'ok',
             'workspaceId' => $workspaceId,
@@ -124,6 +160,8 @@ final class WebChatActivityService
             'resetAt' => $state['resetAt'],
             // WEB_CHAT_QUESTIONS.md: what a waiting agent waits for. Empty when the state is not waiting.
             'waitingFor' => $state['waitingFor'],
+            'workingAgeMs' => $workingAgeMs,
+            'workingLabel' => $workingLabel,
         ];
     }
 
@@ -132,8 +170,9 @@ final class WebChatActivityService
      *
      * @return array{state:string,label:string,resetAt:?int,waitingFor:string}
      */
-    private function resolveState(string $agent, string $workspaceId, $runtimeEpoch, array $binding = []): array
+    private function resolveState(string $agent, string $workspaceId, $runtimeEpoch, array $binding = [], ?array &$activityDetails = null): array
     {
+        $activityDetails = [];
         if ($agent === '' || !is_int($runtimeEpoch) || $runtimeEpoch < 1) {
             return self::state('stopped', 'Stopped', null);
         }
@@ -141,6 +180,10 @@ final class WebChatActivityService
         // #1419: the limit is looked up for the model of this workspace (a workspace on a free model is not held by the limit of the paid plan),
         // and the agent kind alone decides only when no model is known. A turn that the agent itself reports as running now (a live status such as the Codex app-server, not an inference from Claude events) means it is not blocked.
         $channel = $this->channelStateSafe($binding);
+        if ($channel !== null) {
+            if (is_int($channel['since'] ?? null)) $activityDetails['since'] = $channel['since'];
+            if (is_int($channel['startedAtMs'] ?? null)) $activityDetails['startedAtMs'] = $channel['startedAtMs'];
+        }
         $limit = $this->limitLookupSafe($agent, $binding);
         if (is_array($limit) && !($channel !== null && $channel['state'] === 'working' && $channel['live'])) {
             $resetAt = self::limitResetAt($limit);
@@ -202,7 +245,7 @@ final class WebChatActivityService
     /**
      * The state that the channel reports, or null when it has none, it is too old, it is not one of the three, or it fails.
      * @param array<string,mixed> $binding
-     * @return ?array{state:string,label:string,age:int,open:bool,live:bool,question:bool}
+     * @return ?array{state:string,label:string,age:int,open:bool,live:bool,question:bool,since:?int,startedAtMs:?int}
      */
     private function channelStateSafe(array $binding): ?array
     {
@@ -223,7 +266,92 @@ final class WebChatActivityService
         $live = ($r['live'] ?? false) === true && $state === 'working';
         if ($age === null || $age > ($open ? self::CHANNEL_OPEN_TURN_SECONDS : self::CHANNEL_STALE_SECONDS)) return null;
         $question = ($r['question'] ?? false) === true && $state !== 'ready';
-        return ['state' => $state, 'label' => $labels[$state], 'age' => $age, 'open' => $open, 'live' => $live, 'question' => $question];
+        $since = is_int($r['since'] ?? null) && $r['since'] > 0 ? $r['since'] : null;
+        $startedAtMs = is_int($r['startedAtMs'] ?? null) && $r['startedAtMs'] > 0 ? $r['startedAtMs'] : null;
+        return ['state' => $state, 'label' => $labels[$state], 'age' => $age, 'open' => $open, 'live' => $live,
+            'question' => $question, 'since' => $since, 'startedAtMs' => $startedAtMs];
+    }
+
+    /** @param array<string,mixed> $binding @return ?array<string,mixed> */
+    private function opencode2RecordSafe(array $binding): ?array
+    {
+        try {
+            $record = ($this->opencode2RecordLookup)($binding);
+            return is_array($record) ? $record : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * When the running turn of an OpenCode 2 session began, in milliseconds. OpenCode 2 writes an `idle` row at the end of each turn, so
+     * the turn began with the first row after the last one: a message of the person, or a finished background command that woke the agent.
+     * A message that the person sends while the agent works does not start the time again. A session with no `idle` row gives its newest
+     * message of the person.
+     */
+    public static function opencode2TurnStart(\SQLite3 $db, string $sessionId): ?int
+    {
+        $first = @$db->prepare("SELECT time_created FROM session_message WHERE session_id = :id AND type IN ('user', 'synthetic', 'assistant')"
+            . " AND seq > (SELECT MAX(seq) FROM session_message WHERE session_id = :id AND type = 'idle') ORDER BY seq LIMIT 1");
+        $newest = @$db->prepare("SELECT time_created FROM session_message WHERE session_id = :id AND type = 'user'"
+            . " AND NOT EXISTS (SELECT 1 FROM session_message WHERE session_id = :id AND type = 'idle') ORDER BY seq DESC LIMIT 1");
+        foreach ([$first, $newest] as $query) {
+            if ($query === false) return null;
+            $query->bindValue(':id', $sessionId, SQLITE3_TEXT);
+            $rows = @$query->execute();
+            $row = $rows === false ? false : $rows->fetchArray(SQLITE3_NUM);
+            if (is_array($row) && is_int($row[0] ?? null)) return $row[0];
+        }
+        return null;
+    }
+
+    /** Read only the newest OpenCode 2 row and the start of the running turn for this bound session. */
+    private static function readOpencode2ActivityRecord(array $binding): ?array
+    {
+        if (!class_exists('SQLite3')) return null;
+        $path = WebChatService::opencode2DatabasePath($binding);
+        if ($path === null || (string)($binding['conversationId'] ?? '') === '') return null;
+        try {
+            $db = new \SQLite3($path, SQLITE3_OPEN_READONLY);
+        } catch (\Throwable) {
+            return null;
+        }
+        try {
+            $db->busyTimeout(500);
+            if (!WebChatService::opencode2SessionMatches($db, $binding)) return null;
+            $latest = @$db->prepare("SELECT type, time_created, CASE WHEN json_valid(data) THEN json_extract(data, '$.status') END AS status FROM session_message WHERE session_id = :id ORDER BY seq DESC LIMIT 1");
+            if ($latest === false) return null;
+            $sessionId = (string)$binding['conversationId'];
+            $latest->bindValue(':id', $sessionId, SQLITE3_TEXT);
+            $latestRows = @$latest->execute();
+            $latestRow = $latestRows === false ? false : $latestRows->fetchArray(SQLITE3_ASSOC);
+            if (!is_array($latestRow)) return null;
+            return [
+                'startedAtMs' => self::opencode2TurnStart($db, $sessionId),
+                'latestType' => is_string($latestRow['type'] ?? null) ? $latestRow['type'] : '',
+                'latestStatus' => is_string($latestRow['status'] ?? null) ? $latestRow['status'] : null,
+                'latestCreatedAtMs' => is_int($latestRow['time_created'] ?? null) ? $latestRow['time_created'] : null,
+            ];
+        } catch (\Throwable) {
+            return null;
+        } finally {
+            $db->close();
+        }
+    }
+
+    /** @param ?array<string,mixed> $record */
+    private static function isCurrentOpenCompaction(?array $record, $runtimeEpoch, int $nowMs): bool
+    {
+        if (!is_array($record) || !is_int($runtimeEpoch) || $runtimeEpoch < 1
+            || ($record['latestType'] ?? '') !== 'compaction'
+            || !is_string($record['latestStatus'] ?? null)
+            || !in_array($record['latestStatus'], ['', 'pending', 'running'], true)) return false;
+        $createdAtMs = $record['latestCreatedAtMs'] ?? null;
+        if (!is_int($createdAtMs)) return false;
+        $runtimeStartMs = $runtimeEpoch * 1000;
+        return $createdAtMs >= $runtimeStartMs
+            && $createdAtMs <= $nowMs + 30_000
+            && $nowMs - $createdAtMs <= self::CHANNEL_OPEN_TURN_SECONDS * 1000;
     }
 
     private function questionSafe(string $agent, string $workspaceId, string $conversation = '', string $folder = ''): ?bool

@@ -50,7 +50,7 @@ interface ChatChannel
     /**
      * What the agent does now, from the agent's own events.
      * @param array<string,mixed> $binding
-     * @return ?array{state:string,since:?int,last?:?int} working|ready|waiting, or null when the channel has no event source.
+     * @return ?array{state:string,since:?int,last?:?int,startedAtMs?:int} working|ready|waiting, or null when the channel has no event source.
      *         `last` (optional) is the time of the newest event, for a channel that has one (Claude Code); the activity service uses it before `since`.
      */
     public function activity(array $binding): ?array;

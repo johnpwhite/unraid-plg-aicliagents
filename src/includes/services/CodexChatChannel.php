@@ -492,7 +492,7 @@ final class CodexChatChannel implements ChatChannel
      * an active thread with flags (an approval or an input request) is Waiting. An idle thread, no server or an error gives null, and the
      * screen decides. The answer is kept a few seconds, because the page polls often and each read opens the socket.
      *
-     * @return ?array{state:string,since:int,last:int,open:bool,live:bool}
+     * @return ?array{state:string,since:int,last:int,open:bool,live:bool,startedAtMs?:int}
      */
     public function activity(array $binding): ?array
     {
@@ -503,35 +503,61 @@ final class CodexChatChannel implements ChatChannel
             $cached = ($this->activityLoad)($workspaceId);
             if (is_array($cached) && is_int($cached['at'] ?? null) && $now - $cached['at'] >= 0 && $now - $cached['at'] < self::ACTIVITY_CACHE_SECONDS
                 && (string)($cached['thread'] ?? '') === (string)($binding['conversationId'] ?? '')) {
-                return self::activityAnswer((string)($cached['state'] ?? ''), $now);
+                return self::activityAnswer((string)($cached['state'] ?? ''), $now, is_int($cached['startedAtMs'] ?? null) ? $cached['startedAtMs'] : null);
             }
             $conn = $this->connect($binding);
         } catch (\Throwable) {
             return null;
         }
         $state = '';
+        $startedAtMs = null;
         if ($conn['status'] === 'ok') {
             /** @var CodexAppServerClient $client */
             $client = $conn['client'];
-            $client->close();
             $turn = $conn['turn'];
             $state = $turn['running'] ? ($turn['waiting'] ? 'waiting' : 'working') : '';
+            if ($state === 'working') $startedAtMs = $this->runningTurnStartedAtMs($client, (string)($binding['conversationId'] ?? ''));
+            $client->close();
         } elseif ($conn['status'] !== 'timeout' && $conn['status'] !== 'refused') {
             return null; // no server: nothing was opened, so there is nothing to save
         }
         try {
-            ($this->activitySave)($workspaceId, ['at' => $now, 'state' => $state, 'thread' => (string)($binding['conversationId'] ?? '')]);
+            ($this->activitySave)($workspaceId, ['at' => $now, 'state' => $state, 'thread' => (string)($binding['conversationId'] ?? '')]
+                + ($startedAtMs !== null ? ['startedAtMs' => $startedAtMs] : []));
         } catch (\Throwable) {
             // A cache that cannot be saved only costs one more read.
         }
-        return self::activityAnswer($state, $now);
+        return self::activityAnswer($state, $now, $startedAtMs);
     }
 
-    /** @return ?array{state:string,since:int,last:int,open:bool,live:bool} */
-    private static function activityAnswer(string $state, int $now): ?array
+    /** @return ?array{state:string,since:int,last:int,open:bool,live:bool,startedAtMs?:int} */
+    private static function activityAnswer(string $state, int $now, ?int $startedAtMs = null): ?array
     {
         if ($state !== 'working' && $state !== 'waiting') return null;
-        return ['state' => $state, 'since' => $now, 'last' => $now, 'open' => $state === 'working', 'live' => true];
+        return ['state' => $state, 'since' => $now, 'last' => $now, 'open' => $state === 'working', 'live' => true]
+            + ($state === 'working' && $startedAtMs !== null ? ['startedAtMs' => $startedAtMs] : []);
+    }
+
+    private function runningTurnStartedAtMs(CodexAppServerClient $client, string $threadId): ?int
+    {
+        if ($threadId === '') return null;
+        try {
+            $reply = $client->request('thread/turns/list', ['threadId' => $threadId, 'limit' => 10, 'sortDirection' => 'desc']);
+            if (empty($reply['ok']) || !is_array($reply['result']['data'] ?? null)) return null;
+            foreach ($reply['result']['data'] as $turn) {
+                if (!is_array($turn) || ($turn['status'] ?? '') !== 'inProgress') continue;
+                $startedAtMs = $turn['startedAtMs'] ?? null;
+                if (is_int($startedAtMs) && $startedAtMs > 0) return $startedAtMs;
+                $startedAt = $turn['startedAt'] ?? null;
+                if (is_string($startedAt) && $startedAt !== '') {
+                    $seconds = strtotime($startedAt);
+                    if ($seconds !== false && $seconds > 0) return $seconds * 1000;
+                }
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+        return null;
     }
 
     // ---- connection ----

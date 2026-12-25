@@ -533,8 +533,7 @@ final class WebChatService
             $rows = 0;
             $tools = self::emptyTools();
             $lastMessageId = null;
-            while (count($messages) < $this->pageLimit && $readBytes < self::MAX_CLAUDE_READ_BYTES
-                && $rows < self::MAX_CLAUDE_ROWS && $skipLeft > 0) {
+            while ($readBytes < self::MAX_CLAUDE_READ_BYTES && $rows < self::MAX_CLAUDE_ROWS && $skipLeft > 0) {
                 $lineStart = ftell($handle);
                 if (!is_int($lineStart)) break;
 
@@ -558,6 +557,10 @@ final class WebChatService
                 $rows++;
 
                 if ($r['status'] === 'long' || $r['status'] === 'budget') {
+                    if (count($messages) >= $this->pageLimit) {
+                        @fseek($handle, $lineStart);
+                        break;
+                    }
                     if ($r['status'] === 'budget' && $lineStart !== $position) {
                         // Start this row again in the next read, with a whole budget.
                         @fseek($handle, $lineStart);
@@ -574,6 +577,10 @@ final class WebChatService
                 $row = $r['row'];
                 $message = self::claudeMessage($row, $lineStart);
                 if ($message !== null) {
+                    if (count($messages) >= $this->pageLimit) {
+                        @fseek($handle, $lineStart);
+                        break;
+                    }
                     $messageBytes = self::messageBytes($message);
                     if ($messages !== [] && $pageBytes + $messageBytes > self::MAX_PAGE_BYTES - strlen(self::CLAUDE_LONG_ROW_NOTICE)) {
                         @fseek($handle, $lineStart);
@@ -662,13 +669,13 @@ final class WebChatService
         $cutShort = false;
         $tools = self::emptyTools();
         foreach ($result['items'] as $entry) {
-            if (count($messages) >= $this->pageLimit) { $cutShort = true; break; }
             if (!is_array($entry)) continue;
             $item = is_array($entry['item'] ?? null) ? $entry['item'] : $entry;
             $id = is_string($item['id'] ?? null) ? (string)$item['id'] : '';
             $turnId = is_string($entry['turnId'] ?? null) ? (string)$entry['turnId']
                 : (is_string($item['turnId'] ?? null) ? (string)$item['turnId'] : '');
             $message = self::codexMessage($item, $turnId);
+            if (count($messages) >= $this->pageLimit && $message !== null) { $cutShort = true; break; }
             if (!$newestFirst && $message !== null && $pageBytes + self::messageBytes($message) > self::MAX_PAGE_BYTES) {
                 $stoppedForPageBytes = true;
                 break;
@@ -928,25 +935,32 @@ final class WebChatService
             $pageBytes = 0;
             $firstSeq = $before;
             $scanFloor = null;
+            $consumedFloor = null;
             $collected = [];
+            $messageLimitReached = false;
             $lastWasGoalContinue = false;
             while (is_array($row = $result->fetchArray(SQLITE3_ASSOC))) {
                 $seq = $row['seq'] ?? null;
                 if (!is_int($seq)) continue;
                 $scanFloor = $seq;
+                if ($messageLimitReached) {
+                    // This is an older row. Leave its tools to the next before page.
+                    $scanFloor = $consumedFloor;
+                    break;
+                }
                 $data = json_decode((string)($row['data'] ?? ''), true);
-                if (!is_array($data)) continue;
+                if (!is_array($data)) { $consumedFloor = $seq; continue; }
                 $type = (string)($row['type'] ?? '');
                 $text = '';
                 $role = '';
                 $pictures = null;
                 $sent = null;
                 $goalRow = self::opencode2GoalNotice($type, $data);
-                if ($goalRow !== null && ($goalRow['hidden'] ?? false) === true) continue;
+                if ($goalRow !== null && ($goalRow['hidden'] ?? false) === true) { $consumedFloor = $seq; continue; }
                 $planned = $goalRow ?? self::opencode2Notice($type, $data);
                 // Many continue rows in a row make one line on an older page too.
                 if ($planned !== null && ($planned['notice']['kind'] ?? '') === 'goal' && ($planned['notice']['line'] ?? '') === self::GOAL_CONTINUE_LINE) {
-                    if ($lastWasGoalContinue) continue;
+                    if ($lastWasGoalContinue) { $consumedFloor = $seq; continue; }
                     $lastWasGoalContinue = true;
                 } elseif ($planned !== null || $type === 'user' || $type === 'assistant') {
                     $lastWasGoalContinue = false;
@@ -982,13 +996,14 @@ final class WebChatService
                         $text = self::opencode2ErrorText($data['error'] ?? null);
                     }
                     // Skip in-progress replies in before reads too.
-                    if ((!is_string($finish) || $finish === '') && !$failed && $text === '') continue;
-                    if ($toolParts !== null) {
-                        $this->collectOpencode2Tools($toolParts, $handle, $sessionId, (string)($row['id'] ?? ''), $seq, (string)($binding['workspacePath'] ?? ''), $tools);
-                    }
+                    if ((!is_string($finish) || $finish === '') && !$failed && $text === '') { $consumedFloor = $seq; continue; }
                 }
                 $text = $text === '' ? '' : self::limitText($text);
-                if ($text === '' && $pictures === null && $sent === null) continue;
+                $hasMessage = $planned !== null || $text !== '' || $pictures !== null || $sent !== null;
+                if ($toolParts !== null && $type === 'assistant') {
+                    $this->collectOpencode2Tools($toolParts, $handle, $sessionId, (string)($row['id'] ?? ''), $seq, (string)($binding['workspacePath'] ?? ''), $tools);
+                }
+                if (!$hasMessage) { $consumedFloor = $seq; continue; }
                 $entry = ['id' => 'opencode2-' . (string)($row['id'] ?? $seq), 'role' => $role, 'format' => 'text', 'text' => $text, 'timestamp' => is_int($row['time_created'] ?? null) ? $row['time_created'] : null, '_seq' => $seq];
                 if ($planned !== null) $entry['notice'] = $planned['notice'];
                 if ($pictures !== null) $entry += $pictures;
@@ -998,7 +1013,8 @@ final class WebChatService
                 $pageBytes += $entrySize;
                 $collected[] = $entry;
                 $firstSeq = min($firstSeq, $seq);
-                if (count($collected) >= $this->pageLimit) break;
+                $consumedFloor = $seq;
+                if (count($collected) >= $this->pageLimit) $messageLimitReached = true;
             }
             $collected = array_reverse($collected);
             $anchors = [];
@@ -1011,16 +1027,18 @@ final class WebChatService
             $hasOlder = false;
             // A page with no text rows still points on past the rows it read.
             if ($collected === [] && $scanFloor !== null) $firstSeq = $scanFloor;
+            $beforePosition = $messageLimitReached && $consumedFloor !== null ? $consumedFloor : $firstSeq;
             if ($out !== [] || $scanFloor !== null) {
-                $older = @$handle->prepare("SELECT 1 FROM session_message WHERE session_id = :id AND seq < :seq AND (type = 'user' OR type = 'assistant' OR (type = 'synthetic' AND id GLOB 'msg_aut_*')) LIMIT 1");
+                $visible = self::opencode2VisibleRowPredicate('m');
+                $older = @$handle->prepare("SELECT 1 FROM session_message m WHERE m.session_id = :id AND m.seq < :seq AND {$visible} LIMIT 1");
                 if ($older !== false) {
                     $older->bindValue(':id', $sessionId, SQLITE3_TEXT);
-                    $older->bindValue(':seq', $firstSeq, SQLITE3_INTEGER);
+                    $older->bindValue(':seq', $beforePosition, SQLITE3_INTEGER);
                     $olderRows = @$older->execute();
                     $hasOlder = $olderRows !== false && is_array($olderRows->fetchArray(SQLITE3_NUM));
                 }
             }
-            $beforeCursor = $hasOlder ? self::encodeCursor('opencode2', $binding, ['before' => $firstSeq, 'position' => $firstSeq]) : null;
+            $beforeCursor = $hasOlder ? self::encodeCursor('opencode2', $binding, ['before' => $beforePosition, 'position' => $beforePosition]) : null;
             $nextCursor = self::encodeCursor('opencode2', $binding, ['position' => $before]);
             return self::attachToolData(self::historyResult($binding, 'opencode2', $out, $nextCursor, null, $beforeCursor), $tools, 'opencode2');
         } finally {
@@ -1030,7 +1048,7 @@ final class WebChatService
 
     /**
      * Read the bound OpenCode 2 session from its own database, read-only (WEB_CHAT_VIEW.md "OpenCode 2 history").
-     * The cursor is the seq of the last message read. A reply that is still being written stops the page.
+     * The cursor is the seq of the last row consumed. A reply that is still being written stops the page.
      *
      * @return array<string,mixed>
      */
@@ -1070,9 +1088,8 @@ final class WebChatService
             $beforeStart = 0;
             if (!is_array($cursor)) {
                 // #1386: the first read starts before the newest messages that have text, so a long conversation opens at its end.
-                $tail = @$handle->prepare("SELECT m.seq FROM session_message m WHERE m.session_id = :id AND (m.type = 'user' OR (m.type = 'synthetic' AND m.id GLOB 'msg_aut_*')"
-                    . " OR (m.type = 'assistant' AND EXISTS (SELECT 1 FROM session_part p WHERE p.message_id = m.id AND p.type = 'text')))"
-                    . " ORDER BY m.seq DESC LIMIT 1 OFFSET :skip");
+                $visible = self::opencode2VisibleRowPredicate('m');
+                $tail = @$handle->prepare("SELECT m.seq FROM session_message m WHERE m.session_id = :id AND {$visible} ORDER BY m.seq DESC LIMIT 1 OFFSET :skip");
                 if ($tail === false) return self::unavailableResult($binding, $unavailable);
                 $tail->bindValue(':id', $sessionId, SQLITE3_TEXT);
                 $tail->bindValue(':skip', $this->pageLimit - 1, SQLITE3_INTEGER);
@@ -1081,7 +1098,8 @@ final class WebChatService
                 $after = is_array($tailRow) && is_int($tailRow[0] ?? null) ? max(0, $tailRow[0] - 1) : 0;
                 // The older page ends before the first message of this page, and only when older messages exist.
                 if (is_array($tailRow) && is_int($tailRow[0] ?? null) && $tailRow[0] > 1) {
-                    $olderQuery = @$handle->prepare("SELECT 1 FROM session_message WHERE session_id = :id AND seq < :seq AND (type = 'user' OR type = 'assistant' OR (type = 'synthetic' AND id GLOB 'msg_aut_*')) LIMIT 1");
+                    $visible = self::opencode2VisibleRowPredicate('m');
+                    $olderQuery = @$handle->prepare("SELECT 1 FROM session_message m WHERE m.session_id = :id AND m.seq < :seq AND {$visible} LIMIT 1");
                     if ($olderQuery !== false) {
                         $olderQuery->bindValue(':id', $sessionId, SQLITE3_TEXT);
                         $olderQuery->bindValue(':seq', $tailRow[0], SQLITE3_INTEGER);
@@ -1109,7 +1127,8 @@ final class WebChatService
             $messages = [];
             $pageBytes = 0;
             $position = $after;
-            while (count($messages) < $this->pageLimit && is_array($row = $result->fetchArray(SQLITE3_ASSOC))) {
+            $messageLimitReached = false;
+            while (is_array($row = $result->fetchArray(SQLITE3_ASSOC))) {
                 $seq = $row['seq'] ?? null;
                 if (!is_int($seq)) continue;
                 $data = json_decode((string)($row['data'] ?? ''), true);
@@ -1185,13 +1204,15 @@ final class WebChatService
                     }
                 }
                 $text = $text === '' ? '' : self::limitText($text);
+                $hasMessage = $planned !== null || $text !== '' || $pictures !== null || $sent !== null;
+                if ($messageLimitReached && $hasMessage) break;
                 $entrySize = strlen($text) + ($pictures === null ? 0 : self::messageBytes($pictures)) + ($sent === null ? 0 : strlen((string)json_encode($sent['files'])));
-                if (($text !== '' || $pictures !== null || $sent !== null) && $pageBytes + $entrySize > self::MAX_PAGE_BYTES && $messages !== []) break;
+                if ($hasMessage && $pageBytes + $entrySize > self::MAX_PAGE_BYTES && $messages !== []) break;
                 $position = $seq;
                 if ($toolParts !== null && $type === 'assistant') {
                     $this->collectOpencode2Tools($toolParts, $handle, $sessionId, (string)($row['id'] ?? ''), $seq, (string)($binding['workspacePath'] ?? ''), $tools);
                 }
-                if ($text === '' && $pictures === null && $sent === null) continue;
+                if (!$hasMessage) continue;
                 $messages[] = [
                     'id' => 'opencode2-' . (string)($row['id'] ?? $seq),
                     'role' => $role,
@@ -1201,6 +1222,7 @@ final class WebChatService
                 ] + ($planned !== null ? ['notice' => $planned['notice']] : []) + ($pictures ?? []) + ($sent !== null ? ['files' => $sent['files']] : []);
                 $anchors[] = ['id' => 'opencode2-' . (string)($row['id'] ?? $seq), 'seq' => $seq];
                 $pageBytes += $entrySize;
+                if (count($messages) >= $this->pageLimit) $messageLimitReached = true;
             }
             $beforeCursor = null;
             if (!is_array($cursor) && $beforeStart > 0) {
@@ -1408,6 +1430,46 @@ final class WebChatService
             . " FROM (SELECT id, seq FROM session_message WHERE session_id = :id AND {$where} ORDER BY seq {$order} LIMIT :limit) s"
             . " JOIN session_message m ON m.id = s.id ORDER BY s.seq {$order}";
     }
+
+    /** The OpenCode 2 rows that the chat reader can show as messages or grey notices. */
+    private static function opencode2VisibleRowPredicate(string $alias): string
+    {
+        $type = $alias . '.type';
+        $id = $alias . '.id';
+        $data = $alias . '.data';
+        $valid = "json_valid({$data})";
+        $extract = static fn(string $path): string => "CASE WHEN {$valid} THEN json_extract({$data}, '{$path}') END";
+        $text = $extract('$.text');
+        $automationId = $extract('$.metadata.automation.id');
+        $metadataSource = $extract('$.metadata.source');
+        $finish = $extract('$.finish');
+        $error = $extract('$.error');
+        $errorType = "CASE WHEN {$valid} THEN json_type({$data}, '$.error') END";
+        $goalStartTag = '<untrusted_objective>';
+        $goalEndTag = '</untrusted_objective>';
+        $goalStart = "instr({$text}, '{$goalStartTag}')";
+        $goalEnd = "instr({$text}, '{$goalEndTag}')";
+        $contentStart = '(' . $goalStart . ' + ' . strlen($goalStartTag) . ')';
+        $contentLength = '(' . $goalEnd . ' - ' . $contentStart . ')';
+        $goalObjective = "({$goalStart} > 0 AND {$goalEnd} > {$contentStart} AND length(trim(substr({$text}, {$contentStart}, {$contentLength}))) > 0)";
+        $goalContinue = "instr(lower({$text}), 'continue working toward the active goal') > 0";
+        $automation = "(({$type} = 'user' OR {$type} = 'synthetic') AND {$valid}"
+            . " AND typeof({$automationId}) = 'text' AND length({$automationId}) > 0"
+            . " AND typeof({$text}) = 'text' AND length(trim({$text})) > 0)";
+        $goal = "({$type} = 'synthetic' AND {$valid} AND {$metadataSource} = 'goal' AND ({$goalContinue} OR {$goalObjective}))";
+        $files = "CASE WHEN {$valid} THEN json_array_length({$data}, '$.files') END";
+        $user = "({$type} = 'user' AND {$valid} AND ((typeof({$text}) = 'text' AND length(trim({$text})) > 0) OR {$files} > 0))";
+        $assistantText = "EXISTS (SELECT 1 FROM session_part p WHERE p.message_id = {$id} AND p.type = 'text' AND json_valid(p.data)"
+            . " AND typeof(json_extract(p.data, '$.text')) = 'text' AND length(trim(json_extract(p.data, '$.text'))) > 0)";
+        $assistantError = "({$finish} = 'error' OR ({$errorType} = 'text' AND {$error} <> '') OR ({$errorType} IN ('integer', 'real') AND {$error} <> 0)"
+            . " OR {$errorType} = 'true' OR ({$errorType} IN ('object', 'array') AND {$error} NOT IN ('{}', '[]')))";
+        $assistant = "({$type} = 'assistant' AND {$valid} AND ({$assistantText} OR {$assistantError}))";
+        $synthetic = "({$automation} OR {$goal})";
+        $compactionStatus = $extract('$.status');
+        $compaction = "({$type} = 'compaction' AND {$valid} AND {$compactionStatus} = 'completed')";
+        return "({$user} OR {$assistant} OR {$synthetic} OR {$compaction})";
+    }
+
     /**
      * The picture fields of one OpenCode 2 user message, or null when it has none.
      *
