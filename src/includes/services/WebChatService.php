@@ -2075,32 +2075,33 @@ final class WebChatService
         $start = null;
         $lastReply = null;
         $lastUsage = null;
-        $finish = static function () use (&$turns, &$start, &$lastReply, &$lastUsage): void {
-            if (is_array($lastReply) && is_string($lastReply['messageId'] ?? null) && $lastReply['messageId'] !== '') {
-                $end = $lastReply['time'] ?? null;
-                $startMs = is_string($start) ? self::timeMs($start) : null;
-                $endMs = is_string($end) ? self::timeMs($end) : null;
-                $turns[] = [
-                    'messageId' => (string)$lastReply['messageId'],
-                    'durationMs' => $startMs !== null && $endMs !== null ? max(0, $endMs - $startMs) : null,
-                    'model' => is_string($lastUsage['model'] ?? null) ? (string)$lastUsage['model'] : '',
-                    'effort' => is_string($lastUsage['effort'] ?? null) ? (string)$lastUsage['effort'] : '',
-                    'tokens' => max(0, (int)($lastUsage['tokens'] ?? 0)),
-                ];
-            }
-            $start = null; $lastReply = null; $lastUsage = null;
-        };
         foreach ($rows as $row) {
             if (($row['role'] ?? '') === 'user') {
-                $finish();
+                if ($lastReply !== null) $turns[] = self::claudeTurn($start, $lastReply, $lastUsage);
+                $lastReply = null;
+                $lastUsage = null;
                 $start = is_string($row['time'] ?? null) ? (string)$row['time'] : null;
-            } elseif (($row['role'] ?? '') === 'assistant') {
+            } elseif (($row['role'] ?? '') === 'assistant' && is_string($row['messageId'] ?? null) && $row['messageId'] !== '') {
                 $lastReply = $row;
                 $lastUsage = $usageByMessage[(string)($row['messageId'] ?? '')] ?? null;
             }
         }
-        $finish();
+        if ($lastReply !== null) $turns[] = self::claudeTurn($start, $lastReply, $lastUsage);
         return $turns;
+    }
+
+    /** @param array<string,mixed> $reply @param ?array<string,mixed> $usage @return array<string,mixed> */
+    private static function claudeTurn(?string $start, array $reply, ?array $usage): array
+    {
+        $startMs = $start !== null ? self::timeMs($start) : null;
+        $endMs = is_string($reply['time'] ?? null) ? self::timeMs($reply['time']) : null;
+        return [
+            'messageId' => (string)($reply['messageId'] ?? ''),
+            'durationMs' => $startMs !== null && $endMs !== null ? max(0, $endMs - $startMs) : null,
+            'model' => is_string($usage['model'] ?? null) ? $usage['model'] : '',
+            'effort' => is_string($usage['effort'] ?? null) ? $usage['effort'] : '',
+            'tokens' => max(0, (int)($usage['tokens'] ?? 0)),
+        ];
     }
 
     /** @param list<array<string,mixed>> $usageRows @return ?array<string,mixed> */
