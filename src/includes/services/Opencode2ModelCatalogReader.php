@@ -145,11 +145,14 @@ final class Opencode2ModelCatalogReader
     private static function cachePath(string $digest, bool $create = false): ?string {
         $safe = preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $digest) === 1 ? $digest : hash('sha256', $digest);
         $dir = self::$stateDirectoryForTests !== null && defined('AICLI_TEST_TMP') ? self::$stateDirectoryForTests : rtrim(SecretPaths::stateRoot(), '/') . '/opencode-model-catalog';
-        if (is_link($dir) || (!is_dir($dir) && (!$create || !@mkdir($dir, 0700, true)))) return null;
-        if (is_link($dir) || !is_dir($dir)) return null;
+        if ($create && !is_link($dir) && !is_dir($dir)) @mkdir($dir, 0700, true);
+        clearstatcache(true, $dir);
+        if (!self::plainFolder($dir)) return null;
         if ($create) @chmod($dir, 0700);
         return rtrim($dir, '/') . '/' . $safe . '.json';
     }
+    /** @phpstan-impure */
+    private static function plainFolder(string $dir): bool { return !is_link($dir) && is_dir($dir); }
     private static function digest($value): string { return is_string($value) && preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $value) === 1 ? $value : ''; }
     private static function within(string $path, string $root): bool { $root = rtrim($root, '/'); return $path === $root || str_starts_with($path, $root . '/'); }
 }

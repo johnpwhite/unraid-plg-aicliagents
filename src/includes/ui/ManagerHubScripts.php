@@ -1192,7 +1192,7 @@
         });
     }
 
-    // ---------- shared Settings dialogs (React, loaded on the first open action) ----------
+    // ---------- drift compare dialog and chat profile editor (React, loaded on first use) ----------
 
     var hubSettingsBundleLoading = null;
 
