@@ -33,7 +33,7 @@ final class ChatThemeProfileStore
         foreach ($data['profiles'] as $profile) {
             if (!is_array($profile) || preg_match('/^t[a-z0-9]{6}$/D', (string)($profile['id'] ?? '')) !== 1) continue;
             $name = trim((string)($profile['name'] ?? ''));
-            if (preg_match('/^.{1,40}$/us', $name) !== 1 || preg_match('/[\x00-\x1F\x7F]/', $name) === 1) continue;
+            if (preg_match('/^.{1,40}$/usD', $name) !== 1 || preg_match('/[\x00-\x1F\x7F]/', $name) === 1) continue;
             /** @var ChatThemeProfile $clean */
             $clean = ['id'=>(string)$profile['id'],'name'=>$name,'bg'=>'','text'=>'','mine'=>'','accent'=>'','panel'=>'','border'=>'','error'=>''];
             foreach (ChatThemePalette::COLOUR_KEYS as $key) {
@@ -53,7 +53,12 @@ final class ChatThemeProfileStore
         return AtomicWriteService::writeJson($file, ['version'=>self::VERSION,'profiles'=>array_values($profiles)]);
     }
 
-    /** @template T @param callable():T $run @param T|null $busy @return T */
+    /**
+     * @template T
+     * @param callable():T $run
+     * @param T|null $busy the answer when another save holds the lock
+     * @return T|array{error:string}
+     */
     public static function withLock(string $path, callable $run, mixed $busy = null): mixed
     {
         ConfigService::makeStateDir(dirname($path));

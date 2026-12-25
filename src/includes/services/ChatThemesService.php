@@ -54,7 +54,7 @@ final class ChatThemesService
     public static function saveProfile(string $id, string $name, array $colours): array
     {
         $name = trim($name);
-        if (preg_match('/^.{1,40}$/us', $name) !== 1 || preg_match('/[\x00-\x1F\x7F]/', $name) === 1) return ['error'=>'Enter a profile name from 1 to 40 characters.'];
+        if (preg_match('/^.{1,40}$/usD', $name) !== 1 || preg_match('/[\x00-\x1F\x7F]/', $name) === 1) return ['error'=>'Enter a profile name from 1 to 40 characters.'];
         if ($id !== '' && preg_match('/^t[a-z0-9]{6}$/D', $id) !== 1) return ['error'=>'Ready profiles cannot be changed. Save a copy with a new name.'];
         /** @var ChatThemeProfile $profile */
         $profile = ['id'=>$id,'name'=>$name,'bg'=>'','text'=>'','mine'=>'','accent'=>'','panel'=>'','border'=>'','error'=>''];
@@ -85,7 +85,7 @@ final class ChatThemesService
             $profiles = self::listProfiles();
             $next = array_values(array_filter($profiles, static fn(array $profile): bool => $profile['id'] !== $id));
             return count($next) !== count($profiles) && ChatThemeProfileStore::save(self::path(), $next);
-        }, false);
+        }, false) === true;
     }
 
     /** Places that use one profile. @return list<string> */

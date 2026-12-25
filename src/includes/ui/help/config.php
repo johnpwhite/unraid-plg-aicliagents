@@ -431,6 +431,9 @@ HTML,
     'webchat-enabled' => <<<'HTML'
 <p>Lets you open a workspace as a chat page that works well on a phone. Choose <b>Open chat</b> in the workspace menu. Off hides Open chat and refuses the chat page. Messages that wait in the chat queue are kept and are not typed while it is off.</p>
 HTML,
+    'chat-theme' => <<<'HTML'
+<p>The colours of the chat page, for every workspace on this server. Follow Unraid uses the colours of your Unraid theme. You can also choose a ready profile, or make your own with Edit profiles. A workspace can have its own theme: open its chat, then More, then Theme. The terminal keeps its own colours.</p>
+HTML,
     'phone-full-screen' => <<<'HTML'
 <p>A phone opens a workspace over the Unraid menus, so the screen is all for the workspace. This works with Chat view on and with Chat view off. The top line of a workspace has a button that goes back to the Unraid page and forward again. Each phone remembers its own choice. A desktop or a tablet always starts in the Unraid page.</p>
 HTML,

@@ -2330,7 +2330,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <?=aicli_help_panel('webchat-enabled')?>
                         </dd>
-                        <dt>Chat theme</dt>
+                        <dt>Chat theme <?=aicli_help_btn('chat-theme', 'Chat theme')?></dt>
                         <dd>
                             <?php $chatThemeValue = \AICliAgents\Services\ChatThemesService::normaliseChoice($config['chat_theme'] ?? 'unraid'); ?>
                             <select name="chat_theme" aria-label="Chat theme" data-testid="chat-theme-setting" style="width: 100%;" <?=$autoSave?>>
@@ -2342,6 +2342,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <button type="button" class="aicli-btn-slim" data-testid="edit-chat-profiles" onclick="window.aicliOpenChatThemeEditor(this)">Edit profiles</button>
                             <span data-testid="chat-theme-editor-error" role="alert" hidden></span>
+                            <?=aicli_help_panel('chat-theme')?>
                         </dd>
                         <dt>Open workspaces in full screen on a phone <?=aicli_help_btn('phone-full-screen', 'Open workspaces in full screen on a phone')?></dt>
                         <dd>
