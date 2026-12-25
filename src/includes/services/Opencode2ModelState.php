@@ -116,24 +116,15 @@ final class Opencode2ModelState
         return null;
     }
 
-    /**
-     * #1288: the display names that the footer of the OpenCode 2 screen shows for a model, read from its models cache
-     * (`<home>/.cache/opencode/models.json`: `.<provider>.models.<modelId>.name` and `.<provider>.name`).
-     * Returns the names that are known, in the order model, provider. An unknown name is left out.
-     *
-     * @return list<string>
-     */
+    /** #1288: the known model and provider names that the OpenCode 2 footer shows, from the shared catalog reader. @return list<string> */
     public static function displayNames(string $home, string $model): array
     {
         if (preg_match(self::MODEL_RE, $model) !== 1) return [];
-        $raw = @file_get_contents(rtrim($home, '/') . '/.cache/opencode/models.json');
-        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
-        if (!is_array($data)) return [];
-        [$provider, $modelId] = explode('/', $model, 2);
-        $p = $data[$provider] ?? null;
-        if (!is_array($p)) return [];
-        $m = trim((string)($p['models'][$modelId]['name'] ?? ''));
-        $pn = trim((string)($p['name'] ?? ''));
+        $legacy = $home === '' ? '' : rtrim($home, '/') . '/.cache/opencode/models.json';
+        $catalog = Opencode2ModelCatalogReader::read(Opencode2ModelCatalogReader::databasePathForHome($home), $legacy);
+        $entry = $catalog[$model] ?? null;
+        $m = is_array($entry) ? trim((string)($entry['name'] ?? '')) : '';
+        $pn = is_array($entry) ? trim((string)($entry['providerName'] ?? '')) : '';
         if ($m === '') return [];
         return $pn === '' ? [$m] : [$m, $pn];
     }

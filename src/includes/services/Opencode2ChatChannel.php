@@ -28,7 +28,6 @@ final class Opencode2ChatChannel implements ChatChannel
      * paths of the files always goes, so the agent has the files either way.
      */
     public const PROMPT_FILES_PROVEN = false;
-    private const MAX_CHOICES = 40;
 
     private ChatChannel $fallback;
     /** @var Closure(string):string */
@@ -41,6 +40,8 @@ final class Opencode2ChatChannel implements ChatChannel
     private Closure $switch;
     /** @var Closure(array<string,mixed>,string):array<string,mixed> */
     private Closure $queueCommand;
+    /** @var Closure(array<string,mixed>):?string */
+    private Closure $databasePath;
 
     /** Callbacks keep tests off live panes, servers and files. */
     public function __construct(
@@ -49,7 +50,8 @@ final class Opencode2ChatChannel implements ChatChannel
         ?callable $home = null,
         ?callable $ready = null,
         ?callable $switch = null,
-        ?callable $queueCommand = null
+        ?callable $queueCommand = null,
+        ?callable $databasePath = null
     ) {
         $this->fallback = $fallback ?? new ScreenChatChannel();
         $this->screen = $screen !== null ? Closure::fromCallable($screen)
@@ -75,6 +77,8 @@ final class Opencode2ChatChannel implements ChatChannel
                     (string)($binding['conversationId'] ?? ''), (int)($binding['bindingRevision'] ?? 0), (int)($binding['runtimeEpoch'] ?? 0)
                 );
             };
+        $this->databasePath = $databasePath !== null ? Closure::fromCallable($databasePath)
+            : static fn(array $binding): ?string => WebChatService::opencode2DatabasePath($binding);
     }
 
     // ------------------------------------------------------------------ stop
@@ -245,11 +249,12 @@ final class Opencode2ChatChannel implements ChatChannel
         $label = substr(WorkspaceScreenService::mask($footer), 0, 120);
         $effort = preg_match('/\s·\s*(\S+)\s*$/u', $footer, $m) === 1 ? $m[1] : null;
         $text = trim((string)preg_replace('/\s*·\s*\S+\s*$/u', '', $footer));
-        $catalog = $this->catalog($ws);
+        $catalog = $this->catalog($binding);
         $provider = Opencode2ModelState::footerProvider($footer);
         $current = ['model' => $label, 'label' => $label, 'effort' => $effort, 'source' => 'screen'];
         $best = '';
-        foreach ($catalog as $id => $name) {
+        foreach ($catalog as $id => $entry) {
+            $name = $entry['name'];
             if ($provider !== '' && !str_starts_with($id, $provider . '/')) continue;
             if ($name !== '' && str_starts_with($text, $name) && strlen($name) > strlen($best)) { $best = $name; $current['model'] = $id; }
         }
@@ -261,12 +266,14 @@ final class Opencode2ChatChannel implements ChatChannel
         if ($provider === '' && str_contains((string)$current['model'], '/')) $provider = explode('/', (string)$current['model'], 2)[0];
         $choices = [];
         if ($provider !== '') {
-            foreach ($catalog as $id => $name) {
-                if (str_starts_with($id, $provider . '/')) $choices[] = ['id' => $id, 'label' => $name, 'efforts' => []];
+            foreach ($catalog as $id => $entry) {
+                if (str_starts_with($id, $provider . '/')) {
+                    // OpenCode 2 stores the chosen effort in shared state. Chat has no workspace-safe live route for it.
+                    $choices[] = ['id' => $id, 'label' => $entry['name'], 'efforts' => []];
+                }
             }
         }
         usort($choices, static fn(array $a, array $b): int => strcasecmp($a['label'], $b['label']));
-        $choices = array_slice($choices, 0, self::MAX_CHOICES);
         if ($choices === []) return $off($current, [], 'Change the model in the terminal.');
         return ['current' => $current, 'choices' => $choices, 'canChange' => true, 'reason' => ''];
     }
@@ -300,6 +307,7 @@ final class Opencode2ChatChannel implements ChatChannel
 
     public function setModel(array $binding, string $model, string $effort): array
     {
+        if ($effort !== '') return ['result' => 'refused', 'message' => 'Change the OpenCode 2 effort in the terminal.'];
         $ws = (string)($binding['workspaceId'] ?? '');
         $name = '';
         foreach ($this->modelState($binding)['choices'] as $c) {
@@ -370,32 +378,18 @@ final class Opencode2ChatChannel implements ChatChannel
         return Opencode2FormReader::sameFolder($dir, $folder);
     }
 
-    /**
-     * The models of the cache of OpenCode 2: "provider/modelId" => display name.
-     * @return array<string,string>
-     */
-    private function catalog(string $ws): array
+    /** @param array<string,mixed> $binding @return array<string,array{id:string,name:string,providerName:string,efforts:list<string>,contextSize:?int}> */
+    private function catalog(array $binding): array
     {
+        $home = '';
         try {
-            $home = (string)($this->home)($ws);
+            $home = (string)($this->home)((string)($binding['workspaceId'] ?? ''));
         } catch (\Throwable $e) {
-            return [];
+            // The workspace database can still be known when the cache folder is not.
         }
-        if ($home === '') return [];
-        $raw = @file_get_contents(rtrim($home, '/') . '/opencode/models.json');
-        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
-        if (!is_array($data)) return [];
-        $out = [];
-        foreach ($data as $provider => $p) {
-            if (!is_string($provider) || !is_array($p) || !is_array($p['models'] ?? null)) continue;
-            foreach ($p['models'] as $modelId => $m) {
-                $id = $provider . '/' . $modelId;
-                $name = is_array($m) ? trim((string)($m['name'] ?? '')) : '';
-                if ($name === '' || preg_match(Opencode2ModelState::MODEL_RE, $id) !== 1) continue;
-                $out[$id] = substr($name, 0, 80);
-            }
-        }
-        return $out;
+        try { $database = ($this->databasePath)($binding); } catch (\Throwable $e) { $database = null; }
+        $legacy = $home === '' ? '' : rtrim($home, '/') . '/opencode/models.json';
+        return Opencode2ModelCatalogReader::read($database, $legacy);
     }
 
     /**

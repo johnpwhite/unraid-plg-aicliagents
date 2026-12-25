@@ -15,6 +15,7 @@ This directory contains the core business logic of the AICliAgents plugin, decom
 | `TimezoneService.php` | The TZ value for every agent launch (docs/specs/AGENT_TIMEZONE.md): the setting `agent_timezone`, the Unraid zone, the workspace TZ override. | Static only. Reads files, writes none. |
 | `ProcessManager.php` | Manages tmux sessions and agent PIDs. | < 150 lines. Handles clean termination. |
 | `TerminalGenerationService.php` | Identifies the current per-session ttyd generation for browser reconnect recovery. | Read-only; PID plus `/proc` start time prevents PID-reuse collisions. |
+| `Opencode2ModelCatalogReader.php` | Reads OpenCode 2 model names, variants and context limits from its database, then the old JSON file. | Read-only SQLite, 500 ms busy timeout, bounded unpacking, digest-named RAM cache. |
 | `InitService.php` | Scaffolds directories and plugin state. | < 100 lines. Runs on every boot/install. |
 | `PermissionService.php` | Enforces UID/GID and chmod safety. | < 100 lines. Focuses on RAM/Flash security. |
 | `AgentRegistry.php` | Manages the dynamic agent manifest. | < 150 lines. Handles versioning & discovery. |
