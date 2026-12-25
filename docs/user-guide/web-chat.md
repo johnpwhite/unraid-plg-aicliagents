@@ -17,7 +17,7 @@ The parts of the page, from the top:
 - **Top line**: one line at every width. It has the same buttons above the terminal.
   - **Workspaces** (the menu icon): opens the workspace drawer.
   - The workspace name. A wide window adds the agent name in grey after it. A window under 768 pixels wide does not show the agent name. A state that is not live work also shows in grey after the name: **Not linked**, **Stopped**, **Screen view** or **Chat mode**. A long name is cut with "…" first, so the buttons stay in view.
-  - **Open terminal**: changes to the terminal. In the terminal the same place shows **Open chat**.
+  - **Open terminal**: changes to the terminal. In the terminal the same place shows **Open chat**. The Back button of the browser also goes from the chat to the terminal of the same workspace.
   - **Full screen**: covers the Unraid header, menus and footer with the workspace. While full screen is on, the button reads **Back to the panel**.
   - **More**: a menu. A red dot on **More** means a note waits for you.
 - The **More** menu:
