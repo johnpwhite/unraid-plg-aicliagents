@@ -3,6 +3,37 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.25.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.25.01
+
+**New in the chat**
+
+- **The chat shows pictures.** You see the pictures that you gave to the agent, and the pictures that the agent took or opened, for example a screenshot of a web page.
+- **You can turn the agent's pictures off** in Settings, for the whole server or for one workspace. The plugin cannot find a password inside a picture, so turn them off if other people can see your screen.
+- **Send pictures and files from your phone.** Tap **+** in the message box and choose **Camera**, **Photos** or **Files**. You see each picture before you send it.
+- **Answer questions in the chat.** When OpenCode 2 asks you something, the chat shows the question with its answers. Choose, and tap **Send answer**. For other agents, the chat tells you that a question waits and opens the terminal for you.
+- **Commands while you type.** Type **/** and the list of commands opens. It gets shorter with each letter.
+
+**Messages you can understand**
+
+- **You see who writes to your agent, and what about.** A message from another workspace now shows its name and its first words, for example "home-homelab sent a message about the nightly backup", and no longer a code. You see it in the chat and, for a few seconds, above the terminal.
+- **Messages from the plugin no longer look like your own words.** They are a small grey line in the chat. Tap the line to read the full text.
+
+**Talk to an agent while it works**
+
+- **Your message goes to the agent at once.** OpenCode 2, Codex and Claude Code read it at their next step. Before, a message to OpenCode 2 or Codex waited until the agent was finished. If you prefer to wait, choose that in Settings. Each waiting message then has a **Send now** button.
+- **Give the agent a goal from the chat.** Type **/goal** and choose what to do: set, pause, resume or clear it. Claude Code can only set and clear a goal.
+
+**Better on a phone**
+
+- Full screen also works when Chat view is off, and the terminal uses the full width of the screen.
+- The text keeps its size after you turn the phone.
+
+**Fixes**
+
+- **Extra allowed folders** now accepts the settings folders of Unraid and of other plugins, with a warning. Thanks to Joly0.
+- After an update of the plugin, the save service keeps running, and the update window says what it waits for.
+- A long conversation of OpenCode 2 opens much faster in the chat.
+
 ## 2026.12.24.01
 
 **New: chat with your agents**
