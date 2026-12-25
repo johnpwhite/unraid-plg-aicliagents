@@ -62,7 +62,7 @@ final class CodexRolloutReader
      *
      * @return array<string,mixed> status `ok`, `refused` (another conversation or folder) or `unavailable`
      */
-    public static function page(string $threadId, string $workspacePath, $cursor, int $limit, int $scanBytes = self::SCAN_BYTES): array
+    public static function page(string $threadId, string $workspacePath, $cursor, int $limit, int $scanBytes = self::SCAN_BYTES, int $skipBytes = self::SKIP_BYTES): array
     {
         $before = is_array($cursor) && ($cursor['type'] ?? '') === 'before';
         $offset = self::offsetOf($before ? ($cursor['cursor'] ?? null) : $cursor);
@@ -80,7 +80,7 @@ final class CodexRolloutReader
             }
             if ($offset !== null && !$before) {
                 if ($offset === $size) return $base + ['items' => [], 'nextCursor' => null, 'idle' => true];
-                return $base + self::forward($handle, $offset, $limit, $scanBytes);
+                return $base + self::forward($handle, $offset, $limit, $scanBytes, $skipBytes);
             }
             $end = $before ? (int)$offset : self::lastRowEnd($handle, $size);
             return array_merge($base, self::backward($handle, $end, $limit, $scanBytes));
@@ -159,22 +159,22 @@ final class CodexRolloutReader
     }
 
     /** @return array<string,mixed> */
-    private static function forward($handle, int $offset, int $limit, int $scanBytes): array
+    private static function forward($handle, int $offset, int $limit, int $scanBytes, int $skipBytes): array
     {
         $items = [];
         $at = $offset;
         while (count($items) < $limit && ($at - $offset < $scanBytes)) {
             $isItem = self::isItemRow(self::head($handle, $at));
             fseek($handle, $at);
-            if (!$isItem) {
-                $skip = TranscriptRowReader::skipLine($handle, self::SKIP_BYTES);
-                // A row that is half written is read again at the next poll.
-                if (!$skip['complete']) break;
-                $at += $skip['consumed'];
+            $read = $isItem ? TranscriptRowReader::read($handle, self::KEEP_BYTES, $skipBytes) : null;
+            if ($read === null || !$read['complete']) {
+                // Not an item, or a row that is too large to read: go to its end. A row that is half written has no end yet, and
+                // the next poll reads it again.
+                $end = self::rowEnd($handle, $at);
+                if ($end === null) break;
+                $at = $end;
                 continue;
             }
-            $read = TranscriptRowReader::read($handle, self::KEEP_BYTES, self::SKIP_BYTES);
-            if (!$read['complete']) break;
             $entry = self::entryOf($read['row']);
             if ($entry !== null) {
                 // The page has a limit for its text. The item that breaks it starts the next page.
@@ -224,6 +224,17 @@ final class CodexRolloutReader
             if ($at !== false) return $start + $at + 1;
         }
         return 0;
+    }
+
+    /** The offset after the line end of the row at $start, or null while Codex still writes the row. */
+    private static function rowEnd($handle, int $start): ?int
+    {
+        fseek($handle, $start);
+        do {
+            $skip = TranscriptRowReader::skipLine($handle, self::SCAN_BYTES);
+            $start += $skip['consumed'];
+        } while (!$skip['complete'] && $skip['consumed'] > 0);
+        return $skip['complete'] ? $start : null;
     }
 
     private static function isRowStart($handle, int $offset): bool
