@@ -2371,6 +2371,14 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <span data-testid="chat-theme-editor-error" role="alert" hidden></span>
                             <?=aicli_help_panel('chat-theme')?>
                         </dd>
+                        <dt>New workspace window <?=aicli_help_btn('new-workspace-layout', 'New workspace window')?></dt>
+                        <dd>
+                            <select name="new_workspace_layout" aria-label="New workspace window" data-testid="new-workspace-layout" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['new_workspace_layout'] ?? 'wizard', 'wizard', _('Wizard: step by step (default)'))?>
+                                <?=mk_option($config['new_workspace_layout'] ?? 'wizard', 'onepage', _('One page: all choices at once'))?>
+                            </select>
+                            <?=aicli_help_panel('new-workspace-layout')?>
+                        </dd>
                         <dt>Open workspaces in full screen on a phone <?=aicli_help_btn('phone-full-screen', 'Open workspaces in full screen on a phone')?></dt>
                         <dd>
                             <select name="phone_full_screen" aria-label="Open workspaces in full screen on a phone" data-testid="phone-full-screen" style="width: 100%;" <?=$autoSave?>>

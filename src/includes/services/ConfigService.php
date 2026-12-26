@@ -295,6 +295,8 @@ class ConfigService {
             'relay_send_mode'                      => 'now',
             // READABLE_AGENT_NOTICES.md (#1514): the short line above the terminal that names a new Relay message or notice. Off by default.
             'terminal_notice_line'                 => '0',
+            // NEW_WORKSPACE_LAYOUTS.md (#1516): the New workspace window asks step by step ('wizard') or shows all choices at once ('onepage').
+            'new_workspace_layout'                 => 'wizard',
             'chat_confirm_commands'                => '1',
             'chat_claude_events'                   => '1',
             'chat_pictures'                        => '1',
@@ -618,6 +620,7 @@ class ConfigService {
         $merged = self::withStorageKinds(array_merge($defaults, $config), $config);
         // WEB_CHAT_THEMES.md R1/R4: a missing, removed or malformed profile reads as Follow Unraid.
         $merged['chat_theme'] = ChatThemesService::normaliseChoice($merged['chat_theme'] ?? 'unraid');
+        $merged['new_workspace_layout'] = self::normaliseNewWorkspaceLayout($merged['new_workspace_layout'] ?? 'wizard');
 
         // Migrate the legacy path only when the modern home key is absent. The
         // old cfg entry may still be present on disk after an upgrade, but it is
@@ -646,6 +649,11 @@ class ConfigService {
         }
         LogService::log('Removed unused settings from the config file: ' . implode(', ', $present) . '.', LogService::LOG_INFO, 'ConfigService');
         return $raw;
+    }
+
+    /** NEW_WORKSPACE_LAYOUTS.md R2 (#1516): 'onepage' or, for anything else, 'wizard'. */
+    public static function normaliseNewWorkspaceLayout(mixed $value): string {
+        return is_string($value) && strtolower(trim($value)) === 'onepage' ? 'onepage' : 'wizard';
     }
 
     /**
@@ -930,6 +938,9 @@ class ConfigService {
         }
         if (array_key_exists('stay_login_days', $newConfig)) {
             $newConfig['stay_login_days'] = StayLoginService::normaliseDays($newConfig['stay_login_days']);
+        }
+        if (array_key_exists('new_workspace_layout', $newConfig)) {
+            $newConfig['new_workspace_layout'] = self::normaliseNewWorkspaceLayout($newConfig['new_workspace_layout']);
         }
         if (array_key_exists('chat_theme', $newConfig)) {
             $newConfig['chat_theme'] = ChatThemesService::normaliseChoice(is_array($newConfig['chat_theme']) ? '' : (string)$newConfig['chat_theme']);

@@ -445,6 +445,9 @@ HTML,
     'chat-theme' => <<<'HTML'
 <p>The colours of the chat page, for every workspace on this server. Follow Unraid uses the colours of your Unraid theme. You can also choose a ready profile, or make your own with Edit profiles. A workspace can have its own theme: open its chat, then More, then Theme. The terminal keeps its own colours.</p>
 HTML,
+    'new-workspace-layout' => <<<'HTML'
+<p>How the New workspace window asks for a folder, an agent and a conversation. Wizard asks one question on each screen. One page shows all choices at once. Both can do the same things. A change shows when you load the page again.</p>
+HTML,
     'phone-full-screen' => <<<'HTML'
 <p>A phone opens a workspace over the Unraid menus, so the screen is all for the workspace. This works with Chat view on and with Chat view off. The top line of a workspace has a button that goes back to the Unraid page and forward again. Each phone remembers its own choice. A desktop or a tablet always starts in the Unraid page.</p>
 HTML,
