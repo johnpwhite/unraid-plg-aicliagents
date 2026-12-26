@@ -32,7 +32,7 @@ The parts of the page, from the top:
   - An agent reply is plain text on the page. It has no box and no name.
   - A message that the plugin typed into the agent is a small grey line at the left, never a bubble and never "You". The sender name is in bold. The line is a button. Select it to see the full messages and the exact text that the agent received. See "Messages from the plugin".
   - The files that you sent show with your message. A picture shows as a picture. Any other file shows as a row with its name. Select the row to see its place in the workspace folder.
-  - Activity rows stay beside the messages where they happened. A grey line counts commands, file edits, tool use and thoughts, for example "Ran 5 commands, edited 2 files". It keeps the title of each command or file when you open the line. A completed background command joins the group. A failed background command, helper completion, restart, model change and failed or stopped turn each have their own line. A running tool keeps its name on the line.
+  - Activity rows stay beside the messages where they happened. A grey line counts commands, file edits, tool use and thoughts, for example "Ran 5 commands, edited 2 files". It keeps the title of each command or file when you open the line. A completed background command joins the group. A failed background command, helper completion, restart, model change and failed or stopped turn each have their own line. While the agent works, the end of the line says what kind of work runs, for example "Thought, running a command". Open the line to see the command.
   - Select a short group to open it in place. On a phone, a group with more than five rows opens in a sheet. Select a row to open its masked details. Select **Back** to return to the list. Browser **Back** closes the sheet and keeps the chat open.
   - The chat loads a thought, command, tool input, output or compaction summary only after you open its row. **Show the output of commands** controls output text. **Show thoughts** controls thought rows and text. The opened list or sheet says when a setting is Off.
   - The pictures that the agent read or made are in one group below the activity line, in the order of the work. You do not need to open the line to see them.
@@ -253,7 +253,7 @@ The live line is the last item of the conversation. It shows nothing when the ag
 | **The agent asks for permission** | A permission request waits. The permission card has it. Without a card, an **Open terminal** button shows. |
 | **The agent waits for a sign-in** | The agent needs you to sign in. Select **Open terminal**. |
 | **Waiting for you** | The agent needs you and the plugin cannot tell why. An **Open terminal** button shows. |
-| **Usage limit reached** | The agent reached its limit. "Resets" and a time follow when the agent says when. |
+| **Usage limit reached** | The agent reached its limit. "Resets" and a time follow when the agent says when. The time is in the time zone of the setting **Time zone for agents**. When your device is in another time zone, your own time follows: "Resets 21:08 AEDT (23:08 your time)". The times of messages follow the same rule. |
 | **Stopped** and **Start workspace** | The workspace does not run. Select **Start workspace** to start the agent. The page says this only after the server said so and the conversation has loaded. A slow answer is not "Stopped". |
 
 A screen reader announces a change of state, not each passing minute.
@@ -338,6 +338,10 @@ See [Settings reference](settings-reference.md).
 <details>
 <summary>Change history</summary>
 
+- **2026-12-26** — On a small phone, **Cancel** and **Use this model** always show at the bottom of the model window. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1511.
+- **2026-12-26** — Times show in the time zone of the setting **Time zone for agents**, with your own time behind them when your device is in another time zone. Spec `docs/specs/AGENT_TIMEZONE.md`, issue #1510.
+- **2026-12-26** — While a command runs, the grey line stays short and names only the kind of work. Spec `docs/specs/WEB_CHAT_FULL_ACTIVITY.md`, issue #1508.
+- **2026-12-26** — On a phone or tablet, the page keeps its size when you open the model window or select a text field. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1507.
 - **2026-12-26** — The live line uses the server's turn age and says **Making the conversation shorter** during a current OpenCode 2 compaction. The newest history page keeps tool steps after its last message. Spec `docs/specs/WEB_CHAT_CALM_LAYOUT.md` and `docs/specs/WEB_CHAT_VIEW.md`, issue #1501.
 - **2026-12-26** — The chat has ready and saved colour profiles. A person can preview a profile in **Theme**, apply it to all workspaces or one workspace, return a workspace to the server setting, and edit profiles in **Workspace tools**. The editor shows a full chat preview and asks before it discards unsaved changes. Spec `docs/specs/WEB_CHAT_THEMES.md`, issue #1500.
 - **2026-12-26** — The model window filters long lists, and **Open terminal** returns to a redrawn terminal from the model window, live line or question card. OpenCode 2 effort stays in the terminal. Spec `docs/specs/WEB_CHAT_VIEW.md`, issues #1503 and #1504.
