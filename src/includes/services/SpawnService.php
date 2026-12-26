@@ -2262,6 +2262,17 @@ class SpawnService
     }
 
     /**
+     * SWITCH_AGENT.md (#976): write files into the task folder of a workspace that a person opened, with every check of writeInTaskDir()
+     * (no link, own folder, private mode). null = written, else the reason in words.
+     *
+     * @param array<string,string> $files name => content
+     */
+    public static function writeTaskFolderFiles(string $folder, array $files): ?string
+    {
+        return self::writeInTaskDir($folder, $files);
+    }
+
+    /**
      * Take back the auto-launch mark that THIS call set. This is an undo, not a start: it clears the mark only when it was
      * not there before the call (a workspace stopped on purpose keeps its mark). The guard test of the marker lists this
      * method by name; no other part of closeHelper may clear it.

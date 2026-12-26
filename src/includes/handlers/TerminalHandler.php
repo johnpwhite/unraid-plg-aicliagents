@@ -2620,6 +2620,23 @@ class TerminalHandler {
         return self::startedResponse($id, ['fresh' => true, 'relay' => $relay]);
     }
 
+    /**
+     * SWITCH_AGENT.md (#976): the steps of a close and a start, for AgentSwitchService. They are the steps of restartFresh(): the same
+     * launch lock, the same close with its question about background work, the same start and the same words for a refused start.
+     *
+     * @return array<string,callable>
+     */
+    public static function switchRuntime(): array {
+        return [
+            'lock' => static fn(string $id): ?array => self::takeLaunchLock($id, 'switchAgent'),
+            'unlock' => static function (string $id): void { \AICliAgents\Services\SessionLaunchLock::release($id); },
+            'close' => static fn(string $id): array => self::gracefulClose($id),
+            'start' => static fn(string $id, string $path, string $chat, string $agentId): ?array =>
+                self::startRefusal(startAICliTerminal($id, $path !== '' ? $path : null, $chat, $agentId), $id),
+            'started' => static fn(string $id): array => self::startedResponse($id),
+        ];
+    }
+
     /** A reported script run has no launch files to restart; Start can still attach to a live session. */
     private static function finishedScriptRunRefusal(string $id, bool $allowRunningAttach = false): ?array
     {

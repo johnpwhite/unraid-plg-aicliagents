@@ -117,9 +117,22 @@ class ArgsService {
         return AtomicWriteService::writeJson(self::getIdArgsPath($workspaceId), $data);
     }
 
+    /**
+     * SWITCH_AGENT.md (#976): the own flags of a workspace belong to one agent. A switch parks them under the name of the old agent and
+     * brings the parked flags of the new agent back, so no agent gets the flags of another one.
+     */
+    public static function switchIdArgs(string $workspaceId, string $fromAgentId, string $toAgentId): void {
+        if (self::safeWorkspaceId($workspaceId) === '' || $fromAgentId === $toAgentId) return;
+        $file = self::getIdArgsPath($workspaceId);
+        $parked = static fn(string $agentId): string => $file . '.' . self::safeWorkspaceId($agentId) . '.parked';
+        if (is_file($file)) @rename($file, $parked($fromAgentId));
+        if (is_file($parked($toAgentId))) @rename($parked($toAgentId), $file);
+    }
+
     public static function deleteIdArgs(string $workspaceId): void {
         if (self::safeWorkspaceId($workspaceId) === '') return;
         @unlink(self::getIdArgsPath($workspaceId));
+        foreach (glob(self::getIdArgsPath($workspaceId) . '.*.parked') ?: [] as $parked) @unlink($parked);
     }
 
     // ---------- Effective (workspace id wins, then folder, then agent) ----------

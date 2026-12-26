@@ -19,6 +19,8 @@ This directory contains the core business logic of the AICliAgents plugin, decom
 | `InitService.php` | Scaffolds directories and plugin state. | < 100 lines. Runs on every boot/install. |
 | `PermissionService.php` | Enforces UID/GID and chmod safety. | < 100 lines. Focuses on RAM/Flash security. |
 | `AgentRegistry.php` | Manages the dynamic agent manifest. | < 150 lines. Handles versioning & discovery. |
+| `ConversationExportService.php` | Exports a workspace conversation to a text file in its task folder. | Reads through WebChatService; writes atomically with mode 0600. |
+| `AgentSwitchService.php` | Options and execution of switching a workspace to another agent. | Reuses TerminalHandler close/start path. |
 | `StorageMountService.php` | Handles ZRAM mounts and image locking/unlocking. | < 150 lines. Focuses strictly on mounting operations. |
 | `StorageMetricsService.php` | Provides status and usage statistics for agent and home storage. | < 150 lines. |
 | `StorageMigrationService.php` | Handles volume resizing and path migrations. | < 150 lines. |
