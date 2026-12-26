@@ -185,6 +185,9 @@ class UtilityHandler {
         if (!self::isHumanActor() && array_key_exists('chat_permission_answers', $_POST)) {
             return ['status' => 'error', 'message' => 'Only a person can change Allow permission answers from chat.'];
         }
+        if (!self::isHumanActor() && array_key_exists('stay_login_days', $_POST)) {
+            return ['status' => 'error', 'message' => 'Only a person can change Stay logged in.'];
+        }
         // The shared typed-value checks (ConfigService::normaliseTypedValues); saveConfig() runs them again, so a restore gets them too.
         $_POST = \AICliAgents\Services\ConfigService::normaliseTypedValues($_POST);
         // WEB_CHAT_VIEW.md wave 2 (#1405): these settings are the person's. An agent-facing request cannot write any of them,

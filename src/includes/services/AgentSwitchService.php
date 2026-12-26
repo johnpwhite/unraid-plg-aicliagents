@@ -253,7 +253,9 @@ final class AgentSwitchService
         $record = self::record($id);
         // Another switch came in between, or the workspace is gone: this message has no reader any more.
         if ($message === '' || $record === null || (string)($record['agentId'] ?? '') !== $agentId) return false;
-        if (SpawnService::typeFirstLine($agentId, $id, $message, self::MESSAGE_WAIT_SECONDS, $agentId === 'opencode2')) return true;
+        // The person wrote this text, so a usage limit of the new agent does not hold it back.
+        $typed = TmuxService::asOrigin('person', static fn(): bool => SpawnService::typeFirstLine($agentId, $id, $message, self::MESSAGE_WAIT_SECONDS, $agentId === 'opencode2'));
+        if ($typed) return true;
         $name = (string)($record['name'] ?? $id);
         $op = 'switch_message_' . preg_replace('/[^A-Za-z0-9_]/', '_', $id) . '_' . bin2hex(random_bytes(3));
         ActivityService::register($op, 'admin', "$name: the first message for " . self::agentName($agentId), ['meta' => ['kind' => 'record', 'workspaceId' => $id]]);
