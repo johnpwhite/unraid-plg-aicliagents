@@ -1921,6 +1921,23 @@ final class WebChatService
     }
 
     /**
+     * Claude Code writes the time of a finished turn in a `turn_duration` row. Its parent is the last reply, or the row of a
+     * stop hook whose parent is the last reply.
+     *
+     * @param array<string,mixed> $row
+     */
+    private static function collectClaudeTurnEnd(array $row, int $position, array &$tools): void
+    {
+        $subtype = (string)($row['subtype'] ?? '');
+        $parent = is_string($row['parentUuid'] ?? null) ? $row['parentUuid'] : '';
+        if ($subtype === 'stop_hook_summary' && is_string($row['uuid'] ?? null)) {
+            $tools['turnRows'][] = ['role' => 'link', 'uuid' => $row['uuid'], 'parent' => $parent, 'pos' => $position];
+        } elseif ($subtype === 'turn_duration' && is_numeric($row['durationMs'] ?? null)) {
+            $tools['turnRows'][] = ['role' => 'end', 'parent' => $parent, 'durationMs' => max(0, (int)$row['durationMs']), 'pos' => $position];
+        }
+    }
+
+    /**
      * Collect the tool steps of one Claude transcript row. A `tool_use` block gives a row, a `tool_result` block gives
      * a state only (never its content), and a `TodoWrite` input gives the plan.
      *
@@ -1931,6 +1948,7 @@ final class WebChatService
         if (!empty($row['isMeta']) || !empty($row['isSidechain']) || !empty($row['isCompactSummary'])) return;
         $type = (string)($row['type'] ?? '');
         if ($type === 'system' && (string)($row['subtype'] ?? '') === 'compact_boundary') return;
+        if ($type === 'system') self::collectClaudeTurnEnd($row, $position, $tools);
         $content = is_array($row['message'] ?? null) ? ($row['message']['content'] ?? null) : null;
         if ($type === 'assistant') {
             $usageMessageId = is_string($row['uuid'] ?? null) && $row['uuid'] !== '' ? (string)$row['uuid'] : 'claude-' . $position;
@@ -2075,8 +2093,21 @@ final class WebChatService
         $start = null;
         $lastReply = null;
         $lastUsage = null;
+        $links = [];
+        $ended = false;
         foreach ($rows as $row) {
-            if (($row['role'] ?? '') === 'user') {
+            if (($row['role'] ?? '') === 'link') {
+                $links[(string)$row['uuid']] = (string)$row['parent'];
+            } elseif (($row['role'] ?? '') === 'end') {
+                $ended = true;
+                $parent = (string)$row['parent'];
+                if ($lastReply !== null) $turns[] = ['durationMs' => (int)$row['durationMs']] + self::claudeTurn($start, $lastReply, $lastUsage);
+                // The reply came in an earlier answer to the page: only the time is new.
+                elseif (($links[$parent] ?? $parent) !== '') $turns[] = ['messageId' => $links[$parent] ?? $parent, 'durationMs' => (int)$row['durationMs']];
+                $lastReply = null;
+                $lastUsage = null;
+                $start = null;
+            } elseif (($row['role'] ?? '') === 'user') {
                 if ($lastReply !== null) $turns[] = self::claudeTurn($start, $lastReply, $lastUsage);
                 $lastReply = null;
                 $lastUsage = null;
@@ -2086,7 +2117,8 @@ final class WebChatService
                 $lastUsage = $usageByMessage[(string)($row['messageId'] ?? '')] ?? null;
             }
         }
-        if ($lastReply !== null) $turns[] = self::claudeTurn($start, $lastReply, $lastUsage);
+        // This Claude Code writes the end of each turn, and the last turn has no end yet: it still runs, so it has no time.
+        if ($lastReply !== null && !$ended) $turns[] = self::claudeTurn($start, $lastReply, $lastUsage);
         return $turns;
     }
 
