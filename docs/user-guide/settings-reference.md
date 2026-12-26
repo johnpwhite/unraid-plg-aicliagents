@@ -506,6 +506,7 @@ Each feature that is not core has one switch on the Configuration tab. A switch 
 | **Open and edit files** | Workspace tools | On | No |
 | **Chat view** | Workspace tools | Off | No |
 | **Chat theme** | Workspace tools | Follow Unraid | No |
+| **New workspace window** | Workspace tools | Wizard: step by step | No |
 | **Open workspaces in full screen on a phone** | Workspace tools | On | No |
 | **Upload files and paste images** | Workspace tools | On | No |
 | **Keep favourite workspaces** | Workspace tools | On | No |
@@ -521,6 +522,8 @@ Each feature that is not core has one switch on the Configuration tab. A switch 
 **Chat view** shows the conversation, calm activity lines and live state of an agent. Each activity row stays beside the message where it happened. Select a group to open it in place. A phone opens a group with more than five rows in a sheet with a **Back** control. A thought, command, tool input, output or summary loads only after you open its row. **Show the output of commands** and **Show thoughts** are On at first. You can turn them Off for the server or one workspace. The opened list or sheet says when a setting is Off. The first page shows the newest messages. Select **Show earlier messages** to read older messages. The live line uses the turn start when the agent gives one. Otherwise, the time starts when the page first sees **Working**. It names an OpenCode 2 compaction while it runs. A turn time opens model and token details. When the model context size is known, a ring before **More** shows current use. From 80 %, a notice above the message box offers to put **/compact** in the box without sending it.
 
 **Open workspaces in full screen on a phone** always shows, with **Chat view** On and Off. It sets what a phone does the first time it opens a workspace: On covers the Unraid header, menus and footer with the workspace. Each phone then keeps its own choice from the buttons **Full screen** and **Back to the panel** in the top line. A desktop always starts in the panel. The setting is a display choice and not a protection.
+
+**New workspace window** chooses how the window **New workspace** asks for a folder, an agent and a conversation. **Wizard: step by step** (default) asks one question on each screen. **One page: all choices at once** shows everything together. Both can do the same things. A change shows when you load the page again.
 
 **Chat theme** sets the server choice for the chat page. **Follow Unraid** is the default. You can choose a ready profile or a saved profile. **Edit profiles** opens the profile editor. After you save or remove a profile, this list updates without a reload and keeps your choice when it is still available. A workspace can keep its own choice in **Workspace settings** or use the server setting. The chat Theme sheet starts with **Only this workspace** when an override exists and offers **Use the server setting** with the server profile name.
 
@@ -879,6 +882,7 @@ For a Codex workspace, choose **Rights and protections**, then open **Agent righ
 <details>
 <summary>Change history</summary>
 
+- **2026-12-27** — New setting **New workspace window** on the card Workspace tools. Spec `docs/specs/NEW_WORKSPACE_LAYOUTS.md`, issue #1516.
 - **2026-12-26** — The card **General** has **Stay logged in**, **Stay logged in on this device** and the list **Devices that stay logged in**. Spec `docs/specs/STAY_LOGGED_IN.md`, issue #1506.
 - **2026-12-26** — New setting **Notice line above the terminal**, Off by default. Spec `docs/specs/READABLE_AGENT_NOTICES.md`, issue #1514.
 - **2026-12-26** — **Time zone for agents** also sets the time zone of the times on the pages. Spec `docs/specs/AGENT_TIMEZONE.md`, #1510.

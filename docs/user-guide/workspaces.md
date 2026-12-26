@@ -23,9 +23,10 @@ This page does not cover the settings of one workspace (launch arguments, enviro
 ### Start a workspace
 
 1. Open the drawer and press **New workspace**.
-2. Pick an agent and a folder.
-3. Press **Start a new conversation** (or **Resume last conversation**).
-4. Expect: the terminal opens in that workspace.
+2. Choose a folder, or a favourite, and press **Next**.
+3. Choose the agent and press **Next**.
+4. Choose the conversation and press **Start**.
+5. Expect: the terminal opens in that workspace.
 
 ### Find and open a workspace
 
@@ -69,6 +70,23 @@ This page does not cover the settings of one workspace (launch arguments, enviro
 
 ### Start a workspace
 
+The window **New workspace** has two layouts. The setting **New workspace window** chooses the layout. **Wizard: step by step** is the default and asks one question on each screen. **One page: all choices at once** shows everything together. Both can do the same things.
+
+#### With the wizard
+
+1. Open the drawer and press **New workspace**.
+2. Expect: the window opens on the question **Where do you want to work?** It lists your favourites, five first. **Show all** shows the others.
+3. Tap a favourite. If its workspace is open already, the window closes and that workspace shows. For a folder that is not in the list, press **Another folder**. If you have no favourites, the folder list shows at once. **Folder options** above the list opens the field for a new folder, the order, hidden folders and **Secrets**. See "Choose the folder".
+4. Press **Next**. In the folder list, the button is **Use** and the name of the folder.
+5. **Which agent?** Select an agent and press **Next**. A favourite has chosen its agent for you.
+6. **Which conversation?** Choose **Go on with the last one**, **New conversation**, or one of the **Earlier conversations**. You see only the choices that exist for this agent and this folder.
+7. Press **Start** and the name of the agent.
+8. Expect: the window closes. A row for the workspace appears in the drawer, and the terminal opens.
+
+The arrow at the top left goes back one step and keeps your choices. **Edit favourites** on the first step lets you rename or remove a favourite. **Import bundle…** is on the last step, because a bundle needs a folder and an agent.
+
+#### With one page
+
 1. Open the drawer and press **New workspace**.
 2. Expect: the window **New workspace** opens. It has up to three sections: **Favourites**, **Agent** and **Folder**.
 3. In **Agent**, select a tile. Each tile shows the icon and the name of an installed agent. The tile you select gets a tick. The picker remembers your last choice in this browser.
@@ -76,6 +94,8 @@ This page does not cover the settings of one workspace (launch arguments, enviro
 5. Look at the bar above the footer. It reads **Will start**, the agent, and the last three folders of the path. This is exactly what the buttons will do.
 6. Press **Start a new conversation**, or **Resume last conversation** if it is there. See "Resume or start a new conversation".
 7. Expect: the window closes. A row for the workspace appears in the drawer and becomes the active workspace. The page shows "Starting" and the name of the agent. The terminal opens.
+
+#### In both layouts
 
 The row gets the name of the folder (the name **Root** for the folder `/`). You can rename it later.
 
@@ -125,6 +145,8 @@ The button **Secrets** is next to the hidden-folder button. It opens the folder 
 The **Favourites** section shows only when you have saved a favourite. It is closed by default and shows "N saved". Press the heading to open it. A card shows the agent icon, the name and the folder. Press a card to fill in the agent and the folder. Then press **Resume last conversation** or **Start a new conversation**. A card with the mark **Open** belongs to a workspace that is already open. Press it to go to that workspace. A dimmed card is for an agent that is not installed. A pencil and a cross appear on a card when you point at it. The pencil renames the favourite. The cross removes it. See [Workspace settings and automation](workspace-settings-and-automation.md) to learn how to save a favourite.
 
 ### Resume or start a new conversation
+
+This part tells about the layout **One page**. The wizard asks the same on its last step.
 
 The footer shows one of two sets of buttons.
 
@@ -384,6 +406,7 @@ The layout changes when the page is 480 pixels wide or less.
 | Setting | What it does | Default | When to change it |
 | :-- | :-- | :-- | :-- |
 | **Starting folder** (Settings, Configuration) | The folder where the picker starts when no other folder applies. | `/mnt/user` | Set it to the folder that holds your projects. |
+| **New workspace window** (Settings, Configuration, Workspace tools) | Shows the window as a wizard, step by step, or with all choices on one page. | **Wizard: step by step** | Choose **One page: all choices at once** if you start many workspaces on a large screen. |
 | **Which path a workspace runs on** (Settings, Configuration) | Decides where the agent really runs. With **Automatic**, a workspace on a share that only uses the cache pool runs on the pool path. Other folders keep the share path. The row and the favourites keep showing the `/mnt/user` path. | **Automatic** | Leave it. The other choice, "Pool path when the share is on one pool only", is an older mode with the same safe rule. |
 | **Ask before closing a busy workspace** (Settings, Configuration, Protections) | **Close** asks **{name} is working. Close it anyway?** when the agent is working. | On | Turn it off if you close working agents often and do not want the question. |
 | **Continue after a restart** (Settings, Configuration) | Lets a workspace continue by itself after a restart, upgrade or reload. | On | Turn it off if you want to type the next instruction yourself. |
@@ -445,6 +468,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-12-27** — The window **New workspace** has a second layout, a wizard with one question on each screen. The setting **New workspace window** chooses the layout. Spec `docs/specs/NEW_WORKSPACE_LAYOUTS.md`, issue #1516.
 - **2026-12-26** — The row menu has **Switch to another agent**, a window that lists the installed agents and starts another agent in the same workspace, with the option to let the new agent read the old conversation. Spec `docs/specs/SWITCH_AGENT.md`, issue #976.
 - **2026-12-17** — The menu has **Activity tray notices…** for the messages of one workspace, and **Continue later…** is now **Set a wake-up…**. Specs `docs/specs/NOTICE_TRAY_SETTINGS.md` and `docs/specs/SCHEDULED_CONTINUE.md`, issues #1342 and #1348.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
