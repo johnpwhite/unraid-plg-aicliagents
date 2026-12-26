@@ -41,6 +41,16 @@ This page does not cover the settings of one workspace (launch arguments, enviro
 3. Press **Restart and resume** to confirm.
 4. Expect: the agent starts again and keeps the same conversation.
 
+### Switch a workspace to another agent
+
+1. Open the row menu (**...**).
+2. Press **Switch to another agent**.
+3. Pick the new agent in the list. It shows the agents that you use on this server. Press **Show all agents** for the others. An agent that cannot be used shows the reason below its name.
+4. Leave **Let the new agent read the old conversation** on when the workspace has a conversation. The plugin saves it first.
+5. Edit the first message if you want. The word `{file}` stands for the path of the saved conversation.
+6. Press **Switch to <agent>**. While it works, the button says **Saving the conversation and starting <agent>...**.
+7. Expect: the workspace keeps its id, name, folder and settings, and the new agent starts. The old conversation stays with the old agent.
+
 ### Close a workspace
 
 1. Open the row menu (**...**).
@@ -202,6 +212,7 @@ A side menu opens beside the menu on a wide screen. It opens to the right when t
 | **Agent** | **Continue now** | The agent is running. | Types "continue" into the agent now. See [Workspace settings and automation](workspace-settings-and-automation.md). |
 | **Agent** | **Set a wake-up…** | The agent is running. | Opens a dialog to set the time at which the plugin tells the agent to continue. See [Workspace settings and automation](workspace-settings-and-automation.md). |
 | **Agent** | **Restart and resume…** | The agent is running. | Closes the agent and starts it again in this workspace. The conversation continues. It asks first. |
+| **Agent** | **Switch to another agent…** | Always, but not for a sub-agent or a finished script run. | Closes this agent and starts another one in the same workspace. The new agent can read the old conversation. |
 | **Agent** | **Switch to {version}…**, or **Switch to the installed version…** | The agent runs a version that differs from the installed version. | Restarts the agent on the installed version and resumes the conversation. See "Move a workspace onto the current version". |
 | **Agent** | **Reconnect terminal** | The terminal of the workspace runs an older plugin version. | The agent keeps running. Only this browser connects again. |
 | **Agent** | **Background jobs…**; a count appears only when it is above zero. | Always. | Opens a dialog with this workspace's recent jobs. Read a job log with **Log** or stop an active job with **Stop**. See [Background jobs](background-jobs.md). |
@@ -434,6 +445,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-12-26** — The row menu has **Switch to another agent**, a window that lists the installed agents and starts another agent in the same workspace, with the option to let the new agent read the old conversation. Spec `docs/specs/SWITCH_AGENT.md`, issue #976.
 - **2026-12-17** — The menu has **Activity tray notices…** for the messages of one workspace, and **Continue later…** is now **Set a wake-up…**. Specs `docs/specs/NOTICE_TRAY_SETTINGS.md` and `docs/specs/SCHEDULED_CONTINUE.md`, issues #1342 and #1348.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-14** — Added common tasks, clarified controls and dialogs, and corrected menu names and action words to match the current screen. Spec `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, issue #1350.

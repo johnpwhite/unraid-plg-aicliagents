@@ -338,6 +338,7 @@ See [Settings reference](settings-reference.md).
 <details>
 <summary>Change history</summary>
 
+- **2026-12-26** — After **/clear** or **/new** the chat opens the new conversation by itself. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1515.
 - **2026-12-26** — On a small phone, **Cancel** and **Use this model** always show at the bottom of the model window. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1511.
 - **2026-12-26** — Times show in the time zone of the setting **Time zone for agents**, with your own time behind them when your device is in another time zone. Spec `docs/specs/AGENT_TIMEZONE.md`, issue #1510.
 - **2026-12-26** — While a command runs, the grey line stays short and names only the kind of work. Spec `docs/specs/WEB_CHAT_FULL_ACTIVITY.md`, issue #1508.
