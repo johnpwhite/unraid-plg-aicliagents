@@ -175,6 +175,9 @@ class TerminalHandler {
         $message = (string)($_REQUEST['message'] ?? '');
         $source = (string)($_REQUEST['source'] ?? 'user');
         $reason = (string)($_REQUEST['reason'] ?? '');
+        // #1513: the server reads every terminal and plans the Continue after a usage limit. A page that was loaded before this version
+        // still sends its own plan, which can be a day late. It gets a plain yes, so it does not ask again, and nothing is planned.
+        if ($source === 'quota-detect') return ['status' => 'ok', 'plannedBy' => 'server'];
         $r = \AICliAgents\Services\AdminService::setScheduledContinue((string)$id, $at, $repeat, $message, $source, $reason);
         if (isset($r['error'])) return ['status' => 'error', 'message' => (string)$r['error']];
         // The Drawer used to confirm with a page-corner popup. The Activity tray is

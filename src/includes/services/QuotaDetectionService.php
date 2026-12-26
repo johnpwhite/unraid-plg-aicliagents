@@ -418,18 +418,24 @@ final class QuotaDetectionService
                 $sessionOnly[$sid] = $detected;
                 continue;
             }
-            if (!isset($detectionsByAgent[$agentId])) $detectionsByAgent[$agentId] = $detected;
+            // #1513: the account of one agent has one limit. The latest reset counts: an old message that is still on one screen must not
+            // hide a new limit on another screen.
+            if ((int)($detected['at'] ?? 0) > (int)($detectionsByAgent[$agentId]['at'] ?? -1)) $detectionsByAgent[$agentId] = $detected;
         }
 
         // The quota is usable again when no session of the agent shows the limit message any more:
         // every pending `quota-detect` schedule of a session we could read is then stale, and a
         // typed Continue would land in a working agent (Forgejo #459). A session that cannot be
         // read keeps its schedule, and an operator or transient-error schedule is never touched.
+        // #1513: the same holds when every message that is still on a screen has a reset time that has passed. A planned Continue in the
+        // future then belongs to no limit (a page once planned it for the next day), and it would hold every new workspace of the agent.
         foreach ($byAgent as $agentId => $sids) {
-            if (isset($detectionsByAgent[$agentId])) continue;
+            $passed = isset($detectionsByAgent[$agentId]) && (int)($detectionsByAgent[$agentId]['at'] ?? 0) <= $now;
+            if (isset($detectionsByAgent[$agentId]) && !$passed) continue;
             foreach ($sids as $sid) {
-                if (empty($captured[$sid]) || isset($result['detections'][$sid]) || isset($sessionOnly[$sid])) continue;
+                if (empty($captured[$sid]) || isset($sessionOnly[$sid]) || (!$passed && isset($result['detections'][$sid]))) continue;
                 $entry = $existing($sid);
+                if ($passed && is_array($entry) && (int)($entry['at'] ?? 0) <= $now) continue; // Due now: the Continue goes in at this tick.
                 if (is_array($entry) && ($entry['source'] ?? '') === 'quota-detect') {
                     $clear($sid);
                     $result['cleared']++;
