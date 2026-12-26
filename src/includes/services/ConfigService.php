@@ -657,6 +657,20 @@ class ConfigService {
     }
 
     /**
+     * The same settings with a known layout. Its own function, because one more branch in normaliseTypedValues() makes
+     * PHPStan follow twice as many array shapes, and its workers then reach their memory limit.
+     *
+     * @param array<string,mixed> $values
+     * @return array<string,mixed>
+     */
+    private static function withKnownNewWorkspaceLayout(array $values): array {
+        if (array_key_exists('new_workspace_layout', $values)) {
+            $values['new_workspace_layout'] = self::normaliseNewWorkspaceLayout($values['new_workspace_layout']);
+        }
+        return $values;
+    }
+
+    /**
      * Raise only the shipped spawn defaults. A stored value that differs from
      * the old default belongs to the person and stays unchanged.
      *
@@ -939,9 +953,7 @@ class ConfigService {
         if (array_key_exists('stay_login_days', $newConfig)) {
             $newConfig['stay_login_days'] = StayLoginService::normaliseDays($newConfig['stay_login_days']);
         }
-        if (array_key_exists('new_workspace_layout', $newConfig)) {
-            $newConfig['new_workspace_layout'] = self::normaliseNewWorkspaceLayout($newConfig['new_workspace_layout']);
-        }
+        $newConfig = self::withKnownNewWorkspaceLayout($newConfig);
         if (array_key_exists('chat_theme', $newConfig)) {
             $newConfig['chat_theme'] = ChatThemesService::normaliseChoice(is_array($newConfig['chat_theme']) ? '' : (string)$newConfig['chat_theme']);
         }
