@@ -21,12 +21,19 @@ final class ConversationExportService
 
     /** @var (callable(string, ?string): array<string,mixed>)|null Test seam: fn(workspaceId, cursor) gives one page of the reader. */
     public static $reader = null;
+    /** Test seams: the real reader with the bindings and the store of a test. */
+    public static ?WebChatService $chat = null;
+    public static ?WorkspaceBindingService $bindings = null;
 
     /** @return array<string,mixed> */
     private static function page(string $workspaceId, ?string $cursor): array
     {
         if (self::$reader !== null) return (self::$reader)($workspaceId, $cursor);
-        return (new WebChatService())->read($workspaceId, $workspaceId, null, null, null, $cursor);
+        // The chat reader answers only a request that names the conversation, its revision and the run of the agent.
+        $b = (self::$bindings ?? new WorkspaceBindingService())->read($workspaceId, $workspaceId);
+        $bound = ($b['status'] ?? '') === 'ok' && ($b['state'] ?? '') === 'bound';
+        return (self::$chat ?? new WebChatService())->read($workspaceId, $workspaceId, $bound ? (string)$b['conversationId'] : null,
+            $bound ? (int)$b['bindingRevision'] : null, $bound && isset($b['runtimeEpoch']) ? (int)$b['runtimeEpoch'] : null, $cursor);
     }
 
     /**

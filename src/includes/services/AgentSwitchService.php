@@ -96,17 +96,21 @@ final class AgentSwitchService
         $path = (string)($record['path'] ?? '');
         $old = (string)($record['agentId'] ?? '');
         $targets = [];
+        $used = array_column(array_filter(ConfigService::getWorkspaces()['sessions'] ?? [], 'is_array'), 'agentId');
         foreach (array_keys(AgentRegistry::getRegistry()) as $agentId) {
             $agentId = (string)$agentId;
             if ($agentId === $old) continue;
             $no = self::targetRefusal($record, $agentId);
+            $last = $no === null && self::lastConversation($path, $agentId, $id) !== '';
             $targets[] = [
                 'agentId' => $agentId, 'name' => self::agentName($agentId), 'available' => $no === null, 'reason' => $no['message'] ?? '',
-                'hasConversation' => $no === null && self::lastConversation($path, $agentId, $id) !== '',
+                'hasConversation' => $last,
+                // The window shows these at once. The other agents come after "Show all agents".
+                'common' => $last || ($no === null && in_array($agentId, $used, true)),
             ];
         }
-        // The agents that work come first. Within each group the order of the store stays.
-        usort($targets, static fn(array $a, array $b): int => (int)$b['available'] <=> (int)$a['available']);
+        // First the agents with a conversation here, then the ones that a workspace uses, then the rest. Within each group the order of the store stays.
+        usort($targets, static fn(array $a, array $b): int => [$b['available'], $b['hasConversation'], $b['common']] <=> [$a['available'], $a['hasConversation'], $a['common']]);
         $reason = ConversationExportService::unavailableReason($id);
         return [
             'status' => 'ok', 'workspaceId' => $id,
