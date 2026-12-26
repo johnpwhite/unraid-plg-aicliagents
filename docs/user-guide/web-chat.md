@@ -38,7 +38,7 @@ The parts of the page, from the top:
   - The pictures that the agent read or made are in one group below the activity line, in the order of the work. You do not need to open the line to see them.
   - A group of pictures shows one, two, three or four pictures. When there are more than four, the fourth picture has "+2" (or the number that is left) on it.
   - **Show earlier messages** at the top loads older messages.
-  - Under the last reply of each turn are **Copy reply**, **Listen to reply** and, when the record has a duration, the turn time. Select the time to see the model, effort, token count and context use.
+  - Under the last reply of each turn are **Copy reply**, **Listen to reply** and, when the record has a duration, the turn time. Select the time to see the model, the effort and the number of tokens.
   - When the model context size is known, a ring before **More** shows how much of it the conversation uses. Select the ring to open Details, tab **Usage**. At 80 % full, a notice above the message box offers to put **/compact** in the box. It does not send the command.
   - The **live line** is the last item. It shows the state of the agent.
 - **Round arrow**: **Go to the end** shows above the message box when you scroll up. A small dot on the arrow means that new messages came in.
