@@ -32,6 +32,19 @@
         document.body.style.setProperty('overflow', 'hidden', 'important');
     }
 
+    // iOS moves the page up to show a field above the keyboard, and leaves it there when the keyboard closes (#1518). The page is
+    // locked, so a person cannot pull it back, and the Unraid menu stays out of view. The page behind therefore goes back to the top.
+    // iOS can move it a moment later, so there is a second look. While the keyboard is open the page stays where iOS put it.
+    function pageToTop() {
+        if (keyboardOpen) return;
+        if (window.scrollY) window.scrollTo(0, 0);
+        if (document.body.scrollTop) document.body.scrollTop = 0;
+    }
+    function pageToTopTwice() {
+        pageToTop();
+        setTimeout(pageToTop, 350);
+    }
+
     let resizeTimer;
     let rootSized = false;
     let measuredWidth = 0;
@@ -61,6 +74,7 @@
             // In full screen the pin comes back at once (below): only a keyboard-only pin counts as a change here.
             const wasPinned = !!savedInline && !fullScreenOn;
             if (savedInline) unpin(el);
+            pageToTop();
             const available = window.innerHeight - el.getBoundingClientRect().top - 24;
             const height = Math.max(400, Math.floor(available));
             // Tell the page only about a real change (#736): a resize event that changes
@@ -230,6 +244,7 @@
             keyboardOpen = false;
             // Full screen keeps the pin: only the keyboard reason ends here.
             if (fullScreenOn) { applyFullPin(el); } else { unpin(el); }
+            pageToTopTwice();
             logKeyboard('closed', vv, el);
             notifyResize();
         } else if (fullScreenOn) {
@@ -254,7 +269,7 @@
             } else {
                 fullGeometry = '';
                 if (keyboardOpen && window.visualViewport) { pinToVisualViewport(el, window.visualViewport); }
-                else { unpin(el); }
+                else { unpin(el); pageToTopTwice(); }
             }
             notifyResize();
         }
@@ -296,7 +311,8 @@
             // the geometry is the same.
             if (touchViewport) setInterval(onVisualViewportResize, 300);
         }
-        [100, 500, 2000].forEach(function(ms) { setTimeout(resizeRoot, ms); });
+        // A reload can put the old position of the page back after the first measure (#1518).
+        [100, 500, 2000].forEach(function(ms) { setTimeout(function() { pageToTop(); resizeRoot(); }, ms); });
         suppressScroll();
     });
 })();
