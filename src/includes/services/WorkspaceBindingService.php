@@ -17,6 +17,8 @@ final class WorkspaceBindingService
     /** @var Closure(string,string,string):(?bool) */
     private Closure $conversationExistsLookup;
     private Closure $liveLinkCapture;
+    /** @var Closure(string,string,string,string,int):bool */
+    private Closure $newConversationFollow;
 
     /** #1383: agents whose own files name the live conversation of a folder (TerminalHandler::discoverLatestSessionId). */
     public const LIVE_LINK_AGENTS = ['claude-code', 'codex-cli', 'opencode2'];
@@ -30,8 +32,15 @@ final class WorkspaceBindingService
         ?callable $bindingLookup = null,
         ?callable $runtimeEpochLookup = null,
         ?callable $conversationExistsLookup = null,
-        ?callable $liveLinkCapture = null
+        ?callable $liveLinkCapture = null,
+        ?callable $newConversationFollow = null
     ) {
+        // A test that replaces the record of the workspace reads no real store.
+        $this->newConversationFollow = $newConversationFollow !== null
+            ? Closure::fromCallable($newConversationFollow)
+            : ($bindingLookup !== null ? static fn(): bool => false
+                : static fn(string $id, string $agent, string $path, string $conversation, int $since): bool =>
+                    ConfigService::followNewConversation($id, $agent, $path, $conversation, $since));
         $this->workspaceLookup = $workspaceLookup !== null
             ? Closure::fromCallable($workspaceLookup)
             : static fn(string $id): ?array => self::findWorkspace($id);
@@ -87,6 +96,13 @@ final class WorkspaceBindingService
         if ($binding === null && in_array($agentId, self::LIVE_LINK_AGENTS, true)) {
             $since = ($this->runtimeEpochLookup)($routeWorkspaceId, $agentId);
             if ($since !== null && ($this->liveLinkCapture)($routeWorkspaceId, $agentId, $path, $since)) {
+                $binding = $this->ownBinding($routeWorkspaceId, $agentId);
+            }
+        }
+        // #1515: /clear and /new open a new conversation while the agent runs. The link moves with it.
+        if (is_array($binding) && trim((string)($binding['chat_id'] ?? '')) !== '' && in_array($agentId, self::LIVE_LINK_AGENTS, true)) {
+            $since = ($this->runtimeEpochLookup)($routeWorkspaceId, $agentId);
+            if ($since !== null && ($this->newConversationFollow)($routeWorkspaceId, $agentId, $path, trim((string)$binding['chat_id']), $since)) {
                 $binding = $this->ownBinding($routeWorkspaceId, $agentId);
             }
         }

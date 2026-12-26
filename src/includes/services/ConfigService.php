@@ -3734,6 +3734,49 @@ class ConfigService {
         return self::saveDiskFallbackResumeId($path, $agentId, $chatId, $sessionId);
     }
 
+    /** A command of a person that ends the conversation and opens an empty one, in Claude Code, Codex and OpenCode 2. */
+    public const NEW_CONVERSATION_COMMAND = '~^/(?:clear|new)\s*$~iD';
+
+    private static function clearedMarkPath(string $sessionId): string {
+        return self::getUserStatePath() . '/resumes/.cleared-' . preg_replace('/[^A-Za-z0-9_-]/', '', $sessionId) . '.json';
+    }
+
+    /** #1515: a person sent /clear or /new from the chat while this conversation was linked. */
+    public static function markConversationCleared(string $sessionId, string $conversationId, ?int $now = null): bool {
+        if (preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId) !== 1 || $conversationId === '') return false;
+        return AtomicWriteService::writeJson(self::clearedMarkPath($sessionId), ['chat_id' => $conversationId, 'at' => $now ?? time()]);
+    }
+
+    /** #1515: when a person cleared this conversation, or 0. A mark of another conversation does not count. */
+    public static function conversationClearedAt(string $sessionId, string $conversationId): int {
+        $file = self::clearedMarkPath($sessionId);
+        $mark = $conversationId !== '' && is_file($file) ? json_decode((string)@file_get_contents($file), true) : null;
+        return is_array($mark) && (string)($mark['chat_id'] ?? '') === $conversationId ? (int)($mark['at'] ?? 0) : 0;
+    }
+
+    /**
+     * #1515: a running workspace follows its own new conversation (/clear, /new). True when the link moved.
+     * - After the command from the chat: the newest conversation of the folder that was written since then, for each agent with a live link.
+     * - Without it (typed in the terminal): only OpenCode 2, whose store tells a new conversation from a child and says that the old one is idle.
+     * A folder that another open workspace of the agent shares never moves (saveDiskFallbackResumeId). One look in 5 seconds is enough.
+     */
+    public static function followNewConversation(string $sessionId, string $agentId, string $path, string $conversationId, int $since): bool {
+        if (preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId) !== 1 || $path === '' || $conversationId === '' || $since <= 0) return false;
+        $cleared = self::conversationClearedAt($sessionId, $conversationId);
+        if ($cleared === 0 && $agentId !== 'opencode2') return false;
+        $stamp = self::getUserStatePath() . "/resumes/.follow-$sessionId";
+        $last = @filemtime($stamp);
+        if ($last !== false && time() - $last < 5) return false;
+        @touch($stamp);
+        $next = $cleared > 0
+            ? \AICliAgents\Handlers\TerminalHandler::discoverLatestSessionId($agentId, $path, null, max($since, $cleared))
+            : TerminalService::opencode2NewerConversation(null, $path, $conversationId, $since);
+        if ($next === null || $next === '' || $next === $conversationId) return false;
+        if (!self::saveDiskFallbackResumeId($path, $agentId, $next, $sessionId)) return false;
+        @unlink(self::clearedMarkPath($sessionId));
+        return true;
+    }
+
     /**
      * #1486: the start opens a conversation again. When the link of the workspace names another agent, or there is none, that
      * conversation becomes the link, so the chat works at once after a change of the agent. A link of the same agent is not touched.
@@ -3769,6 +3812,7 @@ class ConfigService {
         if ($sid !== '' && !SessionLaunchLock::acquire($sid, SessionLaunchLock::START_WAIT_SECONDS)) return false;
         try {
             if ($sid !== '') @unlink(self::getSessionResumeFilePath($sid));
+            if ($sid !== '') @unlink(self::clearedMarkPath($sid));
             $file    = self::getResumeFilePath($path, $agentId);
             $pointer = self::readResumeJson($file);
             if ($pointer === null) return true;

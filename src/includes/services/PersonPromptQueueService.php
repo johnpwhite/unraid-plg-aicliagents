@@ -225,6 +225,11 @@ final class PersonPromptQueueService
         // The goal goes to the agent as the parser reads it ("/goal clear" for "/Goal Clear"). The goal text itself is not changed.
         $text = ChatGoalCommand::sentText($text, (string)$binding['agent']);
 
+        // #1515: from here on the chat looks for the new conversation, and the next message goes to the terminal that shows it.
+        if (preg_match(ConfigService::NEW_CONVERSATION_COMMAND, $text) === 1) {
+            ConfigService::markConversationCleared((string)$binding['workspaceId'], (string)$binding['conversationId']);
+        }
+
         // The files of this message are tied to it before it goes into the queue. The same request id gets the same files again.
         $sentFiles = [];
         $freshClaim = false;

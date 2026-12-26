@@ -122,6 +122,8 @@ final class Opencode2ChatChannel implements ChatChannel
         // ChatCommandPolicy::isCommand() also sees a command behind a leading space or an invisible character.
         if (($item['kind'] ?? '') === 'command' || ChatCommandPolicy::isCommand($text)) return ['supported' => false];
         if ($text === '' || $folder === '' || preg_match(self::ID_RE, $session) !== 1) return ['supported' => false];
+        // #1515: after /clear the terminal shows a new, empty conversation. The message is typed there; the old conversation does not get it.
+        if (ConfigService::conversationClearedAt($ws, $session) > 0) return ['supported' => false];
         $server = Opencode2ServerClient::find($ws);
         if ($server === null) return ['supported' => false];
         // WEB_CHAT_SEND_WHILE_WORKING.md: the server itself says whether it has the route and both delivery values. No flag file.

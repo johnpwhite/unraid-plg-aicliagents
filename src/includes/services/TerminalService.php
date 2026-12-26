@@ -1904,6 +1904,38 @@ class TerminalService {
     }
 
     /**
+     * #1515: the conversation that a running OpenCode 2 workspace opened after $conversationId, or null. It is a top-level session of the same
+     * folder, made after the linked one and after the run started, and the linked one does not work any more. A schema that lacks a column gives null.
+     */
+    public static function opencode2NewerConversation(?string $home, string $path, string $conversationId, int $since): ?string {
+        $home ??= UtilityService::getWorkDir((ConfigService::getConfig()['user'] ?? 'root') ?: 'root') . '/home';
+        $file = "$home/.local/share/opencode2-xdg/data/opencode/opencode.db";
+        $dir = rtrim($path, '/');
+        if ($dir === '' || !is_file($file) || !class_exists('SQLite3')) return null;
+        try {
+            $db = new \SQLite3($file, SQLITE3_OPEN_READONLY);
+        } catch (\Throwable) { return null; }
+        $db->busyTimeout(500);
+        $dirs = self::opencodeFolderForms($dir);
+        $in = implode(',', array_map(static fn(int $i): string => ":d$i,:e$i", array_keys($dirs)));
+        $q = @$db->prepare("SELECT n.id FROM session_v2 n JOIN session_v2 o ON o.id = :old
+            WHERE n.directory IN ($in) AND (n.parent_id IS NULL OR n.parent_id = '') AND n.time_archived IS NULL
+              AND n.time_created > o.time_created AND n.time_created >= :since AND COALESCE(o.time_idle, 0) >= COALESCE(o.time_busy, 0)
+            ORDER BY n.time_created DESC LIMIT 1");
+        $id = null;
+        if ($q !== false) {
+            $q->bindValue(':old', $conversationId, SQLITE3_TEXT);
+            $q->bindValue(':since', $since * 1000, SQLITE3_INTEGER);
+            foreach ($dirs as $i => $d) { $q->bindValue(":d$i", $d, SQLITE3_TEXT); $q->bindValue(":e$i", $d . '/', SQLITE3_TEXT); }
+            $rows = @$q->execute();
+            $row = $rows === false ? false : $rows->fetchArray(SQLITE3_NUM);
+            if (is_array($row) && preg_match('/^ses_[A-Za-z0-9_-]+$/D', (string)$row[0]) === 1) $id = (string)$row[0];
+        }
+        $db->close();
+        return $id;
+    }
+
+    /**
      * Kilo Code's newest resumable session FOR THIS WORKSPACE (#147).
      *
      * Kilo is an OpenCode fork: its `.local/share/kilo/kilo.db` has the SAME
