@@ -104,6 +104,11 @@ if [ -n "$(_matching_pids "$SUPERVISOR_PATTERN")" ]; then
     exit 1
 fi
 
+# STAY_LOGGED_IN.md (#1506): nothing ends these logins after the plugin is gone, so they end now.
+if [ -f "$EMHTTP_DEST/src/scripts/supervisor/stay-login.php" ]; then
+    timeout 30 php -d display_errors=0 "$EMHTTP_DEST/src/scripts/supervisor/stay-login.php" --all >/dev/null 2>&1 || true
+fi
+
 log_status "Removing residual runtime files..."
 rm -f "$RUN_DIR"/aicliterm-*.sock "$RUN_DIR"/aicliterm/aicliterm-*.sock
 # #1434: the links of the /logterminal/ route (Unraid 7.4.2). Remove only a root-owned link that points at one of our ttyd sockets.

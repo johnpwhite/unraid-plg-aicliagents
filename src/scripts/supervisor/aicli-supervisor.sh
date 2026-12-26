@@ -4958,6 +4958,25 @@ _background_jobs_tick() {
     ) || true
 }
 
+# STAY_LOGGED_IN.md (#1506): end stay-logged-in logins whose time is over. Runs at most once a minute, and only when the list file exists.
+_STAY_LOGIN_LAST=0
+_stay_login_tick() {
+    [ "$(command -v php)" ] || return 0
+    local now; now=$(date +%s)
+    [ $(( now - _STAY_LOGIN_LAST )) -ge 60 ] || return 0
+    local list="/tmp/unraid-aicliagents/stay-login.json"
+    [ -f "$list" ] || return 0
+    _STAY_LOGIN_LAST="$now"
+    local worker="/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/supervisor/stay-login.php"
+    [ -f "$worker" ] || return 0
+    (
+        if [ -n "${SUP_LOCK_FD:-}" ]; then
+            exec {SUP_LOCK_FD}>&-
+        fi
+        timeout 30 php -d display_errors=0 "$worker" >/dev/null 2>&1
+    ) || true
+}
+
 # SCHEDULED_CONTINUE.md / Forgejo #288: inspect every running terminal for a
 # verified provider quota message, not only the browser's selected workspace.
 # The PHP service has its own last-poll guard as well, so a duplicate wake or a
@@ -5342,6 +5361,7 @@ _work_tick() {
     _quota_detect_tick
     _spawn_sweep_tick
     _background_jobs_tick
+    _stay_login_tick
     _codex_remote_selfcheck_tick
 
     # Step 1d2: #392 — keep the system log on flash (acts every 300 s).

@@ -342,6 +342,7 @@ if (isset($_GET['action'])) {
                    ?? \AICliAgents\Handlers\VoiceHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\FavouritesHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\HistoryHandler::handle($action, $id)
+                   ?? \AICliAgents\Handlers\StayLoginHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\BootSpaceHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\BootArchiveHandler::handle($action, $id)
                    ?? \AICliAgents\Handlers\AutoContinueHandler::handle($action, $id)

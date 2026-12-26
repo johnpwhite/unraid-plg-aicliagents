@@ -289,6 +289,8 @@ class ConfigService {
             'chat_send_mode'                       => 'now',
             // WEB_CHAT_THEMES.md (#1500): Follow Unraid until a person chooses a palette.
             'chat_theme'                           => 'unraid',
+            // STAY_LOGGED_IN.md (#1506): days that a device can stay logged in: 0 (Off), 1, 7 or 30. Only a person changes it.
+            'stay_login_days'                      => '7',
             // WEB_CHAT_SEND_WHILE_WORKING.md R9-R12: a Relay notice goes to a working agent at once ('now') or waits until it is ready ('wait').
             'relay_send_mode'                      => 'now',
             'chat_confirm_commands'                => '1',
@@ -924,6 +926,9 @@ class ConfigService {
         if (array_key_exists('chat_send_mode', $newConfig)) {
             $newConfig['chat_send_mode'] = (!is_array($newConfig['chat_send_mode']) && strtolower(trim((string)$newConfig['chat_send_mode'])) === 'now') ? 'now' : 'wait';
         }
+        if (array_key_exists('stay_login_days', $newConfig)) {
+            $newConfig['stay_login_days'] = StayLoginService::normaliseDays($newConfig['stay_login_days']);
+        }
         if (array_key_exists('chat_theme', $newConfig)) {
             $newConfig['chat_theme'] = ChatThemesService::normaliseChoice(is_array($newConfig['chat_theme']) ? '' : (string)$newConfig['chat_theme']);
         }
@@ -1415,6 +1420,8 @@ class ConfigService {
         // ACTIVITY_TRAY.md (2026-11-16, #999): every save path ends here, so this is the one place that records a change
         // of a protection or limit (Activity tray and event ledger). An unchanged value or an unlisted key writes nothing.
         ProtectionChangeRecorder::record($configBefore, $config);
+        // STAY_LOGGED_IN.md (#1506): a shorter time and Off count at once for the devices on the list.
+        if ((string)($configBefore['stay_login_days'] ?? '') !== (string)($config['stay_login_days'] ?? '')) StayLoginService::sweep((int)($config['stay_login_days'] ?? 0));
 
         if ($notify) {
             if (empty($changedKeys)) {

@@ -239,6 +239,8 @@ final class ProtectionChangeRecorder {
         'welcome_guide_enabled'         => 'Welcome guide',
         // SECRET_REQUEST.md (#1284).
         'secret_request_enabled'         => 'Agents asking for secrets',
+        // STAY_LOGGED_IN.md (#1506).
+        'stay_login_days'                => 'Stay logged in',
     ];
 
     /**

@@ -86,6 +86,8 @@ class ValidationService {
         'get_workspaces', 'get_workspace_protections', 'get_workspace_overrides', 'get_chat_theme', 'get_move_targets', 'get_env', 'list_dir', 'check_path', 'get_upload_limits', 'debug',
         // Voice.
         'get_voice_settings', 'list_voices', 'voice_stt_health', 'voicemail_list', 'check_voice_engine', 'voice_engine_status',
+        // Stay logged in.
+        'stay_login_state',
     ];
 
     /** True when the action may be sent as GET (it changes nothing). */
