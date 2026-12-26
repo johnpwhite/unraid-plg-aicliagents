@@ -146,6 +146,8 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('agent-timezone')?>
                         </dd>
 
+                        <?php /* STAY_LOGGED_IN.md (#1506): the card part, after "Time zone for agents". */ require __DIR__ . '/StayLoginCard.php'; ?>
+
                         <!-- WORKSPACE_UPLOAD_MULTI_CHUNKED.md R3: the setting is stored in bytes
                              (upload_max_bytes) but shown and edited here in MB. The visible field
                              has no name attribute, so the form never submits it directly; onchange

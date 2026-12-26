@@ -78,6 +78,12 @@ HTML,
     'agent-timezone' => <<<'HTML'
 <p>The time zone that every agent and every command of an agent uses. The pages of the plugin show their times in it too. If your device is in another time zone, your own time stands behind it. The plugin sets the TZ variable for each agent when it starts. The default follows the time zone of Unraid, so a later change in Unraid applies at the next start of an agent. Choose a zone name to use another zone for all agents. A running agent keeps its zone until it restarts. If you set a TZ variable in the environment variables of an agent or of a workspace, that value wins.</p>
 HTML,
+    'stay-login' => <<<'HTML'
+<p>A device on which you turn this on stays logged in to Unraid for this time. A person who holds your unlocked device can open Unraid with full rights during this time.</p>
+HTML,
+    'stay-login-device' => <<<'HTML'
+<p>This counts only for the browser that you use now. The time starts when you turn it on, and again at each login. Using the page does not make it longer. Log out in Unraid ends it at once. A restart of the server ends it too.</p>
+HTML,
     'upload-max' => <<<'HTML'
 <p>The largest file you can drop or paste into a workspace. 0 means no limit.</p>
 HTML,

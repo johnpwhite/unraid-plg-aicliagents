@@ -63,6 +63,7 @@ require_once "$ui_path/ManagerHubTab.php";
 require_once "$ui_path/ManagerRelayTab.php";
 require_once "$ui_path/ManagerLogTab.php";
 require_once "$ui_path/ServerTimeState.php"; // AGENT_TIMEZONE.md, times on the page (#1510)
+require_once "$ui_path/StayLoginScript.php"; // STAY_LOGGED_IN.md (#1506)
 require_once "$ui_path/ManagerGlobalState.php";
 // EVENT_STREAM_MULTIPLEX.md R1: the page's ONE live-update connection. Must load
 // before every script below that consumes it (Relay, storage, store, tray, voice).
