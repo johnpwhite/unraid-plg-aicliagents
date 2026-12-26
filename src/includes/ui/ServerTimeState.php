@@ -28,6 +28,6 @@ window.aicliServerTime = function (value, options) {
     if (here === there || !(o.timeStyle || o.hour)) return server;
     var sameDay = here.split(',')[0] === there.split(',')[0];
     return server + (zone ? ' ' + zone : '') + ' (' + d.toLocaleString([], sameDay
-        ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + ' your time)';
+        ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + ' your time)';
 };
 </script>
