@@ -4964,7 +4964,7 @@ _stay_login_tick() {
     [ "$(command -v php)" ] || return 0
     local now; now=$(date +%s)
     [ $(( now - _STAY_LOGIN_LAST )) -ge 60 ] || return 0
-    local list="/tmp/unraid-aicliagents/stay-login.json"
+    local list="${AICLI_STATE_ROOT:-$STATUS_DIR}/stay-login.json"
     [ -f "$list" ] || return 0
     _STAY_LOGIN_LAST="$now"
     local worker="/usr/local/emhttp/plugins/unraid-aicliagents/src/scripts/supervisor/stay-login.php"
