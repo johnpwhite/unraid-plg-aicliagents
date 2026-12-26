@@ -294,7 +294,7 @@ function homeJobRemaining(job, dirtyMb) {
 function aicliGraduatedDate(epochSeconds) {
     var d = new Date(Number(epochSeconds) * 1000);
     if (!isFinite(d.getTime())) return '';
-    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: (typeof window !== 'undefined' && window.aicli_timezone) || undefined });
 }
 function aicliGraduatedStripHtml(user, h, job) {
     var g = h && h.graduated;
@@ -2174,7 +2174,7 @@ function aicliFmtSchedule(s) {
     return '';
 }
 
-function aicliFmtBackupWhen(at) { return at ? new Date(at).toLocaleString() : 'unknown time'; }
+function aicliFmtBackupWhen(at) { return at ? aicliServerTime(at) : 'unknown time'; }
 
 // HOME_BACKUP.md 2026-09-29: a warm backup is complete even when the running
 // sessions changed files during it; say how many.
@@ -2699,7 +2699,7 @@ function aicliRenderSnapshots(user, snaps) {
     if (snaps.length === 0) { box.html('<div style="font-size:10px; opacity:.6;">No snapshots yet.</div>'); return; }
     var html = '';
     $.each(snaps, function(i, s) {
-        var when = s.at ? new Date(s.at).toLocaleString() : 'unknown time';
+        var when = s.at ? aicliServerTime(s.at) : 'unknown time';
         var size = (typeof s.bytes === 'number') ? (s.bytes / 1048576).toFixed(1) + ' MB' : '';
         var files = (typeof s.files === 'number') ? (s.files + ' files') : '';
         var mode = s.warm ? 'warm' : 'cold';
@@ -2791,7 +2791,7 @@ function aicliRefreshRestoreStatus(user) {
             // StorageHandler::restoreStatusFor(): {ok, at, snapshot, mode,
             // safety_snapshot_path, cause}.
             var lr = r.last_restore;
-            var when = lr.at ? new Date(lr.at).toLocaleString() : 'unknown time';
+            var when = lr.at ? aicliServerTime(lr.at) : 'unknown time';
             var from = lr.snapshot ? (' from ' + escapeHtml(lr.snapshot)) : '';
             var mode = lr.mode ? (' (' + escapeHtml(lr.mode) + ')') : '';
             if (lr.ok) {

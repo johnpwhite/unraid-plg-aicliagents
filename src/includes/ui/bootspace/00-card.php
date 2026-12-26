@@ -47,6 +47,7 @@
     // Pure: "14:05" from an epoch in seconds.
     function clock(epoch) {
         var d = new Date((Number(epoch) || 0) * 1000);
+        if (typeof window !== 'undefined' && typeof window.aicliServerTime === 'function') return window.aicliServerTime(d, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
         function p(n) { return (n < 10 ? '0' : '') + n; }
         return p(d.getHours()) + ':' + p(d.getMinutes());
     }

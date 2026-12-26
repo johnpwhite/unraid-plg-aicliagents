@@ -1310,13 +1310,13 @@
             + ' · ' + (s.dirty ? (s.dirty + ' uncommitted change' + (s.dirty === 1 ? '' : 's')) : 'working tree clean')
             + ' · auto-commit ' + (s.autocommit ? 'on (30 s debounce)' : 'off')
             + (s.pending ? ' · changes pending commit' : '');
-        if (s.lastCommit) line += ' · last: ' + new Date(s.lastCommit.ts * 1000).toLocaleString();
+        if (s.lastCommit) line += ' · last: ' + aicliServerTime(s.lastCommit.ts * 1000);
         // R-14 (#211): a failing auto-commit used to be invisible — the card read
         // "Backup enabled" for ten days while nothing was saved. Lead with the fault.
         var sl = document.getElementById('hub-git-statusline');
         if (s.healthy === false) {
             var err = (s.lastError && s.lastError.message) ? s.lastError.message : 'the last commit failed';
-            var when = (s.lastError && s.lastError.ts) ? new Date(s.lastError.ts * 1000).toLocaleString() : '';
+            var when = (s.lastError && s.lastError.ts) ? aicliServerTime(s.lastError.ts * 1000) : '';
             sl.textContent = 'Backup is NOT saving — ' + err + (when ? ' (' + when + ')' : '') + ' · ' + line;
             sl.style.color = '#e0493b';
         } else {
@@ -1344,7 +1344,7 @@
             sum.style.cssText = 'cursor:pointer; display:flex; align-items:center; gap:8px; font-size:11px;';
             sum.className = 'hub-git-sum';
             sum.appendChild(el('span', 'font-family:monospace; opacity:0.6;', c.short));
-            sum.appendChild(el('span', 'opacity:0.55; font-size:10px;', new Date(c.ts * 1000).toLocaleString()));
+            sum.appendChild(el('span', 'opacity:0.55; font-size:10px;', aicliServerTime(c.ts * 1000)));
             sum.appendChild(el('span', 'flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;', c.subject));
             det.appendChild(sum);
             var files = el('div', 'margin-top:4px; display:flex; flex-direction:column; gap:2px;');

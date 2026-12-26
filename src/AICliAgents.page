@@ -94,6 +94,7 @@ require_once "$ui_path/EventStream.php";
 <script src="/plugins/unraid-aicliagents/assets/ui/voice.js?v=<?= htmlspecialchars($voice_ver) ?>"></script>
 
 <?php
+require_once "$ui_path/ServerTimeState.php";
 require_once "$ui_path/TerminalGlobalState.php";
 require_once "$ui_path/TerminalUploadScripts.php";
 require_once "$ui_path/TerminalScripts.php";

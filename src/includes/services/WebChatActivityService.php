@@ -488,7 +488,7 @@ final class WebChatActivityService
         if (!is_int($resetAt) || $resetAt <= 0) {
             return 'Usage limit reached';
         }
-        return 'Usage limit (resets ' . date('H:i T', $resetAt) . ')';
+        return 'Usage limit (resets ' . (new \DateTimeImmutable('@' . $resetAt))->setTimezone(new \DateTimeZone(TimezoneService::effective()))->format('H:i T') . ')';
     }
 
     private static function isStoppedReason(string $reason): bool

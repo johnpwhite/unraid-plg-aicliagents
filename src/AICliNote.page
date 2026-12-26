@@ -35,6 +35,7 @@ $csrf_token = $var['csrf_token'] ?? '';
 window.csrf_token = <?= json_encode($csrf_token) ?> || (typeof csrf_token !== 'undefined' ? csrf_token : '');
 window.aicli_version = <?= json_encode($version) ?>;
 </script>
+<?php require_once AICLI_GEN_SRC . '/includes/ui/ServerTimeState.php'; ?>
 <?php foreach ($css_files as $css_file): ?>
 <link rel="stylesheet" href="/plugins/unraid-aicliagents/assets/ui/<?= htmlspecialchars(basename($css_file)) ?>?v=<?= htmlspecialchars($asset_ver) ?>">
 <?php endforeach; ?>
