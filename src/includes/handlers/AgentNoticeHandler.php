@@ -14,7 +14,9 @@
 namespace AICliAgents\Handlers;
 
 use AICliAgents\Services\AgentNoticeReader;
+use AICliAgents\Services\ConfigService;
 use AICliAgents\Services\EventActor;
+use AICliAgents\Services\WorkspaceOverrides;
 
 final class AgentNoticeHandler
 {
@@ -37,7 +39,17 @@ final class AgentNoticeHandler
         foreach ($ids as $one) {
             if (preg_match('/^[a-f0-9]{32}$/D', trim($one)) !== 1) return ['status' => 'error', 'message' => 'Name the workspace and 1 to 20 notices.'];
         }
+        // #1514: the setting decides here, so an open page follows a change at the next notice without a reload.
+        if (!self::lineWanted($workspaceId)) return ['status' => 'ok', 'line' => ''];
         return AgentNoticeReader::lineFor($workspaceId, array_map('trim', $ids));
+    }
+
+    private static function lineWanted(string $workspaceId): bool
+    {
+        foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $record) {
+            if (is_array($record) && (string)($record['id'] ?? '') === $workspaceId) return WorkspaceOverrides::terminalNoticeLine($record);
+        }
+        return WorkspaceOverrides::terminalNoticeLine([]);
     }
 
     /** @return string[] */

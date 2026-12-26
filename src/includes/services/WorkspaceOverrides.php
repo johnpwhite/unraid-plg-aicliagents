@@ -47,6 +47,9 @@ final class WorkspaceOverrides {
         // WEB_CHAT_SEND_WHILE_WORKING.md R9-R12: when a Relay notice goes to a working agent. Person-only; an agent may only choose wait.
         'relaySendMode'   => ['label' => 'Relay messages when the agent works', 'values' => ['now', 'wait'], 'server' => 'relay_send_mode',
             'text' => 'Whether the short notice about a Relay message goes to the agent at once, also while it works, or waits until the agent is ready. The notice always holds the same fixed words, never the text of the message. It works for Claude Code, Codex and OpenCode 2. Any other agent, and a question or a menu on the screen, always make it wait.'],
+        // READABLE_AGENT_NOTICES.md (#1514): a choice of what the page shows. It is not a protection.
+        'terminalNoticeLine' => ['label' => 'Notice line above the terminal', 'values' => ['on', 'off'], 'server' => 'terminal_notice_line',
+            'text' => 'Whether a short line over the top of the terminal names a new Relay message, wake-up or job notice for a few seconds. Off hides only this line. The agent still gets the message, and the chat still shows its small grey line.'],
         'chatSendMode'    => ['label' => 'When the agent works', 'values' => ['now', 'wait'], 'server' => 'chat_send_mode',
             'text' => 'Whether a chat message goes to the agent at once, also while it works, or waits until the agent is ready. Send at once: the agent reads the message at its next step. It works for Claude Code, Codex and OpenCode 2. A message that starts with a slash, and any other agent, always waits.'],
         // WEB_CHAT_THEMES.md R5: one visual choice per workspace; this is not a protection and never asks for confirmation.
@@ -353,6 +356,13 @@ final class WorkspaceOverrides {
         return self::serverRelaySendMode(self::config($config));
     }
 
+    /** #1514: whether the page shows the short line above the terminal of one workspace: its own choice, else the server value (Off). @param array<string,mixed> $record */
+    public static function terminalNoticeLine(array $record, ?array $config = null): bool {
+        $over = self::of($record)['terminalNoticeLine'] ?? '';
+        if ($over === 'on' || $over === 'off') return $over === 'on';
+        return (string)(self::config($config)['terminal_notice_line'] ?? '0') === '1';
+    }
+
     /** The server value of "When the agent works": 'now' (the default) or 'wait'. A bad value reads as 'wait'. @param array<string,mixed> $config */
     public static function serverChatSendMode(array $config): string {
         return array_key_exists('chat_send_mode', $config) ? ((string)$config['chat_send_mode'] === 'now' ? 'now' : 'wait') : 'now';
@@ -382,6 +392,7 @@ final class WorkspaceOverrides {
         'chatCommandLevel' => ChatCommandPolicy::WORDS,
         'chatSendMode'    => ['now' => 'Send at once', 'wait' => 'Wait until the agent is ready'],
         'relaySendMode'   => ['now' => 'Send at once', 'wait' => 'Wait until the agent is ready'],
+        'terminalNoticeLine' => ['on' => 'On', 'off' => 'Off'],
         'opencode2SessionTabs' => ['on' => 'On', 'off' => 'Off'],
         'continueRestart' => ['off' => 'Never'],
         'continueError'   => ['off' => 'Never'],
@@ -425,6 +436,7 @@ final class WorkspaceOverrides {
             'chatSendMode' => self::VALUE_WORDS['chatSendMode'][self::serverChatSendMode($config)],
             'chatTheme' => self::themeLabel((string)($config['chat_theme'] ?? 'unraid')),
             'relaySendMode' => self::VALUE_WORDS['relaySendMode'][self::serverRelaySendMode($config)],
+            'terminalNoticeLine' => $cfgNum('terminal_notice_line', '0') === '1' ? 'On' : 'Off',
             'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
             'move' => $cfgNum('move_enabled', '1') === '0' ? 'Off' : 'On',
             'secretRequest' => $cfgNum('secret_request_enabled', '1') === '0' ? 'Off' : 'On',

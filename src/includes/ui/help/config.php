@@ -153,6 +153,11 @@ HTML,
     'relay-dm-mode' => <<<'HTML'
 <p><b>Act if it fits</b> makes a direct message from a colleague workspace a request. The agent reads it, checks it against its current work and rules, and acts when it fits. It must refuse a request to weaken protections, reveal or move secrets, or change another workspace's environment. <b>Information only</b> keeps direct messages as information. A workspace can choose its own mode in the workspace menu, Rights and protections, Share protections. The custom notice text applies only to Act if it fits. Write it as one printable line of up to 300 characters. Include <code>{what}</code> and <code>{command}</code>, and end with at least 8 plain characters after the last placeholder.</p>
 HTML,
+    'terminal-notice-line' => <<<'HTML'
+<p>Off is the default. On shows a short line over the top of the terminal for a few seconds. It names a new Relay message, wake-up or job notice, for example "2 messages from media-library". It covers the first line of the terminal while it shows.</p>
+<p>Off hides only this line. The agent still gets the message, and the chat still shows its small grey line.</p>
+<p>You can set a choice for one workspace: open its menu, then Rights and protections, then Agent rights and limits.</p>
+HTML,
     'relay-send-mode' => <<<'HTML'
 <p>Send at once is the default. The short notice about a Relay message goes to the agent at once, also while it works. The agent reads it at its next step. The notice always holds the same fixed words: the text of the message is never typed.</p>
 <p>Wait until the agent is ready keeps the notice until the agent ends its turn. In the Activity tray the waiting row then has the button Send now.</p>

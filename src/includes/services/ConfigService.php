@@ -293,6 +293,8 @@ class ConfigService {
             'stay_login_days'                      => '7',
             // WEB_CHAT_SEND_WHILE_WORKING.md R9-R12: a Relay notice goes to a working agent at once ('now') or waits until it is ready ('wait').
             'relay_send_mode'                      => 'now',
+            // READABLE_AGENT_NOTICES.md (#1514): the short line above the terminal that names a new Relay message or notice. Off by default.
+            'terminal_notice_line'                 => '0',
             'chat_confirm_commands'                => '1',
             'chat_claude_events'                   => '1',
             'chat_pictures'                        => '1',

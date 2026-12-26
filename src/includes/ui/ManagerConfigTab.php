@@ -1366,6 +1366,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('relay-send-mode')?>
                         </dd>
 
+                        <dt>Notice line above the terminal <?=aicli_help_btn('terminal-notice-line', 'Notice line above the terminal')?></dt>
+                        <dd>
+                            <select name="terminal_notice_line" aria-label="Notice line above the terminal" data-testid="terminal-notice-line" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['terminal_notice_line'] ?? '0', "0", _('Off (default)'))?>
+                                <?=mk_option($config['terminal_notice_line'] ?? '0', "1", _('On'))?>
+                            </select>
+                            <?=aicli_help_panel('terminal-notice-line')?>
+                        </dd>
+
                         <dt>Notice typed into an agent <?=aicli_help_btn('relay-notice-style', 'Notice typed into an agent')?></dt>
                         <dd>
                             <select name="relay_notice_style" id="aicli-relay-notice-style" aria-label="Notice typed into an agent"data-testid="relay-notice-style" style="width: 100%;" onchange="aicliRelayNoticeChanged()">
