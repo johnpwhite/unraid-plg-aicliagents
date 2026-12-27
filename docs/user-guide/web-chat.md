@@ -66,7 +66,7 @@ Words used on this page:
    4. Expect: the conversation shows. On a phone it fills the screen. Select **Open terminal** to go to the terminal.
 
    5. A new workspace: the page shows **Starting** and the name of the agent, until the agent is ready. Then it says that the agent is ready. Write your first message in the message box. It shows at once, and the conversation goes on from there. The first message cannot take files.
-   6. If the start takes longer than 30 seconds, the agent may ask something, for example a login. Select **Open terminal** and answer there.
+   6. The agent can ask something first. Codex asks in every new folder whether it may work there. The page then says so at once. Select **Open terminal**, answer, and go back to the chat. If the start takes longer than 30 seconds, the agent may ask something, for example a login. Select **Open terminal** and answer there.
 
 2. **Use full screen on a phone**
    1. Open a workspace on a phone. The phone opens it in full screen.

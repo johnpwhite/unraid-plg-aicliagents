@@ -23,6 +23,8 @@ final class ChatFirstMessageService
     public const SETTLE_SECONDS = 60;
     /** Reasons of the readiness check that mean "the agent works". */
     private const BUSY_REASONS = ['agent-busy', 'turn-active', 'agent-queue'];
+    /** Reasons that mean "the agent shows a choice", for example "Trust this folder?" of Codex. */
+    private const ASK_REASONS = ['option-selector', 'selector-cursor', 'question'];
 
     /** Tests only. @var null|callable(string,string):array{ready:bool,reason?:string} */
     public static $gate = null;
@@ -45,7 +47,8 @@ final class ChatFirstMessageService
         } catch (\Throwable) {
             return ['ready' => false, 'waits' => 'start'];
         }
-        return ['ready' => $ready, 'waits' => !$ready && in_array((string)($gate['reason'] ?? ''), self::BUSY_REASONS, true) ? 'busy' : 'start'];
+        $reason = $ready ? '' : (string)($gate['reason'] ?? '');
+        return ['ready' => $ready, 'waits' => in_array($reason, self::BUSY_REASONS, true) ? 'busy' : (in_array($reason, self::ASK_REASONS, true) ? 'asks' : 'start')];
     }
 
     /** @return array<string,mixed> */
