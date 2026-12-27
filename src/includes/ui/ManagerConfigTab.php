@@ -2357,6 +2357,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <?=aicli_help_panel('webchat-enabled')?>
                         </dd>
+                        <dt>Open workspaces in <?=aicli_help_btn('workspace-default-view', 'Open workspaces in')?></dt>
+                        <dd>
+                            <select name="workspace_default_view" aria-label="Open workspaces in" data-testid="workspace-default-view" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['workspace_default_view'] ?? 'terminal', 'terminal', _('Terminal (default)'))?>
+                                <?=mk_option($config['workspace_default_view'] ?? 'terminal', 'chat', _('Chat'))?>
+                                <?=mk_option($config['workspace_default_view'] ?? 'terminal', 'phone', _('Chat on a phone, terminal on a computer'))?>
+                            </select>
+                            <?=aicli_help_panel('workspace-default-view')?>
+                        </dd>
                         <dt>Chat theme <?=aicli_help_btn('chat-theme', 'Chat theme')?></dt>
                         <dd>
                             <?php $chatThemeValue = \AICliAgents\Services\ChatThemesService::normaliseChoice($config['chat_theme'] ?? 'unraid'); ?>

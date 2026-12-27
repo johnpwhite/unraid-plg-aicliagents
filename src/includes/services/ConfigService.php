@@ -295,6 +295,8 @@ class ConfigService {
             'relay_send_mode'                      => 'now',
             // READABLE_AGENT_NOTICES.md (#1514): the short line above the terminal that names a new Relay message or notice. Off by default.
             'terminal_notice_line'                 => '0',
+            // WEB_CHAT_DEFAULT_VIEW.md (#1542): the page opens in the 'terminal', in the 'chat', or in the chat on a 'phone' only.
+            'workspace_default_view'               => 'terminal',
             // NEW_WORKSPACE_LAYOUTS.md (#1516): the New workspace window asks step by step ('wizard') or shows all choices at once ('onepage').
             'new_workspace_layout'                 => 'wizard',
             'chat_confirm_commands'                => '1',
@@ -620,6 +622,7 @@ class ConfigService {
         $merged = self::withStorageKinds(array_merge($defaults, $config), $config);
         // WEB_CHAT_THEMES.md R1/R4: a missing, removed or malformed profile reads as Follow Unraid.
         $merged['chat_theme'] = ChatThemesService::normaliseChoice($merged['chat_theme'] ?? 'unraid');
+        $merged['workspace_default_view'] = self::normaliseDefaultView($merged['workspace_default_view'] ?? 'terminal');
         $merged['new_workspace_layout'] = self::normaliseNewWorkspaceLayout($merged['new_workspace_layout'] ?? 'wizard');
 
         // Migrate the legacy path only when the modern home key is absent. The
@@ -649,6 +652,12 @@ class ConfigService {
         }
         LogService::log('Removed unused settings from the config file: ' . implode(', ', $present) . '.', LogService::LOG_INFO, 'ConfigService');
         return $raw;
+    }
+
+    /** WEB_CHAT_DEFAULT_VIEW.md R1 (#1542): 'chat', 'phone' or, for anything else, 'terminal'. */
+    public static function normaliseDefaultView(mixed $value): string {
+        $view = is_string($value) ? strtolower(trim($value)) : '';
+        return in_array($view, ['chat', 'phone'], true) ? $view : 'terminal';
     }
 
     /** NEW_WORKSPACE_LAYOUTS.md R2 (#1516): 'onepage' or, for anything else, 'wizard'. */
@@ -938,6 +947,9 @@ class ConfigService {
         }
         if (array_key_exists('stay_login_days', $newConfig)) {
             $newConfig['stay_login_days'] = StayLoginService::normaliseDays($newConfig['stay_login_days']);
+        }
+        if (array_key_exists('workspace_default_view', $newConfig)) {
+            $newConfig['workspace_default_view'] = self::normaliseDefaultView($newConfig['workspace_default_view']);
         }
         if (array_key_exists('new_workspace_layout', $newConfig)) {
             $newConfig['new_workspace_layout'] = self::normaliseNewWorkspaceLayout($newConfig['new_workspace_layout']);

@@ -10,7 +10,7 @@ The chat page shows the conversation of a workspace as messages that you read an
 
 ## Where to find it
 
-Turn on **Chat view** in the Configuration tab, card **Workspace tools**. Then open the **...** menu of a workspace in the drawer and select **Open chat**.
+Turn on **Chat view** in the Configuration tab, card **Workspace tools**. Then open the **...** menu of a workspace in the drawer and select **Open chat**. To open the page always in the chat, use the setting **Open workspaces in** on the same card.
 
 The parts of the page, from the top:
 
@@ -344,6 +344,7 @@ See [Settings reference](settings-reference.md).
 <details>
 <summary>Change history</summary>
 
+- **2026-12-27** — The setting **Open workspaces in** can open the page in the chat. Spec `docs/specs/WEB_CHAT_DEFAULT_VIEW.md`, issue #1542.
 - **2026-12-27** — A chat that you opened before shows at once when you come back, and it gets new messages in the background. Spec `docs/specs/WEB_CHAT_KEEP_OPEN.md`, issue #1541.
 - **2026-12-27** — A new workspace starts by itself in the chat, a loading screen shows until the agent is ready, and the first message goes in from the chat. Spec `docs/specs/WEB_CHAT_FIRST_MESSAGE.md`, issue #1539.
 - **2026-12-26** — After **/clear** or **/new** the chat opens the new conversation by itself. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1515.
