@@ -82,7 +82,7 @@ HTML,
 <p>A device on which you turn this on stays logged in to Unraid for this time. A person who holds your unlocked device can open Unraid with full rights during this time.</p>
 HTML,
     'stay-login-device' => <<<'HTML'
-<p>This counts only for the browser that you use now. The time starts when you turn it on, and again at each login. Using the page does not make it longer. Log out in Unraid ends it at once. A restart of the server ends it too.</p>
+<p>This counts only for the browser that you use now. The time starts when you turn it on, and again at each login. Using the page does not make it longer. Log out in Unraid ends it at once. A restart of the server ends it too. While it is on, a link in another app or on another site can open an Unraid page without asking for the password. A form or a hidden request of another site still gets nothing.</p>
 HTML,
     'upload-max' => <<<'HTML'
 <p>The largest file you can drop or paste into a workspace. 0 means no limit.</p>

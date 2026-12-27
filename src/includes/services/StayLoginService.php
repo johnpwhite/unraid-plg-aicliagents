@@ -85,10 +85,15 @@ final class StayLoginService
         return session_id() === $id && isset($_SESSION['unraid_login']) ? $id : '';
     }
 
-    /** Send the cookie of Unraid again. Every attribute except the end is the one that Unraid sets (webGui/include/local_prepend.php). */
+    /**
+     * Send the cookie of Unraid again. Unraid's own attributes stay (webGui/include/local_prepend.php), except the end and, while the
+     * switch is on, SameSite. With Strict a browser does not send the cookie when a page opens from another app or site, or when a phone
+     * brings back an old page: Unraid then showed its login page on a device that was logged in. Lax sends it when a page opens, and still
+     * not with a form or a request of another site. John agreed on 27 Dec 2026; only a person turns the switch on.
+     */
     private static function sendCookie(string $id, int $until): bool
     {
-        $options = ['expires' => $until, 'path' => '/', 'secure' => array_key_exists('HTTPS', $_SERVER), 'httponly' => true, 'samesite' => 'Strict'];
+        $options = ['expires' => $until, 'path' => '/', 'secure' => array_key_exists('HTTPS', $_SERVER), 'httponly' => true, 'samesite' => $until > 0 ? 'Lax' : 'Strict'];
         if (self::$cookieSender !== null) return (self::$cookieSender)((string)session_name(), $id, $options);
         return setcookie((string)session_name(), $id, $options);
     }
