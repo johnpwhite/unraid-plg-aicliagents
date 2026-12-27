@@ -78,6 +78,8 @@ Words used on this page:
 
 3. **Go to the workspace list from full screen**
 
+   To see when messages were written, drag the conversation to the left with one finger. The date and the time of each message show at the right until you let go. With a mouse, hold the pointer on a message.
+
    The page keeps the last eight chats that you opened. When you come back to one of them, its conversation shows at once. While the page is visible, these chats also get their new messages in the background, every 30 seconds. A reload of the page starts again.
 
    1. Select **Workspaces** in the top line.
@@ -344,6 +346,7 @@ See [Settings reference](settings-reference.md).
 <details>
 <summary>Change history</summary>
 
+- **2026-12-27** — Drag the conversation to the left to see the date and the time of each message. Spec `docs/specs/WEB_CHAT_MESSAGE_TIME.md`, issue #1546.
 - **2026-12-27** — The setting **Open workspaces in** can open the page in the chat. Spec `docs/specs/WEB_CHAT_DEFAULT_VIEW.md`, issue #1542.
 - **2026-12-27** — A chat that you opened before shows at once when you come back, and it gets new messages in the background. Spec `docs/specs/WEB_CHAT_KEEP_OPEN.md`, issue #1541.
 - **2026-12-27** — A new workspace starts by itself in the chat, a loading screen shows until the agent is ready, and the first message goes in from the chat. Spec `docs/specs/WEB_CHAT_FIRST_MESSAGE.md`, issue #1539.
