@@ -283,47 +283,52 @@ _pool_space_tick() {
     marker="$state/.${op}.tray"
 
     if [ "$pct" -ge "$early" ]; then
-        _pool_space_scan "$persist"
-        users="$_POOL_USERS"
-        advice="$(_pool_space_advice "$_POOL_TOP")"
-        msg="The boot disk is ${pct}% full and only ${free_mb} MB is free."
-        [ -z "$users" ] || msg+=" The biggest users are: ${users}."
-        msg+=" ${advice}"
+        # #1545: decide first what must be written, and measure only then. The size of the homes in plain folders is a count of
+        # every file (37 s on a home with a long history), and the queue of save jobs waits for this tick.
         # Push notice: only from the warn limit, once per 6 hours. Our own stamp makes this
         # testable; the supervisor rate key is a second guard. The early band gives no notice,
         # so a rise through both limits is announced once.
+        local push_due=0 tray_do=""
         if [ "$pct" -ge "$warn" ]; then
             d="$state/.${op}.notified"
             last_pct=0; [ -f "$d" ] && read -r last_pct < "$d" 2>/dev/null
             case "$last_pct" in ''|*[!0-9]*) last_pct=0 ;; esac
             if [ $(( now - last_pct )) -ge 21600 ]; then
+                push_due=1
                 echo "$now" > "$d" 2>/dev/null || true
-                if declare -f _supervisor_notify >/dev/null 2>&1; then
-                    severity="warning"; notice_key="boot_disk_warning"
-                    if [ "$pct" -ge "$critical" ]; then severity="critical"; notice_key="boot_disk_critical"; fi
-                    _supervisor_notify "$severity" "AICliAgents: the boot disk is ${pct}% full" "$msg" "$op" 21600 "/AICliAgentsManager#boot-space" "$notice_key" || true
-                fi
             fi
         fi
         # Tray entry: made once, text refreshed when the percent moves 2+ points or the band changes.
-        label="The boot disk is ${pct}% full (${free_mb} MB free)."
-        [ -z "$users" ] || label+=" Biggest users: ${users}."
-        label+=" ${advice}"
         last_pct=""; [ -f "$marker" ] && read -r last_pct < "$marker" 2>/dev/null
         case "$last_pct" in
-            ''|*[!0-9]*)
-                echo "$pct" > "$marker" 2>/dev/null || true
-                _pool_space_php open "$op" "$label" "$([ "$pct" -ge "$warn" ] && echo 1 || echo 0)" || true ;;
+            ''|*[!0-9]*) tray_do="open" ;;
             *)
                 d=$(( pct - last_pct )); [ "$d" -ge 0 ] || d=$(( -d ))
                 # A band change (early to warn or back) refreshes the text even for one point.
                 band_now=0; [ "$pct" -lt "$warn" ] || band_now=1
                 band_was=0; [ "$last_pct" -lt "$warn" ] || band_was=1
-                if [ "$d" -ge 2 ] || [ "$band_now" != "$band_was" ]; then
-                    echo "$pct" > "$marker" 2>/dev/null || true
-                    _pool_space_php refresh "$op" "$label" "$([ "$pct" -ge "$warn" ] && echo 1 || echo 0)" || true
-                fi ;;
+                if [ "$d" -ge 2 ] || [ "$band_now" != "$band_was" ]; then tray_do="refresh"; fi ;;
         esac
+        if [ "$push_due" = 1 ] || [ -n "$tray_do" ]; then
+            _pool_space_scan "$persist"
+            users="$_POOL_USERS"
+            advice="$(_pool_space_advice "$_POOL_TOP")"
+        fi
+        if [ "$push_due" = 1 ] && declare -f _supervisor_notify >/dev/null 2>&1; then
+            msg="The boot disk is ${pct}% full and only ${free_mb} MB is free."
+            [ -z "$users" ] || msg+=" The biggest users are: ${users}."
+            msg+=" ${advice}"
+            severity="warning"; notice_key="boot_disk_warning"
+            if [ "$pct" -ge "$critical" ]; then severity="critical"; notice_key="boot_disk_critical"; fi
+            _supervisor_notify "$severity" "AICliAgents: the boot disk is ${pct}% full" "$msg" "$op" 21600 "/AICliAgentsManager#boot-space" "$notice_key" || true
+        fi
+        if [ -n "$tray_do" ]; then
+            label="The boot disk is ${pct}% full (${free_mb} MB free)."
+            [ -z "$users" ] || label+=" Biggest users: ${users}."
+            label+=" ${advice}"
+            echo "$pct" > "$marker" 2>/dev/null || true
+            _pool_space_php "$tray_do" "$op" "$label" "$([ "$pct" -ge "$warn" ] && echo 1 || echo 0)" || true
+        fi
     elif [ "$pct" -lt "$clear" ]; then
         if [ -f "$marker" ]; then
             rm -f "$marker" 2>/dev/null || true
