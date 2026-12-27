@@ -45,7 +45,7 @@ This page does not cover the settings of one workspace (launch arguments, enviro
 ### Switch a workspace to another agent
 
 1. Open the row menu (**...**).
-2. Press **Switch to another agent**.
+2. Press **Switch to another agent**. The drawer closes and the window opens. A pinned drawer stays open.
 3. Pick the new agent in the list. It shows the agents that you use on this server. Press **Show all agents** for the others. An agent that cannot be used shows the reason below its name.
 4. Leave **Let the new agent read the old conversation** on when the workspace has a conversation. The plugin saves it first.
 5. Edit the first message if you want. The word `{file}` stands for the path of the saved conversation.
