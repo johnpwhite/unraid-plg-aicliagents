@@ -77,6 +77,9 @@ Words used on this page:
    6. To change what a phone does at first, use the setting **Open workspaces in full screen on a phone**. See [Settings reference](settings-reference.md).
 
 3. **Go to the workspace list from full screen**
+
+   The page keeps the last eight chats that you opened. When you come back to one of them, its conversation shows at once. While the page is visible, these chats also get their new messages in the background, every 30 seconds. A reload of the page starts again.
+
    1. Select **Workspaces** in the top line.
    2. Choose a workspace in the drawer.
    3. Expect: the drawer opens over the page, and the page stays in full screen.
@@ -341,6 +344,7 @@ See [Settings reference](settings-reference.md).
 <details>
 <summary>Change history</summary>
 
+- **2026-12-27** — A chat that you opened before shows at once when you come back, and it gets new messages in the background. Spec `docs/specs/WEB_CHAT_KEEP_OPEN.md`, issue #1541.
 - **2026-12-27** — A new workspace starts by itself in the chat, a loading screen shows until the agent is ready, and the first message goes in from the chat. Spec `docs/specs/WEB_CHAT_FIRST_MESSAGE.md`, issue #1539.
 - **2026-12-26** — After **/clear** or **/new** the chat opens the new conversation by itself. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1515.
 - **2026-12-26** — On a small phone, **Cancel** and **Use this model** always show at the bottom of the model window. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1511.
