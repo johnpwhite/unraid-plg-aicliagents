@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace AICliAgents\Handlers;
 
 use AICliAgents\Services\ChatCommandPolicy;
+use AICliAgents\Services\ChatFirstMessageService;
 use AICliAgents\Services\EventActor;
 use AICliAgents\Services\PersonPromptQueueService;
 use AICliAgents\Services\WebChatActivityService;
@@ -38,7 +39,7 @@ final class ChatHandler
     public static function actions(): array
     {
         return array_merge(
-            ['chat_history', 'chat_activity_detail', 'chat_send', 'chat_delivery', 'chat_queue_edit', 'chat_queue_cancel', 'chat_queue_settle', 'chat_approval_state', 'chat_approval_answer', 'chat_activity', 'chat_picture'],
+            ['chat_history', 'chat_activity_detail', 'chat_send', 'chat_first_message', 'chat_delivery', 'chat_queue_edit', 'chat_queue_cancel', 'chat_queue_settle', 'chat_approval_state', 'chat_approval_answer', 'chat_activity', 'chat_picture'],
             self::WAVE2_ACTIONS,
             self::ANSWER_ACTIONS
         );
@@ -57,6 +58,7 @@ final class ChatHandler
         if ($action === 'chat_picture') return ['status' => 'error', 'message' => 'This action sends a picture, not data.'];
 
         if ($action === 'chat_send') return self::send($id);
+        if ($action === 'chat_first_message') return self::firstMessage($id);
         if ($action === 'chat_delivery') return self::delivery($id);
         if ($action === 'chat_queue_edit') return self::editQueued($id);
         if ($action === 'chat_queue_cancel') return self::cancelQueued($id);
@@ -153,6 +155,21 @@ final class ChatHandler
             return;
         }
         (new WebChatPictureService())->send($result['picture']);
+    }
+
+    /** WEB_CHAT_FIRST_MESSAGE.md (#1539): the first message of a workspace that has no conversation yet. */
+    private static function firstMessage($id): array
+    {
+        $workspaceId = self::postText('workspaceId');
+        $epoch = self::postOptionalInt('runtimeEpoch');
+        if ($workspaceId === '' || !is_int($epoch) || !is_string($_POST['clientRequestId'] ?? null) || !is_string($_POST['text'] ?? null)) {
+            return ['status' => 'error', 'message' => 'Refresh chat before sending this message.'];
+        }
+        $command = ChatCommandPolicy::checkForWorkspace($workspaceId, $_POST['text'], ($_POST['confirmed'] ?? '') === '1');
+        if (!$command['allowed']) {
+            return ['status' => 'error', 'message' => $command['message'], 'reason' => (string)$command['reason'], 'command' => $command['command']];
+        }
+        return ChatFirstMessageService::send(is_scalar($id) ? (string)$id : '', $workspaceId, $epoch, trim($_POST['clientRequestId']), $_POST['text']);
     }
 
     /** Queue one prompt from a person. */

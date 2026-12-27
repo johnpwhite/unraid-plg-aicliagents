@@ -208,7 +208,12 @@ final class WebChatService
                 }
                 return $this->readScreen($screenBinding, is_array($decoded) ? $decoded : null);
             }
-            return self::emptyResult($binding, 'ok', false);
+            $empty = self::emptyResult($binding, 'ok', false);
+            // WEB_CHAT_FIRST_MESSAGE.md R2-R5 (#1539): a running agent with no conversation says whether it is ready for its first message.
+            if (($binding['state'] ?? '') === 'not_linked' && ($binding['runtimeEpoch'] ?? null) !== null) {
+                $empty += ChatFirstMessageService::readiness($agent, (string)($binding['workspaceId'] ?? ''));
+            }
+            return $empty;
         }
 
         // W2-8: a workspace in chat mode (ACP) keeps its conversation in the bridge journal, whatever the agent kind.

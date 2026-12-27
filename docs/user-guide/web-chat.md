@@ -16,7 +16,7 @@ The parts of the page, from the top:
 
 - **Top line**: one line at every width. It has the same buttons above the terminal.
   - **Workspaces** (the menu icon): opens the workspace drawer.
-  - The workspace name. A wide window adds the agent name in grey after it. A window under 768 pixels wide does not show the agent name. A state that is not live work also shows in grey after the name: **Not linked**, **Stopped**, **Screen view** or **Chat mode**. A long name is cut with "…" first, so the buttons stay in view.
+  - The workspace name. A wide window adds the agent name in grey after it. A window under 768 pixels wide does not show the agent name. A state that is not live work also shows in grey after the name: **Stopped**, **Screen view** or **Chat mode**. A long name is cut with "…" first, so the buttons stay in view.
   - **Open terminal**: changes to the terminal of this workspace. The same action in **Model and effort**, the live line and a question card returns to this terminal too. If a hidden terminal loses its drawing context, the page reloads that terminal frame and keeps the workspace running. In the terminal the same place shows **Open chat**. The Back button of the browser also goes from the chat to the terminal of the same workspace.
   - **Full screen**: covers the Unraid header, menus and footer with the workspace. While full screen is on, the button reads **Back to the panel**.
   - **More**: a menu. A red dot on **More** means a note waits for you.
@@ -64,6 +64,9 @@ Words used on this page:
    2. Open the **...** menu of a running workspace in the drawer.
    3. Select **Open chat**.
    4. Expect: the conversation shows. On a phone it fills the screen. Select **Open terminal** to go to the terminal.
+
+   5. A new workspace: the page shows **Starting** and the name of the agent, until the agent is ready. Then it says that the agent is ready. Write your first message in the message box. It shows at once, and the conversation goes on from there. The first message cannot take files.
+   6. If the start takes longer than 30 seconds, the agent may ask something, for example a login. Select **Open terminal** and answer there.
 
 2. **Use full screen on a phone**
    1. Open a workspace on a phone. The phone opens it in full screen.
@@ -338,6 +341,7 @@ See [Settings reference](settings-reference.md).
 <details>
 <summary>Change history</summary>
 
+- **2026-12-27** — A new workspace starts by itself in the chat, a loading screen shows until the agent is ready, and the first message goes in from the chat. Spec `docs/specs/WEB_CHAT_FIRST_MESSAGE.md`, issue #1539.
 - **2026-12-26** — After **/clear** or **/new** the chat opens the new conversation by itself. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1515.
 - **2026-12-26** — On a small phone, **Cancel** and **Use this model** always show at the bottom of the model window. Spec `docs/specs/WEB_CHAT_VIEW.md`, issue #1511.
 - **2026-12-26** — Times show in the time zone of the setting **Time zone for agents**, with your own time behind them when your device is in another time zone. Spec `docs/specs/AGENT_TIMEZONE.md`, issue #1510.

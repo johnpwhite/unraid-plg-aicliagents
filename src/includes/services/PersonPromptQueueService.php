@@ -1442,7 +1442,7 @@ final class PersonPromptQueueService
     }
 
     /** An empty text is allowed only when the message has files. */
-    private static function textError(string $text, bool $allowEmpty = false): ?string
+    public static function textError(string $text, bool $allowEmpty = false): ?string
     {
         if (trim($text) === '') return $allowEmpty ? null : 'Enter a message before you send it.';
         if (strlen($text) > self::MAX_PROMPT_BYTES || preg_match('//u', $text) !== 1) {
@@ -1464,7 +1464,7 @@ final class PersonPromptQueueService
         return preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $workspaceId) === 1;
     }
 
-    private static function validRequestId(string $requestId): bool
+    public static function validRequestId(string $requestId): bool
     {
         return preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $requestId) === 1;
     }

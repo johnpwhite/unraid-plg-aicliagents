@@ -214,6 +214,7 @@ While the drawer is pinned, a click outside it, a click on a row and the Escape 
 
 #### Below the rows
 
+- **Temporary terminals (N).** A terminal that you opened with **Temporary terminal** and that is still open. Press **Close** when you do not need it.
 - **Untracked (N).** A session that runs but has no row in your list. Press **Attach** to add it to the list and open it. Press **Close** to stop it. A workspace that you are closing never shows here.
 - **Unreachable copies (N).** A second copy of an agent that the terminal cannot reach. Press **Show screen** to read its screen. Press **Stop this copy** to stop it. The visible workspace keeps running.
 
@@ -468,6 +469,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-12-27** — A temporary terminal that is still open shows under **Temporary terminals**, not under **Untracked**. The path in the window **New workspace** is tighter. Specs `docs/specs/DRAWER_ACTIVE_STATE_RECONCILE.md` and `docs/specs/NEW_WORKSPACE_LAYOUTS.md`, issues #1540 and #1516.
 - **2026-12-27** — The window **New workspace** has a second layout, a wizard with one question on each screen. The setting **New workspace window** chooses the layout. Spec `docs/specs/NEW_WORKSPACE_LAYOUTS.md`, issue #1516.
 - **2026-12-26** — The row menu has **Switch to another agent**, a window that lists the installed agents and starts another agent in the same workspace, with the option to let the new agent read the old conversation. Spec `docs/specs/SWITCH_AGENT.md`, issue #976.
 - **2026-12-17** — The menu has **Activity tray notices…** for the messages of one workspace, and **Continue later…** is now **Set a wake-up…**. Specs `docs/specs/NOTICE_TRAY_SETTINGS.md` and `docs/specs/SCHEDULED_CONTINUE.md`, issues #1342 and #1348.

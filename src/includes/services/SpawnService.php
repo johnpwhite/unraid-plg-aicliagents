@@ -1737,7 +1737,7 @@ class SpawnService
         }
     }
 
-    private static function releaseNotesVisible(string $agentId, string $id): bool
+    public static function releaseNotesVisible(string $agentId, string $id): bool
     {
         try {
             $screen = self::$paneCapture !== null
