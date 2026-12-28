@@ -476,7 +476,7 @@ The page saves the change at once and shows "Saved ✓". The plugin also starts 
 
 The **Storage** chip shows two things.
 
-- **Max RAM (MB)** shows only for agents that run on Node (the npm agents). It sets the memory limit for the agent. The default is 4096. The allowed range is 512 to 65536. The page saves the value when you leave the field.
+- **Max RAM (MB)** shows for Gemini CLI, Pi, GitHub Copilot CLI, Nanocoder and Qwen Code. It sets the most memory that the agent may use for its data. The default is 4096. The allowed range is 512 to 65536. The page saves the value when you leave the field.
 - **Storage** shows **Footprint** (disk space of the agent, with the number of layers), **In-memory** (recent changes that are not yet saved to permanent storage) and **Mount**. When there are unsaved changes, a **Consolidate** button shows the amount. Press it to queue a save.
 
 ### Storage health on a card
@@ -548,6 +548,7 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-28** — **Max RAM (MB)** works, and it shows only for Gemini CLI, Pi, GitHub Copilot CLI, Nanocoder and Qwen Code. Issue #1466.
 - **2026-12-22** — The page says why the Codex sandbox does not work on Unraid, how to recognise the error and what to use instead. Issue #1430.
 - **2026-12-18** — OpenCode 2 shows a notice when a model gives no answer for 5 minutes, and when a scheduled job fails 3 runs in a row. Spec `docs/specs/OPENCODE_V2_AGENT.md`, issues #1406 and #1407.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.

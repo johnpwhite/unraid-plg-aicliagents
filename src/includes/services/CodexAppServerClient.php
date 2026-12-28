@@ -24,6 +24,8 @@ class CodexAppServerClient
         'initialize', 'thread/read', 'thread/turns/list', 'thread/items/list', 'model/list', 'turn/start', 'turn/steer', 'turn/interrupt',
         // WEB_CHAT_GOAL.md R5: the goal of a thread, for the plugin's own connection only. The phone router (CodexRemoteRouter) does not allow them.
         'thread/goal/get', 'thread/goal/set', 'thread/goal/clear',
+        // WEB_CHAT_SIDE_QUESTION.md: a copy of a thread in memory, for a side question.
+        'thread/fork',
     ];
 
     private const MAX_MESSAGE_BYTES = 1048576;
@@ -40,6 +42,9 @@ class CodexAppServerClient
     private int $fragmentOpcode = 0;
     /** @var list<array<string,mixed>> answers that arrived before their request asked for them */
     private array $answers = [];
+    /** @var list<array{method:string,params:array<string,mixed>}> notices of the server that came while a request waited */
+    private array $notices = [];
+    private bool $keepNotices = false;
     private int $nextId = 1;
     private float $deadline = 0.0;
 
@@ -121,6 +126,8 @@ class CodexAppServerClient
                     $decoded = json_decode((string)($frame['payload'] ?? ''), true);
                     if (is_array($decoded) && array_key_exists('id', $decoded) && !array_key_exists('method', $decoded)) {
                         $this->answers[] = $decoded;
+                    } else {
+                        $this->keepNotice($decoded);
                     }
                 }
                 if (count($this->answers) > 64) $this->answers = array_slice($this->answers, -64);
@@ -144,8 +151,47 @@ class CodexAppServerClient
         return ['ok' => false, 'sent' => true];
     }
 
+    /** A side question waits for a whole turn: the time limit starts again and is longer, and the notices of the server are kept from now on. */
+    public function extend(float $seconds): void
+    {
+        $this->deadline = microtime(true) + max(1.0, min(300.0, $seconds));
+        $this->keepNotices = true;
+    }
+
+    /** Read the notices of the server until $done(method, params) says true, or the time limit. */
+    public function listen(callable $done): bool
+    {
+        try {
+            while (is_resource($this->stream) && microtime(true) < $this->deadline) {
+                while ($this->notices !== []) {
+                    $n = array_shift($this->notices);
+                    if ($done($n['method'], $n['params']) === true) return true;
+                }
+                $chunk = @fread($this->stream, 65536);
+                if (is_string($chunk) && $chunk !== '') $this->buffer .= $chunk;
+                elseif (feof($this->stream)) return false;
+                else { usleep(50000); continue; }
+                $frames = CodexRemoteRouter::decodeWebSocketServerFrames($this->buffer, $this->fragment, $this->fragmentOpcode, self::MAX_MESSAGE_BYTES);
+                if ($frames === null) return false;
+                foreach ($frames as $frame) $this->keepNotice(json_decode((string)($frame['payload'] ?? ''), true));
+            }
+        } catch (\Throwable) {
+            // The caller has what came until now.
+        }
+        return false;
+    }
+
+    private function keepNotice(mixed $decoded): void
+    {
+        if (!$this->keepNotices || !is_array($decoded) || !is_string($decoded['method'] ?? null) || array_key_exists('id', $decoded)) return;
+        $this->notices[] = ['method' => $decoded['method'], 'params' => is_array($decoded['params'] ?? null) ? $decoded['params'] : []];
+        if (count($this->notices) > 2000) array_shift($this->notices);
+    }
+
     public function close(): void
     {
+        $this->notices = [];
+        $this->keepNotices = false;
         if (is_resource($this->stream)) @fclose($this->stream);
         $this->stream = null;
         $this->buffer = '';

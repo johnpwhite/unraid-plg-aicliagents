@@ -756,8 +756,9 @@ you started a sub-agent less than 10 seconds ago.
 
 The reply has `taskDelivery`. `initial_prompt` means the agent took the first
 prompt at launch. `pane_input` means the plugin typed it when the pane was
-ready. `pane_input_pending` means the pane was not ready in time: send the
-first line with `aicli_send_input`, as the reply says. `held_quota` means the
+ready. `pane_input_pending` means the prompt was not ready in time: the plugin
+types the first line by itself when it is ready and sends you a message. Do
+what `deliveryNote` says. `held_quota` means the
 agent is at its usage limit: the plugin keeps the task and types it when the
 workspace has quota. For an OpenCode 2 helper at the OpenCode Go limit, switch
 it to a model with quota, for example a free one: `aicli_send_input` with

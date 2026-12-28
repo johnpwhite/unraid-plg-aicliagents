@@ -494,7 +494,45 @@ class TmuxService {
      * log call, exception message, or returned error string — log byte
      * counts only. (Guarded by source assertion in TmuxPasteTextTest.)
      */
-    public static function pasteText(string $agentId, string $sessionId, string $text): array {
+    /** @var AcpChatChannel|null Test seam: the channel of a workspace in chat mode. */
+    public static ?AcpChatChannel $acpChannelForTests = null;
+
+    /**
+     * #1459: the channel of a workspace in chat mode (ACP), or null for every other workspace. Its terminal shows the bridge, and the bridge
+     * reads no keys, so a typed text is lost there.
+     */
+    private static function acpChannel(string $sessionId): ?AcpChatChannel {
+        if (!ChatEngineService::isAcp($sessionId)) return null;
+        return self::$acpChannelForTests ?? new AcpChatChannel();
+    }
+
+    /** @return array{workspaceId:string,conversationId:string} */
+    private static function acpBinding(string $sessionId): array {
+        return ['workspaceId' => $sessionId, 'conversationId' => (string)(ChatEngineService::readEngine($sessionId)['conversationId'] ?? '')];
+    }
+
+    /** #1459: is the agent of chat mode ready for one more message? Same shape as the answer of the screen gate. @return array{ready:bool,reason:string} */
+    private static function acpGate(AcpChatChannel $channel, string $sessionId): array {
+        $activity = $channel->activity(self::acpBinding($sessionId));
+        if ($activity === null) return ['ready' => false, 'reason' => 'chat-agent-not-running'];
+        if ($activity['state'] === 'ready') return ['ready' => true, 'reason' => 'idle'];
+        return ['ready' => false, 'reason' => $activity['state'] === 'working' ? 'agent-busy' : 'opencode-permission'];
+    }
+
+    /** #1459: give a text of the plugin to the agent of chat mode. It is sent as a whole, so no Enter follows. @return array<string,mixed> */
+    private static function acpDeliver(AcpChatChannel $channel, string $sessionId, string $text): array {
+        $answer = $channel->deliver(self::acpBinding($sessionId), ['id' => 'pn_' . bin2hex(random_bytes(12)), 'text' => $text]);
+        if (($answer['result'] ?? '') !== 'submitted') {
+            return ['status' => 'error', 'message' => (string)($answer['message'] ?? 'The chat agent did not take the text.'),
+                'dispatch' => ($answer['result'] ?? '') === 'uncertain' ? 'may-have-sent' : 'not-sent', 'reason' => (string)($answer['reason'] ?? '')];
+        }
+        LogService::log('Sent ' . strlen($text) . " bytes to the chat agent of $sessionId", LogService::LOG_INFO, 'TmuxService');
+        QuotaHoldService::noteTyped($sessionId);
+        self::writeNoticeRecord($sessionId, $text);
+        return ['status' => 'ok', 'bytes' => strlen($text), 'submitted' => true];
+    }
+
+    public static function pasteText(string $agentId, string $sessionId, string $text, bool $whereFocusIs = false): array {
         // QUOTA_INJECTION_HOLD.md: the one gate. Automatic input waits while the agent is at its usage limit.
         $held = QuotaHoldService::refusal($sessionId, $agentId);
         if ($held !== null) return $held;
@@ -505,9 +543,15 @@ class TmuxService {
         if ($bytes > self::PASTE_MAX_BYTES) {
             return ['status' => 'error', 'message' => 'Paste exceeds the 256 KB limit'];
         }
+        $chat = self::acpChannel($sessionId);
+        if ($chat !== null) return self::acpDeliver($chat, $sessionId, $text);
         [$name, $sock] = self::resolveSession($agentId, $sessionId);
         if ($name === '') {
             return ['status' => 'error', 'message' => 'Session not found'];
+        }
+        // #1571: the keys would go into the side window of Claude Code. $whereFocusIs: a person pastes into the place that they see.
+        if (!$whereFocusIs && !self::leaveSideWindow($agentId, $sessionId)) {
+            return ['status' => 'deferred', 'reason' => 'side-window', 'message' => 'The side window (/btw) of Claude Code is open. Close it in the terminal.', 'dispatch' => 'not-sent'];
         }
         // R-104: one buffer name per call. A shared name let two overlapping pastes into
         // one tmux server load and paste each other's text.
@@ -1081,10 +1125,9 @@ class TmuxService {
         // delivery attempt also drains the backlog for this session.
         self::drainPendingRelay($agentId, $sessionId);
         $plan = self::relayQueuedPlan($agentId, $sessionId, [['id'=>$sender, 'name'=>$senderName, 'actor'=>null, 'count'=>1, 'messages'=>[]]]);
-        $notice = $plan['text'];
         RelayDeliveryJournal::setContext('direct');   // #1109
         try {
-            $res = self::asNotice($plan['about'], fn(): array => self::submitFixedRelayNotice($agentId, $sessionId, $notice));
+            $res = self::sendRelayPlan($agentId, $sessionId, $plan);
         } finally {
             RelayDeliveryJournal::clearContext();
         }
@@ -1257,6 +1300,8 @@ class TmuxService {
             case 'helper_report':
                 return [in_array($status, ['done', 'blocked', 'failed'], true)
                     ? "Your sub-agent $label reported: $status" : "Your sub-agent $label reported", 'it'];
+            case 'helper_task':
+                return [$status === 'missing' ? "Your sub-agent $label did not get its task" : "Your sub-agent $label has its task now", 'more'];
             case 'helper_overdue':
                 return ["Your sub-agent $label passed its time limit", 'more'];
             case 'helper_closed':
@@ -1615,6 +1660,7 @@ class TmuxService {
         if (($pasted['status'] ?? '') !== 'ok') return $pasted;
         // The row of this notice is now the open one: a notice that is skipped while it is unread joins it. '' forgets an older one.
         try { RelayNoticeLedger::noteNotice($sessionId, (string)self::$lastNoticeId); } catch (\Throwable $e) { /* a help */ }
+        if (!empty($pasted['submitted'])) { RelayNoticeLedger::recordSent($sessionId); return ['status'=>'ok', 'confirmed'=>true]; }   // chat mode
         [$name, $sock] = self::resolveSession($agentId, $sessionId);
         if ($name === '') return ['status'=>'error','message'=>'Session not found'];
         $enter = self::pressEnterAndConfirm($name, $sock, self::noticeMarker($notice), $agentId, $sessionId);
@@ -1789,6 +1835,7 @@ class TmuxService {
         }
         $pasted = self::asNotice(self::noticeAboutFor('continue', ['cause' => $cause]), static fn(): array => self::pasteText($agentId, $sessionId, self::CONTINUE_PROMPT));
         if (($pasted['status'] ?? '') !== 'ok') return $pasted;
+        if (!empty($pasted['submitted'])) return self::continueResult($agentId, $sessionId, ['sent' => true, 'confirmed' => true, 'attempts' => 0]) + ['pasted'=>true];   // chat mode
         [$name, $sock] = self::resolveSession($agentId, $sessionId);
         if ($name === '') return ['status'=>'error','message'=>'Session not found'];
         $enter = self::pressEnterAndConfirm($name, $sock, self::noticeMarker(self::CONTINUE_PROMPT), $agentId, $sessionId);
@@ -1996,8 +2043,12 @@ class TmuxService {
      * @return array{status:string,message?:string,confirmed?:?bool}
      */
     public static function pasteAndConfirm(string $agentId, string $sessionId, string $text, bool $enter = true): array {
+        if (!$enter && self::acpChannel($sessionId) !== null) {
+            return ['status' => 'error', 'message' => 'This workspace is in chat mode. Its terminal has no input box, so a text cannot wait there. Send it with Enter.', 'dispatch' => 'not-sent'];
+        }
         $pasted = self::pasteText($agentId, $sessionId, $text);
         if (($pasted['status'] ?? '') !== 'ok') return $pasted;
+        if (!empty($pasted['submitted'])) return ['status' => 'ok', 'confirmed' => true];   // chat mode: sent as a whole
         if (!$enter) return ['status' => 'ok', 'confirmed' => null];
         [$name, $sock] = self::resolveSession($agentId, $sessionId);
         if ($name === '') return ['status' => 'error', 'message' => 'Session not found'];
@@ -2992,6 +3043,30 @@ class TmuxService {
      * kept (`-e`, #322): the structural input box can only be found with it, and
      * enterTookEffect() ignores colour when it compares.
      */
+    /**
+     * PURE (#1571) — has the side window of Claude Code (/btw) the keyboard? Its last line then is "esc to go back · … · ctrl+x x to close". The
+     * message field below it looks empty and ready, but it does not get the keys.
+     */
+    public static function sideWindowHasFocus(string $capture): bool {
+        return preg_match('/^\s*[│|]?\s*esc to go back\b[^\n]*\bctrl\+x x to close\b/mu', self::plainPaneText($capture)) === 1;
+    }
+
+    /** Give the keyboard back to the message field of Claude Code: one Escape, only while its side window has it. False: the window still has it. */
+    public static function leaveSideWindow(string $agentId, string $sessionId): bool {
+        if ($agentId !== 'claude-code') return true;
+        [$name, $sock] = self::resolveSession($agentId, $sessionId);
+        if ($name === '') return true;
+        foreach ([1, 2] as $try) {
+            $screen = self::captureForConfirm($sock, $name);
+            if ($screen === null || !self::sideWindowHasFocus($screen)) return true;
+            if ($try === 2) break;
+            self::runTmuxAt($sock, ['send-keys', '-t', $name, 'Escape']);
+            self::pause(400000);
+        }
+        LogService::log("The side window of $name keeps the keyboard: nothing is typed", LogService::LOG_WARN, 'TmuxService');
+        return false;
+    }
+
     private static function captureForConfirm(string $sock, string $name): ?string {
         $cap = self::runTmuxAt($sock, ['capture-pane', '-p', '-e', '-t', $name, '-S', '-24']);
         return (($cap['rc'] ?? -1) === 0) ? (string)($cap['out'] ?? '') : null;
@@ -3133,6 +3208,8 @@ class TmuxService {
      * @return array{ready:bool,reason:string}
      */
     public static function paneAcceptsInput(string $agentId, string $sessionId, bool $whileWorking = false): array {
+        $chat = self::acpChannel($sessionId);
+        if ($chat !== null) return self::acpGate($chat, $sessionId);   // #1459: the bridge knows, its screen does not
         [$name, $sock, $why] = self::addressablePane($agentId, $sessionId);
         if ($why !== '') return ['ready'=>false, 'reason'=>$why];
         // -e keeps the colour attributes: a dim input line is Claude Code's suggested
@@ -4159,8 +4236,10 @@ class TmuxService {
                 $own = self::aboutOfEntry($sessionId, $direct[0]);
                 $direct[0]['about'] = $own;
             }
-            $text = self::relayDirectNotice($direct, RelayNoticeWording::resolve($agentId, null, $sessionId));
-            return ['text' => $text, 'about' => self::directAbout($direct, $own)];
+            $wording = RelayNoticeWording::resolve($agentId, null, $sessionId);
+            // #1570: the text of the messages goes with the notice. A topic item beside them needs the inbox, so then the short notice goes out.
+            $full = count($direct) === count($entries) ? RelayMessageText::notice($sessionId, $direct, $wording['dm_mode'], static fn(string $id, string $name): string => self::relaySenderLabel($id, $name)) : null;
+            return ['text' => $full['text'] ?? self::relayDirectNotice($direct, $wording), 'about' => self::directAbout($direct, $own), 'shown' => $full['messages'] ?? []];
         }
         $a = (array)$entries[0]['actor'];
         $kind = ((string)($a['kind'] ?? '')) === 'request' ? 'topic_request' : 'topic_event';
@@ -4402,6 +4481,40 @@ class TmuxService {
      *
      * @return array{status:string,reason?:string,senders?:int}
      */
+    /**
+     * Send one notice for direct messages. #1570: a notice that holds the text of its messages marks them as read when it reached the agent.
+     * An earlier notice of that kind, still in the input box or in the queue of the agent, covers its own messages only: then the rest waits.
+     *
+     * @param array<string,mixed> $plan from relayQueuedPlan()
+     * @return array<string,mixed>
+     */
+    private static function sendRelayPlan(string $agentId, string $sessionId, array $plan, bool $force = false): array {
+        $earlier = RelayMessageText::last($sessionId);
+        $res = self::asNotice($plan['about'], fn(): array => self::submitFixedRelayNotice($agentId, $sessionId, (string)$plan['text'], $force));
+        if (($res['status'] ?? '') !== 'ok' || !empty($res['skipped'])) return $res;
+        $shown = is_array($plan['shown'] ?? null) ? $plan['shown'] : [];
+        if (!empty($res['queued']) || !empty($res['resubmitted'])) {
+            if ($earlier === []) return $res;   // a short notice: the agent reads the whole inbox
+            // The earlier text goes to the agent now. It leaves nothing to read, so it must not hold back the notice of the next message.
+            if (($res['confirmed'] ?? null) !== false) {
+                AgentRelayService::noteShownInNotice($sessionId, $earlier);
+                RelayNoticeLedger::clear($sessionId);
+            }
+            $wanted = [];
+            foreach ((array)($plan['about']['messages'] ?? []) as $id => $thread) $wanted[(string)$id] = (string)$thread;
+            if ($wanted === [] || array_diff_key($wanted, $earlier) !== []) return ['status' => 'deferred', 'reason' => !empty($res['queued']) ? 'own-notice-queued' : 'own-notice-unsent'];
+            $shown = $wanted;
+        } else {
+            RelayMessageText::remember($sessionId, $shown);
+        }
+        if ($shown !== [] && ($res['confirmed'] ?? null) !== false) {
+            AgentRelayService::noteShownInNotice($sessionId, $shown);
+            // Nothing is left to read, so the next message gets a notice of its own at once.
+            RelayNoticeLedger::clear($sessionId);
+        }
+        return $res;
+    }
+
     public static function drainPendingRelay(string $agentId, string $sessionId, bool $force = false): array {
         if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $agentId) || !preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId)) return ['status'=>'error','reason'=>'invalid-id'];
         $busy = false;
@@ -4465,7 +4578,7 @@ class TmuxService {
         RelayDeliveryJournal::setContext('drain', (int)($firstAt ?? 0));   // #1109: a typed drain row has its wait
         try {
             $plan = self::relayQueuedPlan($agentId, $sessionId, $entries);
-            $res = self::asNotice($plan['about'], fn(): array => self::submitFixedRelayNotice($agentId, $sessionId, $plan['text'], $force));
+            $res = self::sendRelayPlan($agentId, $sessionId, $plan, $force);
         } finally {
             RelayDeliveryJournal::clearContext();
         }
@@ -4927,6 +5040,7 @@ class TmuxService {
             'proceed'            => 'it was asking you to confirm something',
             'pager'              => 'it was showing a full screen of text',
             'modal-overlay'      => 'a settings screen was open',
+            'side-window'        => 'the side window (/btw) was open',
             'opencode-question'  => 'it was asking a question and waits for the answer',
             'unknown-idle-shape' => "this agent's idle screen is not recognised yet",
             'box-typing'         => 'it looked like something was being typed',

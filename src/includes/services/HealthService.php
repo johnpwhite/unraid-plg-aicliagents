@@ -1221,14 +1221,18 @@ class HealthService {
      * API polls every folder there; after a reboot it can take so long to start that the array waits for it.
      * Pure. Returns null (no check) when both paths are outside /boot/config.
      */
-    public static function evalStorageLocation(string $homePath, string $agentPath): ?array {
+    public static function evalStorageLocation(string $homePath, string $agentPath, ?array $notice = null): ?array {
         $kinds = [];
         if (SecretPaths::isUnderBootConfig($homePath)) $kinds[] = 'homes';
         if (SecretPaths::isUnderBootConfig($agentPath)) $kinds[] = 'agents';
         if ($kinds === []) return null;
-        return array_merge(self::result(self::STATUS_WARN, 'Plugin storage (' . implode(' and ', $kinds) . ') is in '
+        // R7 (#1549): the same words as the Storage tab. Data in plain folders is renamed by itself at the next server start.
+        $notice = $notice ?? StorageRenameNotice::forConfig(['home_storage_path' => $homePath, 'agent_storage_path' => $agentPath]);
+        $text = is_array($notice) && $notice['auto'] ? $notice['text'] : (is_array($notice) && str_contains($notice['text'], 'could not rename') ? $notice['text']
+            : 'Plugin storage (' . implode(' and ', $kinds) . ') is in '
             . SecretPaths::bootConfigRoot() . '. After a reboot the Unraid API can take very long to start, and the array waits for it. '
-            . 'Move it to ' . SecretPaths::bootStorageRoot() . ' on the Storage tab.', 'storage_location'), [
+            . 'Move it to ' . SecretPaths::bootStorageRoot() . ' on the Storage tab.');
+        return array_merge(self::result(self::STATUS_WARN, $text, 'storage_location'), [
             'data' => ['home_path' => $homePath, 'agent_path' => $agentPath, 'kinds' => $kinds,
                 'recommended_path' => SecretPaths::bootStorageRoot()],
         ]);

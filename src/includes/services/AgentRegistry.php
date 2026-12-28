@@ -98,6 +98,25 @@ class AgentRegistry {
     }
 
     /**
+     * #1466: the agents whose program runs on Node, so the memory option of Node works. The other npm agents are native files (built with
+     * Bun or Rust) that ignore it. A new npm agent needs a decision (NodeMemoryFieldTest).
+     */
+    public const NODE_PROGRAMS = ['gemini-cli', 'pi-coder', 'gh-copilot', 'nanocoder', 'qwen-code'];
+
+    public static function runsOnNode(string $agentId): bool
+    {
+        return in_array($agentId, self::NODE_PROGRAMS, true);
+    }
+
+    /** #1466: the saved "Max RAM (MB)" of an agent for its start, or '' for the default of the start script. */
+    public static function nodeMemoryForLaunch(string $agentId): string
+    {
+        if (!self::runsOnNode($agentId)) return '';
+        $value = trim((string)(ConfigService::getConfig()["node_memory_$agentId"] ?? ''));
+        return preg_match('/^\d{3,5}$/D', $value) === 1 && (int)$value >= 512 && (int)$value <= 65536 ? $value : '';
+    }
+
+    /**
      * STRUCTURAL RULE (docs/specs/AGENT_SELF_UPDATE_SUPPRESSION.md, 2026-09-10):
      * every agent this plugin defines must have a self-update decision — EITHER
      * listed here (a verified suppression is applied in that agent's own

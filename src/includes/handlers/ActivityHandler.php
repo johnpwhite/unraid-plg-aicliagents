@@ -112,7 +112,7 @@ class ActivityHandler
         }
         // NOTICE_TRAY_SETTINGS.md (#1311): leave out the rows that the person chose to hide. Approvals and notices always stay.
         // The hidden rows stay in the Activity store and the event ledger.
-        return ['status' => 'ok', 'activities' => \AICliAgents\Services\TrayVisibility::filter($activities)];
+        return ['status' => 'ok', 'activities' => \AICliAgents\Services\TrayVisibility::filter($activities), 'onlyNeedsMe' => \AICliAgents\Services\TrayVisibility::onlyNeedsMe()];
     }
 
     /**

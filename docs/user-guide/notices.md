@@ -6,7 +6,7 @@
 
 ## In plain words
 
-The plugin tells you when something happens: a storage job stopped, an agent has an update, a script run is done, or an agent waits for your answer. Each of these is a notice. Every notice is in the **Activity tray** on the plugin pages. It stays there until you dismiss it. Only the urgent notices also go to Unraid. Unraid shows them as a pop-up and a bell entry on every Unraid page, and it can send them by e-mail or to your phone. You choose how much goes to Unraid. The default keeps the pop-ups for what needs you at once.
+The plugin tells you when something happens: a storage job stopped, an agent has an update, a script run is done, or an agent waits for your answer. Each of these is a notice. The **Activity tray** on the plugin pages shows the notices that need you. With **All activity** it shows every notice. It stays there until you dismiss it. Only the urgent notices also go to Unraid. Unraid shows them as a pop-up and a bell entry on every Unraid page, and it can send them by e-mail or to your phone. You choose how much goes to Unraid. The default keeps the pop-ups for what needs you at once.
 
 ## What is urgent
 
@@ -21,7 +21,7 @@ A notice is urgent when your data can be lost, a protection stopped, or work can
 
 Two more kinds need you but are not urgent. A script run that failed or ran out of time needs you. An agent or a script that waits for **Approve** or **Reject** needs you. Both go to Unraid at the default level.
 
-News is everything else: a tidy-up started or finished, an agent update exists, a script run started or finished, a sub-agent was closed, Config Hub changed an instruction file. News stays in the Activity tray.
+News is everything else: a tidy-up started or finished, an agent update exists, a script run started or finished, a sub-agent was closed, Config Hub changed an instruction file. News goes to the event list, and to the Activity tray when you choose **All activity**.
 
 ## Where to see a notice
 
@@ -61,19 +61,26 @@ One workspace can have its own numbers. Open the "..." menu of the workspace and
 
 ## Choose what the Activity tray shows
 
-The third part of the card, **What the Activity tray shows**, has one choice for each kind of line: **Changes made by agents**, **Notebook updates by agents**, **Background jobs**, **Continues and wake-ups**, **Usage-limit holds**, **Relay messages waiting**, **Helper workspaces**, **Routine protection records**, **Workspace starts**, **Storage and maintenance** and **Phone and linked boxes**. Most kinds offer **Show**, **Only problems** and **Hide**. Some kinds offer other words, for example **Daily summary** (one line a day with the count).
+The first choice of this part is **The Activity tray shows**.
+
+- **Only what needs me** (the default): you see what waits for you, such as an approval, a secret request or a question, and urgent warnings, for example a full boot disk. You also see a task that you start in the page, until it ends well. An item leaves by itself when it is answered or solved. There is no list of earlier items. With nothing open, the Activity button does not show.
+- **All activity**: you see every kind of line, and the finished items of this visit under **Earlier in this page session**.
+
+Everything that the tray does not show is in the event list. The rows below are exceptions. A row says **As chosen above** until you choose something else for that kind of line.
+
+The other rows of this part have one choice for each kind of line: **Changes made by agents**, **Notebook updates by agents**, **Background jobs**, **Continues and wake-ups**, **Usage-limit holds**, **Relay messages waiting**, **Helper workspaces**, **Routine protection records**, **Workspace starts**, **Storage and maintenance** and **Phone and linked boxes**. Most kinds offer **Show**, **Only problems** and **Hide**. Some kinds offer other words, for example **Daily summary** (one line a day with the count).
 
 - **Only problems** keeps a line that failed, stopped or was dropped, and hides the rest.
 - **Hide** removes the line from the tray. The plugin still records it in the event list, so nothing is lost. A Relay message that you hide is still delivered.
 - A **Relay messages waiting** line appears only after the plugin tries to deliver its notice and the try fails. A notice delivered on its first try has no line.
-- **Continues and wake-ups** starts as **Only problems**, so the hourly Continue lines do not fill the tray. Choose **Show** to see them.
-- Some lines always show: approvals, every notice, protection changes, secrets given to a helper, a Relay message that waits behind an open menu, a Continue that you must send with Enter, and data-loss warnings. No choice hides them.
-- When an agent types into a workspace that is not its own helper, or stops one, the line follows the choice **Agent actions on other workspaces**. It shows by default, even when **Changes made by agents** hides lines. What an agent does to its own helpers follows **Changes made by agents**.
+- With **All activity**, **Continues and wake-ups** shows only problems, so the hourly Continue lines do not fill the tray. Choose **Show** to see them.
+- Some lines always show: approvals, urgent warnings, a Relay message that waits behind an open menu, and a Continue that you must send with Enter. No choice hides them. Changes of a protection and secrets given to a helper show with **All activity**, and they are always in the event list.
+- When an agent types into a workspace that is not its own helper, or stops one, the line follows the choice **Agent actions on other workspaces**. With **All activity** it shows, even when **Changes made by agents** hides lines. What an agent does to its own helpers follows **Changes made by agents**.
 - A line that you hide is also taken off a tray that is already open, and the event list still has it.
 - The tray joins lines that repeat. When an agent changes a setting 30 times in a few minutes, you see one line, "Changed a setting 30 times". Twelve helpers that close one after the other give "12 sub-agents closed". The event list still has every single event. A line about a protection, a secret or an approval is never joined with another.
 - A line about a Notebook change by an agent leaves the tray after one hour, unless the agent marked it as a question for you. The Notebook keeps the change.
 
-For eight kinds, one workspace can differ from the server. Open **Activity tray notices…** in the "..." menu of the workspace. It has one row for each kind. Each row starts with **Use the server default**. A helper workspace follows the workspace that started it, unless you give the helper its own choice.
+For the first choice and for nine kinds, one workspace can differ from the server. Open **Activity tray notices…** in the "..." menu of the workspace. It has one row for each kind. Each row starts with **Use the server default**. A helper workspace follows the workspace that started it, unless you give the helper its own choice.
 
 Only a person changes these choices. An agent cannot. Each change shows in the Activity tray with the old value, the new value and who made it.
 
@@ -87,6 +94,7 @@ Only a person changes these choices. An agent cannot. Each change shows in the A
 <details>
 <summary>Change history</summary>
 
+- **2026-12-28** — The Activity tray shows only what needs you by default. **All activity** brings back every line, and each kind of line can be an exception. Spec `docs/specs/NOTICE_TRAY_SETTINGS.md`, issue #1566.
 - **2026-12-17** — The choices for one workspace have their own menu entry, **Activity tray notices…**. Spec `docs/specs/NOTICE_TRAY_SETTINGS.md`, issue #1342.
 - **2026-12-13** — A Relay message gets an Activity tray line only after a delivery try fails. A notice delivered on its first try has no line. Spec `docs/specs/ACTIVITY_TRAY.md`, issue #1347.
 - **2026-12-12** — Lines that repeat are joined into one line with a count, and a Notebook line from an agent leaves after one hour. Spec `docs/specs/ACTIVITY_TRAY.md`, issues #1312 and #1313.

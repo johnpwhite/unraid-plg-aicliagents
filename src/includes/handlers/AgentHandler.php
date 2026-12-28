@@ -655,7 +655,7 @@ class AgentHandler {
         // response below and every later read tell the same story.
         $sideBySide = (!$force && self::sideBySideInstallBlocker($agentId) === null);
         self::markSideBySideInstall($agentId, $sideBySide);
-        aicli_exec_bg("env -u AICLI_SESSION_ID /usr/bin/php /usr/local/emhttp/plugins/unraid-aicliagents/scripts/install-bg.php " . escapeshellarg($agentId) . $versionArg . $backupArg . $bakeArg);
+        aicli_exec_bg(\AICliAgents\Services\HumanIdentity::starterPrefix() . "env -u AICLI_SESSION_ID /usr/bin/php /usr/local/emhttp/plugins/unraid-aicliagents/scripts/install-bg.php " . escapeshellarg($agentId) . $versionArg . $backupArg . $bakeArg);
             // Tell the caller WHAT KIND of install this is. The Store hides every
             // terminal for an agent while it installs, which is right only when
             // the install will actually interrupt those sessions. A side-by-side
@@ -1152,7 +1152,7 @@ class AgentHandler {
         \AICliAgents\Services\UtilityService::clearInstallStatus($agentId);
         setInstallStatus("Starting emergency install...", 5, $agentId);
         // #176: dissociate the detached install job from any session (see install()).
-        aicli_exec_bg("env -u AICLI_SESSION_ID /usr/bin/php /usr/local/emhttp/plugins/unraid-aicliagents/scripts/emergency-install-bg.php " . escapeshellarg($agentId));
+        aicli_exec_bg(\AICliAgents\Services\HumanIdentity::starterPrefix() . "env -u AICLI_SESSION_ID /usr/bin/php /usr/local/emhttp/plugins/unraid-aicliagents/scripts/emergency-install-bg.php " . escapeshellarg($agentId));
         return ['status' => 'ok', 'message' => 'Emergency installation started'];
     }
 

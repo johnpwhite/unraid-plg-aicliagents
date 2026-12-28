@@ -1303,6 +1303,7 @@
                         // reconcile snapshot time; a payload with no `ts` (an older
                         // server) falls back to now.
                         self._snapshotTs = (typeof data.ts === 'number') ? data.ts : Date.now();
+                        self._onlyNeedsMe = data.onlyNeedsMe === true;   // #1566: no list of earlier items
                         self._activities = data.activities;
                         // Drop local placeholders the server now knows about.
                         data.activities.forEach(function (a) { delete self._local[a.opId]; });
@@ -1713,7 +1714,7 @@
                     }
                 }
             });
-            var earlier = historyEarlier(this._hist, currentIds);
+            var earlier = this._onlyNeedsMe ? [] : historyEarlier(this._hist, currentIds);
             var needsPerson = running + stalled + failed + health + waiting + pending + secretAsks + relayWaiting + notes;
 
             // Invisible when idle: transient `done` entries (every successful

@@ -846,6 +846,14 @@ class TerminalHandler {
             ];
         }
 
+        // LOW_MEMORY_PROTECTION.md R3 (#1465): a person decides whether one more workspace starts while memory is low. memory_ok=1 is "Start anyway".
+        // The temporary terminal needs almost nothing. A workspace that runs is only attached, so nobody is asked.
+        if ($agentId !== 'terminal' && (string)($_GET['memory_ok'] ?? '0') !== '1' && !\AICliAgents\Services\ProcessManager::isRunning($id)) {
+            $question = \AICliAgents\Services\MemoryGuardService::question($config);
+            if ($question !== null) return ['status' => 'error', 'reason' => 'memory_low', 'message' => $question, 'id' => (string)$id];
+            \AICliAgents\Services\MemoryGuardService::noteStart();
+        }
+
         // Check 1: Is the home storage path available?
         $homePath = \AICliAgents\Services\StoragePathResolver::homePersistPathFromConfig($config);   // R-046: the one resolver
         if (!\AICliAgents\Services\StorageMountService::isPathAvailable($homePath)) {

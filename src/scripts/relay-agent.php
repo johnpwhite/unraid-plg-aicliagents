@@ -104,13 +104,15 @@ switch ($action) {
     // inbox [--all] [--limit N] [--before ID|TIME] [--after ID|TIME] [--message-id ID]
     // No option: only UNREAD items. Any option (or --all): the old newest-20 view. Same rules as relay_get_inbox.
     case 'inbox':
-        $inboxArgs = [];
+        $inboxArgs = []; $inboxAsText = false;
         for ($i = 2; $i < count($argv); $i += 2) {
             if ((string)$argv[$i] === '--all') { $inboxArgs['all'] = true; $i--; continue; }
+            if ((string)$argv[$i] === '--text') { $inboxAsText = true; $i--; continue; }   // #1467: plain text, no JSON to filter
             $key = ltrim((string)$argv[$i], '-'); $key = $key === 'message-id' ? 'message_id' : $key;
             if (in_array($key, ['limit','before','after','message_id'], true) && isset($argv[$i + 1])) $inboxArgs[$key] = (string)$argv[$i + 1];
         }
         $result = \AICliAgents\Services\RelayMcpTools::call('relay_get_inbox', $inboxArgs, $session, null, null, 'relay-cli');
+        if ($inboxAsText && ($result['status'] ?? '') === 'ok') { echo \AICliAgents\Services\AgentRelayService::inboxAsText((array)($result['inbox'] ?? [])); exit(0); }
         break;
     // #1008: status <message_id> reads one sent message; sent [N] lists the newest N (default 10, at most 50). Own messages only.
     case 'status':        $result = \AICliAgents\Services\RelayMcpTools::call('relay_message_status', ['message_id' => $topic], $session, null, null, 'relay-cli'); break;
@@ -179,7 +181,7 @@ switch ($action) {
     case '-h':
         $result = ['status'=>'ok', 'text'=>"Usage: relay-agent.php <action> [arguments]\n"
             . "Actions: topics, subscriptions, inbox, contacts, direct, reply, status, sent, create, update, archive, delete, join, leave, publish, request, request-status, cancel-request, ack, resolve, fail, help.\n"
-            . "inbox: unread items only. Options: --all (older items too), --message-id ID (one exact message), --limit N, --before ID|TIME, --after ID|TIME.\n"
+            . "inbox: unread items only. Options: --text (plain text, nothing to filter), --all (older items too), --message-id ID (one exact message), --limit N, --before ID|TIME, --after ID|TIME.\n"
             . "direct <recipient_session_id> <message> [client_key]   (opens a new thread; pass client_key when you may retry: a repeat returns the first message)\n"
             . "reply <thread_id> <message> <recipient_session_id> [client_key]   (keeps one thread; the recipient follows the message)\n"
             . "status <message_id>   state of one message you sent. sent [N]   the newest N (default 10, max 50). After queued, read the state here and never resend.\n"

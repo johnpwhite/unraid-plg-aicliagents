@@ -5,7 +5,7 @@ namespace AICliAgents\Services;
 
 use Closure;
 
-/** Reads and answers supported Codex permission requests for one checked chat binding. */
+/** Reads and answers the permission requests of Codex, of Claude Code and of agents in chat mode, for one checked chat binding. */
 final class WebChatPermissionService
 {
     private WorkspaceBindingService $bindings;
@@ -25,6 +25,10 @@ final class WebChatPermissionService
     private Closure $acpAnswer;
     /** @var Closure(string):int answers every waiting request with cancelled and says how many */
     private Closure $acpCancel;
+    /** @var Closure(string,string,array<string,mixed>):list<array{id:string,tool:string,input:array<string,mixed>,at:int}> #1559: the questions of Claude Code that wait */
+    private Closure $claudeAsks;
+    /** @var Closure(string,string,array<string,mixed>):bool */
+    private Closure $claudeAnswer;
 
     /** Callbacks keep tests on fixtures and do not use the live workspace store. */
     public function __construct(
@@ -36,8 +40,14 @@ final class WebChatPermissionService
         ?callable $acpChecker = null,
         ?callable $acpReader = null,
         ?callable $acpAnswer = null,
-        ?callable $acpCancel = null
+        ?callable $acpCancel = null,
+        ?callable $claudeAsks = null,
+        ?callable $claudeAnswer = null
     ) {
+        $this->claudeAsks = $claudeAsks !== null ? Closure::fromCallable($claudeAsks) : static fn(string $id, string $thread, array $binding): array =>
+            ClaudeAskStore::pending($id, $thread, (string)ClaudeChatChannel::conversationFile($binding));
+        $this->claudeAnswer = $claudeAnswer !== null ? Closure::fromCallable($claudeAnswer) : static fn(string $id, string $request, array $decision): bool =>
+            ClaudeAskStore::answer($id, $request, $decision);
         $this->bindings = $bindings ?? new WorkspaceBindingService();
         $this->permissionEnabled = $permissionEnabled !== null
             ? Closure::fromCallable($permissionEnabled)
@@ -84,6 +94,7 @@ final class WebChatPermissionService
             return self::fallback((string)($binding['reason'] ?? 'No conversation is linked to this workspace.'));
         }
         if (($this->acpChecker)($workspaceId)) return $this->acpRequests($workspaceId, $threadId, $revision, $runtimeEpoch);
+        if (($binding['agent'] ?? '') === 'claude-code') return $this->claudeRequests($workspaceId, $threadId, $binding);
         if (($binding['agent'] ?? '') !== 'codex-cli') {
             return self::fallback('Permission answers from chat are not available for this agent.');
         }
@@ -126,6 +137,9 @@ final class WebChatPermissionService
         if (($binding['state'] ?? '') === 'bound' && ($this->acpChecker)($workspaceId)) {
             return $this->acpAnswer($workspaceId, $threadId, $revision, $runtimeEpoch, $requestId, $decision);
         }
+        if (($binding['state'] ?? '') === 'bound' && ($binding['agent'] ?? '') === 'claude-code') {
+            return $this->claudeAnswerFor($workspaceId, $threadId, $binding, $requestId, $decision);
+        }
         if (($binding['state'] ?? '') !== 'bound' || ($binding['agent'] ?? '') !== 'codex-cli') {
             return self::refused('This permission request is no longer linked to this Codex conversation. Open terminal.');
         }
@@ -134,6 +148,34 @@ final class WebChatPermissionService
         }
 
         return ($this->approvalAnswer)($workspaceId, $threadId, $revision, $runtimeEpoch, $requestId, $decision);
+    }
+
+    /**
+     * #1559 (WEB_CHAT_CLAUDE_QUESTIONS.md): the permission questions of Claude Code. The terminal shows each one at the same time. With the
+     * setting Off the cards still show, with no answers, so the person knows that the agent waits.
+     * @param array<string,mixed> $binding
+     * @return array<string,mixed>
+     */
+    private function claudeRequests(string $workspaceId, string $threadId, array $binding): array
+    {
+        $cards = array_values(array_filter(array_map([ClaudeAskCards::class, 'card'], ($this->claudeAsks)($workspaceId, $threadId, $binding))));
+        $enabled = (bool)(($this->permissionEnabled)($workspaceId));
+        return ['status' => 'ok', 'permissionAnswersEnabled' => $enabled, 'permissionRequests' => $cards, 'fallbackAction' => $enabled ? null : 'Open terminal'];
+    }
+
+    /** @param array<string,mixed> $binding @return array<string,mixed> */
+    private function claudeAnswerFor(string $workspaceId, string $threadId, array $binding, string $requestId, string $decision): array
+    {
+        if (!(($this->permissionEnabled)($workspaceId))) return self::refused('Allow permission answers from chat is Off. Open terminal.');
+        foreach (($this->claudeAsks)($workspaceId, $threadId, $binding) as $ask) {
+            if ($ask['id'] !== $requestId) continue;
+            $answer = ClaudeAskCards::decision($ask, $decision);
+            if ($answer === null) return self::refused('That answer is not possible here. Open terminal.');
+            if (!(($this->claudeAnswer)($workspaceId, $requestId, $answer))) break;
+            LogService::log("Permission question of Claude Code answered in the chat: " . ($decision === 'accept' ? 'yes' : 'no') . " (workspace $workspaceId)", LogService::LOG_INFO, 'WebChatPermissionService');
+            return ['status' => 'ok', 'resolved' => true, 'requestId' => $requestId];
+        }
+        return self::refused('This question is answered already, or it is gone.');
     }
 
     /**
@@ -250,6 +292,27 @@ final class WebChatPermissionService
     public static function answersEnabledFor(string $workspaceId): bool
     {
         return self::permissionAnswersEnabled($workspaceId);
+    }
+
+    /**
+     * #1559: the default of "Allow permission answers from chat" is On since 28 Dec 2026. The settings file of an older server holds the old
+     * default Off, so it is turned On once. The marker is on the flash drive. A workspace with its own choice keeps it, and a person who turns
+     * it Off later keeps that, too. The Activity tray records the change.
+     */
+    public static function applyDefaultOnce(?string $marker = null): bool
+    {
+        $marker = $marker ?? SecretPaths::flashRoot() . '/data/.chat-permission-answers-on';
+        if (is_file($marker)) return false;
+        try {
+            if (!is_dir(dirname($marker)) || @file_put_contents($marker, "1\n") === false) return false;   // no marker, no change: else it repeats
+            if ((string)(ConfigService::getConfig()['chat_permission_answers'] ?? '1') === '1') return false;
+            $before = ProtectionChangeRecorder::$sourceNote;
+            ProtectionChangeRecorder::$sourceNote = 'the update of the plugin: the default is On now';
+            try { return (bool)ConfigService::saveConfig(['chat_permission_answers' => '1'], false); } finally { ProtectionChangeRecorder::$sourceNote = $before; }
+        } catch (\Throwable $e) {
+            LogService::log('The new default of permission answers from chat was not applied: ' . $e->getMessage(), LogService::LOG_WARN, 'WebChatPermissionService');
+            return false;
+        }
     }
 
     private static function permissionAnswersEnabled(string $workspaceId): bool

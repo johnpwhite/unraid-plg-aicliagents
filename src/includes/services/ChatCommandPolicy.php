@@ -25,7 +25,7 @@ final class ChatCommandPolicy
     /** The words a person sees for each level. */
     public const WORDS = ['all' => 'All', 'safe' => 'Safe commands only', 'none' => 'None'];
     /** The same list as "Commands a parent may send its sub-agents", so both settings use one list. */
-    public const SAFE_COMMANDS = HelperCommandLevel::SAFE_SLASH;
+    public const SAFE_COMMANDS = [...HelperCommandLevel::SAFE_SLASH, '/btw', '/side'];
     /** Commands that clear, end or replace the conversation. The first word of the line, lower case. */
     public const CONFIRM_COMMANDS = [
         '/clear', '/new', '/exit', '/quit', '/resume', '/compact', '/logout',

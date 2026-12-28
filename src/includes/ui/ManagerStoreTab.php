@@ -523,8 +523,8 @@ function av2_secrets_schema(array $agent): array {
 
                             <!-- Runtime panel -->
                             <div class="av2-panel" data-panel="runtime">
-                                <?php if ($sourceType === 'npm'): ?>
-                                <!-- Process limits only shown for Node-based (npm) agents. Native
+                                <?php if (\AICliAgents\Services\AgentRegistry::runsOnNode((string)$id)): ?>
+                                <!-- Process limits only for a program that runs on Node (#1466). Native
                                      binaries (Goose, anything from github_release/curl_install/
                                      tarball) do not honour --max-old-space-size so the row is
                                      pointless and confusing there — hide it entirely. -->
@@ -532,9 +532,9 @@ function av2_secrets_schema(array $agent): array {
                                 <div class="av2-row" data-builtin="4096">
                                     <label for="node_memory_<?=$id?>">Max RAM (MB)</label>
                                     <div><input type="number" id="node_memory_<?=$id?>" name="node_memory_<?=$id?>" value="<?=intval($config["node_memory_$id"] ?? 4096)?>" min="512" max="65536" step="512" data-agent-setting="node_memory_<?=$id?>" oninput="av2DiffCheck(this)" onchange="av2SaveAgentSetting(this)"></div>
-                                    <span class="av2-info" data-tip="Heap cap passed to Node via --max-old-space-size.  ·  Built-in: 4096" aria-label="Heap cap. Built-in 4096." tabindex="0">i</span>
+                                    <span class="av2-info" data-tip="The most memory that this agent may use for its data. It applies when a workspace starts.  ·  Built-in: 4096" aria-label="The most memory that this agent may use for its data. It applies when a workspace starts. Built-in 4096." tabindex="0">i</span>
                                 </div>
-                                <p class="av2-help">Passes <code>--max-old-space-size</code> to Node-based agents.</p>
+                                <p class="av2-help">A smaller number protects a server with little memory. The agent stops with an error when it needs more. It applies when a workspace starts.</p>
                                 <h4 style="margin-top: 18px;">Storage</h4>
                                 <?php else: ?>
                                 <h4>Storage</h4>

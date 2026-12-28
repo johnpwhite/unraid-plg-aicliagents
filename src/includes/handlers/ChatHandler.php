@@ -39,7 +39,7 @@ final class ChatHandler
     public static function actions(): array
     {
         return array_merge(
-            ['chat_history', 'chat_activity_detail', 'chat_send', 'chat_first_message', 'chat_delivery', 'chat_queue_edit', 'chat_queue_cancel', 'chat_queue_settle', 'chat_approval_state', 'chat_approval_answer', 'chat_activity', 'chat_picture'],
+            ['chat_history', 'chat_activity_detail', 'chat_send', 'chat_first_message', 'chat_delivery', 'chat_queue_edit', 'chat_queue_editing', 'chat_queue_cancel', 'chat_queue_settle', 'chat_approval_state', 'chat_approval_answer', 'chat_activity', 'chat_picture'],
             self::WAVE2_ACTIONS,
             self::ANSWER_ACTIONS
         );
@@ -48,10 +48,23 @@ final class ChatHandler
     /** @return array<string,mixed>|null */
     public static function handle($action, $id): ?array
     {
+        try {
+            return self::route($action, $id);
+        } finally {
+            // The choice "hide nothing" is for this one chat request only: whatever runs after it gets the full mask again (#1551).
+            \AICliAgents\Services\ChatToolSummary::useLevel('all');
+        }
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function route($action, $id): ?array
+    {
         if (!in_array($action, self::actions(), true)) return null;
         if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') {
             return ['status' => 'error', 'message' => 'This action needs a POST request.'];
         }
+        // WEB_CHAT_HIDE_SECRETS.md (#1551): the choice of the person for this workspace. An agent keeps the full mask.
+        \AICliAgents\Services\ChatToolSummary::useLevel(\AICliAgents\Services\ChatSecretPolicy::levelForRequest(is_scalar($id) ? (string)$id : ''));
         if (in_array($action, self::WAVE2_ACTIONS, true)) return self::wave2((string)$action, $id);
         if (in_array($action, self::ANSWER_ACTIONS, true)) return self::answers((string)$action, $id);
         // `chat_picture` sends picture bytes. The dispatcher routes it to rawPicture() before this handler runs.
@@ -61,6 +74,7 @@ final class ChatHandler
         if ($action === 'chat_first_message') return self::firstMessage($id);
         if ($action === 'chat_delivery') return self::delivery($id);
         if ($action === 'chat_queue_edit') return self::editQueued($id);
+        if ($action === 'chat_queue_editing') return self::editingQueued($id);
         if ($action === 'chat_queue_cancel') return self::cancelQueued($id);
         if ($action === 'chat_queue_settle') return self::settleQueued($id);
         if ($action === 'chat_activity') return self::activity($id);
@@ -198,6 +212,19 @@ final class ChatHandler
         $command = ChatCommandPolicy::checkForWorkspace($binding['workspaceId'], $_POST['text'], ($_POST['confirmed'] ?? '') === '1');
         if (!$command['allowed']) {
             return ['status' => 'error', 'message' => $command['message'], 'reason' => (string)$command['reason'], 'command' => $command['command']];
+        }
+        // WEB_CHAT_SIDE_QUESTION.md (#1569): /btw goes beside the work of the agent, not into the queue of messages.
+        $question = \AICliAgents\Services\SideQuestion::question($_POST['text']);
+        if ($question !== null) {
+            if ((string)(EventActor::current()['type'] ?? '') !== 'human') return ['status' => 'error', 'message' => 'Only a person can use the chat controls.'];
+            $reader = self::$serviceOverride[\AICliAgents\Services\WorkspaceBindingService::class] ?? new \AICliAgents\Services\WorkspaceBindingService();
+            $now = $reader->read($binding['routeWorkspaceId'], $binding['workspaceId'], $binding['conversationId'], $binding['bindingRevision'], $binding['runtimeEpoch'], true);
+            if (($now['status'] ?? '') !== 'ok') return ['status' => 'error', 'message' => (string)($now['reason'] ?? 'This workspace is not available.')];
+            if (\AICliAgents\Services\SideQuestion::supports((string)($now['agent'] ?? ''))) {
+                $asked = \AICliAgents\Services\SideQuestion::ask($now, $question, trim($_POST['clientRequestId']));
+                if (($asked['status'] ?? '') === 'ok') WebChatControlService::recordCommand($binding['workspaceId'], '/btw');
+                return $asked;
+            }
         }
         $arguments = [
             $binding['routeWorkspaceId'],
@@ -397,6 +424,25 @@ final class ChatHandler
             $binding['routeWorkspaceId'],
             $binding['workspaceId'],
             trim($_POST['itemId']),
+            $binding['conversationId'],
+            $binding['bindingRevision'],
+            $binding['runtimeEpoch']
+        );
+    }
+
+    /** The edit box of a waiting message opened or closed: the message is not sent while it is open (#1553, person only). */
+    private static function editingQueued($id): array
+    {
+        $binding = self::bindingPost($id);
+        if (isset($binding['error'])) return ['status' => 'error', 'message' => $binding['error']];
+        if (!isset($_POST['itemId'], $_POST['on']) || !is_string($_POST['itemId']) || !in_array($_POST['on'], ['0', '1'], true)) {
+            return ['status' => 'error', 'message' => 'Choose a message to change.'];
+        }
+        return (new PersonPromptQueueService())->editing(
+            $binding['routeWorkspaceId'],
+            $binding['workspaceId'],
+            trim($_POST['itemId']),
+            $_POST['on'] === '1',
             $binding['conversationId'],
             $binding['bindingRevision'],
             $binding['runtimeEpoch']

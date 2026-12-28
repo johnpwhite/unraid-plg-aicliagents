@@ -13,11 +13,15 @@
 $ntEsc = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 $ntPushWords = ['urgent_and_needs_me' => 'Urgent and items that need me', 'urgent_only' => 'Urgent only', 'everything' => 'Everything', 'none' => 'None'];
 $ntLevel = \AICliAgents\Services\NoticeRouter::cleanLevel($config['notice_push_level'] ?? 'urgent_and_needs_me');
+$ntOnly = \AICliAgents\Services\TrayVisibility::onlyNeedsMe($config);
 $ntHidden = 0;
+$ntExtra = 0;
 foreach (\AICliAgents\Services\TrayVisibility::GROUPS as $ntGroup => $ntDef) {
-    if (in_array(\AICliAgents\Services\TrayVisibility::serverMode($ntGroup, $config), ['hide', 'none'], true)) $ntHidden++;
+    $ntMode = \AICliAgents\Services\TrayVisibility::serverMode($ntGroup, $config, true);
+    if (in_array($ntMode, ['hide', 'none'], true)) $ntHidden++;
+    elseif ($ntMode !== 'auto') $ntExtra++;
 }
-$stNotices = 'Unraid notifications: ' . $ntPushWords[$ntLevel] . ' · ' . ($ntHidden === 0 ? 'the tray hides nothing' : ('the tray hides ' . $ntHidden . ($ntHidden === 1 ? ' kind of item' : ' kinds of items')));
+$stNotices = 'Unraid notifications: ' . $ntPushWords[$ntLevel] . ' · ' . ($ntOnly ? ('the tray shows only what needs you' . ($ntExtra === 0 ? '' : ' and ' . $ntExtra . ($ntExtra === 1 ? ' more kind of item' : ' more kinds of items'))) : ($ntHidden === 0 ? 'the tray hides nothing' : ('the tray hides ' . $ntHidden . ($ntHidden === 1 ? ' kind of item' : ' kinds of items'))));
 
 /** One row of a select: label, the key, the options (value => words), the help text. */
 $ntSelectRow = static function (string $label, string $key, array $options, string $current, string $help) use ($ntEsc, $autoSave): string {
@@ -39,13 +43,15 @@ $ntNumberRow = static function (string $label, string $key, int $min, int $max, 
         . '<p class="aicli-hint" id="' . $id . '-hint" data-testid="notices-hint-' . str_replace('_', '-', $key) . '">' . $ntEsc($help) . '</p></dd>';
 };
 
-$ntShow = ['show' => 'Show', 'problems' => 'Only problems', 'hide' => 'Hide'];
+$ntShow = ['auto' => 'As chosen above', 'show' => 'Show', 'problems' => 'Only problems', 'hide' => 'Hide'];
 $ntTrayRows = [
-    ['Changes made by agents', 'tray_agent_changes', ['show' => 'Show', 'settings' => 'Only settings and protections', 'hide' => 'Hide'],
+    ['The Activity tray shows', 'tray_scope', ['needs_me' => 'Only what needs me', 'all' => 'All activity'],
+        'Only what needs me shows approvals, secret requests, urgent warnings and the tasks that you start in the page, until they end well. An item leaves by itself, and there is no list of earlier items. Everything else goes to the event list only. All activity shows every line, as in earlier versions. Each line below can be an exception.'],
+    ['Changes made by agents', 'tray_agent_changes', ['auto' => 'As chosen above', 'show' => 'Show', 'settings' => 'Only settings and protections', 'hide' => 'Hide'],
         'A line each time an agent changes something through the plugin tools. The full list is always in the record of agent actions. What an agent does to a workspace that is not its own helper has its own choice below.'],
-    ['Agent actions on other workspaces', 'tray_agent_cross_workspace', ['show' => 'Show', 'follow' => 'Same as Changes made by agents'],
+    ['Agent actions on other workspaces', 'tray_agent_cross_workspace', ['auto' => 'As chosen above', 'show' => 'Show', 'follow' => 'Same as Changes made by agents'],
         'An agent typed into or stopped a workspace that is not its own helper. These stay in the event history in every case. Show always draws the line, even when Changes made by agents hides it.'],
-    ['Notebook updates by agents', 'tray_notebook_updates', ['follow' => 'Follow the Notebook setting', 'all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
+    ['Notebook updates by agents', 'tray_notebook_updates', ['auto' => 'As chosen above', 'follow' => 'Follow the Notebook setting', 'all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
         'A line with an Open note button when an agent creates or changes a note. Only items that need me shows questions and requests addressed to you. Follow the Notebook setting uses the choice in the Notebook card.'],
     ['Background jobs', 'tray_background_jobs', $ntShow,
         'One line for each background job. Only problems shows a job that failed, timed out or was interrupted.'],
@@ -53,15 +59,15 @@ $ntTrayRows = [
         'A line when the plugin types Continue into a workspace. Only problems shows a missed or dropped wake-up and a workspace that stopped again.'],
     ['Usage-limit holds', 'tray_quota_holds', $ntShow,
         'A line when messages wait because an agent reached its usage limit, and when they are delivered or dropped.'],
-    ['Relay messages waiting', 'tray_relay_waiting', ['show' => 'Show', 'hide' => 'Hide'],
+    ['Relay messages waiting', 'tray_relay_waiting', ['auto' => 'As chosen above', 'show' => 'Show', 'hide' => 'Hide'],
         'A line when a Relay message waits for a busy workspace. Hide keeps the message in the queue. It is delivered as before. A message that waits behind an open menu, and a Continue that you must send with Enter, always show.'],
     ['Helper workspaces', 'tray_helpers', $ntShow,
         'A line when a sub-agent is closed or passes its time limit.'],
-    ['Routine protection records', 'tray_guard_routine', ['show' => 'Show', 'daily' => 'Daily summary', 'hide' => 'Hide'],
+    ['Routine protection records', 'tray_guard_routine', ['auto' => 'As chosen above', 'show' => 'Show', 'daily' => 'Daily summary', 'hide' => 'Hide'],
         'A line when a protection did its job. Daily summary shows one line a day with the count.'],
-    ['Workspace starts', 'tray_starts', ['slow' => 'Slow or unattended starts', 'failures' => 'Only failures'],
+    ['Workspace starts', 'tray_starts', ['auto' => 'As chosen above', 'slow' => 'Slow or unattended starts', 'failures' => 'Only failures'],
         'A line while a workspace starts slowly or by itself.'],
-    ['Storage and maintenance', 'tray_maintenance', ['show' => 'Show', 'problems' => 'Only problems'],
+    ['Storage and maintenance', 'tray_maintenance', ['auto' => 'As chosen above', 'show' => 'Show', 'problems' => 'Only problems'],
         'Jobs you start always show. Only problems hides automatic maintenance that went well.'],
     ['Phone and linked boxes', 'tray_remote', $ntShow,
         'A line for each command from the ChatGPT phone app and each change of a linked box.'],
@@ -97,7 +103,7 @@ $ntTrayRows = [
                     </dl>
 
                     <h4 class="aicli-notices-head" data-testid="notices-head-tray">What the Activity tray shows</h4>
-                    <p class="aicli-notices-intro">Choose which lines the tray draws, knowing that approvals, security records and data-loss notices always show.</p>
+                    <p class="aicli-notices-intro">Choose which lines the tray draws, knowing that approvals and urgent warnings always show.</p>
                     <dl>
                         <?php foreach ($ntTrayRows as [$ntLabel, $ntKey, $ntOptions, $ntHelp]) {
                             $ntDefault = \AICliAgents\Services\TrayVisibility::defaultFor($ntKey);

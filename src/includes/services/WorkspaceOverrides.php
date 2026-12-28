@@ -43,10 +43,16 @@ final class WorkspaceOverrides {
         // WEB_CHAT_VIEW.md wave 2 (#1405): the chat command level follows the pattern of the helper command level.
         'chatCommandLevel' => ['label' => 'Slash commands from chat', 'values' => ['all', 'safe', 'none'], 'server' => 'chat_command_level',
             'text' => 'Which commands that start with a slash a person may send from the chat of this workspace. All: every command. Safe commands only: a model switch or a read-only view. None: no command. A command that clears or ends a conversation asks you first unless the server setting turns that off.'],
+        // WEB_CHAT_HIDE_SECRETS.md (#1551): what the chat of this workspace hides.
+        'chatHideSecrets' => ['label' => 'Hide passwords and keys in the chat', 'values' => ['nothing', 'known', 'all'], 'server' => 'chat_hide_level',
+            'text' => 'What the chat of this workspace replaces by [hidden]. Nothing: the chat shows the same as the terminal. Saved secrets and known key formats: the values that you saved in the plugin, and keys of known providers. Everything that looks like a key: also long random text, for example a check sum.'],
         // WEB_CHAT_SEND_WHILE_WORKING.md: when a chat message goes to the agent. Person-only; an agent may only choose wait.
         // WEB_CHAT_SEND_WHILE_WORKING.md R9-R12: when a Relay notice goes to a working agent. Person-only; an agent may only choose wait.
         'relaySendMode'   => ['label' => 'Relay messages when the agent works', 'values' => ['now', 'wait'], 'server' => 'relay_send_mode',
-            'text' => 'Whether the short notice about a Relay message goes to the agent at once, also while it works, or waits until the agent is ready. The notice always holds the same fixed words, never the text of the message. It works for Claude Code, Codex and OpenCode 2. Any other agent, and a question or a menu on the screen, always make it wait.'],
+            'text' => 'Whether the short notice about a Relay message goes to the agent at once, also while it works, or waits until the agent is ready. It works for Claude Code, Codex and OpenCode 2. Any other agent, and a question or a menu on the screen, always make it wait.'],
+        // RELAY_MESSAGE_TEXT.md (#1570): the text of a message in the terminal. Person-only; an agent may only choose the notice.
+        'relayMessageText' => ['label' => 'Relay messages in the terminal', 'values' => ['text', 'notice'], 'server' => 'relay_message_text',
+            'text' => 'What the agent of this workspace gets for a Relay message. The text of the message: the agent reads it at once, with the name of the sender and the rules about the content. This saves one step for each message. Only a notice: the agent reads the text in its inbox. Choose this for a workspace that must not get the words of other agents as input. A message of a phone app always gives only a notice.'],
         // READABLE_AGENT_NOTICES.md (#1514): a choice of what the page shows. It is not a protection.
         'terminalNoticeLine' => ['label' => 'Notice line above the terminal', 'values' => ['on', 'off'], 'server' => 'terminal_notice_line',
             'text' => 'Whether a short line over the top of the terminal names a new Relay message, wake-up or job notice for a few seconds. Off hides only this line. The agent still gets the message, and the chat still shows its small grey line.'],
@@ -120,6 +126,8 @@ final class WorkspaceOverrides {
             'text' => 'How many minutes an OpenCode 2 model may give no answer before the Activity tray shows a notice. Off turns the notice off for this workspace.'],
         // NOTICE_TRAY_SETTINGS.md (#1311): what the Activity tray shows for this workspace. Person-only. They form the section "Activity tray" of the dialog.
         // A hidden row is still stored and in the event ledger. A helper follows the workspace that started it unless it has its own value.
+        'trayScope'       => ['label' => 'The Activity tray shows', 'values' => ['needs_me', 'all'], 'server' => 'tray_scope',
+            'text' => 'Only what needs me shows approvals, secret requests, urgent warnings and the tasks that you start in the page, until they end well. Everything else of this workspace goes to the event list only. A choice in a line below is an exception.'],
         'trayAgentChanges' => ['label' => 'Changes made by agents', 'values' => ['show', 'settings', 'hide'], 'server' => 'tray_agent_changes',
             'text' => 'A line each time an agent in this workspace changes something through the plugin tools. The full list is always in the record of agent actions. What an agent does to a workspace that is not its own helper has its own choice.'],
         'trayCross'       => ['label' => 'Agent actions on other workspaces', 'values' => ['show', 'follow'], 'server' => 'tray_agent_cross_workspace',
@@ -141,7 +149,7 @@ final class WorkspaceOverrides {
     ];
 
     /** The names of the rows of the dialog section "Activity tray". */
-    public const TRAY_NAMES = ['trayAgentChanges', 'trayCross', 'trayNotebook', 'trayJobs', 'trayContinues', 'trayQuota', 'trayRelay', 'trayHelpers', 'trayGuard'];
+    public const TRAY_NAMES = ['trayScope', 'trayAgentChanges', 'trayCross', 'trayNotebook', 'trayJobs', 'trayContinues', 'trayQuota', 'trayRelay', 'trayHelpers', 'trayGuard'];
 
     /** @return list<string> */
     public static function names(): array { return array_keys(self::SPEC); }
@@ -356,6 +364,18 @@ final class WorkspaceOverrides {
         return self::serverRelaySendMode(self::config($config));
     }
 
+    /** The server value of "Relay messages in the terminal": 'text' (the default) or 'notice'. @param array<string,mixed> $config */
+    public static function serverRelayMessageText(array $config): string {
+        return (string)($config['relay_message_text'] ?? 'text') === 'text' ? 'text' : 'notice';
+    }
+
+    /** 'text' or 'notice' for the Relay messages of one workspace: its override, else the server value. @param array<string,mixed> $record */
+    public static function relayMessageText(array $record, ?array $config = null): string {
+        $over = self::of($record)['relayMessageText'] ?? '';
+        if ($over === 'text' || $over === 'notice') return $over;
+        return self::serverRelayMessageText(self::config($config));
+    }
+
     /** #1514: whether the page shows the short line above the terminal of one workspace: its own choice, else the server value (Off). @param array<string,mixed> $record */
     public static function terminalNoticeLine(array $record, ?array $config = null): bool {
         $over = self::of($record)['terminalNoticeLine'] ?? '';
@@ -390,8 +410,10 @@ final class WorkspaceOverrides {
         'spawn'           => ['on' => 'On', 'off' => 'Off'],
         'commandLevel'    => HelperCommandLevel::WORDS,
         'chatCommandLevel' => ChatCommandPolicy::WORDS,
+        'chatHideSecrets' => ChatSecretPolicy::WORDS,
         'chatSendMode'    => ['now' => 'Send at once', 'wait' => 'Wait until the agent is ready'],
         'relaySendMode'   => ['now' => 'Send at once', 'wait' => 'Wait until the agent is ready'],
+        'relayMessageText' => ['text' => 'The text of the message', 'notice' => 'Only a notice'],
         'terminalNoticeLine' => ['on' => 'On', 'off' => 'Off'],
         'opencode2SessionTabs' => ['on' => 'On', 'off' => 'Off'],
         'continueRestart' => ['off' => 'Never'],
@@ -402,6 +424,7 @@ final class WorkspaceOverrides {
         'approvalMax'     => ['0' => 'No limit'],
         'approvalExpiry'  => ['0' => 'Never expires'],
         'modelWaitWarn'   => ['0' => 'Off'],
+        'trayScope'       => ['needs_me' => 'Only what needs me', 'all' => 'All activity'],
         'trayAgentChanges' => ['show' => 'Show', 'settings' => 'Only settings and protections', 'hide' => 'Hide'],
         'trayCross'       => ['show' => 'Show', 'follow' => 'Same as Changes made by agents'],
         'trayNotebook'    => ['all' => 'All changes', 'needs_you' => 'Only items that need me', 'none' => 'None'],
@@ -433,9 +456,11 @@ final class WorkspaceOverrides {
             'spawnMax' => $cfgNum('spawn_max_children', '8'),
             'commandLevel' => HelperCommandLevel::WORDS[HelperCommandLevel::serverLevel($config)],
             'chatCommandLevel' => ChatCommandPolicy::WORDS[ChatCommandPolicy::serverLevel($config)],
+            'chatHideSecrets' => ChatSecretPolicy::WORDS[ChatSecretPolicy::serverLevel($config)],
             'chatSendMode' => self::VALUE_WORDS['chatSendMode'][self::serverChatSendMode($config)],
             'chatTheme' => self::themeLabel((string)($config['chat_theme'] ?? 'unraid')),
             'relaySendMode' => self::VALUE_WORDS['relaySendMode'][self::serverRelaySendMode($config)],
+            'relayMessageText' => self::VALUE_WORDS['relayMessageText'][self::serverRelayMessageText($config)],
             'terminalNoticeLine' => $cfgNum('terminal_notice_line', '0') === '1' ? 'On' : 'Off',
             'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
             'move' => $cfgNum('move_enabled', '1') === '0' ? 'Off' : 'On',
@@ -470,9 +495,12 @@ final class WorkspaceOverrides {
         $groupOf = [];
         foreach (TrayVisibility::GROUPS as $g => $def) { if ($def['override'] !== null) $groupOf[$def['override']] = $g; }
         $groupOf[TrayVisibility::CROSS['override']] = 'agent_cross';
+        $groupOf[TrayVisibility::SCOPE['override']] = 'scope';
         foreach ($groupOf as $name => $g) {
             $words = static fn(string $v): string => self::VALUE_WORDS[$name][$v] ?? $v;
-            $server[$name] = $words(TrayVisibility::serverMode($g, $config));
+            // `auto` follows the choice above; the words say what that means now.
+            $follows = $g !== 'scope' && TrayVisibility::serverMode($g, $config, true) === 'auto' && TrayVisibility::onlyNeedsMe($config);
+            $server[$name] = $follows ? 'Only what needs me' : $words(TrayVisibility::serverMode($g, $config));
         }
         $rows = [];
         foreach (self::SPEC as $name => $spec) {

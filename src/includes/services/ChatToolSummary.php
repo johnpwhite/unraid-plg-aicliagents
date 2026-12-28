@@ -44,7 +44,7 @@ final class ChatToolSummary
             case 'Bash':
             case 'BashOutput':
                 $command = is_string($input['command'] ?? null) ? (string)$input['command'] : '';
-                return self::row($id, 'command', $command === '' ? 'Ran a command' : self::fit('Ran `', $command, '`'), [], null, $turn);
+                return self::row($id, 'command', self::commandTitle($command, $input['description'] ?? null), [], null, $turn);
             case 'Edit':
             case 'Write':
             case 'MultiEdit':
@@ -163,7 +163,7 @@ final class ChatToolSummary
                 return self::row($id, 'task', 'Started a helper', [], $state, $turn);
             // WEB_CHAT_PICTURES.md: a picture that the agent looked at or made. The picture itself is described by WebChatPictureService.
             case 'imageView':
-                return self::row($id, 'read', 'Looked at a picture', [], $state, $turn);
+                return self::row($id, 'read', 'Looked at a picture', array_slice(self::pathsOf($item, $workspacePath), 0, self::MAX_FILES), $state, $turn);
             case 'imageGeneration':
                 return self::row($id, 'other', 'Made a picture', [], $state, $turn);
         }
@@ -207,7 +207,7 @@ final class ChatToolSummary
         $lower = strtolower($name);
         if ($lower === 'bash' || $lower === 'shell') {
             $command = is_string($input['command'] ?? null) ? (string)$input['command'] : '';
-            $row = self::row($partId, 'command', $command === '' ? 'Ran a command' : self::fit('Ran `', $command, '`'), [], $status);
+            $row = self::row($partId, 'command', self::commandTitle($command, $input['description'] ?? null), [], $status);
             $exit = $state['exitCode'] ?? $state['metadata']['exit'] ?? null;
             if (is_numeric($exit)) $row['exitCode'] = (int)$exit;
             $created = is_numeric($data['time']['created'] ?? null) ? (int)$data['time']['created'] : null;
@@ -242,6 +242,14 @@ final class ChatToolSummary
         return $items === [] ? null : ['source' => $source, 'items' => array_slice($items, 0, self::MAX_TASKS)];
     }
 
+    /** What the chat hides in this request (ChatSecretPolicy). The full mask, until the chat request of a person says something else. */
+    private static string $level = 'all';
+
+    public static function useLevel(string $level): void
+    {
+        self::$level = ChatSecretPolicy::normalise($level);
+    }
+
     /** @var ?array<string,string> the known secrets, loaded once for the request */
     private static ?array $secretCache = null;
     private static int $secretLoads = 0;
@@ -252,7 +260,7 @@ final class ChatToolSummary
      */
     public static function mask(string $text): string
     {
-        if ($text === '') return '';
+        if ($text === '' || self::$level === 'nothing') return $text;
         $own = WorkspaceScreenService::$knownSecrets === null;
         if ($own) {
             if (self::$secretCache === null) {
@@ -266,7 +274,7 @@ final class ChatToolSummary
             WorkspaceScreenService::$knownSecrets = self::$secretCache;
         }
         try {
-            return WorkspaceScreenService::mask($text);
+            return self::$level === 'known' ? WorkspaceScreenService::maskKnown($text) : WorkspaceScreenService::mask($text);
         } finally {
             if ($own) WorkspaceScreenService::$knownSecrets = null;
         }
@@ -280,6 +288,7 @@ final class ChatToolSummary
 
     public static function resetMaskCacheForTests(): void
     {
+        self::$level = 'all';
         self::$secretCache = null;
         self::$secretLoads = 0;
     }
@@ -429,6 +438,18 @@ final class ChatToolSummary
     }
 
     /** Mask first, then cut, so the prefix and the suffix always stay and the whole title has at most 120 characters. */
+    /**
+     * #1560: the agent says in plain words what a command does (Claude Code and OpenCode 2 save it with the command). That is the title;
+     * the command itself is in the details. Without such words the title is the start of the command.
+     * @param mixed $description
+     */
+    private static function commandTitle(string $command, $description): string
+    {
+        $words = is_string($description) ? trim((string)preg_replace('/[\x00-\x1F\x7F\s]+/u', ' ', $description)) : '';
+        if ($words !== '') return self::fit('', $words, '');
+        return $command === '' ? 'Ran a command' : self::fit('Ran `', $command, '`');
+    }
+
     private static function fit(string $prefix, string $piece, string $suffix): string
     {
         $piece = trim((string)preg_replace('/[\x00-\x1F\x7F\s]+/u', ' ', $piece));

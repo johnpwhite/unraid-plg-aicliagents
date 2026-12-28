@@ -2206,14 +2206,7 @@ final class WebChatService
     {
         $message = is_array($row['message'] ?? null) ? $row['message'] : [];
         $content = $message['content'] ?? null;
-        $raw = '';
-        if (is_string($content)) $raw = $content;
-        elseif (is_array($content)) {
-            foreach ($content as $part) {
-                if (is_array($part) && ($part['type'] ?? '') === 'text' && is_string($part['text'] ?? null)) { $raw = (string)$part['text']; break; }
-                if (is_string($part)) { $raw = $part; break; }
-            }
-        }
+        $raw = self::firstText($content);
         // The end of the tag is looked for in the whole text; only what is shown is cut (a goal can be longer than 4000 bytes).
         $raw = ltrim($raw);
         if (preg_match('~^<command-name>\s*/goal\s*</command-name>~', substr($raw, 0, 4000)) === 1) {
@@ -2232,6 +2225,17 @@ final class WebChatService
         return null;
     }
 
+    /** The first text of the content of a row, or ''. @param mixed $content */
+    private static function firstText($content): string
+    {
+        if (is_string($content)) return $content;
+        foreach (is_array($content) ? $content : [] as $part) {
+            if (is_array($part) && ($part['type'] ?? '') === 'text' && is_string($part['text'] ?? null)) return (string)$part['text'];
+            if (is_string($part)) return $part;
+        }
+        return '';
+    }
+
     /** Convert one Claude user or assistant row (or a queued message of a person) to plain text. */
     private static function claudeMessage(array $row, int $offset, ?string $folder = null): ?array
     {
@@ -2246,6 +2250,11 @@ final class WebChatService
         if ($role === 'user' && empty($row['isSidechain'])) {
             $goal = self::claudeGoalNotice($row);
             if ($goal === false) return null;
+            // #1556: an event of background work is a grey line, too.
+            if ($goal === null) {
+                $events = ChatBackgroundEvents::parse(self::firstText($row['message']['content'] ?? null));
+                if ($events !== []) $goal = AgentNoticeReader::background($events);
+            }
             if ($goal !== null) {
                 return ['id' => is_string($row['uuid'] ?? null) && $row['uuid'] !== '' ? (string)$row['uuid'] : 'claude-' . $offset, 'format' => 'text',
                     'timestamp' => is_string($row['timestamp'] ?? null) ? substr((string)$row['timestamp'], 0, 64) : null] + $goal;

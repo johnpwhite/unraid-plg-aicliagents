@@ -240,11 +240,12 @@ class RelayMcpTools {
                 case 'relay_request_status': return AgentRelayService::remoteRequestStatus($principal,(string)($args['request_id'] ?? ''));
                 case 'relay_cancel_request': return AgentRelayService::remoteCancelRequest($principal,(string)($args['request_id'] ?? ''),(string)($args['note'] ?? ''));
                 case 'relay_get_inbox':
-                    if (($one = self::inboxLookup($session, $args)) !== null) return $one;
+                    if (($one = self::inboxLookup($session, $args)) !== null) { AgentRelayService::noteDirectRead($session,[$one['message'] ?? null]); return $one; }
                     $cur = self::inboxCursor($session, $args); if (isset($cur['status'])) return $cur;
                     // A revoked topic hides its requests here too, so the inbox is
                     // not a second way to poll a request without the grant.
                     $inbox = AgentRelayService::agentInbox($session,(int)($args['limit'] ?? 20),$cur,self::inboxMode($args));
+                    AgentRelayService::noteDirectRead($session,(array)($inbox['direct_messages'] ?? []));   // #1467
                     $topics = RelayGrants::requestTopics($principal);
                     $inbox['requests'] = array_values(array_filter((array)($inbox['requests'] ?? []), static fn($r): bool => is_array($r) && in_array((string)($r['topic'] ?? ''), $topics, true)));
                     return ['status'=>'ok','inbox'=>$inbox];
@@ -259,9 +260,11 @@ class RelayMcpTools {
             case 'relay_cli_delete_topic': return AgentRelayService::agentRemoveTopic($session,(string)($args['topic'] ?? ''));
             case 'relay_list_topics': return ['status'=>'ok','topics'=>AgentRelayService::agentTopics($session)];
             case 'relay_get_inbox':
-                if (($one = self::inboxLookup($session, $args)) !== null) return $one;
+                if (($one = self::inboxLookup($session, $args)) !== null) { AgentRelayService::noteDirectRead($session,[$one['message'] ?? null]); return $one; }
                 $cur = self::inboxCursor($session, $args); if (isset($cur['status'])) return $cur;
-                return ['status'=>'ok','inbox'=>AgentRelayService::agentInbox($session,(int)($args['limit'] ?? 20),$cur,self::inboxMode($args))];
+                $inbox=AgentRelayService::agentInbox($session,(int)($args['limit'] ?? 20),$cur,self::inboxMode($args));
+                AgentRelayService::noteDirectRead($session,(array)($inbox['direct_messages'] ?? []));   // #1467
+                return ['status'=>'ok','inbox'=>$inbox];
             case 'relay_get_assignments': return ['status'=>'ok','assignments'=>AgentRelayService::agentAssignments($session)];
             case 'relay_list_contacts': { $c=AgentRelayService::agentContacts($session); $partial=AgentRelayService::contactsPartial(); return ['status'=>'ok','contacts'=>$c]+($partial ? ['contacts_partial'=>true,'message'=>'The contact list is not complete because the server is busy. Try again in a minute.'] : []); }
             case 'relay_send_direct_message': return AgentRelayService::directMessage($session,(string)($args['recipient_session_id'] ?? ''),(string)($args['summary'] ?? ''),(string)($args['thread_id'] ?? ''),(string)($args['client_key'] ?? ''));
@@ -311,6 +314,6 @@ class RelayMcpTools {
 
     /** Wrap a dispatch result as an MCP `tools/call` content payload. */
     public static function toolResult(array $result): array {
-        return ['content'=>[['type'=>'text','text'=>json_encode($result, JSON_UNESCAPED_SLASHES)]], 'isError'=>(($result['status'] ?? 'error') !== 'ok')];
+        return ['content'=>[['type'=>'text','text'=>json_encode($result, JSON_UNESCAPED_SLASHES)]], 'isError'=>!in_array($result['status'] ?? 'error', ['ok','queued'], true)];   // #1557: queued = saved, it waits for delivery
     }
 }

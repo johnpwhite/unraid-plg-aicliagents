@@ -277,14 +277,15 @@ class ConfigService {
             'guard_hide_credentials_helpers'       => '1',
             // HELPER_SECRET_GUARD.md (#1106): a new helper gets no shared secret unless its parent names it.
             'guard_helper_secrets'                 => '1',
-            // WEB_CHAT_VIEW.md (#1329): chat permission answers are an allowance and start Off.
-            // No agent setting tool may change this server default.
-            'chat_permission_answers'              => '0',
+            // WEB_CHAT_CLAUDE_QUESTIONS.md (#1559): On for everyone (John, 28 Dec 2026). It stays an allowance: no agent setting tool may change it.
+            'chat_permission_answers'              => '1',
             // WEB_CHAT_VIEW.md wave 2 (#1405): John's defaults are On with confirms. Only a person changes them, on Settings.
             'chat_allow_stop'                      => '1',
             'chat_confirm_stop'                    => '1',
             'chat_allow_model'                     => '1',
             'chat_command_level'                   => 'all',
+            // WEB_CHAT_HIDE_SECRETS.md (#1551): 'nothing' (default), 'known' or 'all'.
+            'chat_hide_level'                    => 'nothing',
             // WEB_CHAT_SEND_WHILE_WORKING.md: a chat message goes to the agent at once ('now') or waits until it is ready ('wait').
             'chat_send_mode'                       => 'now',
             // WEB_CHAT_THEMES.md (#1500): Follow Unraid until a person chooses a palette.
@@ -293,6 +294,7 @@ class ConfigService {
             'stay_login_days'                      => '7',
             // WEB_CHAT_SEND_WHILE_WORKING.md R9-R12: a Relay notice goes to a working agent at once ('now') or waits until it is ready ('wait').
             'relay_send_mode'                      => 'now',
+            'relay_message_text'                   => 'text',   // text | notice (#1570)
             // READABLE_AGENT_NOTICES.md (#1514): the short line above the terminal that names a new Relay message or notice. Off by default.
             'terminal_notice_line'                 => '0',
             // WEB_CHAT_DEFAULT_VIEW.md (#1542): the page opens in the 'terminal', in the 'chat', or in the chat on a 'phone' only.
@@ -354,6 +356,9 @@ class ConfigService {
             'spawn_enabled'                        => '0',
             'spawn_max_children'                   => '8',
             'spawn_max_total'                      => '16',
+            // LOW_MEMORY_PROTECTION.md (#1465, #1554): no new helper and no automatic wake-up below this part of the memory (at least 1 GB).
+            'low_memory_protect'                   => '1',
+            'low_memory_keep_pct'                  => '10',
             'spawn_max_per_agent'                  => '8',
             'spawn_close_wait_minutes'             => '10',
             'spawn_close_force_minutes'            => '15',
@@ -480,18 +485,19 @@ class ConfigService {
             'notice_push_approvals'                 => '1',
             // NOTICE_TRAY_SETTINGS.md (#1311): what the Activity tray shows. Each key is a server default; eight of them have a
             // per-workspace override (WorkspaceOverrides, "Activity tray"). A hidden row is still stored and in the event ledger. Only a person changes them.
-            'tray_agent_changes'                    => 'show',       // show | settings | hide
-            'tray_agent_cross_workspace'            => 'show',       // show | follow ("Changes made by agents"); actions on a workspace that is not the agent's own helper
-            'tray_notebook_updates'                 => 'follow',    // follow (notebook_change_notices) | all | needs_you | none
-            'tray_background_jobs'                  => 'show',       // show | problems | hide
-            'tray_continues'                        => 'problems',   // show | problems | hide (John, 12 Dec 2026: only problems)
-            'tray_quota_holds'                      => 'show',       // show | problems | hide
-            'tray_relay_waiting'                    => 'show',       // show | hide
-            'tray_helpers'                          => 'show',       // show | problems | hide
-            'tray_guard_routine'                    => 'show',       // show | daily | hide
-            'tray_starts'                           => 'slow',       // slow | failures
-            'tray_maintenance'                      => 'show',       // show | problems
-            'tray_remote'                           => 'show',       // show | problems | hide
+            'tray_scope'                            => 'needs_me',   // needs_me | all (#1566). The keys below: auto = this choice decides
+            'tray_agent_changes'                    => 'auto',       // auto | show | settings | hide
+            'tray_agent_cross_workspace'            => 'auto',       // auto | show | follow ("Changes made by agents"); actions on a workspace that is not the agent's own helper
+            'tray_notebook_updates'                 => 'auto',    // auto | follow (notebook_change_notices) | all | needs_you | none
+            'tray_background_jobs'                  => 'auto',       // auto | show | problems | hide
+            'tray_continues'                        => 'auto',   // auto | show | problems | hide (John, 12 Dec 2026: only problems)
+            'tray_quota_holds'                      => 'auto',       // auto | show | problems | hide
+            'tray_relay_waiting'                    => 'auto',       // auto | show | hide
+            'tray_helpers'                          => 'auto',       // auto | show | problems | hide
+            'tray_guard_routine'                    => 'auto',       // auto | show | daily | hide
+            'tray_starts'                           => 'auto',       // auto | slow | failures
+            'tray_maintenance'                      => 'auto',       // auto | show | problems
+            'tray_remote'                           => 'auto',       // auto | show | problems | hide
             // NOTEBOOK_CHANGE_NOTICES.md: which Notebook changes tell the person (all | needs_you | none).
             'notebook_change_notices'               => 'all',
             'notebook_quiet_hours'                 => '',
@@ -619,6 +625,7 @@ class ConfigService {
         $config = self::migrateSpawnCapDefaults($config);
         $config = self::migrateSweepIntervalDefault($config);
 
+        $config = array_merge($config, TrayVisibility::fromBefore($config));   // #1566
         $merged = self::withStorageKinds(array_merge($defaults, $config), $config);
         // WEB_CHAT_THEMES.md R1/R4: a missing, removed or malformed profile reads as Follow Unraid.
         $merged['chat_theme'] = ChatThemesService::normaliseChoice($merged['chat_theme'] ?? 'unraid');
@@ -935,6 +942,7 @@ class ConfigService {
         foreach (['chat_allow_stop', 'chat_allow_model', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_activity_output', 'chat_activity_thoughts', 'chat_question_answers', 'chat_allow_files'] as $chatAllow) {
             if (array_key_exists($chatAllow, $newConfig)) $newConfig[$chatAllow] = ((string)$newConfig[$chatAllow] === '1') ? '1' : '0';
         }
+        if (array_key_exists('chat_hide_level', $newConfig)) $newConfig['chat_hide_level'] = ChatSecretPolicy::normalise($newConfig['chat_hide_level']);
         // WEB_CHAT_ADD_MENU.md: the days to keep sent files are 0 (never), 30, 90 or 365. Anything else is 0.
         if (array_key_exists('chat_files_keep_days', $newConfig)) $newConfig['chat_files_keep_days'] = (!is_array($newConfig['chat_files_keep_days']) && in_array((string)$newConfig['chat_files_keep_days'], ['30', '90', '365'], true)) ? (string)$newConfig['chat_files_keep_days'] : '0';
         if (array_key_exists('chat_command_level', $newConfig)) {
@@ -956,6 +964,9 @@ class ConfigService {
         }
         if (array_key_exists('chat_theme', $newConfig)) {
             $newConfig['chat_theme'] = ChatThemesService::normaliseChoice(is_array($newConfig['chat_theme']) ? '' : (string)$newConfig['chat_theme']);
+        }
+        if (array_key_exists('relay_message_text', $newConfig)) {
+            $newConfig['relay_message_text'] = (!is_array($newConfig['relay_message_text']) && strtolower(trim((string)$newConfig['relay_message_text'])) === 'text') ? 'text' : 'notice';
         }
         if (array_key_exists('relay_send_mode', $newConfig)) {
             $newConfig['relay_send_mode'] = (!is_array($newConfig['relay_send_mode']) && strtolower(trim((string)$newConfig['relay_send_mode'])) === 'now') ? 'now' : 'wait';
@@ -1140,6 +1151,9 @@ class ConfigService {
         if (array_key_exists('chat_send_mode', $newConfig)) {
             $newConfig['chat_send_mode'] = (!is_array($newConfig['chat_send_mode']) && strtolower(trim((string)$newConfig['chat_send_mode'])) === 'now') ? 'now' : 'wait';
         }
+        if (array_key_exists('relay_message_text', $newConfig)) {
+            $newConfig['relay_message_text'] = (!is_array($newConfig['relay_message_text']) && strtolower(trim((string)$newConfig['relay_message_text'])) === 'text') ? 'text' : 'notice';
+        }
         if (array_key_exists('relay_send_mode', $newConfig)) {
             $newConfig['relay_send_mode'] = (!is_array($newConfig['relay_send_mode']) && strtolower(trim((string)$newConfig['relay_send_mode'])) === 'now') ? 'now' : 'wait';
         }
@@ -1196,7 +1210,8 @@ class ConfigService {
                 $newConfig[$moveKey] = (string)($moveOk ? (int)$moveRaw : $moveDefault);
             }
         }
-        foreach (['spawn_max_children' => [1, 10, 8], 'spawn_max_total' => [1, 20, 16], 'spawn_max_per_agent' => [1, 10, 8], 'spawn_close_wait_minutes' => [1, 120, 10], 'spawn_close_force_minutes' => [1, 120, 15]] as $spawnCap => [$capMin, $capMax, $capDefault]) {
+        if (array_key_exists('low_memory_protect', $newConfig)) $newConfig['low_memory_protect'] = ((string)$newConfig['low_memory_protect'] === '0') ? '0' : '1';
+        foreach (['low_memory_keep_pct' => [1, 50, 10], 'spawn_max_children' => [1, 10, 8], 'spawn_max_total' => [1, 20, 16], 'spawn_max_per_agent' => [1, 10, 8], 'spawn_close_wait_minutes' => [1, 120, 10], 'spawn_close_force_minutes' => [1, 120, 15]] as $spawnCap => [$capMin, $capMax, $capDefault]) {
             if (array_key_exists($spawnCap, $newConfig)) {
                 $capRaw = $newConfig[$spawnCap];
                 $capOk = is_scalar($capRaw) && preg_match('/^\d{1,3}$/D', (string)$capRaw) === 1

@@ -266,15 +266,17 @@ class ValidationService {
         return $bases;
     }
 
-    /** The bases that always exist: the plugin's flash and state folders and the three home trees. */
+    /** The parts of the state folder that a person works in: the homes, the mounted agents, the files of the chat and the agents' scratch folders. */
+    private const STATE_FOLDERS_FOR_PEOPLE = ['work', 'mnt', 'chat-files', 'agent-tmp'];
+
+    /**
+     * The bases that always exist: the three home trees, and only those parts of the plugin's own folders that a person works in. The
+     * settings, the secrets and the state files beside them are not in the list (#1469).
+     */
     private static function fixedPathBases(): array {
-        return [
-            '/mnt',
-            '/home',
-            '/root',
-            SecretPaths::flashRoot(),
-            SecretPaths::stateRoot(),
-        ];
+        $bases = ['/mnt', '/home', '/root', rtrim(SecretPaths::flashRoot(), '/') . '/persistence'];
+        foreach (self::STATE_FOLDERS_FOR_PEOPLE as $name) $bases[] = rtrim(SecretPaths::stateRoot(), '/') . '/' . $name;
+        return $bases;
     }
 
     /**
@@ -507,6 +509,8 @@ class ValidationService {
         }
         $resolved = self::validatePath($canon, self::$READ_ONLY_EXTRA_BASES);
         if ($resolved === false) return false;
+        // #1469: the state folder is below /tmp. Of its own files only a log at the top is shown.
+        if (self::isOwnPluginPath($resolved) && !(in_array(dirname($resolved), self::ownPluginFolders(), true) && substr($resolved, -4) === '.log')) return false;
         $name = strtolower(basename($resolved));
         if (in_array($name, self::$READ_DENY_NAMES, true)
             || substr($name, -6) === '.token' || substr($name, -4) === '.pem' || substr($name, -4) === '.key') {

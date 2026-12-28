@@ -69,10 +69,13 @@ final class AgentNoticeReader
             if (!is_array($messages) || $messages === [] || !in_array($result['source'] ?? '', ['history', 'opencode2'], true)) return $result;
             if (!ChatEventLog::validWorkspaceId($workspaceId)) return $result;
             $hasUser = false;
-            foreach ($messages as $m) {
-                if (is_array($m) && ($m['role'] ?? '') === 'user') { $hasUser = true; break; }
+            foreach ($messages as $i => $m) {
+                if (!is_array($m) || ($m['role'] ?? '') !== 'user') continue;
+                $hasUser = true;
+                if (is_string($m['text'] ?? null) && str_contains($m['text'], '<pasted_content id=')) $messages[$i]['text'] = self::withoutPasteMarks($m['text']);
             }
             if (!$hasUser) return $result;
+            $result['messages'] = $messages;
 
             $rows = AgentNoticeLog::rows($workspaceId);
             $ctx = [
@@ -107,6 +110,12 @@ final class AgentNoticeReader
             // A reader that fails shows the page as it was: the person never loses a message.
         }
         return $result;
+    }
+
+    /** Claude Code puts `<pasted_content id="x">` and `</pasted_content id="x">` around a long paste. The chat shows the text only. */
+    private static function withoutPasteMarks(string $text): string
+    {
+        return preg_replace('~<pasted_content id="([A-Za-z0-9_-]{1,32})">\n?(.*?)\n?</pasted_content id="\1">~s', '$2', $text) ?? $text;
     }
 
     /**
@@ -237,7 +246,7 @@ final class AgentNoticeReader
             return false;
         };
         switch ($kind) {
-            case 'relay_direct': case 'secret_answer': case 'helper_report': case 'helper_overdue': case 'helper_closed': case 'parent_changed':
+            case 'relay_direct': case 'secret_answer': case 'helper_report': case 'helper_task': case 'helper_overdue': case 'helper_closed': case 'parent_changed':
             case 'command_answer': case 'helper_job': case 'notebook_shared': case 'topic_event': case 'topic_request':
                 return $starts(['[Relay] ', '[SYSTEM RELAY NOTIFICATION] ']);
             case 'continue':
@@ -378,6 +387,23 @@ final class AgentNoticeReader
         $shown = self::lineText($line, 100);
         return ['role' => 'notice', 'text' => self::block($text !== '' ? $text : $line), 'notice' => [
             'kind' => 'goal', 'line' => $shown, 'about' => '', 'messages' => [],
+        ]];
+    }
+
+    /**
+     * The grey line for events of background work (WEB_CHAT_BACKGROUND_EVENTS.md, #1556). Every word is plain text and masked.
+     * @param list<array{type:string,name:string,state:string,text:string}> $events
+     * @return array{role:string,text:string,notice:array<string,mixed>}
+     */
+    public static function background(array $events): array
+    {
+        $rows = [];
+        foreach ($events as $e) {
+            $rows[] = ['type' => $e['type'], 'name' => self::lineText($e['name'], 80), 'state' => $e['state'], 'text' => self::lineText($e['text'], 300)];
+        }
+        $text = implode("\n", array_map(static fn(array $e): string => trim(($e['name'] !== '' ? $e['name'] . ': ' : '') . $e['text']), $rows));
+        return ['role' => 'notice', 'text' => $text, 'notice' => [
+            'kind' => 'background', 'line' => self::lineText($text, 100), 'about' => '', 'messages' => [], 'events' => $rows,
         ]];
     }
 
@@ -527,6 +553,9 @@ final class AgentNoticeReader
                 };
                 // The title of the task. Without one, the words after the status, so the line is not repeated in its own subject.
                 $subject = $title !== '' ? $title : (string)preg_replace("/^Sub-agent '[^']{1,80}' reports [a-z]{1,12}: /", '', $first_message);
+                break;
+            case 'helper_task':
+                $line = ($helper !== '' ? "Sub-agent $helper" : 'A sub-agent') . ($status === 'missing' ? ' did not get its task' : ' has its task now');
                 break;
             case 'helper_overdue':
                 $h = $helper !== '' ? "Sub-agent $helper" : 'A sub-agent';

@@ -1179,6 +1179,24 @@ final class WebChatFileService
         }
     }
 
+    /** #1573: the path of a picture that a person added to a message of this workspace, or null. Read only, with no lock: a list is written as a whole. */
+    public function sentPicture(string $ws, string $fileId, string $folder): ?string
+    {
+        if (!self::validWorkspaceId($ws) || preg_match('/^[a-f0-9]{32}$/D', $fileId) !== 1) return null;
+        try {
+            $directory = rtrim((string)($this->stateDirectory)(), '/');
+        } catch (\Throwable $e) {
+            return null;
+        }
+        if ($directory === '' || is_link($directory)) return null;
+        $folder = rtrim($folder, '/');
+        foreach (self::readRows($directory . '/' . $ws . '.json') as $row) {
+            if ($row['id'] !== $fileId || empty($row['picture']) || rtrim((string)$row['folder'], '/') !== $folder || $row['state'] === 'uploading') continue;
+            return self::onDisk($folder, $row['stored']) ? $folder . '/' . self::FOLDER . '/' . $row['stored'] : null;
+        }
+        return null;
+    }
+
     /** @return list<array<string,mixed>> */
     private static function readRows(string $file): array
     {

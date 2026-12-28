@@ -148,7 +148,7 @@ class HubProjector {
      */
     public static function chatEventHookVendors(): array {
         if (self::$chatEventHookVendors === null) {
-            self::$chatEventHookVendors = [new ClaudeChatEventHookProjector()];
+            self::$chatEventHookVendors = [new ClaudeChatEventHookProjector(), new ClaudeChatAskHookProjector()];
         }
         return self::$chatEventHookVendors;
     }
@@ -1567,6 +1567,7 @@ class HubProjector {
         $p = $row['projector'];
         if ($row['isClaudeCompat']) return 'Claude instruction link "' . (strncmp($key, 'instructions:', 13) === 0 ? substr($key, 13) : $key) . '"';
         if ($row['isAdmin']) return 'Plugin management skill (' . $key . ')';
+        if ($row['isRelay'] && $p instanceof ClaudeChatAskHookProjector) return 'Claude Code questions in the chat';
         if ($row['isRelay'] && $p instanceof ClaudeChatEventHookProjector) return 'Claude Code chat activity hook';
         if ($row['isRelay'] && ($p instanceof ClaudeHookProjector || $p instanceof OpencodeHookProjector)) return 'Share filesystem guard hook';
         if ($row['isRelay']) return $p instanceof TreeProjector ? 'Relay skill (' . $key . ')' : 'Relay guidance block';

@@ -27,6 +27,8 @@ final class WebChatActivityService
     private Closure $questionLookup;
     /** @var Closure(array<string,mixed>):?array<string,mixed> the newest OpenCode 2 turn rows, or null when its database cannot be read */
     private Closure $opencode2RecordLookup;
+    /** @var Closure(array<string,mixed>):list<array<string,mixed>> #1556: what runs in the background now */
+    private Closure $workLookup;
 
     /** The newest channel event may be at most this old (seconds); an older one falls back to the screen (W2-2). */
     private const CHANNEL_STALE_SECONDS = 600;
@@ -46,8 +48,10 @@ final class WebChatActivityService
         ?callable $modelLookup = null,
         ?callable $runningLookup = null,
         ?callable $questionLookup = null,
-        ?callable $opencode2RecordLookup = null
+        ?callable $opencode2RecordLookup = null,
+        ?callable $workLookup = null
     ) {
+        $this->workLookup = $workLookup !== null ? Closure::fromCallable($workLookup) : static fn(array $binding): array => ChatRunningWork::forBinding($binding);
         // Only OpenCode 2 has question forms that the plugin can read. Every other agent gives null: no answer, nothing changes.
         $this->questionLookup = $questionLookup !== null
             ? Closure::fromCallable($questionLookup)
@@ -165,6 +169,10 @@ final class WebChatActivityService
             'workingAgeMs' => $workingAgeMs,
             'workingLabel' => $workingLabel,
             'backgroundCommands' => $state['state'] === 'working' ? $backgroundCommands : 0,
+            // WEB_CHAT_BACKGROUND_EVENTS.md R5: the line above the message field, also while the agent is ready.
+            'work' => ($this->workLookup)($binding),
+            // WEB_CHAT_SIDE_QUESTION.md (#1569): the side questions of this conversation, with their answers.
+            'side' => SideQuestion::rows($workspaceId, (string)($binding['conversationId'] ?? '')),
         ];
     }
 
@@ -240,6 +248,11 @@ final class WebChatActivityService
         // Text that waits in the terminal box is not work: a failed turn puts the message back there, and a person can leave half a sentence.
         if (in_array($reason, ['box-typing', 'typed-input'], true) && $this->runningSafe($agent, $workspaceId) === false) {
             return self::state('ready', 'Ready', null);
+        }
+
+        // #1550: a message is stuck in the queue of the agent and no turn runs, for example after a turn that ended with an account error.
+        if ($reason === 'agent-queue' && $this->runningSafe($agent, $workspaceId) === false) {
+            return self::state('waiting', 'Waiting for you', null, 'stuck_message');
         }
 
         return self::state('working', 'Working', null);

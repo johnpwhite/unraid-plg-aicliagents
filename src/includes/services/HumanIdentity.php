@@ -52,6 +52,22 @@ final class HumanIdentity {
         return $who === null ? '' : $who['name'];
     }
 
+    /** The variable that tells a background program which person started it from the page. For the Activity tray only; it gives no right. */
+    public const STARTER_ENV = 'AICLI_STARTED_BY';
+
+    /** "env AICLI_STARTED_BY='root (John)' " for the command of a background program, or '' when no person is known. */
+    public static function starterPrefix(): string {
+        $who = self::name();
+        return $who === '' ? '' : 'env ' . self::STARTER_ENV . '=' . escapeshellarg($who) . ' ';
+    }
+
+    /** The person who started this background program from the page, or ''. A program of an agent has none. */
+    public static function starterOfThisProgram(): string {
+        if (PHP_SAPI !== 'cli' || (string)(getenv('AICLI_SESSION_ID') ?: '') !== '') return '';
+        $who = trim((string)preg_replace('/[\x00-\x1F\x7F]/', '', (string)(getenv(self::STARTER_ENV) ?: '')));
+        return mb_substr($who, 0, 32 + self::DISPLAY_MAX + 3);
+    }
+
     /** Forget the cached answer (a test, or a long-running worker). */
     public static function reset(): void {
         self::$cache = null;

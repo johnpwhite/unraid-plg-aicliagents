@@ -33,6 +33,10 @@ final class PersonPromptQueueService
     private const REFUSED_TEXT = 'The agent did not take the message. It waits.';
     private const GOAL_NOT_STARTED_TEXT = 'Goal set. The agent has not started. Send it again to start it.';
     private const EDIT_ARRIVED_TEXT = 'This message had arrived already. Write a new one.';
+    /** #1553: how long a message waits while the person changes it. The page asks again every 40 seconds; a page that is gone frees the message. */
+    private const EDIT_HOLD_SECONDS = 120;
+    private const EDITING_TEXT = 'Waits while you change it.';
+    private const EDIT_TOO_LATE_TEXT = 'This message has already gone to the agent, so it cannot be changed. Send a new message with your change.';
     private const EDIT_NOT_SURE_TEXT = 'It is not sure that this message arrived. Cancel it and write a new one.';
     private const GOAL_CLEARED_TEXT = 'Not sent: you cleared the goal after it.';
     private const GOAL_PAUSED_TEXT = 'Not sent: you paused the goal after it.';
@@ -565,6 +569,50 @@ final class PersonPromptQueueService
         return $this->queueResult($routeWorkspaceId, $itemId, $expectedConversationId);
     }
 
+    /** #1553: the person opens (on) or closes (off) the edit box of a waiting message. While it is open, the message is not sent. Person only. */
+    public function editing(
+        string $routeWorkspaceId,
+        string $requestedWorkspaceId,
+        string $itemId,
+        bool $on,
+        string $expectedConversationId,
+        ?int $expectedBindingRevision,
+        ?int $expectedRuntimeEpoch
+    ): array {
+        if (!$this->isPerson()) return self::error('Only a person can edit a chat message.');
+        if (!self::validRequestId($itemId) && !preg_match('/^[a-f0-9]{32}$/D', $itemId)) {
+            return self::error('This message could not be found. Refresh chat and try again.');
+        }
+        $binding = $this->checkedBinding($routeWorkspaceId, $requestedWorkspaceId, $expectedConversationId, $expectedBindingRevision, $expectedRuntimeEpoch);
+        if (isset($binding['error'])) return self::error((string)$binding['error']);
+        $result = $this->mutate($routeWorkspaceId, static function (array &$queue) use ($itemId, $on): array {
+            foreach ($queue['items'] as $index => $item) {
+                if (($item['id'] ?? '') !== $itemId) continue;
+                if (!$on) {
+                    if (!isset($item['editUntil'])) return ['status' => 'ok'];
+                    unset($queue['items'][$index]['editUntil']);
+                    $queue['items'][$index]['reason'] = 'Your message is waiting for a safe time to send.';
+                    return ['status' => 'ok', '_save' => true];
+                }
+                // An attempt that runs cannot be called back: the person must know it before they type.
+                if (($item['status'] ?? '') !== 'queued') return ['status' => 'error', 'message' => self::EDIT_TOO_LATE_TEXT];
+                $queue['items'][$index]['editUntil'] = time() + self::EDIT_HOLD_SECONDS;
+                $queue['items'][$index]['reason'] = self::EDITING_TEXT;
+                return ['status' => 'ok', '_save' => true];
+            }
+            return ['status' => 'error', 'message' => self::EDIT_TOO_LATE_TEXT];
+        });
+        if (($result['status'] ?? '') !== 'ok') return self::error((string)($result['message'] ?? 'The chat queue is not available.'));
+        return $this->queueResult($routeWorkspaceId, '', $expectedConversationId);
+    }
+
+    /** Does the person change this message now? A time further away than one hold is not ours and holds nothing. */
+    private static function isBeingEdited(array $item): bool
+    {
+        $until = $item['editUntil'] ?? null;
+        return is_int($until) && $until > time() && $until <= time() + self::EDIT_HOLD_SECONDS;
+    }
+
     /** Edit one queued message that is not delivered yet. Person only. */
     public function edit(
         string $routeWorkspaceId,
@@ -638,6 +686,7 @@ final class PersonPromptQueueService
                     return ['status' => 'error', 'message' => self::COMMAND_FILES_TEXT];
                 }
                 $queue['items'][$index]['text'] = $text;
+                unset($queue['items'][$index]['editUntil']);
                 $queue['items'][$index]['reason'] = 'Your message is waiting for a safe time to send.';
                 return ['status' => 'ok', '_save' => true];
             }
@@ -1765,6 +1814,8 @@ final class PersonPromptQueueService
         foreach ($queue['items'] as $index => &$item) {
             // W2-1: a message that a Stop holds is never sent here, and the messages behind it wait for it (the order is kept).
             if (($item['status'] ?? '') === 'held') break;
+            // #1553: the person changes this message now. It waits, and the ones behind it too, so the order stays.
+            if (($item['status'] ?? '') === 'queued' && self::isBeingEdited($item)) break;
             // WEB_CHAT_SEND_WHILE_WORKING.md R6: a message that may or may not have gone out stops the ones behind it, so the order stays.
             // Only one of this conversation and this run does that. An uncertain message of an old conversation or run holds nothing back
             // (the person can still cancel it). The messages behind a blocker say why they wait.

@@ -47,8 +47,11 @@ class GuardPolicy
             if (!in_array($current, ChatCommandPolicy::LEVELS, true)) return $default;
             return ChatCommandPolicy::stricter($current, $default) === $current ? $current : $default;
         }
+        if ($configKey === ChatSecretPolicy::CONFIG_KEY) return ChatSecretPolicy::stricter($current, $default);
         // WEB_CHAT_SEND_WHILE_WORKING.md: Wait until the agent is ready is the stricter value. A restore keeps it when the default is Send at once.
         if ($configKey === 'chat_send_mode' || $configKey === 'relay_send_mode') return ($current === 'wait' && $default === 'now') ? 'wait' : $default;
+        // RELAY_MESSAGE_TEXT.md: Only a notice is the stricter value.
+        if ($configKey === 'relay_message_text') return ($current === 'notice' && $default === 'text') ? 'notice' : $default;
         $name = array_search($configKey, self::SERVER_KEYS, true);
         if (!is_string($name)) return $default;
         $strictIsOn = self::stricterValue($name) === 'on';
@@ -128,8 +131,8 @@ class GuardPolicy
         'secret_live_sweep' => '1',
         'guard_hide_credentials_helpers' => '1',
         'guard_helper_secrets' => '1',
-        // WEB_CHAT_VIEW.md (#1329): chat approval answers are an allowance, so the default is Off.
-        'chat_permission_answers' => '0',
+        // WEB_CHAT_CLAUDE_QUESTIONS.md (#1559): an allowance with the default On (John, 28 Dec 2026). A bad value still counts as Off.
+        'chat_permission_answers' => '1',
         // WEB_CHAT_VIEW.md, "Wave 2 settings" (John, 19 Dec 2026: "On, with confirms").
         'chat_allow_stop'       => '1',
         'chat_confirm_stop'     => '1',

@@ -193,7 +193,7 @@ class UtilityHandler {
         // WEB_CHAT_VIEW.md wave 2 (#1405): these settings are the person's. An agent-facing request cannot write any of them,
         // and cannot write the chat engine either (the workspace field `chatEngine` is refused in save_workspaces and the merge keeps it).
         if (!self::isHumanActor()) {
-            foreach (['chat_allow_stop', 'chat_confirm_stop', 'chat_allow_model', 'chat_command_level', 'chat_send_mode', 'chat_theme', 'relay_send_mode', 'chat_confirm_commands', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_activity_output', 'chat_activity_thoughts', 'chat_question_answers', 'chat_allow_files', 'chat_files_keep_days', 'chat_engine_default'] as $chatKey) {
+            foreach (['chat_allow_stop', 'chat_confirm_stop', 'chat_allow_model', 'chat_command_level', 'chat_hide_level', 'chat_send_mode', 'chat_theme', 'relay_send_mode', 'relay_message_text', 'chat_confirm_commands', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_activity_output', 'chat_activity_thoughts', 'chat_question_answers', 'chat_allow_files', 'chat_files_keep_days', 'chat_engine_default'] as $chatKey) {
                 if (array_key_exists($chatKey, $_POST)) {
                     return ['status' => 'error', 'message' => 'Only a person can change the chat settings.'];
                 }
@@ -633,6 +633,15 @@ class UtilityHandler {
                 }
             }
         }
+        // WEB_CHAT_HIDE_SECRETS.md R4: an agent may only make the chat hide more.
+        if (!self::isHumanActor() && ($before['chatHideSecrets'] ?? 'default') !== ($new['chatHideSecrets'] ?? 'default')) {
+            $server = \AICliAgents\Services\ChatSecretPolicy::serverLevel(\AICliAgents\Services\ConfigService::getConfig());
+            $was = $before['chatHideSecrets'] ?? 'default';
+            $will = $new['chatHideSecrets'] ?? 'default';
+            if (!\AICliAgents\Services\ChatSecretPolicy::agentMayChange($was === 'default' ? $server : $was, $will === 'default' ? $server : $will)) {
+                return ['status' => 'error', 'message' => 'Only a person can let the chat show more. An agent can only make the setting stricter.'];
+            }
+        }
         // WEB_CHAT_SEND_WHILE_WORKING.md: an agent may only make "When the agent works" stricter (wait), never looser (now).
         if (!self::isHumanActor()) {
             $sendBefore = $before['chatSendMode'] ?? 'default';
@@ -656,6 +665,15 @@ class UtilityHandler {
                 $effAfter = $relayAfter === 'default' ? $server : $relayAfter;
                 if ($effAfter !== 'wait') {
                     return ['status' => 'error', 'message' => 'Only a person can let Relay messages go to a working agent. An agent can only make the setting stricter.'];
+                }
+            }
+            // RELAY_MESSAGE_TEXT.md: the same for the text of a message in the terminal.
+            $textBefore = $before['relayMessageText'] ?? 'default';
+            $textAfter = $new['relayMessageText'] ?? 'default';
+            if ($textBefore !== $textAfter) {
+                $effAfter = $textAfter === 'default' ? \AICliAgents\Services\WorkspaceOverrides::serverRelayMessageText(\AICliAgents\Services\ConfigService::getConfig()) : $textAfter;
+                if ($effAfter !== 'notice') {
+                    return ['status' => 'error', 'message' => 'Only a person can let the text of Relay messages into the terminal. An agent can only make the setting stricter.'];
                 }
             }
             if (($before['chatTheme'] ?? 'default') !== ($new['chatTheme'] ?? 'default')) {

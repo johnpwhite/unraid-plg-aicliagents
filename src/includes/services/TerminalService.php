@@ -205,6 +205,7 @@ class TerminalService {
         $env = [
             'AICLI_SESSION_ID' => $id,
             'AICLI_INSTALLED_VERSION' => AgentRegistry::getInstalledVersion($agentId),
+            'AICLI_NODE_MEMORY' => AgentRegistry::nodeMemoryForLaunch($agentId),
             'AICLI_USER' => $username,
             'AGENT_ID' => $agentId,
             'AGENT_NAME' => (string)($agent['name'] ?? 'Codex CLI'),
@@ -1312,6 +1313,7 @@ class TerminalService {
             // Read by root before the restricted run enters its namespace.
             // The run user cannot read the host's versions.json under /boot.
             'AICLI_INSTALLED_VERSION' => AgentRegistry::getInstalledVersion($agentId),
+            'AICLI_NODE_MEMORY' => AgentRegistry::nodeMemoryForLaunch($agentId),
             'AICLI_USER'        => $username,
             'AGENT_ID'          => $agentId,
             'AGENT_NAME'        => $agent['name'],

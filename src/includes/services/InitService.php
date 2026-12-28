@@ -183,6 +183,9 @@ class InitService {
         // separate heartbeat process, so a fresh tick reads as healthy.
         if (isset(self::$seams['supervisor'])) { (self::$seams['supervisor'])(); } else { SupervisorService::ensureHealthy(); }
 
+        // #1559: once for each server, one file check after that.
+        WebChatPermissionService::applyDefaultOnce();
+
         // Bug #521: one-shot per-boot autolaunch sweep. The disks_mounted event hook
         // and the PLG INLINE block are the primary triggers, but a fresh boot or a
         // crash-restart that skipped both leaves sessions dead until the user opens

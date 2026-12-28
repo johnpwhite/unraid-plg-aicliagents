@@ -20,20 +20,22 @@ final class TrayVisibility
     /**
      * group => [server key, override name or null, values, default].
      * Values are the words stored. The first value of "problems" groups that lists 'problems' shows only a failed, stalled or problem row.
-     * @var array<string,array{key:string,override:?string,values:list<string>,default:string}>
+     * `auto` (default): the choice "The Activity tray shows" decides. Every other value is an exception of the person for this kind of row.
+     * `all` is the value that `auto` means with the choice "All activity".
+     * @var array<string,array{key:string,override:?string,values:list<string>,default:string,all:string}>
      */
     public const GROUPS = [
-        'agent_changes'    => ['key' => 'tray_agent_changes',    'override' => 'trayAgentChanges', 'values' => ['show', 'settings', 'hide'],            'default' => 'show'],
-        'notebook_updates' => ['key' => 'tray_notebook_updates', 'override' => 'trayNotebook',     'values' => ['follow', 'all', 'needs_you', 'none'],    'default' => 'follow'],
-        'background_jobs'  => ['key' => 'tray_background_jobs',  'override' => 'trayJobs',         'values' => ['show', 'problems', 'hide'],              'default' => 'show'],
-        'continues'        => ['key' => 'tray_continues',        'override' => 'trayContinues',    'values' => ['show', 'problems', 'hide'],              'default' => 'problems'],
-        'quota_holds'      => ['key' => 'tray_quota_holds',      'override' => 'trayQuota',        'values' => ['show', 'problems', 'hide'],              'default' => 'show'],
-        'relay_waiting'    => ['key' => 'tray_relay_waiting',    'override' => 'trayRelay',        'values' => ['show', 'hide'],                          'default' => 'show'],
-        'helpers'          => ['key' => 'tray_helpers',          'override' => 'trayHelpers',      'values' => ['show', 'problems', 'hide'],              'default' => 'show'],
-        'guard_routine'    => ['key' => 'tray_guard_routine',    'override' => 'trayGuard',        'values' => ['show', 'daily', 'hide'],                 'default' => 'show'],
-        'starts'           => ['key' => 'tray_starts',           'override' => null,               'values' => ['slow', 'failures'],                      'default' => 'slow'],
-        'maintenance'      => ['key' => 'tray_maintenance',      'override' => null,               'values' => ['show', 'problems'],                      'default' => 'show'],
-        'remote'           => ['key' => 'tray_remote',           'override' => null,               'values' => ['show', 'problems', 'hide'],              'default' => 'show'],
+        'agent_changes'    => ['key' => 'tray_agent_changes',    'override' => 'trayAgentChanges', 'values' => ['auto', 'show', 'settings', 'hide'],            'default' => 'auto', 'all' => 'show'],
+        'notebook_updates' => ['key' => 'tray_notebook_updates', 'override' => 'trayNotebook',     'values' => ['auto', 'follow', 'all', 'needs_you', 'none'],    'default' => 'auto', 'all' => 'follow'],
+        'background_jobs'  => ['key' => 'tray_background_jobs',  'override' => 'trayJobs',         'values' => ['auto', 'show', 'problems', 'hide'],              'default' => 'auto', 'all' => 'show'],
+        'continues'        => ['key' => 'tray_continues',        'override' => 'trayContinues',    'values' => ['auto', 'show', 'problems', 'hide'],              'default' => 'auto', 'all' => 'problems'],
+        'quota_holds'      => ['key' => 'tray_quota_holds',      'override' => 'trayQuota',        'values' => ['auto', 'show', 'problems', 'hide'],              'default' => 'auto', 'all' => 'show'],
+        'relay_waiting'    => ['key' => 'tray_relay_waiting',    'override' => 'trayRelay',        'values' => ['auto', 'show', 'hide'],                          'default' => 'auto', 'all' => 'show'],
+        'helpers'          => ['key' => 'tray_helpers',          'override' => 'trayHelpers',      'values' => ['auto', 'show', 'problems', 'hide'],              'default' => 'auto', 'all' => 'show'],
+        'guard_routine'    => ['key' => 'tray_guard_routine',    'override' => 'trayGuard',        'values' => ['auto', 'show', 'daily', 'hide'],                 'default' => 'auto', 'all' => 'show'],
+        'starts'           => ['key' => 'tray_starts',           'override' => null,               'values' => ['auto', 'slow', 'failures'],                      'default' => 'auto', 'all' => 'slow'],
+        'maintenance'      => ['key' => 'tray_maintenance',      'override' => null,               'values' => ['auto', 'show', 'problems'],                      'default' => 'auto', 'all' => 'show'],
+        'remote'           => ['key' => 'tray_remote',           'override' => null,               'values' => ['auto', 'show', 'problems', 'hide'],              'default' => 'auto', 'all' => 'show'],
     ];
 
     /** Tools of the Activity rows that are never hidden: they are the audit of who loosened a protection or shared a secret. */
@@ -55,7 +57,18 @@ final class TrayVisibility
      * An action on the agent's own helper (a child or a descendant) is an ordinary change and follows "Changes made by agents".
      * @var array{key:string,override:string,values:list<string>,default:string}
      */
-    public const CROSS = ['key' => 'tray_agent_cross_workspace', 'override' => 'trayCross', 'values' => ['show', 'follow'], 'default' => 'show'];
+    public const CROSS = ['key' => 'tray_agent_cross_workspace', 'override' => 'trayCross', 'values' => ['auto', 'show', 'follow'], 'default' => 'auto', 'all' => 'show'];
+
+    /**
+     * #1566: the choice above all others. `needs_me` (default, John 28 Dec 2026): only what waits for the person, an urgent warning, and a task
+     * that the person started, until it ends well. Everything else is in the event list only. `all`: all activity. A group with a value of its
+     * own is an exception to this choice.
+     * @var array{key:string,override:string,values:list<string>,default:string}
+     */
+    public const SCOPE = ['key' => 'tray_scope', 'override' => 'trayScope', 'values' => ['needs_me', 'all'], 'default' => 'needs_me'];
+
+    /** Groups whose failed row is the business of an agent, not of the person. */
+    private const AGENT_GROUPS = ['agent_changes', 'notebook_updates', 'background_jobs', 'continues', 'quota_holds', 'relay_waiting', 'helpers', 'guard_routine', 'remote'];
 
     /** The agent tools whose record counts as "a setting or a protection" for the mode "Only settings and protections". */
     private const SETTINGS_TOOLS = ['aicli_update_workspace', 'aicli_propose_autocontinue_pattern'];
@@ -77,13 +90,13 @@ final class TrayVisibility
     /** The server settings keys of the card, in the order of the card. @return list<string> */
     public static function keys(): array
     {
-        return array_merge(array_column(self::GROUPS, 'key'), [self::CROSS['key']]);
+        return array_merge([self::SCOPE['key']], array_column(self::GROUPS, 'key'), [self::CROSS['key']]);
     }
 
     /** The definition of each group, with the cross-workspace setting as the pseudo group agent_cross. @return array<string,array{key:string,override:?string,values:list<string>,default:string}> */
     private static function defs(): array
     {
-        return self::GROUPS + ['agent_cross' => self::CROSS];
+        return self::GROUPS + ['agent_cross' => self::CROSS, 'scope' => self::SCOPE];
     }
 
     /** The value words a server setting may hold (a clean value is one of them). @return list<string> */
@@ -207,13 +220,21 @@ final class TrayVisibility
         }
     }
 
-    /** The server mode of a group: the stored word if it is allowed, else the default. @param array<string,mixed> $config */
-    public static function serverMode(string $group, array $config): string
+    /** The value that the person chose for a group, `auto` included. @param array<string,mixed> $config @param list<array<string,mixed>> $records */
+    private static function chosen(string $group, string $workspaceId, array $config, array $records): string
+    {
+        return self::modeFor($group, $workspaceId, $config, $records, true);
+    }
+
+    /** The server mode of a group: the stored word if it is allowed, else the default. `auto` becomes the value of "All activity". @param array<string,mixed> $config */
+    public static function serverMode(string $group, array $config, bool $raw = false): string
     {
         $g = self::defs()[$group] ?? null;
         if ($g === null) return 'show';
         $v = is_scalar($config[$g['key']] ?? null) ? strtolower(trim((string)$config[$g['key']])) : '';
         $mode = in_array($v, $g['values'], true) ? $v : $g['default'];
+        if ($raw) return $mode;
+        if ($mode === 'auto') $mode = $g['all'] ?? 'show';
         if ($group === 'notebook_updates' && $mode === 'follow') {
             // Follow the older Notebook setting: all, needs_you or none.
             $n = is_scalar($config['notebook_change_notices'] ?? null) ? (string)$config['notebook_change_notices'] : 'all';
@@ -229,7 +250,7 @@ final class TrayVisibility
      * @param array<string,mixed>|null $config
      * @param list<array<string,mixed>>|null $records
      */
-    public static function modeFor(string $group, string $workspaceId = '', ?array $config = null, ?array $records = null): string
+    public static function modeFor(string $group, string $workspaceId = '', ?array $config = null, ?array $records = null, bool $raw = false): string
     {
         $g = self::defs()[$group] ?? null;
         if ($g === null) return 'show';
@@ -249,7 +270,87 @@ final class TrayVisibility
                 $id = $parent;
             }
         }
-        return self::serverMode($group, $config);
+        return self::serverMode($group, $config, $raw);
+    }
+
+    /**
+     * The workspace whose settings count for a row. A closed helper's record names a workspace that has no record any more: then the parent
+     * that the writer stamped counts.
+     * @param array<string,mixed> $meta
+     * @param list<array<string,mixed>> $records
+     */
+    private static function workspaceOf(array $meta, array $records): string
+    {
+        $ws = (string)($meta['workspaceId'] ?? ($meta['sessionId'] ?? ''));
+        $parent = (string)($meta['parentWorkspaceId'] ?? '');
+        if ($ws === '' || $parent === '') return $ws;
+        foreach ($records as $w) if ((string)($w['id'] ?? '') === $ws) return $ws;
+        return $parent;
+    }
+
+    /**
+     * #1566: did the person choose a value of their own for the group of this row (on the server or for the workspace)?
+     * @param array<string,mixed> $entry
+     * @param array<string,mixed> $meta
+     * @param array<string,mixed> $config
+     * @param list<array<string,mixed>> $records
+     */
+    private static function hasException(array $entry, array $meta, array $config, array $records): bool
+    {
+        $group = self::groupOf($entry);
+        if ($group === null) return !empty($meta['daily']) && self::chosen('guard_routine', '', $config, $records) !== 'auto';
+        $ws = self::workspaceOf($meta, $records);
+        if (self::chosen($group, $ws, $config, $records) !== 'auto') return true;
+        return $group === 'agent_changes' && (string)($meta['targetWorkspaceId'] ?? '') !== '' && self::chosen('agent_cross', $ws, $config, $records) !== 'auto';
+    }
+
+    /**
+     * The settings of the time before #1566 in one stored config: a value that was only the old default follows the new choice. A value that
+     * the person changed stays as an exception. The key `tray_scope` in the file says that this was done.
+     * @param array<string,mixed> $stored the values of the config file
+     * @return array<string,string> the values to use in their place
+     */
+    public static function fromBefore(array $stored): array
+    {
+        if (array_key_exists(self::SCOPE['key'], $stored)) return [];
+        $out = [];
+        foreach (self::GROUPS + ['agent_cross' => self::CROSS] as $g) {
+            if (array_key_exists($g['key'], $stored) && (string)$stored[$g['key']] === $g['all']) $out[$g['key']] = 'auto';
+        }
+        return $out;
+    }
+
+    /** #1566: is the server choice "Only what needs me"? The page then keeps no list of earlier items. @param array<string,mixed>|null $config */
+    public static function onlyNeedsMe(?array $config = null): bool
+    {
+        return self::serverMode('scope', self::config($config)) === 'needs_me';
+    }
+
+    /**
+     * #1566: does this row need the person, or is it a task that the person started and that has not ended well?
+     * @param array<string,mixed> $entry
+     */
+    public static function needsPerson(array $entry): bool
+    {
+        $meta = is_array($entry['meta'] ?? null) ? $entry['meta'] : [];
+        $status = (string)($entry['status'] ?? '');
+        if ($status === 'pending_approval' || !empty($meta['needsYou'])) return true;
+        $group = self::groupOf($entry);
+        // A message waits behind an open menu, or a Continue waits for Enter: groupOf() gives those no group.
+        if ((string)($entry['type'] ?? '') === 'relay_waiting') return $group === null;
+        if (!empty($meta['healthCard'])) return ($meta['tone'] ?? 'attention') !== 'suggestion';
+        if (is_string($meta['noticeKey'] ?? null)) return NoticeRouter::classOf($meta['noticeKey']) !== NoticeRouter::CLASS_ROUTINE;
+        if (in_array($status, ['failed', 'stalled'], true)) {
+            return !in_array($group, self::AGENT_GROUPS, true) && (string)($meta['kind'] ?? '') !== 'record';
+        }
+        return $status !== 'done' && self::startedByPerson($entry, $meta);
+    }
+
+    /** A task has the name of the signed-in person as its actor (ActivityService::stampActor). @param array<string,mixed> $entry @param array<string,mixed> $meta */
+    private static function startedByPerson(array $entry, array $meta): bool
+    {
+        $actor = is_string($entry['actor'] ?? null) ? trim($entry['actor']) : '';
+        return $actor !== '' && empty($meta['by']) && !in_array($actor, ['system', 'interactive shell'], true) && strncmp($actor, 'script ', 7) !== 0;
     }
 
     /**
@@ -263,20 +364,16 @@ final class TrayVisibility
         try {
             if ((string)($entry['status'] ?? '') === 'pending_approval') return true;
             $meta = is_array($entry['meta'] ?? null) ? $entry['meta'] : [];
+            $config = self::config($config);
+            $records = self::records($records);
+            // An exception of the person for the group of this row decides first, then the choice above all groups.
+            if (!self::hasException($entry, $meta, $config, $records)
+                && self::modeFor('scope', self::workspaceOf($meta, $records), $config, $records) === 'needs_me') return self::needsPerson($entry);
             if (!empty($meta['never']) || in_array((string)($meta['tool'] ?? ''), self::NEVER_TOOLS, true)) return true;
             $group = self::groupOf($entry);
             if ($group === null) return true;
-            // The config and the workspace list are read ONCE for this row (the live push path calls this for every publish).
-            $config = self::config($config);
-            $records = self::records($records);
-            $ws = (string)($meta['workspaceId'] ?? ($meta['sessionId'] ?? ''));
-            // A closed helper's record names a workspace that has no record any more: follow the parent that the writer stamped.
-            $parent = (string)($meta['parentWorkspaceId'] ?? '');
-            if ($ws !== '' && $parent !== '') {
-                $known = false;
-                foreach ($records as $w) { if ((string)($w['id'] ?? '') === $ws) { $known = true; break; } }
-                if (!$known) $ws = $parent;
-            }
+            // The config and the workspace list were read ONCE for this row above (the live push path calls this for every publish).
+            $ws = self::workspaceOf($meta, $records);
             // An agent action on a workspace that is not its own helper (typing into it, stopping it): the setting
             // "Agent actions on other workspaces" decides. `show` (default) shows it whatever "Changes made by agents" says.
             // An action on its own helper is an ordinary change and follows "Changes made by agents". The writer stored the

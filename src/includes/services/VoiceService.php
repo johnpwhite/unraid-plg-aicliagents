@@ -1164,7 +1164,7 @@ class VoiceService {
                 return ['error' => 'Text contains a control character other than newline/tab, which is not allowed.'];
             }
 
-            $pasted = TmuxService::pasteText($agentId, $workspaceId, $text);
+            $pasted = TmuxService::pasteText($agentId, $workspaceId, $text, true);
             if (($pasted['status'] ?? '') !== 'ok') {
                 return ['error' => (string)($pasted['message'] ?? 'Could not type into that workspace.')];
             }

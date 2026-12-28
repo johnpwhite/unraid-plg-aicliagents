@@ -173,6 +173,11 @@ class ActivityService {
                 return $summary;
             }
         }
+        // #1566: a background program takes over the row of a task that a person started. The person stays the one who started it.
+        if (!isset($entry['actor'])) {
+            $prior = self::get($opId);
+            if (is_array($prior) && !in_array($prior['status'] ?? '', ['done', 'failed'], true) && is_string($prior['actor'] ?? null)) $entry['actor'] = $prior['actor'];
+        }
         self::stampActor($entry);
         self::stampDebugConsole($entry);
         self::save($entry);
@@ -373,6 +378,7 @@ class ActivityService {
         unset($entry['actor']);
         try {
             $who = HumanIdentity::name();
+            if ($who === '') $who = HumanIdentity::starterOfThisProgram();   // #1566
         } catch (\Throwable $e) {
             $who = '';
         }

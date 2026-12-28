@@ -23,7 +23,7 @@ final class AgentNoticeLog
     /** The size cap of one file. */
     public const MAX_BYTES = 262144;
     /** The kinds of notice (the inventory of the spec). */
-    public const KINDS = ['relay_direct', 'secret_answer', 'helper_report', 'helper_overdue', 'helper_closed', 'parent_changed', 'command_answer',
+    public const KINDS = ['relay_direct', 'secret_answer', 'helper_report', 'helper_task', 'helper_overdue', 'helper_closed', 'parent_changed', 'command_answer',
         'helper_job', 'notebook_shared', 'topic_event', 'topic_request', 'continue', 'continue_error', 'planned_person', 'planned_agent', 'first_task',
         'parent_text', 'agent_text', 'script_text', 'run_limit', 'run_more_time', 'job', 'notebook_answer', 'notebook_comment', 'notebook_refresh'];
     /** The keys that `facts` may hold. */

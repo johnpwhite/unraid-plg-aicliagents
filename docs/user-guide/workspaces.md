@@ -469,6 +469,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-12-28** — A sub-agent that worked stays in the list after a restart of the server. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #1558.
 - **2026-12-27** — A temporary terminal that is still open shows under **Temporary terminals**, not under **Untracked**. The path in the window **New workspace** is tighter. Specs `docs/specs/DRAWER_ACTIVE_STATE_RECONCILE.md` and `docs/specs/NEW_WORKSPACE_LAYOUTS.md`, issues #1540 and #1516.
 - **2026-12-27** — The window **New workspace** has a second layout, a wizard with one question on each screen. The setting **New workspace window** chooses the layout. Spec `docs/specs/NEW_WORKSPACE_LAYOUTS.md`, issue #1516.
 - **2026-12-26** — The row menu has **Switch to another agent**, a window that lists the installed agents and starts another agent in the same workspace, with the option to let the new agent read the old conversation. Spec `docs/specs/SWITCH_AGENT.md`, issue #976.

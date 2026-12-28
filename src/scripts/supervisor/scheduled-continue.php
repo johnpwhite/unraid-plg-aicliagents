@@ -60,6 +60,7 @@ try {
     }
     $map = ConfigService::getScheduledContinueMap();
     if (!is_array($map) || $map === []) {
+        \AICliAgents\Services\MemoryGuardService::showWaiting('wake', []);   // nothing is planned any more, so nothing waits
         exit(0);
     }
     $now = time();
@@ -72,7 +73,12 @@ try {
         if ($sid !== '') $byId[$sid] = $s;
     }
 
-    foreach ($map as $sid => $entries) {
+    // LOW_MEMORY_PROTECTION.md R4 (#1554): when a usage limit ends, many workspaces are due in the same minute. On 27 Dec 2026 eight
+    // helpers woke within one minute on a server with little free memory, and the server hung. So one workspace wakes in each run (30 s),
+    // those of a person first, and none while memory is low. What waits stays due.
+    $memory = \AICliAgents\Services\MemoryGuardService::state();
+    $wokeOne = false; $waiting = [];
+    foreach (\AICliAgents\Services\MemoryGuardService::personFirst($map, $byId) as $sid => $entries) {
         $sid = (string)$sid;
         if ($sid === '' || !is_array($entries)) continue;
         $entries = ConfigService::normalizeScheduledEntries($entries, $sid);
@@ -130,6 +136,13 @@ try {
 
             $running = ProcessManager::isRunning($sid);
             $name = trim((string)($rec['name'] ?? '')) !== '' ? (string)$rec['name'] : $sid;
+
+            // A plan of a person for one time stays exact while memory is free; a wake-up after a limit, and the start of a closed one, take turns.
+            $isWake = !$running || (string)($entry['source'] ?? '') === 'quota-detect';
+            if ($memory['low'] || ($isWake && $wokeOne)) {
+                if ($memory['low']) $waiting[$sid] = $name;
+                continue;
+            }
 
             // TRANSIENT_ERROR_AUTO_CONTINUE.md (#312): an automatic continue after a
             // temporary model error. It is only for a pane that still shows the SAME
@@ -202,6 +215,8 @@ try {
                     $al = ConfigService::getAgentAutoLaunch($agentId);
                     if (!empty($al['autoLaunch'])) {
                         @TerminalService::startTerminal($sid, $path, 'auto', $agentId, 'scheduled_continue');
+                        \AICliAgents\Services\MemoryGuardService::noteStart();
+                        $wokeOne = true;
                     }
                     $launchedThisTick = true;
                 }
@@ -242,6 +257,7 @@ try {
             // hard error leaves it to retry next tick.
             if ($ok || ($res['status'] ?? '') === 'busy') {
                 $typedThisTick = true;
+                if ($isWake) { $wokeOne = true; \AICliAgents\Services\MemoryGuardService::noteStart(); }
                 // #1222: remember a fired quota Continue; a limit that shows again at once is then retried.
                 if ((string)($entry['source'] ?? '') === 'quota-detect') { try { QuotaDetectionService::recordFired($sid, $now); } catch (\Throwable $e) {} }
                 $next = scr_advance($at, $repeat, $now);
@@ -258,6 +274,7 @@ try {
             }
         }
     }
+    \AICliAgents\Services\MemoryGuardService::showWaiting('wake', $waiting, $memory);
 } catch (\Throwable $e) {
     // best-effort tick — never disturb the supervisor loop
 }

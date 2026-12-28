@@ -600,9 +600,9 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                         <?php /* WEB_CHAT_VIEW.md (#1329): a person may let the web chat answer supported Codex permission requests. This applies at once; no agent setting tool can change it. */ ?>
                         <dt>Allow permission answers from chat <?=aicli_help_btn('chat-permission-answers', 'Allow permission answers from chat')?></dt>
                         <dd>
-                            <select name="chat_permission_answers" data-aicli-weaker="1" data-aicli-protection="Allow permission answers from chat" data-aicli-confirm-title="Allow permission answers from chat?" data-aicli-confirm-text="When the chat page is available, a person can answer supported Codex permission requests. Other agents still use Open terminal. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Allow permission answers from chat" data-testid="chat-permission-answers" style="width: 100%;" onchange="aicliProtectionChanged(this)">
-                                <?=mk_option($config['chat_permission_answers'] ?? '0', "1", _('On'))?>
-                                <?=mk_option($config['chat_permission_answers'] ?? '0', "0", _('Off (default)'))?>
+                            <select name="chat_permission_answers" data-aicli-weaker="1" data-aicli-protection="Allow permission answers from chat" data-aicli-confirm-title="Allow permission answers from chat?" data-aicli-confirm-text="A person can then answer permission questions of Claude Code, Codex and agents in chat mode on the chat page. This applies at once." data-aicli-confirm-button="Turn on" aria-label="Allow permission answers from chat" data-testid="chat-permission-answers" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_permission_answers'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['chat_permission_answers'] ?? '1', "0", _('Off'))?>
                             </select>
                             <?=aicli_help_panel('chat-permission-answers')?>
                         </dd>
@@ -630,6 +630,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['chat_allow_model'] ?? '1', "0", _('Off'))?>
                             </select>
                             <?=aicli_help_panel('chat-allow-model')?>
+                        </dd>
+                        <dt>Hide passwords and keys in the chat <?=aicli_help_btn('chat-hide-secrets', 'Hide passwords and keys in the chat')?></dt>
+                        <dd>
+                            <select name="chat_hide_level" data-aicli-weaker="nothing" data-aicli-protection="Hide passwords and keys in the chat" data-aicli-confirm-title="Show everything in the chat?" data-aicli-confirm-text="The chat then shows the same text as the terminal, also passwords and keys. This applies at once." data-aicli-confirm-button="Show everything" aria-label="Hide passwords and keys in the chat" data-testid="chat-hide-secrets" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['chat_hide_level'] ?? 'nothing', "nothing", _('Nothing (default)'))?>
+                                <?=mk_option($config['chat_hide_level'] ?? 'nothing', "known", _('Saved secrets and known key formats'))?>
+                                <?=mk_option($config['chat_hide_level'] ?? 'nothing', "all", _('Everything that looks like a key'))?>
+                            </select>
+                            <?=aicli_help_panel('chat-hide-secrets')?>
                         </dd>
                         <dt>Slash commands from chat <?=aicli_help_btn('chat-command-level', 'Slash commands from chat')?></dt>
                         <dd>
@@ -900,10 +909,12 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                start after a reboot. Move uses the existing path move (preflight, confirm, copy). */
                             $bootCfgHome = \AICliAgents\Services\SecretPaths::isUnderBootConfig(\AICliAgents\Services\StoragePathResolver::homePersistPathFromConfig($config));
                             $bootCfgAgent = \AICliAgents\Services\SecretPaths::isUnderBootConfig(\AICliAgents\Services\StoragePathResolver::agentPersistPathFromConfig($config));
-                            if ($bootCfgHome || $bootCfgAgent): $bootTarget = \AICliAgents\Services\SecretPaths::bootStorageRoot(); ?>
+                            if ($bootCfgHome || $bootCfgAgent): $bootNotice = \AICliAgents\Services\StorageRenameNotice::forConfig($config); $bootTarget = \AICliAgents\Services\SecretPaths::bootStorageRoot(); ?>
                             <div data-testid="storage-boot-config-notice" role="status" style="font-size:12px; color:inherit; margin-bottom:6px; padding:6px 8px; background:rgba(234,179,8,0.08); border:1px solid rgba(234,179,8,0.4); border-radius:4px; width:100%; box-sizing:border-box; overflow-wrap:anywhere;">
-                                <i class="fa fa-exclamation-triangle" style="color:#b45309;"></i> Plugin storage is in <code><?=htmlspecialchars(\AICliAgents\Services\SecretPaths::bootConfigRoot(), ENT_QUOTES, 'UTF-8')?></code>. After a reboot the Unraid API can take very long to start, and the array waits for it. Move it to <code><?=htmlspecialchars($bootTarget, ENT_QUOTES, 'UTF-8')?></code>.
+                                <i class="fa fa-exclamation-triangle" style="color:#b45309;"></i> <?=htmlspecialchars((string)($bootNotice['text'] ?? ''), ENT_QUOTES, 'UTF-8')?>
+                                <?php if (empty($bootNotice['auto'])): ?>
                                 <button type="button" class="aicli-btn-slim" data-testid="storage-boot-config-move" style="margin-left:6px;" onclick="aicliMoveOutOfBootConfig(<?=htmlspecialchars(json_encode(['target' => $bootTarget, 'home' => $bootCfgHome, 'agent' => $bootCfgAgent]), ENT_QUOTES, 'UTF-8')?>)"><i class="fa fa-arrow-right"></i> Move</button>
+                                <?php endif; ?>
                             </div>
                             <?php endif; ?>
                             <?php /* S-11 (#1355): storage target picker. The path input is read-only —
@@ -1364,6 +1375,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['relay_send_mode'] ?? 'now', "wait", _('Wait until the agent is ready'))?>
                             </select>
                             <?=aicli_help_panel('relay-send-mode')?>
+                        </dd>
+
+                        <dt>Relay messages in the terminal <?=aicli_help_btn('relay-message-text', 'Relay messages in the terminal')?></dt>
+                        <dd>
+                            <select name="relay_message_text" data-aicli-weaker="text" data-aicli-protection="Relay messages in the terminal" data-aicli-confirm-title="Put the text of Relay messages into the terminal?" data-aicli-confirm-text="The agent then gets the words of other workspaces as input, with the name of the sender and the rules about the content. A bad message has more influence than with a notice. This applies at once." data-aicli-confirm-button="Use the text" aria-label="Relay messages in the terminal" data-testid="relay-message-text" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['relay_message_text'] ?? 'text', "text", _('The text of the message (default)'))?>
+                                <?=mk_option($config['relay_message_text'] ?? 'text', "notice", _('Only a notice'))?>
+                            </select>
+                            <?=aicli_help_panel('relay-message-text')?>
                         </dd>
 
                         <dt>Notice line above the terminal <?=aicli_help_btn('terminal-notice-line', 'Notice line above the terminal')?></dt>
@@ -2379,6 +2399,19 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <button type="button" class="aicli-btn-slim" data-testid="edit-chat-profiles" onclick="window.aicliOpenChatThemeEditor(this)">Edit profiles</button>
                             <span data-testid="chat-theme-editor-error" role="alert" hidden></span>
                             <?=aicli_help_panel('chat-theme')?>
+                        </dd>
+                        <dt>Protect the server when memory is low <?=aicli_help_btn('low-memory-protect', 'Protect the server when memory is low')?></dt>
+                        <dd>
+                            <select name="low_memory_protect" data-aicli-weaker="0" data-aicli-protection="Protect the server when memory is low" data-aicli-confirm-title="Start agents also without free memory?" data-aicli-confirm-text="The server can become very slow or stop answering when the memory is full. This applies at once." data-aicli-confirm-button="Turn off" aria-label="Protect the server when memory is low" data-testid="low-memory-protect" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['low_memory_protect'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['low_memory_protect'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('low-memory-protect')?>
+                        </dd>
+                        <dt>Free memory to keep <?=aicli_help_btn('low-memory-keep', 'Free memory to keep')?></dt>
+                        <dd>
+                            <input type="number" name="low_memory_keep_pct" aria-label="Free memory to keep" data-testid="low-memory-keep" value="<?=htmlspecialchars((string)($config['low_memory_keep_pct'] ?? '10'))?>" min="1" max="50" step="1" style="width: 100px;" <?=$autoSave?>> <?=_('percent · 1 to 50, at least 1 GB')?>
+                            <?=aicli_help_panel('low-memory-keep')?>
                         </dd>
                         <dt>New workspace window <?=aicli_help_btn('new-workspace-layout', 'New workspace window')?></dt>
                         <dd>

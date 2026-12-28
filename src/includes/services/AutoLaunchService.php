@@ -186,7 +186,7 @@ class AutoLaunchService
      * @param string  $reason        Free-form trigger label written to the
      *                               aicli_log so we can track which trigger
      *                               actually fired in production.
-     * @return array{launched:int, skipped:int, failed:int, sessions:array, busy?:bool}
+     * @return array{launched:int, skipped:int, failed:int, sessions:array, held?:list<string>, busy?:bool}
      */
     public static function launchAllPending(?string $filterAgentId = null, string $reason = 'unknown', ?array $onlySessionIds = null, bool $resumePreviouslyRunning = false): array
     {
@@ -255,6 +255,7 @@ class AutoLaunchService
         $skipped  = 0;
         $failed   = 0;
         $started  = [];
+        $held     = [];
 
         try {
             $workspaces = ConfigService::getWorkspaces();
@@ -302,6 +303,10 @@ class AutoLaunchService
                 $deferSet = [];
             }
         }
+
+        // LOW_MEMORY_PROTECTION.md R4 (#1554): the workspaces of a person start before the sub-agents, so memory goes to them first.
+        $isHelper = static fn($s): int => (string)($s['spawn']['parent'] ?? '') !== '' ? 1 : 0;
+        usort($sessions, static fn($a, $b): int => $isHelper($a) <=> $isHelper($b));
 
         foreach ($sessions as $session) {
             $path    = $session['path']    ?? '';
@@ -404,6 +409,14 @@ class AutoLaunchService
                     continue;
                 }
 
+                // LOW_MEMORY_PROTECTION.md R4 (#1554): while memory is low this start waits. It is not a failed start; the reconcile of the
+                // supervisor starts it when memory is free. Workspaces that the plugin itself closed a moment ago come back at once.
+                if (!$resumePreviouslyRunning && MemoryGuardService::state()['low']) {
+                    $skipped++;
+                    $held[(string)$sid] = trim((string)($session['name'] ?? '')) ?: UtilityService::trayAgentName((string)$agentId);
+                    continue;
+                }
+
                 $chatId = $resumeId !== null ? 'auto' : '';
 
                 // #759: one launch of one workspace at a time, for every trigger.
@@ -426,6 +439,7 @@ class AutoLaunchService
                         continue;
                     }
                     self::log("Auto-launching workspace $sid for $agentId (trigger=$reason)", AICLI_LOG_INFO);
+                    MemoryGuardService::noteStart();
                     if (is_callable(self::$startRunner)) {
                         $startResult = call_user_func(self::$startRunner, $sid, $path, $chatId, $agentId);
                     } else {
@@ -502,6 +516,12 @@ class AutoLaunchService
             }
         }
 
+        if ($held !== []) {
+            $before = MemoryGuardService::waitingOf('start');
+            if (array_diff_key($held, $before) !== []) self::log('Auto-launch waits for free memory: ' . implode(', ', array_keys($held)) . " (trigger=$reason)", AICLI_LOG_WARN);
+            MemoryGuardService::showWaiting('start', $held + $before);
+        }
+
         if ($launched > 0 || $failed > 0) {
             self::log("Auto-launch sweep ($reason): launched=$launched skipped=$skipped failed=$failed", AICLI_LOG_INFO);
         }
@@ -517,6 +537,7 @@ class AutoLaunchService
             'skipped'  => $skipped,
             'failed'   => $failed,
             'sessions' => $started,
+            'held'     => array_map('strval', array_keys($held)),
         ];
     }
 
@@ -623,11 +644,14 @@ class AutoLaunchService
                 if (self::isLaunched((string)$sid)) {
                     unset($state[$sid]);
                     $launched++;
-                } elseif (!empty($res['busy'])) {
+                } elseif (!empty($res['busy']) || in_array((string)$sid, (array)($res['held'] ?? []), true)) {
                     $state[$sid] = $before[$sid];
                 }
             }
         }
+
+        // R4 (#1554): a workspace that runs now, that was closed or that is gone waits no longer.
+        MemoryGuardService::showWaiting('start', array_intersect_key(MemoryGuardService::waitingOf('start'), $state));
 
         // #1002: an idle pass changes nothing, so it writes nothing (the file is still made once when it is missing).
         if ($state !== $stateBefore || $eligible !== [] || !is_file(self::stateFile())) {

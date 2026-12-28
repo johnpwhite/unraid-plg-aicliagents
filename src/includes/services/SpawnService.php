@@ -142,6 +142,8 @@ class SpawnService
     public static $sleeper = null;
     /** @var callable|null fn(): int. Replaces time(). */
     public static $now = null;
+    /** Replaces the time when this server started (epoch seconds). */
+    public static ?int $bootTimeForTests = null;
     /** @var string|null Replaces the folder of the gap markers. */
     public static ?string $rateDir = null;
     /** @var callable|null fn(string $sender, string $recipient, string $text): array. Replaces the Relay message to the parent. */
@@ -253,6 +255,14 @@ class SpawnService
     public static function callerId(): string
     {
         return CallerIdentity::sessionId();
+    }
+
+    /** When this server started, or 0 when that is not known. */
+    private static function bootTime(): int
+    {
+        if (self::$bootTimeForTests !== null) return self::$bootTimeForTests;
+        $up = (float)strtok((string)@file_get_contents('/proc/uptime'), ' ');
+        return $up > 0 ? (int)(time() - $up) : 0;
     }
 
     private static function now(): int
@@ -900,7 +910,8 @@ class SpawnService
     /** Check a bounded set of relative task file names without walking the helper tree. */
     private static function taskNamesMissingFile(string $task, string $folder): bool
     {
-        $pattern = '~(?<![A-Za-z0-9])((?:\\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\\.' . self::TASK_FILE_EXTENSIONS . ')(?![A-Za-z0-9])~i';
+        // A name inside an absolute path (or below ~) is not a relative name (#1517).
+        $pattern = '~(?<![A-Za-z0-9_./\~-])((?:\\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\\.' . self::TASK_FILE_EXTENSIONS . ')(?![A-Za-z0-9])~i';
         if (preg_match_all($pattern, $task, $matches) < 1) return false;
         foreach (array_slice($matches[1], 0, self::MAX_TASK_FILE_REFERENCES) as $relative) {
             $relative = (string)$relative;
@@ -922,7 +933,9 @@ class SpawnService
     {
         if ((string)($view['status'] ?? '') !== 'built' || $hostPaths !== []) return null;
         if (self::taskHasBoundPath($taskPaths, (array)($view['bound'] ?? []))) return null;
-        if (!self::helperFolderHasOnlyPluginFiles($folder)
+        // #1517: a path outside the guarded roots is in the view of the helper. taskPaths holds the guarded ones; an unbound one still warns.
+        $namesVisiblePath = $taskPaths === [] && preg_match('~(?<![A-Za-z0-9_./-])/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]+~', $task) === 1;
+        if (($namesVisiblePath || !self::helperFolderHasOnlyPluginFiles($folder))
             && !self::taskNamesMissingFile($task, $folder)
             && !self::taskUsesSourceWordsWithoutAbsolutePath($task)) return null;
         return "The helper sees only its own folder $folder. The task refers to files that are not in it, and no hostPaths were given. Pass hostPaths [{path, mode: 'ro'}] or name the absolute path in the task, then start the helper again.";
@@ -1087,6 +1100,9 @@ class SpawnService
             if ($kind >= self::cap('spawn_max_per_agent')) {
                 return ['error' => "$kind sub-agent workspaces of '$agentId' already run. The limit is " . self::cap('spawn_max_per_agent') . ' for each agent kind.'];
             }
+            // LOW_MEMORY_PROTECTION.md R2 (#1465): a server without free memory hangs with the next agent.
+            $memory = MemoryGuardService::refusal();
+            if ($memory !== null) return ['error' => $memory];
             $limit = self::$quotaProbe !== null ? (self::$quotaProbe)($agentId, $model) : QuotaDetectionService::activeLimit($agentId, self::now(), null, null, null, $model);
             if ($limit !== null) {
                 $name = self::findRecord((string)$limit['workspaceId'])['name'] ?? (string)$limit['workspaceId'];
@@ -1095,6 +1111,8 @@ class SpawnService
             if (!self::gapOpen('spawn-' . $callerId, self::SPAWN_GAP_SECONDS)) {
                 return ['error' => 'You started a sub-agent too recently. Wait ' . self::SPAWN_GAP_SECONDS . ' seconds and try again.'];
             }
+            // Every check has said yes: this helper counts from now on for the next one.
+            MemoryGuardService::noteStart();
 
             // ---- Side effects start here. ----
             if ($worktree !== null) {
@@ -1442,11 +1460,14 @@ class SpawnService
                 self::notify($label . ': the task was not typed, because the agent is at its usage limit.', $deliveryNote, $id, '', self::NOTICE_ACTION, $name);
             } elseif (!$typed) {
                 $delivery = 'pane_input_pending';
-                $deliveryNote = 'The pane was not ready in time, so the first line was not typed. Use aicli_send_input to send: ' . $firstLine;
+                $deliveryNote = self::keepFirstLine($id, $firstLine, 'pending')
+                    ? 'The prompt was not ready in time. The plugin types the first line by itself when the prompt is ready, within ' . intdiv(self::FIRST_LINE_KEEP_SECONDS, 60) . ' minutes, and sends you a message about it. Do not send it yourself.'
+                    : 'The pane was not ready in time, so the first line was not typed. Use aicli_send_input to send: ' . $firstLine;
             } else {
                 $seen = self::firstLineVisible($agentId, $id, $firstLine);
                 if ($seen === false) {
                     $delivery = 'pane_input_lost';
+                    self::keepFirstLine($id, $firstLine, 'lost');
                     $deliveryNote = 'The first line is not visible in the pane. A dialog may have taken it. Press Escape with aicli_send_input key:"Escape", then send: ' . $firstLine;
                 } elseif ($seen === true) {
                     // #1390: the agent can reject the task at once (a wrong model name, no access, a usage limit). Watch the
@@ -1486,6 +1507,113 @@ class SpawnService
             }
         }
         return [$delivery, $deliveryNote];
+    }
+
+    /** #1512: how long the plugin keeps a first line that a sub-agent could not take at its start. */
+    public const FIRST_LINE_KEEP_SECONDS = 600;
+
+    /** @var callable|null fn(string $id): int. Test seam: when something was last typed into the pane. */
+    public static $firstLineTypedAt = null;
+
+    private static function lastTypedIn(string $id): int
+    {
+        return self::$firstLineTypedAt !== null ? (int)(self::$firstLineTypedAt)($id) : QuotaHoldService::lastTyped($id);
+    }
+
+    /**
+     * #1512: keep the first line of a sub-agent in its record. sweepFirstLines() goes on with it. `pending`: it was never typed. `lost`:
+     * it was typed, and the screen did not show it. `mark` is the time of the last typing now, so later input of somebody else is seen.
+     * A top-level workspace has no `spawn` data and no parent: false.
+     */
+    private static function keepFirstLine(string $id, string $firstLine, string $state): bool
+    {
+        if (!is_array(self::findRecord($id)['spawn'] ?? null)) return false;
+        $keep = ['text' => $firstLine, 'state' => $state, 'since' => self::now(), 'mark' => self::lastTypedIn($id)];
+        self::updateRecord($id, static function (array $rec) use ($keep): array {
+            $since = (int)($rec['spawn']['first_line']['since'] ?? 0);
+            if ($since > 0) $keep['since'] = $since;
+            $rec['spawn']['first_line'] = $keep;
+            return $rec;
+        });
+        return is_array(self::findRecord($id)['spawn']['first_line'] ?? null);
+    }
+
+    /**
+     * #1512: go on with each kept first line (R22b). It is typed once, when the prompt is ready, and never into a sub-agent that works or
+     * that got input from somebody else. The parent gets one message: the task arrived, or it did not.
+     *
+     * @return array{arrived:list<string>,failed:list<string>}
+     */
+    public static function sweepFirstLines(): array
+    {
+        $out = ['arrived' => [], 'failed' => []];
+        try {
+            foreach ((ConfigService::getWorkspaces()['sessions'] ?? []) as $w) {
+                if (!is_array($w) || !self::isHelper($w) || !is_array($w['spawn']['first_line'] ?? null)) continue;
+                $id = (string)($w['id'] ?? '');
+                $end = self::firstLineStep($w, $w['spawn']['first_line']);
+                if ($end === '') continue;
+                self::updateRecord($id, static function (array $rec): array {
+                    unset($rec['spawn']['first_line']);
+                    return $rec;
+                });
+                if ($end === 'arrived' || $end === 'failed') {
+                    $out[$end][] = $id;
+                    self::tellParentAboutFirstLine($w, $end === 'arrived', (string)($w['spawn']['first_line']['text'] ?? ''));
+                }
+            }
+        } catch (\Throwable $e) {
+            // Advisory: the next tick tries again.
+        }
+        return $out;
+    }
+
+    /**
+     * One step for one kept first line.
+     *
+     * @param array<string,mixed> $w
+     * @param array<string,mixed> $line
+     * @return string '' = keep it; 'arrived', 'failed' = done, tell the parent; 'over' = done, nothing to say
+     */
+    private static function firstLineStep(array $w, array $line): string
+    {
+        $id = (string)($w['id'] ?? '');
+        $agentId = (string)($w['agentId'] ?? '');
+        $text = (string)($line['text'] ?? '');
+        $spawn = $w['spawn'];
+        if ($text === '' || is_array($spawn['report'] ?? null) || in_array($spawn['state'] ?? '', ['reported_done', 'closed'], true)) return 'over';
+        $tooOld = self::now() - (int)($line['since'] ?? 0) >= self::FIRST_LINE_KEEP_SECONDS;
+        if (!ProcessManager::isRunning($id)) return $tooOld ? 'over' : '';
+        if (self::firstLineVisible($agentId, $id, $text) === true) return 'arrived';
+        if (self::lastTypedIn($id) > (int)($line['mark'] ?? 0)) return 'over';   // the parent or a person typed something
+        $gate = self::gate($agentId, $id);
+        if (!$gate['ready'] && in_array($gate['reason'], ['working', 'agent-busy'], true)) return 'arrived';
+        if ($tooOld) return 'failed';
+        if (($line['state'] ?? '') !== 'pending') return '';
+        $expect = $agentId === 'opencode2' ? (self::expectedOpencode2Model($id) ?? ['model' => '', 'names' => []]) : null;
+        $typed = TmuxService::asNotice(self::firstTaskAbout($id), static fn(): bool => self::typeFirstLine($agentId, $id, $text, 0, $agentId === 'opencode2', $expect));
+        if (!$typed && self::$heldRefused !== null) return self::queueHeldFirstLine($id, $text, self::firstTaskAbout($id)) ? 'over' : 'failed';
+        if ($typed && self::firstLineVisible($agentId, $id, $text) !== false) return 'arrived';
+        // An Escape for the release notes, or a line that did not show: note the time, so this typing is not taken for somebody else's.
+        self::keepFirstLine($id, $text, $typed ? 'lost' : 'pending');
+        return '';
+    }
+
+    /** @param array<string,mixed> $w */
+    private static function tellParentAboutFirstLine(array $w, bool $arrived, string $text): void
+    {
+        $id = (string)($w['id'] ?? '');
+        $name = (string)($w['name'] ?? $id);
+        $parentId = (string)($w['spawn']['parent'] ?? $w['createdBy'] ?? '');
+        LogService::log($arrived ? "The first line reached $id after its start." : "The first line did not reach $id within " . self::FIRST_LINE_KEEP_SECONDS . ' s.', $arrived ? LogService::LOG_INFO : LogService::LOG_WARN, 'SpawnService');
+        if ($parentId === '') return;
+        $message = $arrived
+            ? "Sub-agent '$name' has its task now. You do not have to send it."
+            : "Sub-agent '$name' did not get its task: its prompt was not ready for " . intdiv(self::FIRST_LINE_KEEP_SECONDS, 60) . " minutes. Read its screen, close a window that covers the prompt, then send: $text";
+        try {
+            if (self::$parentNotifier !== null) (self::$parentNotifier)($id, $parentId, $message);
+            else AgentRelayService::directMessageWithAbout($id, $parentId, $message, ['kind' => 'helper_task', 'facts' => ['helper' => $name, 'status' => $arrived ? 'arrived' : 'missing']]);
+        } catch (\Throwable $e) { /* the log is the record */ }
     }
 
     /** The first line of a top-level workspace that gets a first task (#937). It has no report rule: it has no parent. */
@@ -3068,6 +3196,7 @@ class SpawnService
             $state = (string)($s['state'] ?? '');
             $startedAt = (int)($s['started_at'] ?? 0);
             if (!empty($s['close_pending'])
+                || is_array($s['first_line'] ?? null)   // #1512: a task that the helper has not taken yet
                 || ($state === 'reported_done' && !empty($s['auto_close']) && is_array($s['report'] ?? null))
                 || ($state === 'closed' && (string)($s['run']['runId'] ?? '') === '' && empty($s['moved_at']))) {
                 $due = 0;
@@ -3077,7 +3206,7 @@ class SpawnService
             if ($max > 0 && empty($s['overdue_at']) && !in_array($state, ['reported_done', 'closed'], true) && $startedAt > 0) {
                 $due = $min($due, $startedAt + $max * 60);
             }
-            if ($state === 'starting' && !empty($s['auto_close']) && !is_array($s['report'] ?? null) && $startedAt > 0
+            if ($state === 'starting' && empty($s['ran_at']) && !empty($s['auto_close']) && !is_array($s['report'] ?? null) && $startedAt > 0
                 && (string)($s['run']['runId'] ?? '') === '' && empty($s['moved_at'])) {
                 $soft = $min($soft, $startedAt + self::closeWaitSeconds());
             }
@@ -3468,7 +3597,7 @@ class SpawnService
     /**
      * #980: a sub-agent record that only lingers. A sub-agent that the spawn tool made, that auto-closes and does not
      * run, is removed (with the clean-up of closeHelper: flags, view file, worktree rules) in two cases: its stored
-     * state is `closed`, or its start failed (never reported, not running) and the close wait has passed since the
+     * state is `closed`, or its start failed (never reported, never seen running since this start of the server) and the close wait has passed since the
      * start. Never a workspace that a person made, a script run, a sub-agent that a person moved under a parent, or a
      * sub-agent with auto-close off whose start failed (R23). A stopped one with auto-close off goes too (R26). Never throws.
      *
@@ -3486,10 +3615,21 @@ class SpawnService
                 if ((string)($s['run']['runId'] ?? '') !== '' || !empty($s['moved_at'])) continue;
                 if (!empty($s['close_pending'])) continue;
                 $id = (string)($w['id'] ?? '');
-                if ($id === '' || ProcessManager::isRunning($id)) continue;
+                if ($id === '') continue;
                 $state = (string)($s['state'] ?? '');
                 $startedAt = (int)($s['started_at'] ?? 0);
-                $failedStart = !empty($s['auto_close']) && $state === 'starting' && !is_array($s['report'] ?? null) && $startedAt > 0
+                if (ProcessManager::isRunning($id)) {
+                    // #1558: a sub-agent stays "starting" until it reports. This mark says that it ran, so an end without a report
+                    // (a restart of the server, a crash) is never taken for a failed start.
+                    if ($state === 'starting' && empty($s['ran_at'])) {
+                        $at = self::now();
+                        self::updateRecord($id, static function (array $rec) use ($at): array { $rec['spawn']['ran_at'] = $at; return $rec; });
+                    }
+                    continue;
+                }
+                // #1558: it started before this start of the server, so the restart ended it. The automatic start opens it again.
+                $endedByRestart = $startedAt > 0 && $startedAt < self::bootTime();
+                $failedStart = empty($s['ran_at']) && !$endedByRestart && !empty($s['auto_close']) && $state === 'starting' && !is_array($s['report'] ?? null) && $startedAt > 0
                     && self::now() - $startedAt >= self::closeWaitSeconds();
                 if ($state !== 'closed' && !$failedStart) continue;
                 $r = self::closeHelper($id, true);

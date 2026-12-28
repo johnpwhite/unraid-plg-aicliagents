@@ -159,9 +159,14 @@ HTML,
 <p>You can set a choice for one workspace: open its menu, then Rights and protections, then Agent rights and limits.</p>
 HTML,
     'relay-send-mode' => <<<'HTML'
-<p>Send at once is the default. The short notice about a Relay message goes to the agent at once, also while it works. The agent reads it at its next step. The notice always holds the same fixed words: the text of the message is never typed.</p>
+<p>Send at once is the default. The short notice about a Relay message goes to the agent at once, also while it works. The agent reads it at its next step. The setting Relay messages in the terminal says if the text of the message goes with it.</p>
 <p>Wait until the agent is ready keeps the notice until the agent ends its turn. In the Activity tray the waiting row then has the button Send now.</p>
 <p>A notice always waits while the agent asks a question or shows a menu, at a usage limit, and when the conversation changed. Only Claude Code, Codex and OpenCode 2 take a notice while they work. You can set a choice for one workspace in Rights and protections. An agent can choose Wait, but only you can choose Send at once.</p>
+HTML,
+    'relay-message-text' => <<<'HTML'
+<p>The text of the message is the default. The agent reads a Relay message at once in its terminal, with the name of the sender and the rules about the content. This saves one step, and so time and tokens, for each message.</p>
+<p>Only a notice tells the agent that a message waits. The agent then reads the text in its inbox. Choose this when an agent must not get the words of other agents as input. An agent can take terminal text for your own words.</p>
+<p>The text comes only from workspaces of this server and of your linked servers. A message of a phone app, more than five waiting messages, and very long ones give only a notice. Each message stays in the inbox and in the log. You can set a choice for one workspace in Rights and protections.</p>
 HTML,
     'relay-notice-resend' => <<<'HTML'
 <p>After one notice, the plugin waits for the agent to read its inbox. If it has not read it after this time, the plugin types the notice again.</p>
@@ -448,6 +453,12 @@ HTML,
     'chat-theme' => <<<'HTML'
 <p>The colours of the chat page, for every workspace on this server. Follow Unraid uses the colours of your Unraid theme. You can also choose a ready profile, or make your own with Edit profiles. A workspace can have its own theme: open its chat, then More, then Theme. The terminal keeps its own colours.</p>
 HTML,
+    'low-memory-protect' => <<<'HTML'
+<p>A server with no free memory stops answering, and then only a restart helps. With On, an agent cannot start a sub-agent while memory is low. Workspaces that wait for the end of a usage limit go on one by one, yours first. After a server start, workspaces that start by themselves wait too. When you start one yourself, you are asked first. What waits goes on by itself when memory is free. The Activity tray shows it. The plugin never closes a workspace for this.</p>
+HTML,
+    'low-memory-keep' => <<<'HTML'
+<p>Memory is low when less than this part of the server memory is free. It is always at least 1 GB. When more than a quarter of the memory is swapped to disk, the plugin keeps twice as much.</p>
+HTML,
     'new-workspace-layout' => <<<'HTML'
 <p>How the New workspace window asks for a folder, an agent and a conversation. Wizard asks one question on each screen. One page shows all choices at once. Both can do the same things. A change shows when you load the page again.</p>
 HTML,
@@ -567,7 +578,7 @@ HTML,
 <p>When it is off, the agent gets the answer "This workspace may not ask for secrets." A request that is open now stays open. You can change this for one workspace in its menu, under "Agent rights and limits". An agent cannot change this setting.</p>
 HTML,
     'chat-permission-answers' => <<<'HTML'
-<p>Off by default. When web chat is available, On lets you answer supported Codex permission questions there. Other agents show Open terminal. You can set a choice for one workspace in Rights and protections. The choice applies at once. An agent can turn it Off, but only you can turn it On. This does not change what Codex can do or the safety rules it uses.</p>
+<p>On by default. When an agent asks for permission, the chat shows a card with the command or the file, and you answer Yes or No there. This works for Claude Code, Codex and agents in chat mode. Claude Code shows its question in the terminal at the same time, and the first answer counts. The chat has no "always allow". With Off, the card shows the question only, and you answer in the terminal. You can set a choice for one workspace in Rights and protections. The choice applies at once. An agent can turn it Off, but only you can turn it On.</p>
 HTML,
     'chat-allow-stop' => <<<'HTML'
 <p>On by default. On shows a Stop button on the chat page. It presses Esc in the agent, only while the agent works on its own turn. It never answers a question of the agent. You can set a choice for one workspace in Rights and protections. An agent can turn it Off, but only you can turn it On.</p>
@@ -577,6 +588,9 @@ HTML,
 HTML,
     'chat-allow-model' => <<<'HTML'
 <p>On by default. On lets you change the model and the effort of an agent from the chat page, for the agents that support it. Other agents show the model and say how to change it in the terminal. You can set a choice for one workspace in Rights and protections. An agent can turn it Off, but only you can turn it On.</p>
+HTML,
+    'chat-hide-secrets' => <<<'HTML'
+<p>What the chat replaces by [hidden]. Nothing shows the same text as the terminal, so a picture of your screen can then show a password. Saved secrets and known key formats hides the values that you saved in the plugin, and keys of known providers such as GitHub or OpenAI. Everything that looks like a key also hides long random text, for example a check sum. You can set a choice for one workspace in its menu. What an agent reads from another workspace stays hidden in each case.</p>
 HTML,
     'chat-command-level' => <<<'HTML'
 <p>Sets which commands that start with a slash you may send from the chat page. All sends every command. Safe commands only sends a model switch or a read-only view. None sends no command. You can set a choice for one workspace in its menu. An agent can make the choice stricter, but only you can allow more.</p>

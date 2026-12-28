@@ -122,12 +122,13 @@ If a pool or the array holds your storage, the field shows a note under it. A no
 
 ### Storage in /boot/config
 
-Older installs kept home and agent storage in `/boot/config/plugins/unraid-aicliagents/persistence`. That storage keeps working, and the plugin never moves it by itself. While it is there:
+Older installs kept home and agent storage in `/boot/config/plugins/unraid-aicliagents/persistence`. Unraid checks every folder in `/boot/config` every few seconds. With many files that costs processor time all day, and a server start can take long.
 
-- The **Storage** card shows a yellow notice: "Plugin storage is in /boot/config. After a reboot the Unraid API can take very long to start, and the array waits for it. Move it to /boot/aicliagents/persistence."
-- The **Health** list shows the warning **storage_location** with the same advice.
+- With data in plain folders on an internal boot disk, the plugin renames the folder to `/boot/aicliagents/persistence` by itself. It does this at the next update of the plugin or the next server start. Open workspaces keep working. Nothing is copied, so it takes seconds and needs no free space. After it, the plugin starts the Unraid API service again, so that service gives back its memory. The Activity tray says that the data moved.
+- When the rename is not possible, the **Storage** card says why, for example "there is other data in /boot/aicliagents/persistence", and shows the button **Move**.
+- Compressed data on a USB flash drive stays where it is. These are a few large files, and they cost Unraid nothing. The **Storage** card still offers **Move**.
 
-To move it:
+To use **Move**:
 
 1. Press **Move** in the notice. Expect: the confirmation **Migrate Storage?** with the old and the new path and the list of files.
 2. Press **Yes, Migrate**. Expect: the same background move as in "Move storage to another place" above. Open workspaces close once, and the Activity tray shows the steps.
@@ -830,6 +831,7 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 <details>
 <summary>Change history</summary>
 
+- **2026-12-28** — Data in plain folders leaves `/boot/config` by itself with one rename at an update or a server start. Spec `docs/specs/STORAGE_OUTSIDE_BOOT_CONFIG.md`, issue #1549.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-14** — Added the Boot disk space card actions and the boot disk space settings, including the boot disk write limit and cache settings for plain-folder homes. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1350.
 - **2026-12-05** — The move dialog names the open workspaces and has the button **Close workspaces and move**. During a move no workspace starts. A failed move removes its copies and opens the workspaces again. Spec `docs/specs/STORAGE_TARGET_PICKER.md`, issue #1213.

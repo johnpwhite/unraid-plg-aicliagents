@@ -347,6 +347,12 @@ final class ClaudeChatChannel implements ChatChannel
         return null;
     }
 
+    /** The conversation file of a checked binding, or null (#1559: the store of the questions looks there for an answer in the terminal). @param array<string,mixed> $binding */
+    public static function conversationFile(array $binding): ?string
+    {
+        return self::transcriptFile($binding);
+    }
+
     /** The transcript of the binding. The one check lives in WebChatService, so the reader and this channel never differ. */
     private static function transcriptFile(array $binding): ?string
     {

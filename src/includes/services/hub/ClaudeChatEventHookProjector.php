@@ -36,6 +36,8 @@ class ClaudeChatEventHookProjector extends VendorProjector {
         $this->srcDir = $srcDir ?? \AICliAgents\Services\AgentRelayService::PLUGIN_SRC;
     }
 
+    protected function srcDir(): string { return rtrim($this->srcDir, '/'); }
+
     public function agentId(): string { return 'claude-code'; }
     public function relPath(): string { return '.claude/settings.json'; }
     public function label(): string   { return 'Claude Code (chat activity hook)'; }
@@ -54,15 +56,15 @@ class ClaudeChatEventHookProjector extends VendorProjector {
         // A shell guard: PHP starts only when the launch variable is 1, so a workspace that has the hook off pays for one shell, not
         // for two PHP starts on every tool call. Output goes nowhere and the exit code is always 0. stdin stays open for the script.
         return '[ "$AICLI_CHAT_EVENTS" = 1 ] && php -d display_errors=0 -d display_startup_errors=0 '
-            . escapeshellarg(rtrim($this->srcDir, '/') . '/scripts/' . self::MARKER) . ' --event=' . $event . ' >/dev/null 2>&1; exit 0';
+            . escapeshellarg(rtrim($this->srcDir, '/') . '/scripts/' . static::MARKER) . ' --event=' . $event . ' >/dev/null 2>&1; exit 0';
     }
 
     /** The server list is ignored: the hook does not depend on any MCP server. */
     public function desired(array $servers): array {
         $out = [];
-        foreach (self::EVENTS as $event) {
-            $out[self::keyFor($event)] = [
-                'hooks' => [['type' => 'command', 'command' => $this->command($event), 'timeout' => self::TIMEOUT]],
+        foreach (static::EVENTS as $event) {
+            $out[static::keyFor($event)] = [
+                'hooks' => [['type' => 'command', 'command' => $this->command($event), 'timeout' => static::TIMEOUT]],
             ];
         }
         return $out;
@@ -74,12 +76,12 @@ class ClaudeChatEventHookProjector extends VendorProjector {
         $hooks = $data->hooks ?? null;
         if (!($hooks instanceof \stdClass)) return [];
         $out = [];
-        foreach (self::EVENTS as $event) {
-            if (!in_array(self::keyFor($event), $keys, true)) continue;
+        foreach (static::EVENTS as $event) {
+            if (!in_array(static::keyFor($event), $keys, true)) continue;
             $list = $hooks->$event ?? null;
             if (!is_array($list)) continue;
-            $i = self::findIndex($list);
-            if ($i !== null) $out[self::keyFor($event)] = self::canonicalize($list[$i]);
+            $i = static::findIndex($list);
+            if ($i !== null) $out[static::keyFor($event)] = self::canonicalize($list[$i]);
         }
         return $out;
     }
@@ -92,8 +94,8 @@ class ClaudeChatEventHookProjector extends VendorProjector {
         }
         // Check every list first, so a wrong type stops the whole write and leaves no half of the groups behind.
         $touched = [];
-        foreach (self::EVENTS as $event) {
-            $key = self::keyFor($event);
+        foreach (static::EVENTS as $event) {
+            $key = static::keyFor($event);
             if (array_key_exists($key, $set) || in_array($key, $remove, true)) $touched[$event] = $key;
         }
         if (isset($data->hooks) && !($data->hooks instanceof \stdClass) && !empty($set)) return false;
@@ -108,13 +110,13 @@ class ClaudeChatEventHookProjector extends VendorProjector {
                 if (!isset($data->hooks)) $data->hooks = new \stdClass();
                 if (!isset($data->hooks->$event)) $data->hooks->$event = [];
                 $group = json_decode(json_encode(self::canonicalize($set[$key]), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-                $i = self::findIndex($data->hooks->$event);
+                $i = static::findIndex($data->hooks->$event);
                 if ($i === null) $data->hooks->{$event}[] = $group;
                 else $data->hooks->{$event}[$i] = $group;
             } else {
                 $hooks = $data->hooks ?? null;
                 if (!($hooks instanceof \stdClass) || !is_array($hooks->$event ?? null)) continue;
-                $i = self::findIndex($hooks->$event);
+                $i = static::findIndex($hooks->$event);
                 if ($i === null) continue;
                 array_splice($hooks->$event, $i, 1);
                 $removedAny = true;
@@ -131,11 +133,11 @@ class ClaudeChatEventHookProjector extends VendorProjector {
     }
 
     /** Index of the matcher group whose hooks hold the managed command, or null. */
-    private static function findIndex(array $list): ?int {
+    protected static function findIndex(array $list): ?int {
         foreach ($list as $i => $group) {
             if (!($group instanceof \stdClass) || !is_array($group->hooks ?? null)) continue;
             foreach ($group->hooks as $h) {
-                if ($h instanceof \stdClass && is_string($h->command ?? null) && strpos($h->command, self::MARKER) !== false) return (int)$i;
+                if ($h instanceof \stdClass && is_string($h->command ?? null) && strpos($h->command, static::MARKER) !== false) return (int)$i;
             }
         }
         return null;

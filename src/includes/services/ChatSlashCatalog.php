@@ -29,6 +29,7 @@ final class ChatSlashCatalog
      */
     private const BY_AGENT = [
         'claude-code' => [
+            ['/btw', 'Ask a side question while the agent works.', 'other'],
             ['/status', 'Show the agent status.', 'view'],
             ['/usage', 'Show the plan usage.', 'view'],
             ['/context', 'Show how full the context is.', 'view'],
@@ -41,6 +42,7 @@ final class ChatSlashCatalog
             ['/exit', 'Close the agent.', 'session'],
         ],
         'codex-cli' => [
+            ['/btw', 'Ask a side question while the agent works.', 'other'],
             ['/status', 'Show the agent status.', 'view'],
             ['/model', 'Choose the model and effort.', 'model'],
             ['/compact', 'Shorten the conversation to free room.', 'conversation'],
@@ -65,6 +67,7 @@ final class ChatSlashCatalog
             ['/exit', 'Close the agent.', 'session'],
         ],
         'opencode2' => [
+            ['/btw', 'Ask a side question while the agent works.', 'other'],
             ['/models', 'Choose the model.', 'model'],
             ['/new', 'Start a new conversation.', 'conversation'],
             ['/compact', 'Shorten the conversation to free room.', 'conversation'],

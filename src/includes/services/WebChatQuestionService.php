@@ -6,7 +6,7 @@ declare(strict_types=1);
  *     <name>WebChatQuestionService</name>
  *     <description>The questions of the agent in the chat page (docs/specs/WEB_CHAT_QUESTIONS.md, package Q1). state() lists the open
  *     question forms of this conversation and of its sub-agents; answer() sends the one answer of the person to the exact form that the
- *     person saw; decline() closes that form without an answer. Only OpenCode 2 has forms that the plugin can read. Every check goes
+ *     person saw; decline() closes that form without an answer. OpenCode 2 has forms on its server; a question of Claude Code comes from its hook in the same shape (ClaudeQuestionForm, #1559). Every check goes
  *     in this order: the actor is a person, the binding (conversation, revision, runtime) still matches, the agent has forms, the
  *     setting allows answers, the fields are well formed, the server is read again and the form is still the same (its id and its stamp).
  *     Then exactly one call goes out. A call is never repeated: when no reply comes, the form is read once to learn what happened.</description>
@@ -56,6 +56,10 @@ final class WebChatQuestionService
     private Closure $textCleaner;
     /** @var Closure(string):string */
     private Closure $workspaceName;
+    /** @var Closure(string,string,array<string,mixed>):list<array{id:string,tool:string,input:array<string,mixed>,at:int}> #1559: what Claude Code asks now */
+    private Closure $claudeAsks;
+    /** @var Closure(string,string,array<string,mixed>):bool */
+    private Closure $claudeAnswer;
 
     /** Callbacks keep tests on fixture state and away from live workspaces. */
     public function __construct(
@@ -67,8 +71,14 @@ final class WebChatQuestionService
         ?callable $engineLookup = null,
         ?bool $writeProven = null,
         ?callable $textCleaner = null,
-        ?callable $workspaceName = null
+        ?callable $workspaceName = null,
+        ?callable $claudeAsks = null,
+        ?callable $claudeAnswer = null
     ) {
+        $this->claudeAsks = $claudeAsks !== null ? Closure::fromCallable($claudeAsks) : static fn(string $ws, string $conversation, array $binding): array =>
+            ClaudeAskStore::pending($ws, $conversation, (string)ClaudeChatChannel::conversationFile($binding));
+        $this->claudeAnswer = $claudeAnswer !== null ? Closure::fromCallable($claudeAnswer) : static fn(string $ws, string $id, array $decision): bool =>
+            ClaudeAskStore::answer($ws, $id, $decision);
         $this->bindings = $bindings ?? new WorkspaceBindingService();
         $this->actorLookup = $actorLookup !== null ? Closure::fromCallable($actorLookup) : static fn(): array => EventActor::current();
         $this->settingsLookup = $settingsLookup !== null ? Closure::fromCallable($settingsLookup) : static fn(string $ws): ?array => self::effectiveSettings($ws);
@@ -100,6 +110,13 @@ final class WebChatQuestionService
         $on = $this->answersOn($workspaceId);
         $reply = ['status' => 'ok', 'supported' => $gate['supported'], 'checked' => true, 'answers' => $on ? 'on' : 'off', 'elsewhere' => 0, 'questions' => []];
         if (!$gate['supported']) return $reply;
+        if (self::isClaude($binding)) {
+            foreach (($this->claudeAsks)($workspaceId, $conversationId, $binding) as $ask) {
+                $form = ClaudeQuestionForm::form($ask, $conversationId);
+                if ($form !== null) $reply['questions'][] = $this->publicQuestion($form, 'main', $on, true);
+            }
+            return $reply;
+        }
 
         $server = $this->server($workspaceId);
         $reader = new Opencode2FormReader();
@@ -109,7 +126,6 @@ final class WebChatQuestionService
             return $reply;
         }
         $folder = rtrim((string)($binding['workspacePath'] ?? ''), '/');
-        $clean = $this->textCleaner;
         $scanned = 0;
         foreach ($forms as $form) {
             if (++$scanned > self::MAX_SCAN) {
@@ -125,23 +141,57 @@ final class WebChatQuestionService
                 continue;
             }
             if (count($reply['questions']) >= self::MAX_FORMS) continue;
-            $q = QuestionForm::fromServer($form, $clean);
-            $q = ['questionId' => $q['questionId'], 'stamp' => $q['stamp'], 'from' => $from] + array_diff_key($q, ['questionId' => 1, 'stamp' => 1]);
-            $why = (string)$q['why'];
-            if (!$on) {
-                $q['showable'] = false;
-                $q['fields'] = [];
-                $q['text'] = QuestionForm::plainText($form, $clean);
-                $q['canSend'] = false;
-                $why = 'off';
-            } elseif ($q['canSend'] && !$this->writeProven) {
-                $q['canSend'] = false;
-                $why = 'not_proven';
-            }
-            $q['why'] = $why;
-            $reply['questions'][] = $q;
+            $reply['questions'][] = $this->publicQuestion($form, $from, $on, $this->writeProven);
         }
         return $reply;
+    }
+
+    /**
+     * One open form for the page.
+     * @param array<string,mixed> $form
+     * @return array<string,mixed>
+     */
+    private function publicQuestion(array $form, string $from, bool $on, bool $proven): array
+    {
+        $clean = $this->textCleaner;
+        $q = QuestionForm::fromServer($form, $clean);
+        $q = ['questionId' => $q['questionId'], 'stamp' => $q['stamp'], 'from' => $from] + array_diff_key($q, ['questionId' => 1, 'stamp' => 1]);
+        $why = (string)$q['why'];
+        if (!$on) {
+            $q['showable'] = false;
+            $q['fields'] = [];
+            $q['text'] = QuestionForm::plainText($form, $clean);
+            $q['canSend'] = false;
+            $why = 'off';
+        } elseif ($q['canSend'] && !$proven) {
+            $q['canSend'] = false;
+            $why = 'not_proven';
+        }
+        $q['why'] = $why;
+        return $q;
+    }
+
+    /** @param array<string,mixed> $binding */
+    private static function isClaude(array $binding): bool
+    {
+        return (string)($binding['agent'] ?? '') === 'claude-code';
+    }
+
+    /**
+     * #1559: the question of Claude Code that the person saw, read again. The terminal can have answered it meanwhile.
+     * @param array<string,mixed> $prepared
+     * @return array{reply?:array<string,mixed>,ask?:array{id:string,tool:string,input:array<string,mixed>,at:int},form?:array<string,mixed>}
+     */
+    private function locateClaude(array $prepared, string $conversationId, string $questionId, string $stamp, bool $declining): array
+    {
+        foreach (($this->claudeAsks)((string)$prepared['workspaceId'], $conversationId, (array)$prepared['binding']) as $ask) {
+            if (ClaudeQuestionForm::PREFIX . $ask['id'] !== $questionId) continue;
+            $form = ClaudeQuestionForm::form($ask, $conversationId);
+            if ($form === null) break;
+            if (!hash_equals(QuestionForm::stampOf($form), $stamp)) return ['reply' => self::reply('changed', self::CHANGED_QUESTION)];
+            return ['ask' => $ask, 'form' => $form];
+        }
+        return ['reply' => self::reply('closed', self::closedWords('gone', $declining))];
     }
 
     // ----------------------------------------------------------------------------------------------------- answering
@@ -158,10 +208,10 @@ final class WebChatQuestionService
         $answers = json_decode($answersJson, true);
         if (!is_array($answers) || ($answers !== [] && array_is_list($answers))) return ['status' => 'error', 'message' => self::BAD_FIELDS];
 
-        $found = $this->locate($prepared, $conversationId, $questionId, $stamp, false);
+        $claude = self::isClaude((array)$prepared['binding']);
+        $found = $claude ? $this->locateClaude($prepared, $conversationId, $questionId, $stamp, false) : $this->locate($prepared, $conversationId, $questionId, $stamp, false);
         if (isset($found['reply'])) return $found['reply'];
         $form = $found['form'];
-        $session = $found['session'];
 
         $public = QuestionForm::fromServer($form);
         if (!$public['showable']) return self::reply('unavailable', self::UNKNOWN_PART);
@@ -175,6 +225,12 @@ final class WebChatQuestionService
             return self::reply('invalid', 'Remove the special characters from your answer, then send it again.');
         }
 
+        if ($claude) {
+            if (!(($this->claudeAnswer)($prepared['workspaceId'], $found['ask']['id'], ClaudeQuestionForm::decision($found['ask'], $built['answer'])))) return self::reply('closed', self::closedWords('gone', false));
+            $this->record('Question answered from chat', $prepared['workspaceId'], 'Question answered from chat in ' . $this->nameOf($prepared['workspaceId']) . '.');
+            return self::reply('sent', 'Your answer was sent.');
+        }
+        $session = $found['session'];
         $reader = $found['reader'];
         $server = $prepared['server'];
         $r = $reader->reply($server, $session, $questionId, $built['answer']);
@@ -210,6 +266,12 @@ final class WebChatQuestionService
     {
         $prepared = $this->prepareWrite($routeWorkspaceId, $requestedWorkspaceId, $conversationId, $bindingRevision, $runtimeEpoch, $questionId, $stamp, false);
         if (isset($prepared['reply'])) return $prepared['reply'];
+        if (self::isClaude((array)$prepared['binding'])) {
+            $found = $this->locateClaude($prepared, $conversationId, $questionId, $stamp, true);
+            if (isset($found['reply'])) return $found['reply'];
+            return ($this->claudeAnswer)($prepared['workspaceId'], $found['ask']['id'], ['behavior' => 'deny', 'message' => self::DECLINE_REASON])
+                ? $this->declined($prepared['workspaceId']) : self::reply('closed', self::closedWords('gone', true));
+        }
         $found = $this->locate($prepared, $conversationId, $questionId, $stamp, true);
         if (isset($found['reply'])) return $found['reply'];
 
@@ -245,6 +307,7 @@ final class WebChatQuestionService
         if (!self::validFormId($questionId) || preg_match('/^[0-9a-f]{64}$/D', $stamp) !== 1 || $tooBig) {
             return ['reply' => ['status' => 'error', 'message' => self::BAD_FIELDS]];
         }
+        if (self::isClaude($gate['binding'])) return ['workspaceId' => $workspaceId, 'server' => [], 'binding' => $gate['binding']];
         if (!$this->writeProven) return ['reply' => self::reply('unavailable', self::NOT_PROVEN)];
         $server = $this->server($workspaceId);
         if ($server === null) return ['reply' => self::reply('unavailable', self::NO_CONNECTION)];
@@ -301,7 +364,8 @@ final class WebChatQuestionService
             return ['reply' => ['status' => 'error', 'message' => self::CHANGED]];
         }
         $workspaceId = (string)($binding['workspaceId'] ?? '');
-        $supported = (string)($binding['agent'] ?? '') === 'opencode2' && !$this->chatMode($workspaceId);
+        $supported = (string)($binding['agent'] ?? '') === 'opencode2' || self::isClaude($binding);
+        $supported = $supported && !$this->chatMode($workspaceId);
         return ['binding' => $binding, 'supported' => $supported];
     }
 

@@ -641,6 +641,12 @@ final class CodexChatChannel implements ChatChannel
     // ---- defaults ----
 
     /** @return array{status:string,socket?:string} */
+    /** The socket of the Codex server of one workspace, for a side question. @return array<string,mixed> status ok with socket, or unavailable or refused */
+    public static function endpointFor(string $workspaceId, string $workspacePath): array
+    {
+        return self::defaultEndpoint($workspaceId, $workspacePath);
+    }
+
     private static function defaultEndpoint(string $workspaceId, string $workspacePath): array
     {
         $status = CodexRemoteProcess::workspaceStatus($workspaceId);

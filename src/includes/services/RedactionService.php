@@ -114,6 +114,29 @@ class RedactionService {
     // Layer 3 — pattern scrub
     // ------------------------------------------------------------------
 
+    /** Only the formats of known providers and private key blocks: no guess by length (WEB_CHAT_HIDE_SECRETS.md R2). */
+    public static function vendorScrub(string $text): string {
+        $text = (string)preg_replace(
+            '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)/s',
+            "\u{AB}redacted:pem\u{BB}",
+            $text
+        );
+        // Vendor token prefixes.
+        $text = (string)preg_replace('/\bsk-[A-Za-z0-9_-]{16,}/',            "\u{AB}redacted:sk\u{BB}",   $text); // OpenAI/Anthropic
+        $text = (string)preg_replace('/\bgh[pos]_[A-Za-z0-9]{16,}/',         "\u{AB}redacted:gh\u{BB}",   $text); // GitHub ghp_/gho_/ghs_
+        $text = (string)preg_replace('/\bxox[abprs]-[A-Za-z0-9-]{10,}/',    "\u{AB}redacted:slack\u{BB}", $text);
+        $text = (string)preg_replace('/\bAIza[0-9A-Za-z_-]{30,}/',           "\u{AB}redacted:aiza\u{BB}", $text);
+        // #645: short vendor tokens that the long-run rules below never reach.
+        $text = (string)preg_replace('/\bglpat-[A-Za-z0-9_-]{20,}/',         "\u{AB}redacted:gitlab\u{BB}", $text); // GitLab personal access token
+        $text = (string)preg_replace('/\bgithub_pat_[A-Za-z0-9_]{20,}/',     "\u{AB}redacted:gh\u{BB}",   $text); // GitHub fine-grained token
+        $text = (string)preg_replace('/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/',      "\u{AB}redacted:aws\u{BB}",  $text); // AWS access key id
+        $text = (string)preg_replace('/\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}/', "\u{AB}redacted:stripe\u{BB}", $text);
+        $text = (string)preg_replace('/\bnpm_[A-Za-z0-9]{30,}/',             "\u{AB}redacted:npm\u{BB}",  $text);
+        // A whole JWT: three dot-separated base64url parts, the first starting with the header "eyJ".
+        $text = (string)preg_replace('/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/', "\u{AB}redacted:jwt\u{BB}", $text);
+        return $text;
+    }
+
     /**
      * Regex-based scrub for secret-shaped content with no known key. Order
      * matters: line-level Authorization redaction first, then assignments
@@ -165,19 +188,7 @@ class RedactionService {
         );
         // Bearer <token> (same layer-2 marker guard)
         $text = (string)preg_replace('/\bBearer\s+(?!\xC2\xAB)\S+/i', "Bearer \u{AB}redacted\u{BB}", $text);
-        // Vendor token prefixes.
-        $text = (string)preg_replace('/\bsk-[A-Za-z0-9_-]{16,}/',            "\u{AB}redacted:sk\u{BB}",   $text); // OpenAI/Anthropic
-        $text = (string)preg_replace('/\bgh[pos]_[A-Za-z0-9]{16,}/',         "\u{AB}redacted:gh\u{BB}",   $text); // GitHub ghp_/gho_/ghs_
-        $text = (string)preg_replace('/\bxox[abprs]-[A-Za-z0-9-]{10,}/',    "\u{AB}redacted:slack\u{BB}", $text);
-        $text = (string)preg_replace('/\bAIza[0-9A-Za-z_-]{30,}/',           "\u{AB}redacted:aiza\u{BB}", $text);
-        // #645: short vendor tokens that the long-run rules below never reach.
-        $text = (string)preg_replace('/\bglpat-[A-Za-z0-9_-]{20,}/',         "\u{AB}redacted:gitlab\u{BB}", $text); // GitLab personal access token
-        $text = (string)preg_replace('/\bgithub_pat_[A-Za-z0-9_]{20,}/',     "\u{AB}redacted:gh\u{BB}",   $text); // GitHub fine-grained token
-        $text = (string)preg_replace('/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/',      "\u{AB}redacted:aws\u{BB}",  $text); // AWS access key id
-        $text = (string)preg_replace('/\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}/', "\u{AB}redacted:stripe\u{BB}", $text);
-        $text = (string)preg_replace('/\bnpm_[A-Za-z0-9]{30,}/',             "\u{AB}redacted:npm\u{BB}",  $text);
-        // A whole JWT: three dot-separated base64url parts, the first starting with the header "eyJ".
-        $text = (string)preg_replace('/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/', "\u{AB}redacted:jwt\u{BB}", $text);
+        $text = self::vendorScrub($text);
         // Long encoded runs: base64(url) >= 40 chars, hex >= 40 chars.
         //
         // '/' is a base64 alphabet character, so this rule used to match ACROSS path
@@ -206,20 +217,39 @@ class RedactionService {
         // a '/' escape when neither half reached 40 characters, and a 44-character
         // base64 token contains a '/' about half the time. Base64 padding only ever
         // trails a token, so a legitimate secret never shows '=' just before a '/'.
-        $text = (string)preg_replace_callback('/[A-Za-z0-9+\/=_-]{40,}/', static function (array $m): string {
+        // #1551: a run right after the dot of a hidden folder ("/x/.aicli/worktrees/...", ".aicli/worktrees/...") is a path too. The dot must
+        // not follow a letter or a digit, so the parts of a token with dots keep the whole-run rule.
+        $text = (string)preg_replace_callback('/(?<hidden>(?<![A-Za-z0-9+\/=_-])\.|(?<=\/)\.)?(?<run>[A-Za-z0-9+\/=_-]{40,})/', static function (array $m): string {
+            $dot = $m['hidden'];
+            $m = [$m['run']];
             $slash = strpos($m[0], '/');
-            $anchored = $slash === 0 || ($slash > 0 && $m[0][$slash - 1] === '=');
-            if (!$anchored) return "\u{AB}redacted:b64\u{BB}";   // opaque blob: unchanged strength
+            $anchored = $slash === 0 || ($slash > 0 && ($dot !== '' || $m[0][$slash - 1] === '='));
+            if (!$anchored && $slash === false && self::isNameOfWords($m[0])) return $dot . $m[0];
+            if (!$anchored) return $dot . "\u{AB}redacted:b64\u{BB}";   // opaque blob: unchanged strength
             $parts = explode('/', $m[0]);
             foreach ($parts as $i => $part) {
-                if (preg_match('/^[A-Za-z0-9+=_-]{40,}$/D', $part)) $parts[$i] = "\u{AB}redacted:b64\u{BB}";
+                if (preg_match('/^[A-Za-z0-9+=_-]{40,}$/D', $part) && !self::isNameOfWords($part)) $parts[$i] = "\u{AB}redacted:b64\u{BB}";
             }
-            return implode('/', $parts);
+            return $dot . implode('/', $parts);
         }, $text);
         $text = (string)preg_replace('/\b[0-9a-fA-F]{40,}\b/',               "\u{AB}redacted:hex\u{BB}",  $text);
         // Emails.
         $text = (string)preg_replace('/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/', "\u{AB}email\u{BB}", $text);
         return $text;
+    }
+
+    /**
+     * #1551: a name such as "goal-bounded-tokenizer-prepare-opencode2": lower-case parts with hyphens, at least three of them plain words of
+     * three or more letters, and no part that mixes letters and digits is longer than 12 characters. A key or a UUID does not have this shape.
+     */
+    public static function isNameOfWords(string $name): bool {
+        if (preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)+$/D', $name) !== 1) return false;
+        $words = 0;
+        foreach (explode('-', $name) as $part) {
+            if (preg_match('/^[a-z]{3,20}$/D', $part) === 1 && preg_match('/[aeiouy]/', $part) === 1) $words++;
+            elseif (strlen($part) > 12) return false;
+        }
+        return $words >= 3;
     }
 
     // ------------------------------------------------------------------

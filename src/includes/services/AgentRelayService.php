@@ -2184,12 +2184,18 @@ class AgentRelayService {
 
     /** Newest message time (unix) from the stamped file names of one index folder; 0 when empty. */
     private static function indexDirActivity(string $dir): int {
-        $best=0;
-        foreach (glob($dir.'/*.json') ?: [] as $f) {
-            if (!preg_match('/^(\d{8})T(\d{6})Z_/', basename($f), $m)) continue;
-            $t=strtotime($m[1].'T'.$m[2].'Z'); if ($t!==false && $t>$best) $best=$t;
+        // #1548: each name starts with a sortable UTC stamp, so the newest one is the largest text. Only that one is translated to a time:
+        // on prod02 the folders held 29,000 names, and one time each took most of the 8 seconds of a contact list.
+        $newest='';
+        $h=@opendir($dir);
+        if ($h!==false) {
+            while (($name=readdir($h))!==false) {
+                if ($name>$newest && $name[0]>='0' && $name[0]<='9' && preg_match('/^\d{8}T\d{6}Z_.*\.json$/D',$name)===1) $newest=$name;
+            }
+            closedir($h);
         }
-        return $best>0 ? $best : (int)@filemtime($dir);
+        $t=$newest==='' ? false : strtotime(substr($newest,0,16));
+        return $t!==false && $t>0 ? $t : (int)@filemtime($dir);
     }
 
     /**
@@ -2364,7 +2370,7 @@ class AgentRelayService {
     public static bool $pluginSend = false;
 
     /** The kinds of notice that the plugin can name for a message that it wrote itself (READABLE_AGENT_NOTICES.md, kinds 5 to 12). */
-    public const ABOUT_KINDS = ['secret_answer', 'helper_report', 'helper_overdue', 'helper_closed', 'parent_changed', 'command_answer', 'helper_job', 'notebook_shared'];
+    public const ABOUT_KINDS = ['secret_answer', 'helper_report', 'helper_task', 'helper_overdue', 'helper_closed', 'parent_changed', 'command_answer', 'helper_job', 'notebook_shared'];
     /** The subject of the message that the plugin sends right now. Set only by directMessageWithAbout(), and always cleared again. */
     private static ?array $pendingAbout = null;
 
@@ -2661,6 +2667,68 @@ class AgentRelayService {
         return $ok;
     }
 
+    /**
+     * #1467: the text of these direct messages was returned to their recipient now. Note the first time on the message and on the copy of
+     * the sender. A message that the session sent itself is skipped.
+     * @param array<int,mixed> $rows direct_messages of one inbox answer
+     */
+    public static function noteDirectRead(string $recipient, array $rows): void {
+        $recipient=self::cleanId($recipient); if ($recipient==='') return;
+        foreach ($rows as $row) {
+            if (!is_array($row) || self::cleanId((string)($row['recipient_session'] ?? ''))!==$recipient) continue;
+            $threadId=(string)($row['thread_id'] ?? ''); $id=(string)($row['id'] ?? '');
+            if (!preg_match('/^dm_[a-f0-9]{24}$/D',$threadId) || !preg_match('/^msg_[a-f0-9]{24}$/D',$id)) continue;
+            self::locked('direct-local-'.$id, static function () use ($threadId,$id): bool {
+                $m=self::directMessageRecord($threadId,$id); if ($m===null || !empty($m['recipient_read_at'])) return true;
+                $patch=['recipient_read_at'=>gmdate('c')];
+                $ok=AtomicWriteService::writeJson(self::path("direct/$threadId/$id.json"),$m+$patch);
+                $sender=self::cleanId((string)($m['sender_session'] ?? ''));
+                if ($sender!=='') foreach (glob(self::path("direct/_sent/$sender/*_$id.json")) ?: [] as $f) {
+                    $entry=self::readJson($f,[]); if ($entry) $ok=AtomicWriteService::writeJson($f,$entry+$patch) && $ok;
+                }
+                return $ok;
+            }, false);
+        }
+    }
+
+    /**
+     * #1570: the text of these direct messages reached the agent inside a notice. They count as read, and the inbox does not show them as new.
+     * @param array<string,string> $messages message id => thread id
+     */
+    public static function noteShownInNotice(string $recipient, array $messages): void {
+        $recipient=self::cleanId($recipient); if ($recipient==='') return;
+        $rows=[];
+        foreach ($messages as $id=>$threadId) {
+            $m=self::directMessageRecord((string)$threadId,(string)$id);
+            if ($m===null || self::cleanId((string)($m['recipient_session'] ?? ''))!==$recipient) continue;
+            $rows[]=$m;
+            foreach (glob(self::path("direct/_inbox/$recipient/*_$id.json")) ?: [] as $f) {
+                $entry=self::readJson($f,[]); if ($entry) AtomicWriteService::writeJson($f,['shown_in_notice_at'=>gmdate('c')]+$entry);
+            }
+        }
+        self::noteDirectRead($recipient,$rows);
+    }
+
+    /**
+     * #1467: one inbox answer as plain text, for `relay-agent.php inbox --text`. An agent that filters JSON itself can get an empty text and
+     * take it for an empty inbox.
+     * @param array<string,mixed> $inbox
+     */
+    public static function inboxAsText(array $inbox): string {
+        $out=[];
+        foreach ((array)($inbox['direct_messages'] ?? []) as $m) {
+            $id=(string)($m['sender_session'] ?? ''); $name=(string)($m['sender_name'] ?? '');
+            $out[]='Message from '.($name!=='' ? "$name ($id)" : $id).', '.(string)($m['created_at'] ?? '')."\n".(string)($m['summary'] ?? '')
+                ."\n[id ".(string)($m['id'] ?? '').'. To answer: $AICLI_RELAY_COMMAND reply '.(string)($m['thread_id'] ?? '')." \"<text>\" $id]";
+        }
+        foreach ((array)($inbox['requests'] ?? []) as $r) $out[]='Request on topic '.(string)($r['topic'] ?? '').' ('.(string)($r['state'] ?? '').', you are '.(string)($r['relay_role'] ?? '')."):\n".(string)($r['summary'] ?? '')."\n[id ".(string)($r['id'] ?? '').']';
+        foreach ((array)($inbox['events'] ?? []) as $e) { $m=(array)($e['message'] ?? []); $out[]='Event on topic '.(string)($m['topic'] ?? '').', '.(string)($m['created_at'] ?? '')." (information only):\n".(string)($m['summary'] ?? ''); }
+        if ($out===[]) $out[]='No unread items.';
+        if (!empty($inbox['more_unread'])) $out[]=(int)$inbox['more_unread'].' more unread items are waiting: read the inbox again.';
+        if (!empty($inbox['rules'])) $out[]='Rules: '.(string)$inbox['rules'];
+        return implode("\n\n",$out)."\n";
+    }
+
     /** Write the local terminal-notice result onto the sender's copy. */
     public static function setDirectLocalState(string $threadId, string $id, string $state): bool {
         if (!preg_match('/^dm_[a-f0-9]{24}$/D',$threadId) || !preg_match('/^msg_[a-f0-9]{24}$/D',$id)) return false;
@@ -2816,6 +2884,13 @@ class AgentRelayService {
             'state_text'=>self::sentStateText($state,$linked,$reason),
             'preview'=>mb_strimwidth((string)($m['summary'] ?? ''),0,80,'...')];
         if ($reason!=='') $row['reason']=$reason;
+        // #1467: "delivered" says that the notice was shown. Reading is a fact of its own. A linked box does not tell it.
+        if (!$linked) {
+            $readAt=(string)($m['recipient_read_at'] ?? '');
+            $row['read']=$readAt!=='';
+            if ($readAt!=='') { $row['read_at']=$readAt; $row['state_text']='The recipient has read it.'; }
+            elseif ($state==='delivered') $row['state_text']='Its notice was shown to the recipient. The recipient has not read it yet.';
+        }
         $wait=(string)($m['local_wait_reason'] ?? '');
         if (!$linked && $wait!=='' && !$row['final']) {
             $row['waiting_reason']=self::waitReasonText($wait);
@@ -3308,6 +3383,7 @@ class AgentRelayService {
         $out=[]; $cut=0; $cutAt='';
         foreach ($files as $f) {
             $m=self::readJson($f,[]); if (empty($m['id'])) continue;
+            if (!empty($m['shown_in_notice_at'])) { $hidden++; continue; }   // #1570: the agent has its text already
             // Same second as the cursor: the file name cannot tell, the stored time and the seen list can.
             if (!self::isUnread((string)$m['id'],(string)($m['created_at'] ?? ''),$since,$seen)) { $hidden++; continue; }
             if (count($out)>=self::DIRECT_LIST_MAX) { $cut++; if ($cutAt==='') $cutAt=(string)($m['created_at'] ?? ''); continue; }
@@ -3441,7 +3517,11 @@ class AgentRelayService {
         if ($sinceDirect!=='') {
             [$direct,$dh,$dc,$dAt]=self::unreadDirect($sessionId,$sinceDirect);
             $cut+=$dc; if ($dAt!=='') $cutTimes['direct_messages']=$dAt;
-        } else { $direct=self::directMessages($sessionId,$limit,$cursor); $dh=0; }
+        } else {
+            $direct=self::directMessages($sessionId,$limit,$cursor); $dh=0;
+            // #1570: the first read of a workspace: a message whose text the agent got in a notice is not new.
+            if ($unread) $direct=array_values(array_filter($direct, static fn(array $m): bool => empty($m['shown_in_notice_at'])));
+        }
         $hidden+=$dh+$cut;
         $marks['contacts']=microtime(true);
         $out=['events'=>$events,'requests'=>$requests,'direct_messages'=>$direct];
@@ -3601,6 +3681,24 @@ class AgentRelayService {
         return $days <= 0 ? 0 : max(7, min(3650, $days));
     }
     /**
+     * #1564: the marks against a repeated send and the notes about a delivery were removed only when their own workspace used the Relay
+     * again. A closed workspace never does, so 12,000 of them took 97 MB on prod02. This pass looks at every workspace.
+     */
+    private static function pruneDirectHelperFiles(int $now): int {
+        $gone=0;
+        foreach (['_idem'=>self::DM_KEY_WINDOW + 3600, '_updates'=>self::DELIVERY_UPDATE_KEEP * 2] as $box=>$keep) {
+            foreach (glob(self::path("direct/$box/*"), GLOB_ONLYDIR) ?: [] as $dir) {
+                foreach (glob($dir.'/*.json') ?: [] as $f) {
+                    $age=$now-(int)@filemtime($f);
+                    if ($age>$keep || ($box==='_updates' && $age>self::DELIVERY_UPDATE_KEEP && !empty(self::readJson($f,[])['read_at']))) $gone+=(int)@unlink($f);
+                }
+                @rmdir($dir);   // an empty folder only
+            }
+        }
+        return $gone;
+    }
+
+    /**
      * R-056 (#634): retention. Without it every event, delivery, request and direct
      * message stayed for ever and each inbox read grew with the whole history.
      *
@@ -3692,6 +3790,7 @@ class AgentRelayService {
         }
         foreach (glob(self::path('direct/dm_*'), GLOB_ONLYDIR) ?: [] as $dir) @rmdir($dir); // empty threads only
         if ($removed['direct_messages'] > 0) self::recordDirectIndexCount();
+        $removed['helper_files'] = self::pruneDirectHelperFiles($now);
 
         AtomicWriteService::writeJson($stampFile, ['schema'=>self::SCHEMA,'at'=>$now,'retention_days'=>$days,'removed'=>$removed]);
         return ['status'=>'ok','removed'=>$removed];

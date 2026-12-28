@@ -98,6 +98,9 @@ class AutoLaunchHandler
      */
     private static function getAutoLaunchPending(): array
     {
+        // LOW_MEMORY_PROTECTION.md R4 (#1465): an open page starts these workspaces itself. While memory is low they wait; the supervisor starts
+        // them when memory is free.
+        if (\AICliAgents\Services\MemoryGuardService::state()['low']) return ['status' => 'ok', 'pending' => []];
         $workspaces = ConfigService::getWorkspaces();
         $sessions   = $workspaces['sessions'] ?? [];
         $registry   = self::$registryOverride ?? AgentRegistry::getRegistry();

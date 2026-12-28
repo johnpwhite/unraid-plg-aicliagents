@@ -55,6 +55,9 @@ final class WebChatPictureService
         $this->codexItems = $codexItems ?? static fn(array $binding, string $turnId, string $itemId = ""): ?array => WebChatService::codexTurnItems($binding, $turnId, $itemId);
     }
 
+    /** Test seam: the list of uploads. */
+    public static ?WebChatFileService $filesForTests = null;
+
     // ------------------------------------------------------------------ settings
 
     /**
@@ -285,19 +288,24 @@ final class WebChatPictureService
             || $expectedRuntimeEpoch !== ($binding['runtimeEpoch'] ?? null)) {
             return self::fail('changed');
         }
-        if (!in_array($kind, ['message', 'tool', 'sent'], true)) return self::fail('refused');
+        if (!in_array($kind, ['message', 'tool', 'sent', 'queued'], true)) return self::fail('refused');
 
         // 2. The settings that do not depend on the picture.
         $settings = self::settingsFor((string)($binding['workspaceId'] ?? $workspaceId));
         if (empty($settings['pictures']) || ($kind === 'tool' && empty($settings['agent']))) return self::fail('off');
         // A picture that a person sent from the workspace folder is a file of the folder: it needs the folder setting too.
-        if ($kind === 'sent' && empty($settings['files'])) return self::fail('off');
+        if (in_array($kind, ['sent', 'queued'], true) && empty($settings['files'])) return self::fail('off');
 
         // 3. The message and the picture.
         if (!is_int($index) || $index < 0 || $index >= self::MAX_LISTED) return self::fail('gone');
         if ($messageId === '' || strlen($messageId) > 200) return self::fail('gone');
         $agent = (string)($binding['agent'] ?? '');
-        if ($agent === 'claude-code') $found = $this->findClaude($binding, $kind, $messageId, $index, $hint);
+        $folder = (string)($binding['workspacePath'] ?? '');
+        if ($kind === 'queued') {
+            // #1573: a picture of a message that still waits. The id is the one of the upload; the list of uploads names the file.
+            $path = $folder === '' ? null : (self::$filesForTests ?? new WebChatFileService())->sentPicture((string)($binding['workspaceId'] ?? $workspaceId), $messageId, $folder);
+            $found = $path === null ? ['reason' => 'gone'] : $this->openWorkspaceFile($path, $folder, null);
+        } elseif ($agent === 'claude-code') $found = $this->findClaude($binding, $kind, $messageId, $index, $hint);
         elseif ($agent === 'codex-cli') $found = $this->findCodex($binding, $kind, $messageId, $index, $hint, $settings);
         elseif ($agent === 'opencode2') $found = $this->findOpencode2($binding, $kind, $messageId, $index, $hint);
         else return self::fail('refused');

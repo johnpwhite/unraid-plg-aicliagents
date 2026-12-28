@@ -57,6 +57,7 @@ try {
         exit(0);
     }
     SpawnService::sweepAutoClose();
+    SpawnService::sweepFirstLines();   // #1512: a task that the helper could not take at its start
     SpawnService::sweepOverdue();   // a helper past its maxMinutes gets one event and one message to its parent
 } catch (\Throwable $e) {
     // Advisory: the next tick tries again.

@@ -238,6 +238,9 @@ final class Opencode2ChatChannel implements ChatChannel
     public function modelState(array $binding): array
     {
         $ws = (string)($binding['workspaceId'] ?? '');
+        // #1547: the server of the workspace knows which models the accounts can use. Without its answer the older way below works as before.
+        $own = $this->accountState($binding);
+        if ($own !== null) return ['current' => $own['current'], 'choices' => $own['choices'], 'canChange' => $own['choices'] !== [], 'reason' => $own['choices'] === [] ? 'Change the model in the terminal.' : ''];
         $off = static fn(?array $current, array $choices, string $reason): array => ['current' => $current, 'choices' => $choices, 'canChange' => false, 'reason' => $reason];
         try {
             $footer = Opencode2ModelState::footerModel((string)($this->screen)($ws));
@@ -287,6 +290,17 @@ final class Opencode2ChatChannel implements ChatChannel
      */
     private function sessionModel(array $binding): ?string
     {
+        $m = $this->sessionModelRow($binding);
+        $id = (string)($m['providerID'] ?? '') . '/' . (string)($m['id'] ?? $m['modelID'] ?? '');
+        return ($m['providerID'] ?? '') !== '' && preg_match(Opencode2ModelState::MODEL_RE, $id) === 1 ? $id : null;
+    }
+
+    /**
+     * The model row of the session of this workspace, or null when there is no server or the session is not of this folder.
+     * @param array<string,mixed> $binding @return ?array<string,mixed>
+     */
+    private function sessionModelRow(array $binding): ?array
+    {
         $ws = (string)($binding['workspaceId'] ?? '');
         $session = (string)($binding['conversationId'] ?? '');
         $folder = rtrim((string)($binding['workspacePath'] ?? ''), '/');
@@ -302,13 +316,67 @@ final class Opencode2ChatChannel implements ChatChannel
         $data = is_array($info['json']['data'] ?? null) ? $info['json']['data'] : (is_array($info['json']) ? $info['json'] : []);
         $dir = rtrim((string)($data['location']['directory'] ?? $data['directory'] ?? ''), '/');
         if ($dir !== $folder) return null;
-        $m = is_array($data['model'] ?? null) ? $data['model'] : [];
-        $id = (string)($m['providerID'] ?? '') . '/' . (string)($m['id'] ?? $m['modelID'] ?? '');
-        return ($m['providerID'] ?? '') !== '' && preg_match(Opencode2ModelState::MODEL_RE, $id) === 1 ? $id : null;
+        return is_array($data['model'] ?? null) ? $data['model'] : [];
+    }
+
+    /**
+     * #1547: the models of the accounts and the model of this session, or null when the server gives no list.
+     * @param array<string,mixed> $binding
+     * @return ?array{server:array<string,mixed>,current:?array<string,string>,choices:list<array<string,mixed>>}
+     */
+    private function accountState(array $binding): ?array
+    {
+        $row = $this->sessionModelRow($binding);
+        if ($row === null) return null;
+        try {
+            $server = Opencode2ServerClient::find((string)($binding['workspaceId'] ?? ''));
+            $choices = $server === null ? null : Opencode2AccountModels::read($server, rtrim((string)($binding['workspacePath'] ?? ''), '/'));
+        } catch (\Throwable $e) {
+            return null;
+        }
+        if ($server === null || $choices === null || $choices === []) return null;
+        $current = null;
+        if (($row['providerID'] ?? '') !== '') {
+            $id = (string)$row['providerID'] . '/' . (string)($row['id'] ?? $row['modelID'] ?? '');
+            $effort = is_string($row['variant'] ?? null) && $row['variant'] !== 'default' ? $row['variant'] : '';
+            $current = ['model' => $id, 'label' => substr(WorkspaceScreenService::mask($id), 0, 120), 'effort' => $effort, 'source' => 'server', 'account' => ''];
+            foreach ($choices as $c) {
+                if ($c['id'] === $id) { $current['label'] = $c['label']; $current['account'] = $c['account']; break; }
+            }
+        }
+        return ['server' => $server, 'current' => $current, 'choices' => $choices];
+    }
+
+    /**
+     * #1547: change the model of this conversation on the server, and read it back. It counts from the next step of the agent.
+     * @param array<string,mixed> $binding
+     * @param array{server:array<string,mixed>,current:?array<string,string>,choices:list<array<string,mixed>>} $own
+     * @return array{result:string,message:string}
+     */
+    private function setSessionModel(array $binding, array $own, string $model, string $effort): array
+    {
+        $choice = null;
+        foreach ($own['choices'] as $c) if ($c['id'] === $model) { $choice = $c; break; }
+        if ($choice === null || ($effort !== '' && !in_array($effort, $choice['efforts'], true))) return ['result' => 'refused', 'message' => 'Choose a model from the list.'];
+        [$provider, $id] = explode('/', $model, 2);
+        $ref = ['id' => $id, 'providerID' => $provider] + ($effort !== '' ? ['variant' => $effort] : []);
+        $path = '/api/session/' . rawurlencode((string)($binding['conversationId'] ?? '')) . '/model';
+        try {
+            $answer = Opencode2ServerClient::post($own['server'], $path, ['model' => $ref]);
+            $now = $this->sessionModelRow($binding);
+        } catch (\Throwable $e) {
+            $answer = null; $now = null;
+        }
+        if ($now !== null && ($now['providerID'] ?? '') === $provider && ($now['id'] ?? $now['modelID'] ?? '') === $id && $answer !== null && $answer['status'] < 300) {
+            return ['result' => 'changed', 'message' => 'The model is now ' . $choice['label'] . ' (' . $choice['account'] . '). The agent uses it from its next step.'];
+        }
+        return ['result' => 'refused', 'message' => 'OpenCode did not change the model. Try again, or change it in the terminal.'];
     }
 
     public function setModel(array $binding, string $model, string $effort): array
     {
+        $own = $this->accountState($binding);
+        if ($own !== null) return $this->setSessionModel($binding, $own, $model, $effort);
         if ($effort !== '') return ['result' => 'refused', 'message' => 'Change the OpenCode 2 effort in the terminal.'];
         $ws = (string)($binding['workspaceId'] ?? '');
         $name = '';

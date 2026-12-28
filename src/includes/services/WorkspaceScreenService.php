@@ -157,6 +157,30 @@ final class WorkspaceScreenService
         LogService::log("Screen read: workspace $workspaceName ($agentName) by $who — $lines lines, $bytes bytes", LogService::LOG_WARN, 'WorkspaceScreen');
     }
 
+    /** Formats of known providers that RedactionService does not have. */
+    private const VENDOR = [
+        '/\bgithub_pat_[A-Za-z0-9_]{20,}/' => "\u{AB}redacted:gh\u{BB}",
+        '/\bglpat-[A-Za-z0-9_-]{16,}/' => "\u{AB}redacted:gitlab\u{BB}",
+        '/\bnvapi-[A-Za-z0-9_-]{16,}/' => "\u{AB}redacted:nvapi\u{BB}",
+        '/\bxox[a-z]-[A-Za-z0-9-]{8,}/' => "\u{AB}redacted:slack\u{BB}",
+        '/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/' => "\u{AB}redacted:aws\u{BB}",
+        '/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/' => "\u{AB}redacted:jwt\u{BB}",
+    ];
+
+    /** Saved secrets, private key blocks and known key formats only: no guess by length (WEB_CHAT_HIDE_SECRETS.md R2). */
+    public static function maskKnown(string $text): string
+    {
+        if ($text === '') return '';
+        try {
+            $text = RedactionService::knownKeyScrub($text, self::$knownSecrets ?? RedactionService::loadKnownSecrets());
+        } catch (\Throwable $e) {
+            // The vault could not be read: the formats below still run.
+        }
+        $text = RedactionService::vendorScrub($text);
+        foreach (self::VENDOR as $re => $to) $text = (string)preg_replace($re, $to, $text);
+        return $text;
+    }
+
     /**
      * Mask secrets in screen text: known secret values first (verbatim), then
      * token-shaped strings (RedactionService::patternScrub) and a few extra
@@ -172,17 +196,13 @@ final class WorkspaceScreenService
             // The vault could not be read: the pattern layer below still runs.
         }
         $text = RedactionService::patternScrub($text);
-        $extra = [
-            '/\bgithub_pat_[A-Za-z0-9_]{20,}/' => "\u{AB}redacted:gh\u{BB}",
-            '/\bglpat-[A-Za-z0-9_-]{16,}/' => "\u{AB}redacted:gitlab\u{BB}",
-            '/\bnvapi-[A-Za-z0-9_-]{16,}/' => "\u{AB}redacted:nvapi\u{BB}",
-            '/\bxox[a-z]-[A-Za-z0-9-]{8,}/' => "\u{AB}redacted:slack\u{BB}",
-            '/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/' => "\u{AB}redacted:aws\u{BB}",
-            '/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/' => "\u{AB}redacted:jwt\u{BB}",
-            // An opaque 32+ character run with letters AND digits (an API key shape).
-            '/\b(?=[A-Za-z0-9_-]{0,80}\d)(?=[A-Za-z0-9_-]{0,80}[A-Za-z])[A-Za-z0-9_-]{32,80}\b/' => "\u{AB}redacted:token\u{BB}",
-        ];
-        foreach ($extra as $re => $to) $text = (string)preg_replace($re, $to, $text);
+        foreach (self::VENDOR as $re => $to) $text = (string)preg_replace($re, $to, $text);
+        // An opaque 32+ character run with letters AND digits (an API key shape). A name of plain words (a branch, a work folder) is not one.
+        $text = (string)preg_replace_callback(
+            '/\b(?=[A-Za-z0-9_-]{0,80}\d)(?=[A-Za-z0-9_-]{0,80}[A-Za-z])[A-Za-z0-9_-]{32,80}\b/',
+            static fn(array $m): string => RedactionService::isNameOfWords($m[0]) ? $m[0] : "\u{AB}redacted:token\u{BB}",
+            $text
+        );
         return $text;
     }
 

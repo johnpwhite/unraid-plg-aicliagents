@@ -1744,6 +1744,9 @@ _aicli_task_prompt_suffix() {
     mv -f "$_file" "$_task_dir/PROMPT.consumed" 2>/dev/null || rm -f "$_file" 2>/dev/null
     if [ -n "$_flag" ]; then
         printf ' %s %q' "$_flag" "$_text"
+    elif [ "${AGENT_ID:-}" = claude-code ] || [ "${AGENT_ID:-}" = codex-cli ]; then
+        # The end mark: without it, an option with an optional value (--remote-control [name]) takes the task as its value.
+        printf ' -- %q' "$_text"
     else
         printf ' %q' "$_text"
     fi

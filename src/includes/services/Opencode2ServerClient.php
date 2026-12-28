@@ -193,12 +193,13 @@ final class Opencode2ServerClient
      * One POST with a JSON body. Null when the server gave no answer.
      * @param array{port:int,password:string} $server
      * @param array<string,mixed> $body
+     * @param ?int $timeout seconds; null is the short limit of every other call
      * @return ?array{status:int,body:string,json:?array}
      */
-    public static function post(array $server, string $path, array $body): ?array
+    public static function post(array $server, string $path, array $body, ?int $timeout = null): ?array
     {
         $json = json_encode($body, JSON_UNESCAPED_SLASHES);
-        return self::request('POST', $server, $path, $json === false ? '{}' : $json);
+        return self::request('POST', $server, $path, $json === false ? '{}' : $json, $timeout);
     }
 
     /**
