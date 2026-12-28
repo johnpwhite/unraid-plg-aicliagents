@@ -1428,6 +1428,7 @@
     }
     html.Theme--gray {
       --aicli-accent-dim: color-mix(in srgb, var(--aicli-accent-text) 60%, #fff);
+      --aicli-accent-text: color-mix(in srgb, var(--orange, #e68a00) 55%, var(--aicli-text));
       --aicli-text: color-mix(in srgb, var(--text-color, #606e7f) 45%, #fff);
       --aicli-btn-text: color-mix(in srgb, var(--button-text-color, #606e7f) 70%, #fff);
       --aicli-danger-text: color-mix(in srgb, #dc2626 50%, var(--aicli-text));
