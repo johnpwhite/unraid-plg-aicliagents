@@ -3,6 +3,51 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.28.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.28.01
+
+**Your own colours in the chat**
+
+- **Choose a theme for the chat.** It follows the theme of Unraid, until you choose one of eight ready colour sets. Open the menu **⋯** and select **Theme**. You see the colours before you save them. Use a theme for all workspaces or for one.
+- **Make your own.** Select **Edit profiles**, change the colours and save them with a name. The page tells you when a text is hard to read.
+
+**See what the agent did**
+
+- **Everything in calm grey lines.** The chat now also shows thoughts and background commands, for example "Ran 3 commands, thought 2 times". Tap a line to see each command and its output. In Settings you can hide the output or the thoughts, for the server or for one workspace.
+- **The time of each turn** is below the reply, when the agent saves it. Tap it to see the model and the tokens.
+- **See when a message was written.** On a phone, drag the chat to the left: the date and the time of each message show at the right.
+- **A ring shows how full the conversation is.** This works with OpenCode 2.
+- The icon of the agent is at the top of the chat and the terminal.
+
+**Faster to start, faster to switch**
+
+- **A new workspace in three steps.** Choose the folder, the agent and the conversation, one question at a time. If you prefer the old window, choose **One page** in Settings, card Workspace tools, **New workspace window**.
+- **Write your first message at once.** A new workspace opens in the chat when you use the chat. It shows that the agent starts, and sends your message when the agent is ready.
+- **Your chats stay ready.** When you go back to a chat that you opened before, it shows at once, with the newest messages.
+- **Choose what opens first:** the terminal, the chat, or the chat on a phone only. The setting is **Open workspaces in**.
+
+**Switch to another agent**
+
+- **Go on with another agent in the same workspace,** for example when one agent reaches its usage limit. The new agent can read the old conversation and continue the work. Open the menu of the workspace and select **Switch to another agent**.
+
+**Stay logged in on your phone**
+
+- **No new login each time you close the browser.** Turn on **Stay logged in on this device** in Settings, card General. It is off until you turn it on, and it ends after 7 days, or after 1 or 30 days if you choose that. After a restart of the server you log in again. A person who holds your unlocked phone can open Unraid during this time. You see all these devices in a list and can log them out.
+
+**Small improvements**
+
+- Times show in the time zone that you chose in Settings.
+- The notice about a closed helper says its name.
+
+**Fixes**
+
+- Changing the model of OpenCode 2 from the chat works again.
+- On a phone, the terminal no longer stays black when you come back to it from the chat.
+- When you open a chat while the agent works, it shows the commands of this turn and the right time.
+- After **/clear**, the chat goes to the new conversation by itself.
+- On an iPhone, the Unraid menu is visible again after you leave full screen.
+- After a usage limit ends, the agent continues on the right day.
+- When the boot disk is 80% full or more, saving no longer pauses every five minutes.
+
 ## 2026.12.25.01
 
 **New in the chat**
