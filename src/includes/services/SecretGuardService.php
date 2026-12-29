@@ -48,7 +48,7 @@ final class SecretGuardService
     private static ?int $scrubFileBudget = null;
     private const SNAPSHOT_LIMIT_KEY = 'secret_snapshot_limit_seconds';
     /** Increment when the secret matching or redaction rules change. */
-    private const REDACTION_RULE_VERSION = 1;
+    private const REDACTION_RULE_VERSION = 2;
     private const REDACTION_PATTERNS = [
         'private_key' => '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\\z)/s',
         'github_pat' => '/\\bgithub_pat_[A-Za-z0-9_]{8,}\\b/',
@@ -1393,6 +1393,7 @@ final class SecretGuardService
             $db = new \SQLite3($database, SQLITE3_OPEN_READWRITE);
             $db->busyTimeout(5000);
             if (!$db->exec('PRAGMA temp_store=FILE')) throw new \RuntimeException('sqlite_temp_store_failed');
+            if (!self::registerSqliteCandidateFunction($db, $known)) throw new \RuntimeException('sqlite_candidate_function_failed');
             if (!$db->exec('BEGIN IMMEDIATE')) throw new \RuntimeException('sqlite_begin_failed');
             $inTransaction = true;
             $tables = $db->query("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
@@ -1445,7 +1446,6 @@ final class SecretGuardService
                     if ($searchIndex !== 'internal' && !preg_match('/(?:TEXT|CHAR|CLOB|BLOB)/', $column['type'])) continue;
                     if (self::deadlineExceeded()) throw new \RuntimeException('scrub_deadline_exceeded');
                     $quotedColumn = self::quoteSqliteIdentifier($column['name']);
-                    [$filter, $bindings] = self::sqliteCandidateFilter($quotedColumn, $known);
                     $quotedTemp = self::quoteSqliteIdentifier('secret_guard_candidates_' . $tableNumber++);
                     $keySelect = [];
                     foreach ($keyColumns as $index => $keyColumn) {
@@ -1453,9 +1453,8 @@ final class SecretGuardService
                         $keySelect[] = $keyExpression . ' AS ' . self::quoteSqliteIdentifier('k' . $index);
                         $keySelect[] = 'typeof(' . $keyExpression . ') AS ' . self::quoteSqliteIdentifier('t' . $index);
                     }
-                    $create = $db->prepare('CREATE TEMP TABLE ' . $quotedTemp . ' AS SELECT ' . implode(', ', $keySelect) . ' FROM ' . $quotedTable . ' WHERE ' . $filter);
+                    $create = $db->prepare('CREATE TEMP TABLE ' . $quotedTemp . ' AS SELECT ' . implode(', ', $keySelect) . ' FROM ' . $quotedTable . ' WHERE ' . self::SQLITE_CANDIDATE_FUNCTION . '(' . $quotedColumn . ') = 1');
                     if (!$create) throw new \RuntimeException('sqlite_candidate_scan_failed');
-                    foreach ($bindings as $name => $value) $create->bindValue($name, $value, SQLITE3_TEXT);
                     $createResult = $create->execute();
                     if (!$createResult) throw new \RuntimeException('sqlite_candidate_scan_failed');
                     $createResult->finalize();
@@ -1605,12 +1604,24 @@ final class SecretGuardService
         return SQLITE3_TEXT;
     }
 
-    /** @return array{0:string,1:array<string,string>} */
-    private static function sqliteCandidateFilter(string $column, array $known): array
+    /** The SQL name of the function that registerSqliteCandidateFunction() adds to a connection. */
+    private const SQLITE_CANDIDATE_FUNCTION = 'secret_guard_candidate';
+
+    /**
+     * The token shapes and the names of secret keys (#1133) that make a value a candidate, in one search that ignores the case.
+     * It may find too much, never too little: redactText() decides.
+     */
+    private const SQLITE_CANDIDATE_RE = '/github_pat_|gh[pousr]_|sk-|xox[abpr]-|AKIA|glpat-|-----BEGIN |pass|secret|token|api_key|apikey|private_key/i';
+
+    /**
+     * #1276: add the function that says if a value can hold a secret. It reads each value once. Before, SQLite searched each
+     * value once for every pattern and every known secret, about 40 times slower, and it stopped at the first zero byte of a
+     * binary value.
+     *
+     * @param array<array-key,mixed> $known
+     */
+    private static function registerSqliteCandidateFunction(\SQLite3 $db, array $known): bool
     {
-        $terms = [];
-        $bindings = [];
-        $index = 0;
         $needles = [];
         foreach ($known as $secret) {
             $secret = (string)$secret;
@@ -1620,20 +1631,21 @@ final class SecretGuardService
                 if (strlen($line) >= RedactionService::MIN_VALUE_LEN) $needles[$line] = true;
             }
         }
-        foreach (array_keys($needles) as $secret) {
-            $placeholder = ':secret' . $index++;
-            $terms[] = 'instr(CAST(' . $column . ' AS BLOB), CAST(' . $placeholder . ' AS BLOB)) > 0';
-            $bindings[$placeholder] = $secret;
-        }
-        $patterns = ['%github!_pat!_%', '%ghp!_%', '%gho!_%', '%ghu!_%', '%ghs!_%', '%ghr!_%', '%sk-ant-%', '%sk-%', '%xoxa-%', '%xoxb-%', '%xoxp-%', '%xoxr-%', '%AKIA________________%', '%glpat-%', '%-----BEGIN %PRIVATE KEY%-----%',
-            // #1133: a row that names a secret key (LIKE ignores the case of ASCII letters). Candidates only: redactText() decides.
-            '%pass%', '%secret%', '%token%', '%api!_key%', '%apikey%', '%private!_key%'];
-        foreach ($patterns as $pattern) {
-            $placeholder = ':pattern' . $index++;
-            $terms[] = 'CAST(' . $column . ' AS TEXT) LIKE ' . $placeholder . " ESCAPE '!'";
-            $bindings[$placeholder] = $pattern;
-        }
-        return [implode(' OR ', $terms), $bindings];
+        $needles = array_map('strval', array_keys($needles));
+        $calls = 0;
+        $late = false;
+        return $db->createFunction(self::SQLITE_CANDIDATE_FUNCTION, static function ($value) use ($needles, &$calls, &$late): int {
+            // After the time limit the rest of the table is passed over at once; the caller checks the limit and stops the scrub.
+            if (!$late && (++$calls % 256) === 0) $late = self::deadlineExceeded();
+            if ($late || $value === null) return 0;
+            $value = (string)$value;
+            // A failed search (false) counts as a candidate.
+            if (preg_match(self::SQLITE_CANDIDATE_RE, $value) !== 0) return 1;
+            foreach ($needles as $needle) {
+                if (strpos($value, $needle) !== false) return 1;
+            }
+            return 0;
+        }, 1);
     }
 
     private static function quoteSqliteIdentifier(string $value): string
