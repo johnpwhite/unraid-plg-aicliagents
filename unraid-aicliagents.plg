@@ -3,6 +3,57 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.29.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.29.01
+
+**A quiet Activity tray**
+
+- **You see only what needs you.** The Activity tray shows approvals, secret requests, urgent warnings and the tasks that you start, until they end well. An item leaves by itself. This is the new default. To see everything again, open Settings, card Notices and Activity tray, and choose **All activity**. You can also switch on single kinds of items.
+
+**See what runs in the background**
+
+- **Events of background work show in the chat of Claude Code**, for example "Release test: Build". A small line above the message box says how many watches and jobs run. Tap it to see them.
+
+**Answer Claude Code from the chat**
+
+- **Permission questions of Claude Code show as a card in the chat.** Tap **Yes** or **No**. The terminal shows the same question, and the first answer counts. This is on for everyone. You can turn it off in Settings, for the server or for one workspace.
+
+**Ask a side question**
+
+- **Type /btw and a question in the chat, also while the agent works**, for example "/btw how far are you?". The agent answers beside its work and does not stop. The question and its answer show as a card. This works with Claude Code, Codex and OpenCode 2.
+- **The chat shows the sub-agents that work**, for example "2 sub-agents work", for the same three agents. Tap the line to see the task of each one.
+
+**Faster messages between workspaces**
+
+- **An agent gets the text of a message from another workspace at once.** Before, it got only a notice and had to read its inbox, which cost one more step and more tokens. The name of the sender and the rules about the content are always there. This is the new default. To go back, open Settings, card Relay notices, and choose **Only a notice** for **Relay messages in the terminal**, for the server or for one workspace.
+
+**When memory is low**
+
+- **The plugin asks before it starts one more agent** when the server has little free memory, and says what uses the most. After a restart of the server, workspaces that start by themselves wait until there is room.
+
+**Improvements**
+
+- The model list of OpenCode 2 shows only the models that your account can use, with the name of the account.
+- The chat shows folder names and commands as the terminal does. In Settings you can hide passwords and keys.
+- A single command shows in plain words what it does.
+- File names and web addresses in the replies of the chat are links. A file opens in the file viewer.
+- A message that waits shows its pictures, and a picture that you sent shows only once.
+- Two or more messages that wait are one bubble.
+- The plugin moves its storage folder to a better place on the boot disk at the update. The Unraid page is faster after that on some servers.
+- **Max RAM** in the Agent Store works, and shows only for the agents that can use it.
+
+**Fixes**
+
+- A sub-agent whose prompt is ready late still gets its task.
+- A new Claude Code workspace with Remote Control on keeps its first task.
+- While the /btw window of Claude Code is open, messages of the plugin no longer go into it.
+- After a restart of the server, sub-agents that were at work stay in the list.
+- After a usage limit ends, the helpers start one after the other, not all at once.
+- A message that waits is not sent while you change it.
+- "Working" no longer stays on after a failed turn of OpenCode 2.
+- Long commands in the list of what the agent did start at the left.
+- The file editor and the folder picker no longer open the settings and secrets of the plugin.
+- The list of contacts between workspaces opens much faster.
+
 ## 2026.12.28.01
 
 **Your own colours in the chat**
