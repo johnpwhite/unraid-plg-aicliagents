@@ -188,7 +188,7 @@
  *                                --no-auto-close keeps the sub-agent after its report.
  *                                Refused: when the feature is off, from a sub-agent, when a
  *                                cap is reached or the agent shows a usage limit.
- *   create-and-start --agent=<id> --path=<folder> [--name=<text>] [--favourite=<id>] [--title=<text>] [--file=<path>] [task words...]
+ *   create-and-start --agent=<id> --path=<folder> [--name=<text>] [--favourite=<id>] [--file=<path>] [task words...]
  *                                CHANGES state (#937). Creates AND starts a TOP-LEVEL workspace (not a sub-agent:
  *                                no parent, no auto-close) with an optional first task, from the words, --file or
  *                                stdin. The workspace records which workspace made it. Needs only the admin-tools
@@ -583,6 +583,21 @@ function adminAgentSplitFlags(array $args, array $known): array {
         $pos[] = $a;
     }
     return [$flags, $pos];
+}
+
+/**
+ * The refusal for a verb that takes task words, when the first word is an option that the verb does not know.
+ * Without it, `--model=x` became the first words of the task and the option was lost with no notice. An option
+ * after the first word stays part of the task ("run npm test --silent"), and so does one quoted text.
+ *
+ * @param list<string> $words the positionals of adminAgentSplitFlags()
+ * @param list<string> $known
+ * @return array{status:string,message:string}|null
+ */
+function adminAgentUnknownOption(string $verb, array $words, array $known): ?array {
+    if (preg_match('/^(--[A-Za-z][A-Za-z0-9-]*)(?:=.*)?$/sD', (string)($words[0] ?? ''), $m) !== 1) return null;
+    return ['status' => 'error', 'message' => $verb . ' does not know the option ' . substr($m[1], 0, 60) . '. Nothing was started. It knows: --'
+        . implode(', --', $known) . '. If this text belongs to the task, put the whole task in quotes or in a file (--file=<path>).'];
 }
 
 /**
@@ -1039,8 +1054,10 @@ try {
             break;
         case 'spawn':
             // AGENT_SPAWN_WORKSPACE.md. The task is --file=<path>, or the words after the flags, or stdin.
-            [$spf, $spw] = adminAgentSplitFlags(array_slice($argv, 2),
-                ['agent', 'name', 'path', 'repo', 'branch', 'base', 'sparse', 'model', 'effort', 'title', 'file', 'unattended', 'no-auto-close', 'max-minutes', 'host-paths', 'secret-keys']);
+            $spKnown = ['agent', 'name', 'path', 'repo', 'branch', 'base', 'sparse', 'model', 'effort', 'title', 'file', 'unattended', 'no-auto-close', 'max-minutes', 'host-paths', 'secret-keys'];
+            [$spf, $spw] = adminAgentSplitFlags(array_slice($argv, 2), $spKnown);
+            $result = adminAgentUnknownOption('spawn', $spw, $spKnown);
+            if ($result !== null) break;
             // #896: --file, then the words, then stdin. Read stdin only with no words: an open pipe must not replace or block them.
             $spTask = ($spw !== [] && empty($spf['file'])) ? implode(' ', $spw) : adminAgentReadBody($spf['file'] ?? null);
             $spArgs = ['agentId' => (string)($spf['agent'] ?? ''), 'task' => (string)($spTask ?? '')];
@@ -1081,7 +1098,10 @@ try {
         case 'create-and-start':
             // #937. The task is --file=<path>, or the words after the flags, or stdin (only when no words were given).
             // The verb passes no launch flag and no environment: the tool has no such argument.
-            [$cf, $cw] = adminAgentSplitFlags(array_slice($argv, 2), ['agent', 'path', 'name', 'favourite', 'file']);
+            $cKnown = ['agent', 'path', 'name', 'favourite', 'file'];
+            [$cf, $cw] = adminAgentSplitFlags(array_slice($argv, 2), $cKnown);
+            $result = adminAgentUnknownOption('create-and-start', $cw, $cKnown);
+            if ($result !== null) break;
             $caTask = ($cw !== [] && empty($cf['file'])) ? implode(' ', $cw) : adminAgentReadBody($cf['file'] ?? null);
             $caArgs = ['agentId' => (string)($cf['agent'] ?? ''), 'path' => (string)($cf['path'] ?? '')];
             foreach (['name' => 'name', 'favourite' => 'favouriteId'] as $fk => $tk) {
