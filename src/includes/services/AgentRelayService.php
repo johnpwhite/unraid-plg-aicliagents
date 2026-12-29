@@ -145,6 +145,10 @@ class AgentRelayService {
      * Returns the callback result, or $busy when the lock was not free in time.
      * $lockWait (seconds) is the deadline; tests shorten it.
      */
+    /** RELAY_NOTICE_TO_ALL.md: the place of the times of the last notices, and the lock for them. */
+    public static function noticeToAllPath(string $file): string { return self::path('system/notice-to-all/' . $file); }
+    public static function lockedForNoticeToAll(callable $fn): ?int { return self::locked('notice-to-all', $fn, null); }
+
     private static function locked(string $name, callable $fn, $busy = null, ?float $maxWait = null) {
         $dir = self::path('system/locks');
         if (!is_dir($dir)) @mkdir($dir, 0775, true);
@@ -1609,7 +1613,7 @@ class AgentRelayService {
     /** An agent may publish service events only for a topic it is assigned to own. */
     public static function agentPublish(string $sessionId, string $topic, string $severity, string $summary): array {
         $sessionId=self::cleanId($sessionId);
-        if (strlen($sessionId) === 0 || self::actorFor($topic)!==$sessionId) return ['status'=>'error','message'=>'Only the administrator-assigned actor may publish events for this topic.'];
+        if (strlen($sessionId) === 0 || self::actorFor($topic)!==$sessionId) return ['status'=>'error','message'=>'Only the administrator-assigned actor may publish events for this topic. To tell every workspace something, use relay_notify_all (command: notify-all).'];
         return self::publish($topic,$severity,$summary,'actor:'.$sessionId,$sessionId);
     }
     /** Emit only when the health verdict changes, including recovery. */
@@ -2051,7 +2055,15 @@ class AgentRelayService {
         foreach ((self::actors()['actors'] ?? []) as $actor) { $oid=is_array($actor)?(string)($actor['session_id'] ?? ''):(string)$actor; $traceIds[]=$oid; $owners[self::cleanId($oid)]=true; }
         self::ensureDirectIndex();
         $strongIds=array_flip(array_filter(array_map(fn($i)=>self::cleanId((string)$i), $traceIds)));
+        // #1548: a closed workspace of this server is no contact (#973: a message to it is refused), so the LIST passes over it before it
+        // reads its folder. On prod02 1,268 old addresses cost 4 seconds of processor time for each inbox read.
+        $here=$strongIds;
+        foreach (ConfigService::getWorkspaces()['sessions'] ?? [] as $w) $here[self::cleanId((string)($w['id'] ?? ''))]=true;
+        foreach (array_keys(ConfigService::getManagedWorkspaces()) as $mid) $here[self::cleanId((string)$mid)]=true;
+        foreach (self::httpClients() as $rc) $here[self::cleanId((string)$rc['id'])]=true;
         foreach (array_keys(self::DIRECT_INDEX_BOXES) as $box) foreach (glob(self::path("direct/$box/*"), GLOB_ONLYDIR) ?: [] as $dir) {
+            $did=self::cleanId(basename($dir));
+            if ($forListing && (self::isTestSessionId($did) || (!isset($here[$did]) && !RelayPeerService::isPeerContactId($did) && !self::contactRunning($did)))) continue;
             $traceIds[]=basename($dir);
             // Newest message activity for this id, from its index directories.
             // #546: the activity time is the newest message stamp in the file names, not

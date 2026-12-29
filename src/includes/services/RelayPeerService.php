@@ -168,7 +168,7 @@ class RelayPeerService {
                     'online' => $online && !empty($c['online']),
                     'box' => RelayPeerStore::displayName($row),
                     'peer_state' => self::peerState($row),
-                ];
+                ] + (!empty($c['helper']) ? ['helper' => true] : []);
             }
         }
         return $out;
@@ -246,7 +246,7 @@ class RelayPeerService {
                 'name' => (string)substr((string)preg_replace('/[^\x20-\x7E]/', '', (string)($w['name'] ?? $sid)), 0, 48),
                 'agent_id' => (string)($w['agentId'] ?? ''),
                 'online' => $withOnline && ProcessManager::isRunning($sid),
-            ];
+            ] + (SpawnService::hasParent($w) ? ['helper' => true] : []); // #1578: a notice to all passes over sub-agents
             if (count($out) >= self::CONTACTS_MAX) break;
         }
         return $out;
@@ -780,7 +780,7 @@ class RelayPeerService {
                 'name' => substr((string)preg_replace('/[^\x20-\x7E]/', '', (string)($c['name'] ?? $sid)), 0, 48),
                 'agent_id' => preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D', (string)($c['agent_id'] ?? '')) ? (string)$c['agent_id'] : '',
                 'online' => !empty($c['online']),
-            ];
+            ] + (!empty($c['helper']) ? ['helper' => true] : []);
         }
         RelayPeerStore::writeRuntime($row['id'], 'contacts', ['fetched_at' => gmdate('c', self::now()), 'contacts' => $clean]);
         self::noteResult($row, $r);

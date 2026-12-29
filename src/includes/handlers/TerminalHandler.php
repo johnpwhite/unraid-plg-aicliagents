@@ -1968,7 +1968,7 @@ class TerminalHandler {
             // #146: newest session FOR THIS WORKSPACE (directory-filtered across the
             // legacy + per-session isolated dbs) — NOT the globally-newest session,
             // which belongs to whichever workspace ran last and opened the wrong chat.
-            return \AICliAgents\Services\TerminalService::opencodeResumeId($homeDir, $workspacePath);
+            return \AICliAgents\Services\TerminalService::opencodeResumeId($homeDir, $workspacePath, $modifiedSince);
         }
 
         if ($agentId === 'opencode2') {
@@ -1980,7 +1980,7 @@ class TerminalHandler {
             // #147: Kilo (an OpenCode fork) had NO branch here, so resume fell back to
             // --continue with no chat id and started fresh. Same directory-filtered
             // discovery over its single kilo.db.
-            return \AICliAgents\Services\TerminalService::kilocodeResumeId($homeDir, $workspacePath);
+            return \AICliAgents\Services\TerminalService::kilocodeResumeId($homeDir, $workspacePath, $modifiedSince);
         }
 
         if ($agentId === 'antigravity-cli') {
@@ -2027,7 +2027,7 @@ class TerminalHandler {
                 $forms[] = (string)\AICliAgents\Services\PoolPathService::launchDirectory($workspacePath, $config);
                 $forms[] = (string)\AICliAgents\Services\PoolPathService::resolvePoolPath($workspacePath);
             }
-            return \AICliAgents\Services\TerminalService::museCodeResumeId($homeDir, $forms);
+            return \AICliAgents\Services\TerminalService::museCodeResumeId($homeDir, $forms, $modifiedSince);
         }
 
         if ($agentId === 'claude-code') {

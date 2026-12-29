@@ -168,6 +168,11 @@ HTML,
 <p>Only a notice tells the agent that a message waits. The agent then reads the text in its inbox. Choose this when an agent must not get the words of other agents as input. An agent can take terminal text for your own words.</p>
 <p>The text comes only from workspaces of this server and of your linked servers. A message of a phone app, more than five waiting messages, and very long ones give only a notice. Each message stays in the inbox and in the log. You can set a choice for one workspace in Rights and protections.</p>
 HTML,
+    'relay-notify-all' => <<<'HTML'
+<p>Every main workspace may send one is the default. An agent can then tell all running workspaces something at once, for example that a server restarts. The notice also reaches your linked servers. The notice names its sender, is for information only, and asks for no answer.</p>
+<p>A workspace can send one such notice in 10 minutes. Sub-agents do not get it and cannot send it. You can change this for one workspace in Rights and protections: On also lets a sub-agent send, Off stops one workspace. An agent can choose Off, but only you can choose On.</p>
+<p>Off: an agent can still send a direct message to each workspace.</p>
+HTML,
     'relay-notice-resend' => <<<'HTML'
 <p>After one notice, the plugin waits for the agent to read its inbox. If it has not read it after this time, the plugin types the notice again.</p>
 HTML,

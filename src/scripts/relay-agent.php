@@ -120,6 +120,7 @@ switch ($action) {
     case 'contacts':      $result = \AICliAgents\Services\RelayMcpTools::call('relay_list_contacts', [], $session, null, null, 'relay-cli'); break;
     case 'direct':        $result = \AICliAgents\Services\RelayMcpTools::call('relay_send_direct_message', ['recipient_session_id' => $topic, 'summary' => $description, 'client_key' => (string)($argv[4] ?? '')], $session, null, null, 'relay-cli'); break;
     case 'reply':         $result = \AICliAgents\Services\RelayMcpTools::call('relay_send_direct_message', ['recipient_session_id' => (string)($argv[4] ?? ''), 'summary' => $description, 'thread_id' => $topic, 'client_key' => (string)($argv[5] ?? '')], $session, null, null, 'relay-cli'); break;
+    case 'notify-all':    $result = \AICliAgents\Services\RelayMcpTools::call('relay_notify_all', ['summary' => $topic], $session, null, null, 'relay-cli'); break;
     case 'create':        $result = \AICliAgents\Services\RelayMcpTools::call('relay_cli_create_topic', ['topic' => $topic, 'description' => $description], $session, null, null, 'relay-cli'); break;
     case 'update':        $result = \AICliAgents\Services\RelayMcpTools::call('relay_cli_update_topic', ['topic' => $topic, 'description' => $description], $session, null, null, 'relay-cli'); break;
     case 'archive':       $result = \AICliAgents\Services\RelayMcpTools::call('relay_cli_archive_topic', ['topic' => $topic], $session, null, null, 'relay-cli'); break;
@@ -180,10 +181,11 @@ switch ($action) {
     case '--help':
     case '-h':
         $result = ['status'=>'ok', 'text'=>"Usage: relay-agent.php <action> [arguments]\n"
-            . "Actions: topics, subscriptions, inbox, contacts, direct, reply, status, sent, create, update, archive, delete, join, leave, publish, request, request-status, cancel-request, ack, resolve, fail, help.\n"
+            . "Actions: topics, subscriptions, inbox, contacts, direct, reply, notify-all, status, sent, create, update, archive, delete, join, leave, publish, request, request-status, cancel-request, ack, resolve, fail, help.\n"
             . "inbox: unread items only. Options: --text (plain text, nothing to filter), --all (older items too), --message-id ID (one exact message), --limit N, --before ID|TIME, --after ID|TIME.\n"
             . "direct <recipient_session_id> <message> [client_key]   (opens a new thread; pass client_key when you may retry: a repeat returns the first message)\n"
             . "reply <thread_id> <message> <recipient_session_id> [client_key]   (keeps one thread; the recipient follows the message)\n"
+            . "notify-all <message>   one short notice to every running main workspace on this server and the linked servers (one in 10 minutes)\n"
             . "status <message_id>   state of one message you sent. sent [N]   the newest N (default 10, max 50). After queued, read the state here and never resend.\n"
             . "request <topic> <summary> [ack_seconds] [resolve_seconds] [client_request_id]\n"
             . "cancel-request <request_id> [note]"];

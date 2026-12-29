@@ -332,6 +332,7 @@ See [Settings reference](settings-reference.md).
 - **The + menu has no Camera, Photos or Files**: **Add pictures and files from chat** is Off for the server or this workspace, or the switch **Upload files and paste images** is Off. The line "Adding files from chat is off for this workspace. A person can turn it on in Rights and protections." or "Upload is turned off in Settings (Workspace tools)." tells which.
 - **A file is refused**: read the line under the box. It names the file and the cause: too large, empty, or "The disk of this workspace is not available. Start the array, then try again." A folder named chat-files that is not a normal folder gives "The folder chat-files of this workspace is not a normal folder. Rename it, then try again."
 - **Camera or Photos opens a menu of the phone first**: a web page cannot open the photo library directly, so the phone can show its own small menu first. That is a limit of the browser.
+- The chat says **Screen view**: the page shows the present screen of the terminal, because the plugin cannot read the saved conversation of this agent. Claude Code, Codex, OpenCode 2, OpenCode, Kilo Code and Muse Code show the whole conversation. For OpenCode, Kilo Code and Muse Code, the messages show after your first message of a new conversation.
 - **No question card, but the agent waits**: the agent is not OpenCode 2 or Claude Code, or the workspace is in chat mode, or a Claude Code workspace started before the last update of the plugin, or **Answer questions of the agent from chat** is Off. Use **Open terminal**.
 - **The card says "Not sure that your answer arrived. Wait a moment. If the question stays open, send the answer again."**: the plugin could not confirm the answer. Send stays off until the next read still shows the question.
 - **The card says "The plugin cannot reach the agent. Your answer was not sent. Try again, or open the terminal."**: the agent did not answer the plugin. Nothing was sent. Select **Send answer** again, or use **Open terminal**.
@@ -360,6 +361,7 @@ See [Settings reference](settings-reference.md).
 <details>
 <summary>Change history</summary>
 
+- **2026-12-30** — OpenCode, Kilo Code and Muse Code show their conversation as messages in the chat. Spec `docs/specs/WEB_CHAT_MORE_AGENTS.md`, issue #1543.
 - **2026-12-29** — File paths and addresses in a reply are links. A waiting message shows its pictures, and your picture shows only once. Specs `docs/specs/WEB_CHAT_VIEW.md`, `docs/specs/WEB_CHAT_PICTURES.md`, issues #1572, #1573.
 - **2026-12-29** — **/btw** asks a side question while the agent works, and a card shows the answer. The line above the message box counts sub-agents. A command that waits for your Yes says **Waiting to run a command**. Specs `docs/specs/WEB_CHAT_SIDE_QUESTION.md`, `docs/specs/WEB_CHAT_BACKGROUND_EVENTS.md`, issues #1569, #1509.
 - **2026-12-28** — Permission questions and other questions of Claude Code show as cards in the chat. Spec `docs/specs/WEB_CHAT_CLAUDE_QUESTIONS.md`, issue #1559.

@@ -193,7 +193,7 @@ class UtilityHandler {
         // WEB_CHAT_VIEW.md wave 2 (#1405): these settings are the person's. An agent-facing request cannot write any of them,
         // and cannot write the chat engine either (the workspace field `chatEngine` is refused in save_workspaces and the merge keeps it).
         if (!self::isHumanActor()) {
-            foreach (['chat_allow_stop', 'chat_confirm_stop', 'chat_allow_model', 'chat_command_level', 'chat_hide_level', 'chat_send_mode', 'chat_theme', 'relay_send_mode', 'relay_message_text', 'chat_confirm_commands', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_activity_output', 'chat_activity_thoughts', 'chat_question_answers', 'chat_allow_files', 'chat_files_keep_days', 'chat_engine_default'] as $chatKey) {
+            foreach (['chat_allow_stop', 'chat_confirm_stop', 'chat_allow_model', 'chat_command_level', 'chat_hide_level', 'chat_send_mode', 'chat_theme', 'relay_send_mode', 'relay_message_text', 'relay_notify_all', 'chat_confirm_commands', 'chat_claude_events', 'chat_pictures', 'chat_picture_files', 'chat_agent_pictures', 'chat_activity_output', 'chat_activity_thoughts', 'chat_question_answers', 'chat_allow_files', 'chat_files_keep_days', 'chat_engine_default'] as $chatKey) {
                 if (array_key_exists($chatKey, $_POST)) {
                     return ['status' => 'error', 'message' => 'Only a person can change the chat settings.'];
                 }
@@ -675,6 +675,12 @@ class UtilityHandler {
                 if ($effAfter !== 'notice') {
                     return ['status' => 'error', 'message' => 'Only a person can let the text of Relay messages into the terminal. An agent can only make the setting stricter.'];
                 }
+            }
+            // RELAY_NOTICE_TO_ALL.md: the same for the right to send a notice to all.
+            $allBefore = $before['relayNotifyAll'] ?? 'default';
+            $allAfter = $new['relayNotifyAll'] ?? 'default';
+            if ($allBefore !== $allAfter && $allAfter !== 'off') {
+                return ['status' => 'error', 'message' => 'Only a person can allow notices to all workspaces. An agent can only make the setting stricter.'];
             }
             if (($before['chatTheme'] ?? 'default') !== ($new['chatTheme'] ?? 'default')) {
                 return ['status' => 'error', 'message' => 'Only a person can change the chat theme.'];

@@ -50,6 +50,8 @@ class GuardPolicy
         if ($configKey === ChatSecretPolicy::CONFIG_KEY) return ChatSecretPolicy::stricter($current, $default);
         // WEB_CHAT_SEND_WHILE_WORKING.md: Wait until the agent is ready is the stricter value. A restore keeps it when the default is Send at once.
         if ($configKey === 'chat_send_mode' || $configKey === 'relay_send_mode') return ($current === 'wait' && $default === 'now') ? 'wait' : $default;
+        // RELAY_NOTICE_TO_ALL.md: Off is the stricter value.
+        if ($configKey === 'relay_notify_all') return ($current === '0' && $default === '1') ? '0' : $default;
         // RELAY_MESSAGE_TEXT.md: Only a notice is the stricter value.
         if ($configKey === 'relay_message_text') return ($current === 'notice' && $default === 'text') ? 'notice' : $default;
         $name = array_search($configKey, self::SERVER_KEYS, true);

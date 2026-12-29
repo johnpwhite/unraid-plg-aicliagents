@@ -1386,6 +1386,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <?=aicli_help_panel('relay-message-text')?>
                         </dd>
 
+                        <dt>Notices to all workspaces <?=aicli_help_btn('relay-notify-all', 'Notices to all workspaces')?></dt>
+                        <dd>
+                            <select name="relay_notify_all" data-aicli-weaker="1" data-aicli-protection="Notices to all workspaces" data-aicli-confirm-title="Let workspaces send a notice to all?" data-aicli-confirm-text="Each main workspace can then send one short notice in 10 minutes to all running workspaces on your servers. Sub-agents cannot. This applies at once." data-aicli-confirm-button="Allow" aria-label="Notices to all workspaces" data-testid="relay-notify-all" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                                <?=mk_option($config['relay_notify_all'] ?? '1', "1", _('Every main workspace may send one (default)'))?>
+                                <?=mk_option($config['relay_notify_all'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('relay-notify-all')?>
+                        </dd>
+
                         <dt>Notice line above the terminal <?=aicli_help_btn('terminal-notice-line', 'Notice line above the terminal')?></dt>
                         <dd>
                             <select name="terminal_notice_line" aria-label="Notice line above the terminal" data-testid="terminal-notice-line" style="width: 100%;" <?=$autoSave?>>

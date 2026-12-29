@@ -120,6 +120,7 @@ The plugin stops the Codex service for the phone before it closes your sessions.
 
 | What you see | What it means | What to do |
 | :-- | :-- | :-- |
+| The phone cannot connect, and the server log shows no try. | Your router can block the phone as a threat, for example its address in your VPN. | In your router, look at the list of blocked threats. Allow the address of your phone. |
 | The phone cannot connect. | The feature is off, the key is wrong, or the key was removed. | Turn **ChatGPT Remote for Codex** on. If needed, remove the device and add it again. |
 | The app shows no conversations. | No running shared Codex workspace matches the current filter. | Start a Codex workspace with sharing on, or change **Conversations shown in ChatGPT Remote**. |
 | **Phone not connected; restart this workspace to share.** | The terminal started without its phone connection. | Restart the workspace. |
@@ -131,6 +132,7 @@ The plugin stops the Codex service for the phone before it closes your sessions.
 <details>
 <summary>Change history</summary>
 
+- **2026-12-29** — The problem table names a router that blocks the phone.
 - **2026-12-14** — Added common tasks and a problem table with the main error messages and fixes. Spec `docs/specs/CODEX_REMOTE_APP.md`, issue #1350.
 - **2026-12-05** — The card is a full-width band with the parts **Devices**, **Server defaults** and **Codex workspaces**. Every control saves when you change it. Numbers show units and defaults. A device has its own limit for connections at one time, and a workspace has its own upgrade block. Turning **Block extra SSH channels** or **Restrict Remote keys to an address** Off asks first. Spec `docs/specs/CHATGPT_REMOTE_CARD_REDESIGN.md`, issue #1212.
 - **2026-12-03** — A plugin update no longer cuts a running Codex terminal off its shared service. Two new settings control it. Spec `docs/specs/CODEX_REMOTE_APP.md`, issues #1201 and #1197.

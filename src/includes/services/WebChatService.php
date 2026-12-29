@@ -62,6 +62,8 @@ final class WebChatService
     /** @var Closure(string,string):?int */
     private Closure $contextSizeResolver;
     private int $pageLimit;
+    /** @var Closure(array):array{0:string,1:list<string>} */
+    private Closure $savedPlace;
     /** Tool rows from OpenCode 2 `tool` parts: off until the part shape is proven live (ChatToolSummary). */
     private bool $opencode2ToolRows;
     /** @var Closure(string):bool */
@@ -84,8 +86,10 @@ final class WebChatService
         ?bool $opencode2ToolRows = null,
         ?callable $acpChecker = null,
         ?callable $acpReader = null,
-        ?callable $contextSizeResolver = null
+        ?callable $contextSizeResolver = null,
+        ?callable $savedPlace = null
     ) {
+        $this->savedPlace = $savedPlace !== null ? Closure::fromCallable($savedPlace) : static fn(array $binding): array => self::savedPlaceOf($binding);
         $this->opencode2ToolRows = $opencode2ToolRows ?? ChatToolSummary::opencode2ToolShapeVerified();
         $this->acpChecker = $acpChecker !== null
             ? Closure::fromCallable($acpChecker)
@@ -220,8 +224,25 @@ final class WebChatService
         if (($this->acpChecker)((string)($binding['workspaceId'] ?? '')) === true) $source = 'acp';
 
         $decoded = self::decodeCursor($cursor, $source, $binding);
+        // WEB_CHAT_MORE_AGENTS.md (#1543): Kilo Code and OpenCode have a reader for their saved conversation. When the reader cannot give the
+        // conversation of this workspace, the page shows the screen, and its cursor is one of the screen.
+        if ($source === 'screen' && $decoded === false && SavedConversationReaders::supports($agent)) {
+            $decoded = self::decodeCursor($cursor, 'reader', $binding);
+            if ($decoded === false) return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
+        } elseif ($source === 'screen' && $decoded !== null) {
+            // The page shows the screen. When the agent has saved the conversation by now, the page starts again with the messages.
+            if (SavedConversationReaders::supports($agent) && ($this->readSaved($binding, $agent, null)['status'] ?? '') === 'ok') {
+                return self::changedResult($binding, 'The conversation can be read now. Refresh the chat.');
+            }
+            return $this->readScreen($binding, is_array($decoded) ? $decoded : null);
+        }
         if ($decoded === false) {
             return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
+        }
+        if ($source === 'screen' && SavedConversationReaders::supports($agent)) {
+            $page = $this->readSaved($binding, $agent, is_array($decoded) ? $decoded : null);
+            if ($page !== null) return $page;
+            if (is_array($decoded)) return self::changedResult($binding, 'The chat history changed. Refresh the chat before reading it.');
         }
 
         if ($source === 'acp') return $this->readAcp($binding, is_array($decoded) ? $decoded : null);
@@ -852,6 +873,48 @@ final class WebChatService
     }
 
     /** @return array<string,mixed> */
+    /**
+     * One page from the saved conversation of Kilo Code or OpenCode, or null when there is none for this workspace. A database that is busy
+     * says "unavailable", so the page keeps what it shows and asks again.
+     *
+     * @param ?array<string,mixed> $cursor
+     * @return ?array<string,mixed>
+     */
+    private function readSaved(array $binding, string $agent, ?array $cursor): ?array
+    {
+        $older = is_array($cursor) && isset($cursor['before']);
+        $at = is_array($cursor) ? ($older ? ['before' => $cursor['before']] : ($cursor['position'] === '' ? null : ['after' => $cursor['position']])) : null;
+        [$home, $folders] = ($this->savedPlace)($binding);
+        $page = SavedConversationReaders::page($home, $agent, (string)$binding['conversationId'], $folders, (string)($binding['workspacePath'] ?? ''), $at, $this->pageLimit, self::MAX_PAGE_BYTES);
+        if ($page['state'] === 'busy') return self::unavailableResult($binding, 'The saved conversation is busy. The chat tries again.');
+        if ($page['state'] !== 'ok') return null;
+        $messages = $anchors = [];
+        foreach ($page['messages'] as $message) {
+            $anchors[] = ['id' => $message['id'], 'seq' => $message['_seq']];
+            unset($message['_seq']);
+            $message['text'] = self::limitText($message['text']);
+            $messages[] = $message;
+        }
+        $tools = self::emptyTools();
+        foreach ($page['rows'] as $row) $tools['rows'][$row['id']] = $row;
+        $position = $older ? ($cursor['position'] ?? $cursor['before']) : ($page['last'] ?? ($cursor['position'] ?? ''));
+        $before = $page['older'] ? self::encodeCursor('reader', $binding, ['before' => $page['first'], 'position' => $position]) : null;
+        $result = self::historyResult($binding, 'reader', $messages, self::encodeCursor('reader', $binding, ['position' => $position]), null, $before);
+        return self::attachToolData($result, self::anchorToolsBySeq($tools, $anchors), 'reader');
+    }
+
+    /** The home and the accepted folder forms of a workspace, for the readers of saved conversations. @return array{0:string,1:list<string>} */
+    public static function savedPlaceOf(array $binding): array
+    {
+        $path = (string)($binding['workspacePath'] ?? '');
+        try {
+            [$home] = ConversationListService::context($path);
+        } catch (\Throwable) {
+            $home = '';
+        }
+        return [(string)$home, array_values(TerminalService::opencodeFolderForms($path))];
+    }
+
     private function readScreen(array $binding, ?array $cursor): array
     {
         $result = ($this->screenReader)((string)($binding['workspaceId'] ?? ''));
@@ -2934,6 +2997,11 @@ final class WebChatService
             if ($position !== null && (!is_int($position) || $position < 0)) return false;
             $before = $value['before'] ?? null;
             if ($before !== null && (!is_int($before) || $before < 0)) return false;
+        }
+        if ($source === 'reader') {
+            $position = $value['position'] ?? null;
+            if ($position !== '' && !SavedConversationReaders::isKey($position)) return false;
+            if (array_key_exists('before', $value) && !SavedConversationReaders::isKey($value['before'])) return false;
         }
         if ($source === 'claude') {
             $before = $value['before'] ?? null;

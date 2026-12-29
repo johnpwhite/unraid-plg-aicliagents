@@ -21,7 +21,7 @@ final class WorkspaceBindingService
     private Closure $newConversationFollow;
 
     /** #1383: agents whose own files name the live conversation of a folder (TerminalHandler::discoverLatestSessionId). */
-    public const LIVE_LINK_AGENTS = ['claude-code', 'codex-cli', 'opencode2'];
+    public const LIVE_LINK_AGENTS = ['claude-code', 'codex-cli', 'opencode2', 'kilocode', 'opencode', 'muse-code'];
 
     /**
      * Test callbacks provide workspace data without reading plugin state.
@@ -122,6 +122,7 @@ final class WorkspaceBindingService
         // nothing is linked. The answer is a bound screen binding with revision 1, as the history read gives it.
         $unlinked = $conversationId === '' || in_array(is_array($binding) ? (string)($binding['state'] ?? '') : '', ['unbound', 'not_linked'], true);
         // L3: only an agent kind that reads its chat from the screen (the rule of WebChatService::read) takes this id.
+        // An agent with a reader still shows its screen while no conversation is linked (WEB_CHAT_MORE_AGENTS.md R8).
         $screenKind = !in_array($agentId, ['claude-code', 'codex-cli', 'opencode2'], true);
         if ($allowScreen && $screenKind && $unlinked && $expectedConversationId === 'screen:' . $routeWorkspaceId
             && ($expectedBindingRevision === null || $expectedBindingRevision === 1)) {

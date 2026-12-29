@@ -53,6 +53,9 @@ final class WorkspaceOverrides {
         // RELAY_MESSAGE_TEXT.md (#1570): the text of a message in the terminal. Person-only; an agent may only choose the notice.
         'relayMessageText' => ['label' => 'Relay messages in the terminal', 'values' => ['text', 'notice'], 'server' => 'relay_message_text',
             'text' => 'What the agent of this workspace gets for a Relay message. The text of the message: the agent reads it at once, with the name of the sender and the rules about the content. This saves one step for each message. Only a notice: the agent reads the text in its inbox. Choose this for a workspace that must not get the words of other agents as input. A message of a phone app always gives only a notice.'],
+        // RELAY_NOTICE_TO_ALL.md (#1578): Person-only; an agent may only choose Off.
+        'relayNotifyAll' => ['label' => 'Notices to all workspaces', 'values' => ['on', 'off'], 'server' => 'relay_notify_all',
+            'text' => 'Whether the agent of this workspace may send one short notice to all running workspaces on your servers, for example before a restart. At most one in 10 minutes. A sub-agent may do this only when you choose On here.'],
         // READABLE_AGENT_NOTICES.md (#1514): a choice of what the page shows. It is not a protection.
         'terminalNoticeLine' => ['label' => 'Notice line above the terminal', 'values' => ['on', 'off'], 'server' => 'terminal_notice_line',
             'text' => 'Whether a short line over the top of the terminal names a new Relay message, wake-up or job notice for a few seconds. Off hides only this line. The agent still gets the message, and the chat still shows its small grey line.'],
@@ -376,6 +379,17 @@ final class WorkspaceOverrides {
         return self::serverRelayMessageText(self::config($config));
     }
 
+    /** The server value of "Notices to all workspaces". @param array<string,mixed> $config */
+    public static function serverRelayNotifyAll(array $config): bool {
+        return (string)($config['relay_notify_all'] ?? '1') === '1';
+    }
+
+    /** The own choice of one workspace for "Notices to all workspaces": 'on', 'off' or ''. @param array<string,mixed> $record */
+    public static function relayNotifyAllOverride(array $record): string {
+        $over = self::of($record)['relayNotifyAll'] ?? '';
+        return $over === 'on' || $over === 'off' ? $over : '';
+    }
+
     /** #1514: whether the page shows the short line above the terminal of one workspace: its own choice, else the server value (Off). @param array<string,mixed> $record */
     public static function terminalNoticeLine(array $record, ?array $config = null): bool {
         $over = self::of($record)['terminalNoticeLine'] ?? '';
@@ -414,6 +428,7 @@ final class WorkspaceOverrides {
         'chatSendMode'    => ['now' => 'Send at once', 'wait' => 'Wait until the agent is ready'],
         'relaySendMode'   => ['now' => 'Send at once', 'wait' => 'Wait until the agent is ready'],
         'relayMessageText' => ['text' => 'The text of the message', 'notice' => 'Only a notice'],
+        'relayNotifyAll' => ['on' => 'On', 'off' => 'Off'],
         'terminalNoticeLine' => ['on' => 'On', 'off' => 'Off'],
         'opencode2SessionTabs' => ['on' => 'On', 'off' => 'Off'],
         'continueRestart' => ['off' => 'Never'],
@@ -461,6 +476,7 @@ final class WorkspaceOverrides {
             'chatTheme' => self::themeLabel((string)($config['chat_theme'] ?? 'unraid')),
             'relaySendMode' => self::VALUE_WORDS['relaySendMode'][self::serverRelaySendMode($config)],
             'relayMessageText' => self::VALUE_WORDS['relayMessageText'][self::serverRelayMessageText($config)],
+            'relayNotifyAll' => self::serverRelayNotifyAll($config) ? 'On' : 'Off',
             'terminalNoticeLine' => $cfgNum('terminal_notice_line', '0') === '1' ? 'On' : 'Off',
             'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
             'move' => $cfgNum('move_enabled', '1') === '0' ? 'Off' : 'On',

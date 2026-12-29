@@ -1875,15 +1875,51 @@ class TerminalService {
      * with different `time_updated` after the isolation migration, and the
      * freshest activity may live only in the isolated copy. Dedup by max time.
      */
-    public static function opencodeResumeId(string $home, string $path): ?string {
+    public static function opencodeResumeId(string $home, string $path, ?int $updatedSince = null): ?string {
         if ($home === '') return null;
-        $dbs = [];
-        $legacy = "$home/.local/share/opencode/opencode.db";
-        if (is_file($legacy)) $dbs[] = $legacy;
-        foreach (glob("$home/.local/share/aicli-opencode/*/opencode/opencode.db") ?: [] as $d) {
-            if (is_file($d)) $dbs[] = $d;
+        return self::newestOpencodeStyleSession(self::savedConversationStores('opencode', $home), $path, 'session', $updatedSince === null ? null : $updatedSince * 1000);
+    }
+
+    /** The databases of OpenCode or Kilo Code that exist. @return list<string> */
+    private static function savedConversationStores(string $agentId, string $home): array {
+        if ($agentId === 'kilocode') return array_values(array_filter(["$home/.local/share/kilo/kilo.db"], 'is_file'));
+        if ($agentId !== 'opencode') return [];
+        return array_values(array_filter(array_merge(["$home/.local/share/opencode/opencode.db"], glob("$home/.local/share/aicli-opencode/*/opencode/opencode.db") ?: []), 'is_file'));
+    }
+
+    /**
+     * #1543: the conversation that a running OpenCode or Kilo Code workspace opened after $conversationId, or null: the newest top-level one of the
+     * folder that was made since the run started ($since, seconds). The linked one can be gone from the store. A sub-agent never counts.
+     */
+    public static function savedNewerConversation(string $agentId, ?string $home, string $path, string $conversationId, int $since): ?string {
+        $home ??= UtilityService::getWorkDir((ConfigService::getConfig()['user'] ?? 'root') ?: 'root') . '/home';
+        $dir = rtrim($path, '/');
+        if ($dir === '' || $since <= 0 || !class_exists('SQLite3')) return null;
+        $dirs = self::opencodeFolderForms($dir);
+        if ($agentId === 'muse-code') {
+            $next = self::museCodeResumeId($home, $dirs, null, max($since, self::museCreatedAt($conversationId)));
+            return $next === $conversationId ? null : $next;
         }
-        return self::newestOpencodeStyleSession($dbs, $path);
+        $in = implode(',', array_map(static fn(int $i): string => ":d$i,:e$i", array_keys($dirs)));
+        $best = null; $bestTime = 0; $linkedTime = 0;
+        foreach (self::savedConversationStores($agentId, $home) as $file) {
+            try { $db = new \SQLite3($file, SQLITE3_OPEN_READONLY); } catch (\Throwable) { continue; }
+            $db->busyTimeout(500);
+            $q = @$db->prepare("SELECT id, time_created FROM session WHERE directory IN ($in) AND (parent_id IS NULL OR parent_id = '') AND (time_created >= :since OR id = :old) ORDER BY time_created DESC LIMIT 20");
+            if ($q !== false) {
+                $q->bindValue(':old', $conversationId, SQLITE3_TEXT);
+                $q->bindValue(':since', $since * 1000, SQLITE3_INTEGER);
+                foreach ($dirs as $i => $d) { $q->bindValue(":d$i", $d, SQLITE3_TEXT); $q->bindValue(":e$i", $d . '/', SQLITE3_TEXT); }
+                $rows = @$q->execute();
+                while ($rows !== false && is_array($row = $rows->fetchArray(SQLITE3_NUM))) {
+                    $id = (string)$row[0]; $time = (int)$row[1];
+                    if ($id === $conversationId) { $linkedTime = max($linkedTime, $time); continue; }
+                    if ($time > $bestTime && preg_match('/^ses_[A-Za-z0-9_-]+$/D', $id) === 1) { $best = $id; $bestTime = $time; }
+                }
+            }
+            $db->close();
+        }
+        return $bestTime > $linkedTime ? $best : null;
     }
 
     /**
@@ -1948,10 +1984,9 @@ class TerminalService {
      * kilocode case and returned null — so resume fell back to `--continue` with no
      * chat id and Kilo started fresh ("Auto-resume: chatId=none").
      */
-    public static function kilocodeResumeId(string $home, string $path): ?string {
+    public static function kilocodeResumeId(string $home, string $path, ?int $updatedSince = null): ?string {
         if ($home === '') return null;
-        $db = "$home/.local/share/kilo/kilo.db";
-        return is_file($db) ? self::newestOpencodeStyleSession([$db], $path) : null;
+        return self::newestOpencodeStyleSession(self::savedConversationStores('kilocode', $home), $path, 'session', $updatedSince === null ? null : $updatedSince * 1000);
     }
 
     /**
@@ -2077,7 +2112,7 @@ class TerminalService {
      *
      * @param string|list<string> $paths
      */
-    public static function museCodeResumeId(string $home, $paths): ?string {
+    public static function museCodeResumeId(string $home, $paths, ?int $updatedSince = null, ?int $createdSince = null): ?string {
         $wanted = [];
         foreach ((array)$paths as $p) {
             $p = rtrim(str_replace('\\', '/', (string)$p), '/');
@@ -2089,6 +2124,8 @@ class TerminalService {
         foreach (glob("$home/.local/share/muse/sessions/[0-9]*/[0-9]*/[0-9]*/*/session.jsonl") ?: [] as $log) {
             $id = basename(dirname($log));
             if (!preg_match('/^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/D', $id)) continue;
+            if ($updatedSince !== null && (int)@filemtime($log) < $updatedSince) continue;
+            if ($createdSince !== null && self::museCreatedAt($id) < $createdSince) continue;
             $head = (string)@file_get_contents($log, false, null, 0, 262144);
             if ($head === '') continue;
             $match = false;
@@ -2105,6 +2142,11 @@ class TerminalService {
             }
         }
         return $newestId;
+    }
+
+    /** The time in a session id of Muse Code (a UUID of version 7 starts with it), in seconds. 0 for another form. */
+    public static function museCreatedAt(string $id): int {
+        return preg_match('/^([0-9a-f]{8})-([0-9a-f]{4})-7/Di', $id, $m) === 1 ? intdiv((int)hexdec($m[1] . $m[2]), 1000) : 0;
     }
 
     /** Resolve Kimi Code's newest session for one exact workspace. */

@@ -44,7 +44,23 @@ final class WebChatFullActivityService
         if (preg_match('/^ocp:([A-Za-z0-9_-]{1,120}):([0-9]{1,8})$/D', $rowId, $m) === 1) {
             return $this->openCodePartDetail($binding, $m[1], (int)$m[2], self::settingsFor($workspaceId));
         }
+        // WEB_CHAT_MORE_AGENTS.md (#1543): a row of an agent with a reader for its saved conversation.
+        if (SavedConversationReaders::isRowId($rowId)) {
+            [$home, $folders] = WebChatService::savedPlaceOf($binding);
+            $data = SavedConversationReaders::part($home, (string)$binding['agent'], (string)$binding['conversationId'], $folders, $rowId);
+            return $data === null ? ['status' => 'gone'] : self::partAnswer((string)($data['type'] ?? ''), self::savedPart($data), self::settingsFor($workspaceId));
+        }
         return ['status' => 'gone'];
+    }
+
+    /** Kilo Code and OpenCode save the output and the error of a tool as text and the time in its state. @param array<string,mixed> $data @return array<string,mixed> */
+    private static function savedPart(array $data): array
+    {
+        $state = is_array($data['state'] ?? null) ? $data['state'] : [];
+        if (is_string($state['output'] ?? null)) $state['content'] = [['text' => $state['output']]];
+        if (is_string($state['error'] ?? null)) $state['error'] = ['message' => $state['error']];
+        $time = is_array($state['time'] ?? null) ? $state['time'] : (is_array($data['time'] ?? null) ? $data['time'] : []);
+        return ['state' => $state, 'time' => ['created' => $time['start'] ?? null, 'completed' => $time['end'] ?? null]] + $data;
     }
 
     /** @param array<string,mixed> $binding @return array<string,mixed> */
@@ -253,54 +269,66 @@ final class WebChatFullActivityService
             if (!is_array($row)) return ['status' => 'gone'];
             $data = json_decode((string)($row['data'] ?? ''), true);
             if (!is_array($data)) return ['status' => 'gone'];
-            if ((string)($row['type'] ?? '') === 'reasoning') {
-                if (!$settings['thoughts']) return ['status' => 'ok', 'thoughtsOff' => true];
-                return ['status' => 'ok', 'kind' => 'thought', 'title' => 'Thought', 'thought' => self::safeField((string)($data['text'] ?? '')),
-                    'createdAt' => self::integer($data['time']['created'] ?? null), 'completedAt' => self::integer($data['time']['completed'] ?? null)];
-            }
-            if ((string)($row['type'] ?? '') !== 'tool') return ['status' => 'gone'];
-            $input = is_array($data['state']['input'] ?? null) ? $data['state']['input'] : [];
-            $content = is_array($data['state']['content'] ?? null) ? $data['state']['content'] : [];
-            $output = [];
-            foreach ($content as $item) if (is_array($item) && is_string($item['text'] ?? null)) $output[] = (string)$item['text'];
-            $name = is_string($data['tool'] ?? null) ? (string)$data['tool'] : (is_string($data['name'] ?? null) ? (string)$data['name'] : 'Tool');
-            $created = self::integer($data['time']['created'] ?? null);
-            $completed = self::integer($data['time']['completed'] ?? null);
-            $out = ['status' => 'ok', 'kind' => 'tool', 'title' => $name . ' detail',
-                'outputOff' => !$settings['output'], 'state' => (string)($data['state']['status'] ?? ''),
-                'createdAt' => $created, 'completedAt' => $completed,
-                'durationMs' => $created !== null && $completed !== null ? max(0, $completed - $created) : null];
-            $lower = strtolower($name);
-            $path = $input['filePath'] ?? $input['file_path'] ?? $input['path'] ?? null;
-            if (is_string($path) && $path !== '') $out['path'] = self::safeField($path);
-            if (in_array($lower, ['bash', 'shell', 'command'], true)) {
-                $command = $input['command'] ?? $data['description'] ?? '';
-                if (is_string($command) && $command !== '') $out['command'] = self::safeField($command);
-            } elseif (in_array($lower, ['read', 'list'], true)) {
-                $range = [];
-                if (is_numeric($input['offset'] ?? null)) $range[] = 'from line ' . max(1, (int)$input['offset']);
-                if (is_numeric($input['limit'] ?? null)) $range[] = 'up to ' . max(1, (int)$input['limit'] + (int)($input['offset'] ?? 0)) . ' lines';
-                if ($range !== []) $out['range'] = self::safeField(implode(', ', $range));
-            } elseif (in_array($lower, ['grep', 'glob'], true)) {
-                if (is_string($input['pattern'] ?? null)) $out['pattern'] = self::safeField((string)$input['pattern']);
-            } elseif (in_array($lower, ['edit', 'write', 'patch', 'multiedit'], true)) {
-                foreach (['oldString' => 'oldString', 'old_string' => 'oldString', 'newString' => 'newString', 'new_string' => 'newString', 'content' => 'content'] as $source => $target) {
-                    if (is_string($input[$source] ?? null)) $out[$target] = self::safeField((string)$input[$source]);
-                }
-            } elseif (in_array($lower, ['execute', 'execute_code', 'run_code', 'python'], true)) {
-                $code = $input['code'] ?? $input['script'] ?? null;
-                if (is_string($code)) $out['code'] = self::safeField($code);
-            } else {
-                $encoded = json_encode($input, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-                if (is_string($encoded)) $out['input'] = self::safeField($encoded);
-            }
-            if ($settings['output'] && $output !== []) $out['output'] = self::safeField(implode("\n", $output));
-            $error = is_array($data['state']['error'] ?? null) ? ($data['state']['error']['message'] ?? '') : '';
-            if (is_string($error) && $error !== '') $out['error'] = self::safeField($error);
-            $exitCode = self::integer($data['state']['exitCode'] ?? $data['state']['metadata']['exit'] ?? null);
-            if ($exitCode !== null) $out['exitCode'] = $exitCode;
-            return $out;
+            return self::partAnswer((string)($row['type'] ?? ''), $data, $settings);
         } finally { $db->close(); }
+    }
+
+    /**
+     * The details of one saved part, for OpenCode 2, OpenCode and Kilo Code.
+     *
+     * @param array<string,mixed> $data
+     * @param array{output:bool,thoughts:bool} $settings
+     * @return array<string,mixed>
+     */
+    private static function partAnswer(string $type, array $data, array $settings): array
+    {
+        if ($type === 'reasoning') {
+            if (!$settings['thoughts']) return ['status' => 'ok', 'thoughtsOff' => true];
+            return ['status' => 'ok', 'kind' => 'thought', 'title' => 'Thought', 'thought' => self::safeField((string)($data['text'] ?? '')),
+                'createdAt' => self::integer($data['time']['created'] ?? null), 'completedAt' => self::integer($data['time']['completed'] ?? null)];
+        }
+        if ($type !== 'tool') return ['status' => 'gone'];
+        $input = is_array($data['state']['input'] ?? null) ? $data['state']['input'] : [];
+        $content = is_array($data['state']['content'] ?? null) ? $data['state']['content'] : [];
+        $output = [];
+        foreach ($content as $item) if (is_array($item) && is_string($item['text'] ?? null)) $output[] = (string)$item['text'];
+        $name = is_string($data['tool'] ?? null) ? (string)$data['tool'] : (is_string($data['name'] ?? null) ? (string)$data['name'] : 'Tool');
+        $created = self::integer($data['time']['created'] ?? null);
+        $completed = self::integer($data['time']['completed'] ?? null);
+        $out = ['status' => 'ok', 'kind' => 'tool', 'title' => $name . ' detail',
+            'outputOff' => !$settings['output'], 'state' => (string)($data['state']['status'] ?? ''),
+            'createdAt' => $created, 'completedAt' => $completed,
+            'durationMs' => $created !== null && $completed !== null ? max(0, $completed - $created) : null];
+        $lower = strtolower($name);
+        $path = $input['filePath'] ?? $input['file_path'] ?? $input['path'] ?? null;
+        if (is_string($path) && $path !== '') $out['path'] = self::safeField($path);
+        if (in_array($lower, ['bash', 'shell', 'command'], true)) {
+            $command = $input['command'] ?? $data['description'] ?? '';
+            if (is_string($command) && $command !== '') $out['command'] = self::safeField($command);
+        } elseif (in_array($lower, ['read', 'list'], true)) {
+            $range = [];
+            if (is_numeric($input['offset'] ?? null)) $range[] = 'from line ' . max(1, (int)$input['offset']);
+            if (is_numeric($input['limit'] ?? null)) $range[] = 'up to ' . max(1, (int)$input['limit'] + (int)($input['offset'] ?? 0)) . ' lines';
+            if ($range !== []) $out['range'] = self::safeField(implode(', ', $range));
+        } elseif (in_array($lower, ['grep', 'glob'], true)) {
+            if (is_string($input['pattern'] ?? null)) $out['pattern'] = self::safeField((string)$input['pattern']);
+        } elseif (in_array($lower, ['edit', 'write', 'patch', 'multiedit'], true)) {
+            foreach (['oldString' => 'oldString', 'old_string' => 'oldString', 'newString' => 'newString', 'new_string' => 'newString', 'content' => 'content'] as $source => $target) {
+                if (is_string($input[$source] ?? null)) $out[$target] = self::safeField((string)$input[$source]);
+            }
+        } elseif (in_array($lower, ['execute', 'execute_code', 'run_code', 'python'], true)) {
+            $code = $input['code'] ?? $input['script'] ?? null;
+            if (is_string($code)) $out['code'] = self::safeField($code);
+        } else {
+            $encoded = json_encode($input, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            if (is_string($encoded)) $out['input'] = self::safeField($encoded);
+        }
+        if ($settings['output'] && $output !== []) $out['output'] = self::safeField(implode("\n", $output));
+        $error = is_array($data['state']['error'] ?? null) ? ($data['state']['error']['message'] ?? '') : '';
+        if (is_string($error) && $error !== '') $out['error'] = self::safeField($error);
+        $exitCode = self::integer($data['state']['exitCode'] ?? $data['state']['metadata']['exit'] ?? null);
+        if ($exitCode !== null) $out['exitCode'] = $exitCode;
+        return $out;
     }
 
     /** @param array<string,mixed> $binding */

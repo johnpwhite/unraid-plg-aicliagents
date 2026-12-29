@@ -295,6 +295,7 @@ class ConfigService {
             // WEB_CHAT_SEND_WHILE_WORKING.md R9-R12: a Relay notice goes to a working agent at once ('now') or waits until it is ready ('wait').
             'relay_send_mode'                      => 'now',
             'relay_message_text'                   => 'text',   // text | notice (#1570)
+            'relay_notify_all'                     => '1',      // may a main workspace send a notice to all workspaces (#1578)
             // READABLE_AGENT_NOTICES.md (#1514): the short line above the terminal that names a new Relay message or notice. Off by default.
             'terminal_notice_line'                 => '0',
             // WEB_CHAT_DEFAULT_VIEW.md (#1542): the page opens in the 'terminal', in the 'chat', or in the chat on a 'phone' only.
@@ -965,6 +966,9 @@ class ConfigService {
         if (array_key_exists('chat_theme', $newConfig)) {
             $newConfig['chat_theme'] = ChatThemesService::normaliseChoice(is_array($newConfig['chat_theme']) ? '' : (string)$newConfig['chat_theme']);
         }
+        if (array_key_exists('relay_notify_all', $newConfig)) {
+            $newConfig['relay_notify_all'] = (!is_array($newConfig['relay_notify_all']) && trim((string)$newConfig['relay_notify_all']) === '1') ? '1' : '0';
+        }
         if (array_key_exists('relay_message_text', $newConfig)) {
             $newConfig['relay_message_text'] = (!is_array($newConfig['relay_message_text']) && strtolower(trim((string)$newConfig['relay_message_text'])) === 'text') ? 'text' : 'notice';
         }
@@ -1150,6 +1154,9 @@ class ConfigService {
         }
         if (array_key_exists('chat_send_mode', $newConfig)) {
             $newConfig['chat_send_mode'] = (!is_array($newConfig['chat_send_mode']) && strtolower(trim((string)$newConfig['chat_send_mode'])) === 'now') ? 'now' : 'wait';
+        }
+        if (array_key_exists('relay_notify_all', $newConfig)) {
+            $newConfig['relay_notify_all'] = (!is_array($newConfig['relay_notify_all']) && trim((string)$newConfig['relay_notify_all']) === '1') ? '1' : '0';
         }
         if (array_key_exists('relay_message_text', $newConfig)) {
             $newConfig['relay_message_text'] = (!is_array($newConfig['relay_message_text']) && strtolower(trim((string)$newConfig['relay_message_text'])) === 'text') ? 'text' : 'notice';
@@ -3803,14 +3810,16 @@ class ConfigService {
     public static function followNewConversation(string $sessionId, string $agentId, string $path, string $conversationId, int $since): bool {
         if (preg_match('/^[A-Za-z0-9_-]{1,128}$/D', $sessionId) !== 1 || $path === '' || $conversationId === '' || $since <= 0) return false;
         $cleared = self::conversationClearedAt($sessionId, $conversationId);
-        if ($cleared === 0 && $agentId !== 'opencode2') return false;
+        $saved = in_array($agentId, ['opencode', 'kilocode', 'muse-code'], true); // #1543: their store names each new conversation of this run
+        if ($cleared === 0 && $agentId !== 'opencode2' && !$saved) return false;
         $stamp = self::getUserStatePath() . "/resumes/.follow-$sessionId";
         $last = @filemtime($stamp);
         if ($last !== false && time() - $last < 5) return false;
         @touch($stamp);
         $next = $cleared > 0
             ? \AICliAgents\Handlers\TerminalHandler::discoverLatestSessionId($agentId, $path, null, max($since, $cleared))
-            : TerminalService::opencode2NewerConversation(null, $path, $conversationId, $since);
+            : ($saved ? TerminalService::savedNewerConversation($agentId, null, $path, $conversationId, $since)
+                : TerminalService::opencode2NewerConversation(null, $path, $conversationId, $since));
         if ($next === null || $next === '' || $next === $conversationId) return false;
         if (!self::saveDiskFallbackResumeId($path, $agentId, $next, $sessionId)) return false;
         @unlink(self::clearedMarkPath($sessionId));

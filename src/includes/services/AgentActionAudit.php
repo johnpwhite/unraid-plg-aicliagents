@@ -318,7 +318,7 @@ final class AgentActionAudit
             $value = $args[$key];
             $safe[$key] = is_string($value) ? self::clip(self::safeText($value), 160) : $value;
         }
-        if ($tool === 'relay_send_direct_message' && isset($args['summary']) && is_string($args['summary'])) {
+        if (in_array($tool, ['relay_send_direct_message', 'relay_notify_all'], true) && isset($args['summary']) && is_string($args['summary'])) {
             $safe['bodyBytes'] = strlen($args['summary']);
         }
         return $safe;
@@ -436,6 +436,7 @@ final class AgentActionAudit
 
     private const TOOL_ACTIONS = [
         'relay_send_direct_message' => ['send a message to', true],
+        'relay_notify_all' => ['send a notice to all workspaces', false],
         'relay_request' => ['send a request to', true],
         'relay_publish_event' => ['publish a Relay event', false],
         'relay_join_topic' => ['join a Relay topic', false],
