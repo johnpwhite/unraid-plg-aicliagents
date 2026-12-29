@@ -2029,7 +2029,7 @@ final class WebChatService
         foreach ($content as $ordinal => $block) {
             if (!is_array($block)) continue;
             $blockType = (string)($block['type'] ?? '');
-            if ($type === 'assistant' && $blockType === 'thinking' && is_int($ordinal)) {
+            if ($type === 'assistant' && $blockType === 'thinking' && is_int($ordinal) && !self::claudeIsUpdate($row, $block)) {
                 $id = 'cla-th:' . $position . ':' . $ordinal;
                 $tools['rows'][$id] = ['kind' => 'tool', 'id' => $id, 'tool' => 'thought', 'title' => 'Thought', 'state' => 'done', 'detailId' => $id, 'time' => $time, 'after' => $after, '_pos' => $position];
             }
@@ -2299,6 +2299,19 @@ final class WebChatService
         return '';
     }
 
+    /**
+     * Claude Code saves many of its short messages to the person as a "thinking" block, in a row with thinkingDisplay "updates" (seen in 2.1.357).
+     * The Claude app shows them as text, so the chat does too. True for such a block with words in it.
+     *
+     * @param array<string,mixed> $row
+     * @param mixed $block
+     */
+    private static function claudeIsUpdate(array $row, $block): bool
+    {
+        return ($row['thinkingDisplay'] ?? '') === 'updates' && is_array($block) && ($block['type'] ?? '') === 'thinking'
+            && is_string($block['thinking'] ?? null) && trim($block['thinking']) !== '';
+    }
+
     /** Convert one Claude user or assistant row (or a queued message of a person) to plain text. */
     private static function claudeMessage(array $row, int $offset, ?string $folder = null): ?array
     {
@@ -2335,6 +2348,9 @@ final class WebChatService
 
         $message = is_array($row['message'] ?? null) ? $row['message'] : [];
         $content = $queuedPrompt ?? ($message['content'] ?? null);
+        if ($role === 'assistant' && is_array($content)) {
+            $content = array_map(static fn($block) => self::claudeIsUpdate($row, $block) ? ['type' => 'text', 'text' => $block['thinking']] : $block, $content);
+        }
         // Each text block of a user row is checked alone: only the internal blocks are dropped, and a block that a person
         // typed stays (#1437). A skipped value gives its first bytes to the check, so internal text of any size is dropped.
         $text = self::textContent($content, false, $role === 'user');

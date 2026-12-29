@@ -42,7 +42,7 @@ The parts of the page, from the top:
   - A group of pictures shows one, two, three or four pictures. When there are more than four, the fourth picture has "+2" (or the number that is left) on it.
   - **Show earlier messages** at the top loads older messages.
   - Under the last reply of each turn are **Copy reply**, **Listen to reply** and, when the record has a duration, the turn time. Select the time to see the model, the effort and the number of tokens.
-  - When the model context size is known, a ring before **More** shows how much of it the conversation uses. Select the ring to open Details, tab **Usage**. At 80 % full, a notice above the message box offers to put **/compact** in the box. It does not send the command.
+  - When the model context size is known, a ring before **More** shows how much of it the conversation uses. Select the ring to open Details, tab **Usage**. At 80 % full, a notice above the message box offers **Shorten now**. One tap sends the command **/compact** at once, and the agent replaces the older part of the conversation with a summary. If the agent works, the command waits. A text that you have in the message box stays there. For Claude Code, **Add instructions** opens a field where you say what the summary must keep. The other agents do not take instructions, so the button does not show.
   - The **live line** is the last item. It shows the state of the agent.
 - **Round arrow**: **Go to the end** shows above the message box when you scroll up. A small dot on the arrow means that new messages came in.
 - **Message box**: one rounded box at the bottom, with the **+** button, the text "Type / for commands", a microphone and one round button. The **+** button opens a small menu (**Add pictures, files or commands**). The round button is **Send**. While the agent works and the box is empty, it is **Stop**. When you add files, a row of small previews shows above the text.
@@ -361,6 +361,8 @@ See [Settings reference](settings-reference.md).
 <details>
 <summary>Change history</summary>
 
+- **2026-12-30** — The chat shows the short messages that Claude Code writes between its steps. Before, some of them were hidden as thoughts. Spec `docs/specs/WEB_CHAT_FULL_ACTIVITY.md`, issue #1583.
+- **2026-12-30** — **Shorten now** shortens a full conversation with one tap, and **Add instructions** says what the summary must keep. Spec `docs/specs/WEB_CHAT_FULL_ACTIVITY.md`, issue #1581.
 - **2026-12-30** — OpenCode, Kilo Code and Muse Code show their conversation as messages in the chat. Spec `docs/specs/WEB_CHAT_MORE_AGENTS.md`, issue #1543.
 - **2026-12-29** — File paths and addresses in a reply are links. A waiting message shows its pictures, and your picture shows only once. Specs `docs/specs/WEB_CHAT_VIEW.md`, `docs/specs/WEB_CHAT_PICTURES.md`, issues #1572, #1573.
 - **2026-12-29** — **/btw** asks a side question while the agent works, and a card shows the answer. The line above the message box counts sub-agents. A command that waits for your Yes says **Waiting to run a command**. Specs `docs/specs/WEB_CHAT_SIDE_QUESTION.md`, `docs/specs/WEB_CHAT_BACKGROUND_EVENTS.md`, issues #1569, #1509.

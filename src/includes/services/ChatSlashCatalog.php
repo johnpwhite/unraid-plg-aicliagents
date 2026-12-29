@@ -87,9 +87,15 @@ final class ChatSlashCatalog
     ];
 
     /**
+     * #1581: the commands of an agent that take a free text after the name, seen in the installed program. Claude Code: "/compact <optional custom
+     * summarization instructions>". For every other agent the text would be lost, or would reach the model as words, so it is not offered.
+     */
+    private const TAKES_TEXT = ['claude-code' => ['/compact']];
+
+    /**
      * The commands for one workspace, as chat_commands returns them.
      *
-     * @return list<array{name:string,help:string,kind:string,source:string,confirm:bool,effect:string,args?:list<array{name:string,label:string,help:string,send:bool}>}>
+     * @return list<array{name:string,help:string,kind:string,source:string,confirm:bool,effect:string,takesText?:bool,args?:list<array{name:string,label:string,help:string,send:bool}>}>
      */
     public static function commands(string $workspaceId, string $agentId, string $level): array
     {
@@ -110,7 +116,7 @@ final class ChatSlashCatalog
      *
      * @param list<string> $hubNames        file names of the Config Hub commands, without the slash
      * @param bool         $hubTargeted     true when the agent is a target of the Hub commands
-     * @return list<array{name:string,help:string,kind:string,source:string,confirm:bool,effect:string,args?:list<array{name:string,label:string,help:string,send:bool}>}>
+     * @return list<array{name:string,help:string,kind:string,source:string,confirm:bool,effect:string,takesText?:bool,args?:list<array{name:string,label:string,help:string,send:bool}>}>
      */
     public static function build(string $agentId, string $level, array $hubNames, bool $hubTargeted): array
     {
@@ -120,7 +126,8 @@ final class ChatSlashCatalog
         foreach (array_merge(self::COMMON, self::BY_AGENT[$agentId] ?? []) as [$name, $help, $kind]) {
             if (isset($seen[$name])) continue;
             $seen[$name] = true;
-            $out[] = ['name' => $name, 'help' => $help, 'kind' => $kind, 'source' => 'agent', 'confirm' => self::confirms($name), 'effect' => self::effectIfConfirm($name)];
+            $out[] = ['name' => $name, 'help' => $help, 'kind' => $kind, 'source' => 'agent', 'confirm' => self::confirms($name), 'effect' => self::effectIfConfirm($name)]
+                + (in_array($name, self::TAKES_TEXT[$agentId] ?? [], true) ? ['takesText' => true] : []);
         }
         // WEB_CHAT_GOAL.md R1, R2: /goal for the four agents that have it, with its second step (args).
         if (ChatGoalCommand::supports($agentId) && !isset($seen[ChatGoalCommand::COMMAND])) {

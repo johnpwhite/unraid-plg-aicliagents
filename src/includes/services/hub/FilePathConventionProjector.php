@@ -69,8 +69,8 @@ class FilePathConventionProjector extends InstructionProjector {
      */
     const BODY = <<<'MD'
 **Referring to files**
-Always write a path the Unraid terminal can turn into a clickable link that
-opens in Unraid's editor. Never write a bare file name, and never shorten a
+Always write a path that the terminal and the web chat can turn into a clickable
+link that opens in the editor. Never write a bare file name, and never shorten a
 name with `…`.
 - File INSIDE this workspace → its **workspace-relative path**:
   - Root-level file → prefix with `./` (e.g. `./README.md`, `./package.json`).
@@ -81,6 +81,9 @@ name with `…`.
   or `~/…` for a file under your home (e.g. `~/.claude/CLAUDE.md`). A path that
   is relative to any other folder does not resolve, so it is not clickable.
 This applies to casual mentions too, not only files you create for the user.
+Write a path or a web address in normal text or in `inline code`. In a code block
+the web chat makes no link. Write a web address in full, with `https://`, and never
+as `localhost` or only an issue number: the person can read this on a phone.
 MD;
 
     /**
