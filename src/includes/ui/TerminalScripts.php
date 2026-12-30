@@ -122,9 +122,10 @@
     // applied on a real iPhone, 2026-09-23).
     const PINNED_PROPS = ['position', 'top', 'left', 'right', 'width', 'height', 'min-height', 'z-index', 'margin', 'background', 'box-shadow'];
     let savedInline = null;
+    // #1589: enough lines for a person who turns the phone some times while testing.
     let kbLogCount = 0;
     function logKeyboard(what, vv, el) {
-        if (kbLogCount >= 20 || typeof window.aicli_log_to_server !== 'function') return;
+        if (kbLogCount >= 60 || typeof window.aicli_log_to_server !== 'function') return;
         kbLogCount += 1;
         const r = el.getBoundingClientRect();
         window.aicli_log_to_server('[touch keyboard] ' + what + ' inner=' + window.innerHeight + ' vv=' + Math.round(vv.height) + ' base=' + Math.round(vvBaseline)
@@ -151,6 +152,25 @@
         const turned = window.innerWidth > short + 2;
         return choice === 'small' ? (turned ? 10 : 16) : (turned ? 21 : 34);
     }
+    // The strip has the colour of what stands above it: the keys of a dark terminal, or the message box of a light chat (#1587).
+    function stripColor(el) {
+        let at = null;
+        try { at = document.elementFromPoint(Math.round(window.innerWidth / 2), Math.round(el.getBoundingClientRect().bottom) - 2); } catch (e) { at = null; }
+        for (; at && el.contains(at); at = at.parentElement) {
+            if (at.tagName === 'IFRAME') break;
+            const color = window.getComputedStyle(at).backgroundColor;
+            if (color && color !== 'transparent' && !/^rgba\(.*,\s*0(\.\d+)?\)$/.test(color)) return color;
+        }
+        return at && at.tagName === 'IFRAME' ? '#000' : 'var(--background-color, #000)';
+    }
+    // The person changes between the terminal and the chat: the strip follows.
+    function refreshStrip(el) {
+        if (!fullScreenOn || !savedInline) return;
+        const space = bottomSpace();
+        const want = space ? '0 ' + space + 'px 0 0 ' + stripColor(el) : 'none';
+        if (want !== lastStrip) { lastStrip = want; el.style.setProperty('box-shadow', want, 'important'); }
+    }
+    let lastStrip = '';
     function pinToVisualViewport(el, vv) {
         if (!savedInline) {
             savedInline = {};
@@ -167,8 +187,9 @@
         el.style.setProperty('right', fullScreenOn ? '0px' : 'var(--aicli-content-right, 0px)', 'important');
         el.style.setProperty('width', 'auto', 'important');
         const space = fullScreenOn ? bottomSpace() : 0;
+        lastStrip = '';
         el.style.setProperty('height', Math.round(vv.height - space) + 'px', 'important');
-        el.style.setProperty('box-shadow', space ? '0 ' + space + 'px 0 0 var(--aicli-bottom-space-color, var(--background-color, #000))' : 'none', 'important');
+        el.style.setProperty('box-shadow', space ? '0 ' + space + 'px 0 0 ' + stripColor(el) : 'none', 'important');
         el.style.setProperty('min-height', '0', 'important');
         el.style.setProperty('z-index', '10001', 'important');
         el.style.setProperty('margin', '0', 'important');
@@ -236,6 +257,7 @@
     // iPhone, 2026-09-23). The baseline resets when the width changes.
     let vvBaseline = 0;
     let vvBaselineWidth = 0;
+    let vvBaselineSeen = false;
     let pinnedGeometry = '';
     // #1587: the phone was turned while it shows the keyboard. Then the first height at the new width is already the small one, and it must
     // not become the measure for "no keyboard". A height far under the screen, with a field in use, means that the keyboard is open.
@@ -248,72 +270,188 @@
     }
     function fieldInUse() {
         const a = document.activeElement;
-        return !!a && (a.tagName === 'IFRAME' || isTextField(a));
+        return !!a && (a.tagName === 'IFRAME' ? frameFieldInUse(a) !== false : isTextField(a));
+    }
+    // The terminal is a page inside the page. true/false: its field has the focus or not. null: the frame cannot be read.
+    function frameFieldInUse(frame) {
+        try { return isTextField(frame.contentDocument.activeElement); } catch (e) { return null; }
+    }
+    function terminalFieldInUse() {
+        const a = document.activeElement;
+        return !!a && a.tagName === 'IFRAME' && frameFieldInUse(a) === true;
     }
     function isTextField(a) {
         return !!a && (a.tagName === 'TEXTAREA' || a.isContentEditable === true
             || (a.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|file|color|image|hidden)$/i.test(a.type || 'text')));
     }
-    // #1589: once, after a quick turn and back, an iPhone showed the keyboard and the page was not told: the message box was behind it. So a
-    // field that gets the focus is looked at again after FOCUS_LOOK_MS. When no keyboard was seen, one line goes to the log. When the phone
-    // was turned since the last keyboard, the page makes room with the size of the last keyboard at this width, until the field loses the
-    // focus or the browser reports a size.
+    // #1589: a page from the Home Screen of an iPhone gets wrong sizes for the keyboard once the phone was turned (its own log, 31 Dec 2026):
+    //  - only the small bar with the check mark is reported (68 points), and not the keys;
+    //  - only the keys are reported, and not the bar;
+    //  - nothing is reported.
+    // The field in use is then behind the keyboard. The page knows how high a keyboard is in this direction, so it uses that size when a
+    // field has the focus and the browser reports less for longer than a moment. For "nothing is reported" there must be a tap that put the
+    // cursor in a field, and the phone was turned before. The room goes away when the field loses the focus, when the browser reports a
+    // new size, or when a finger touches the place where the keyboard should be.
     const FOCUS_LOOK_MS = 700;
-    const keyboardSizes = {};
-    let turnedSinceKeyboard = false;
-    let keyboardSeen = false;
+    const BAR_MIN_PX = 36;
+    const SIZES_KEY = 'aicli_keyboard_sizes';
+    let keyboardSizes = {};
+    try { keyboardSizes = JSON.parse(localStorage.getItem(SIZES_KEY) || '{}') || {}; } catch (e) { keyboardSizes = {}; }
+    let turned = false;
     let guess = 0;
+    let guessByReport = false;
+    let noKeyboard = false;
     let focusTimer = 0;
-    function widthKey(vv) { return String(Math.round(vv.width)); }
+    let stableGeometry = '';
+    let stableTicks = 0;
+    function remember(key, value) {
+        if (keyboardSizes[key] === value) return;
+        keyboardSizes[key] = value;
+        try { localStorage.setItem(SIZES_KEY, JSON.stringify(keyboardSizes)); } catch (e) { /* the next look learns it again */ }
+    }
+    function onIphoneApp() {
+        const s = window.screen || {};
+        const short = Math.min(s.width || 0, s.height || 0);
+        return window.navigator.standalone === true && short > 0 && short < 600 && /iPhone/.test(navigator.userAgent || '');
+    }
+    // The height with no keyboard in this direction. Straight after a turn the browser can report a smaller one, so the largest is kept.
+    function fullHeight(vv) {
+        const kept = onIphoneApp() ? Number(keyboardSizes['full:' + Math.round(vv.width)]) || 0 : 0;
+        return kept ? Math.max(kept, window.innerHeight, vv.height) : Math.max(vvBaseline, window.innerHeight, vv.height);
+    }
+    // The message box of the chat gets a line with suggestions above the keys. The terminal does not.
+    function sizeKey(vv) { return (terminalFieldInUse() ? 'terminal:' : 'field:') + Math.round(vv.width); }
+    function usualSize(vv) {
+        const s = window.screen;
+        const long = Math.max(s.width, s.height), short = Math.min(s.width, s.height);
+        const terminal = terminalFieldInUse();
+        return Math.round(vv.width > short + 2 ? short * (terminal ? 0.565 : 0.63) : long * (terminal ? 0.406 : 0.435));
+    }
+    function keyboardSize(vv) {
+        if (!onIphoneApp()) return 0;
+        return Number(keyboardSizes[sizeKey(vv)]) || usualSize(vv);
+    }
+    // The wrong reports are 68 points too small. Between two correct sizes there are at most about 30 points (the line with suggestions).
+    const TOO_SMALL_PX = 50;
+    function learnKeyboardSize(vv) {
+        if (!onIphoneApp()) return;
+        const size = Math.round(fullHeight(vv) - vv.height), usual = usualSize(vv);
+        if (size >= usual - TOO_SMALL_PX && size <= usual * 1.15) remember(sizeKey(vv), size);
+    }
     function endGuess(el) {
         if (!guess) return;
         guess = 0;
         if (!el) return;
-        if (fullScreenOn) { fullGeometry = ''; applyFullPin(el); } else { unpin(el); pageToTopTwice(); }
+        if (keyboardOpen) { pinToVisualViewport(el, window.visualViewport); }
+        else if (fullScreenOn) { fullGeometry = ''; applyFullPin(el); }
+        else { unpin(el); pageToTopTwice(); }
         notifyResize();
     }
-    function onFocusIn(e) {
+    function makeRoom(why, vv, el, byReport) {
+        const size = keyboardSize(vv);
+        const height = fullHeight(vv) - size;
+        logKeyboard(why + ' turned=' + (turned ? 1 : 0) + ' size=' + size + ' full=' + Math.round(fullHeight(vv)), vv, el);
+        if (!size || height < 120) return;
+        guess = size;
+        guessByReport = byReport;
+        pinToVisualViewport(el, { offsetTop: vv.offsetTop, height: height });
+        notifyResize();
+    }
+    function lookSoon(stillInUse) {
         if (focusTimer) clearTimeout(focusTimer);
-        const field = e.target;
-        if (!isTextField(field)) return;
         focusTimer = setTimeout(function() {
             focusTimer = 0;
             const vv = window.visualViewport;
             const el = document.getElementById('aicliagents-root');
-            if (!vv || !el || !el.contains(field) || document.activeElement !== field || keyboardOpen || guess) return;
-            const known = keyboardSizes[widthKey(vv)] || 0;
-            logKeyboard('focus without keyboard turned=' + (turnedSinceKeyboard ? 1 : 0) + ' known=' + known + ' scale=' + (vv.scale || 1), vv, el);
-            if (!turnedSinceKeyboard || !known || vv.height - known < 120) return;
-            guess = known;
-            pinToVisualViewport(el, { offsetTop: vv.offsetTop, height: vv.height - known });
-            notifyResize();
+            if (!vv || !el || !turned || keyboardOpen || guess || !stillInUse(el)) return;
+            makeRoom('focus without keyboard', vv, el, false);
         }, FOCUS_LOOK_MS);
+    }
+    function onFocusIn(e) {
+        const field = e.target;
+        if (!isTextField(field)) { watchFrames(); return; }
+        lookSoon(function(el) { return el.contains(field) && document.activeElement === field; });
     }
     function onFocusOut() {
         if (!guess) return;
-        setTimeout(function() { if (!isTextField(document.activeElement)) endGuess(document.getElementById('aicliagents-root')); }, 100);
+        setTimeout(function() { if (guess && !isTextField(document.activeElement) && !terminalFieldInUse()) endGuess(document.getElementById('aicliagents-root')); }, 100);
+    }
+    // A tap in the terminal sends no focus event to this page. A scroll is not a tap: it opens no keyboard.
+    const watchedFrames = typeof WeakSet === 'undefined' ? null : new WeakSet();
+    function watchFrames() {
+        if (!watchedFrames) return;
+        document.querySelectorAll('#aicliagents-root iframe').forEach(function(frame) {
+            let doc = null;
+            try { doc = frame.contentDocument; } catch (e) { doc = null; }
+            if (!doc || watchedFrames.has(doc)) return;
+            watchedFrames.add(doc);
+            let from = null;
+            const quiet = { passive: true, capture: true };
+            doc.addEventListener('touchstart', function(e) {
+                const one = e.touches && e.touches.length === 1 ? e.touches[0] : null;
+                from = one ? { x: one.clientX, y: one.clientY } : null;
+            }, quiet);
+            doc.addEventListener('touchmove', function(e) {
+                const one = e.touches && e.touches[0];
+                if (from && one && Math.abs(one.clientX - from.x) + Math.abs(one.clientY - from.y) > 10) from = null;
+            }, quiet);
+            doc.addEventListener('touchend', function() { if (from) lookSoon(terminalFieldInUse); from = null; }, quiet);
+            doc.addEventListener('focusout', onFocusOut);
+        });
+    }
+    // A real keyboard takes every touch on its place. A touch that the page gets there means: there is no keyboard.
+    function onTouchStart(e) {
+        const el = document.getElementById('aicliagents-root');
+        const touch = e.touches && e.touches[0];
+        if (!guess || !el || !touch || touch.clientY <= el.getBoundingClientRect().bottom + 4) return;
+        noKeyboard = true;
+        turned = false;
+        endGuess(el);
+    }
+    // A few times a second (see below): what stands still long enough to be true.
+    function onTick() {
+        onVisualViewportResize();
+        const vv = window.visualViewport;
+        const el = document.getElementById('aicliagents-root');
+        if (!vv || !el || !rootSized || vv.height < 60) return;
+        watchFrames();
+        refreshStrip(el);
+        const geometry = Math.round(vv.width) + ':' + Math.round(vv.height) + ':' + window.innerHeight;
+        stableTicks = geometry === stableGeometry ? stableTicks + 1 : 0;
+        stableGeometry = geometry;
+        const inUse = fieldInUse();
+        if (!inUse) noKeyboard = false;
+        const reported = fullHeight(vv) - vv.height;
+        if (guess) {
+            if (!inUse || (guessByReport && reported < BAR_MIN_PX)) endGuess(el);
+            return;
+        }
+        if (stableTicks < 2 || !onIphoneApp() || (vv.scale && Math.abs(vv.scale - 1) > 0.01)) return;
+        if (!inUse) { if (!keyboardOpen) remember('full:' + Math.round(vv.width), Math.round(vv.height)); return; }
+        learnKeyboardSize(vv);
+        if (!noKeyboard && reported >= BAR_MIN_PX && reported < keyboardSize(vv) - TOO_SMALL_PX) makeRoom('size too small', vv, el, true);
     }
     function onVisualViewportResize() {
         const vv = window.visualViewport;
-        if (!vv || !touchViewport || !rootSized) return;
+        // For a moment, for example when another app comes to the front, the height is 0. That is no size.
+        if (!vv || !touchViewport || !rootSized || vv.height < 60) return;
         const el = document.getElementById('aicliagents-root');
         if (!el) return;
         if (Math.abs(vv.width - vvBaselineWidth) > 2) {
             vvBaselineWidth = vv.width;
             vvBaseline = baselineAfterTurn(vv);
-            if (keyboardSeen) turnedSinceKeyboard = true;
+            if (vvBaselineSeen) turned = true;
+            vvBaselineSeen = true;
             logKeyboard('baseline', vv, el);
         }
         if (!keyboardOpen) vvBaseline = Math.max(vvBaseline, vv.height);
         if (vvBaseline - vv.height >= KEYBOARD_MIN_PX) {
             const wasOpen = keyboardOpen;
             keyboardOpen = true;
-            keyboardSeen = true;
-            // The real size is known: no guess any more. A turn itself also looks like a keyboard for a moment, so only a field in use counts.
-            guess = 0;
-            if (fieldInUse()) { keyboardSizes[widthKey(vv)] = Math.round(vvBaseline - vv.height); turnedSinceKeyboard = false; }
             const geometry = Math.round(vv.offsetTop) + ':' + Math.round(vv.height);
             if (geometry === pinnedGeometry) return;
+            // The browser reports a new size: no guess any more.
+            guess = 0;
             pinnedGeometry = geometry;
             pinToVisualViewport(el, vv);
             fullGeometry = '';
@@ -384,6 +522,7 @@
         if (touchViewport) {
             document.addEventListener('focusin', onFocusIn);
             document.addEventListener('focusout', onFocusOut);
+            document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
         }
         if (window.visualViewport) {
             window.visualViewport.addEventListener('resize', onVisualViewportResize);
@@ -393,7 +532,7 @@
             // is inside the terminal iframe: also check a few times a second
             // on touch devices. The check is cheap and changes nothing when
             // the geometry is the same.
-            if (touchViewport) setInterval(onVisualViewportResize, 300);
+            if (touchViewport) setInterval(onTick, 300);
         }
         // A reload can put the old position of the page back after the first measure (#1518).
         [100, 500, 2000].forEach(function(ms) { setTimeout(function() { pageToTop(); resizeRoot(); }, ms); });
