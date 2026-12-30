@@ -3,6 +3,32 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.30.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.30.01
+
+**A real chat for OpenCode, Kilo Code and Muse Code**
+
+- **The chat shows the whole conversation** of these three agents, with your messages, the replies, the commands and the thoughts. Before, it showed only the present screen of the terminal.
+
+**Tell all workspaces at once**
+
+- **An agent can send one short notice to all running workspaces,** on this server and on your linked servers, for example before the router restarts. Just ask it: "Tell all workspaces that the router restarts in 5 minutes." The notice is information only. Each workspace can send one in 10 minutes, and sub-agents cannot. To turn it off, open Settings, card Relay notices, **Notices to all workspaces**.
+
+**Improvements**
+
+- When a conversation is nearly full, **Shorten now** in the chat makes it shorter with one tap. For Claude Code, **Add instructions** says what the summary must keep.
+- Agents read messages from other workspaces much faster on a server with a long history. The list of contacts no longer shows workspaces that are closed.
+
+**Fixes**
+
+- On a phone, the terminal connects again by itself after the phone was away. Before, it could stay black.
+- On a phone, you can close the hint about swiping in the terminal, and it leaves by itself after 20 seconds.
+- The chat no longer offers **/compact** while one already waits or runs.
+
+**Already fixed in version 2026.12.29.01, but not named there**
+
+- The backup of a home with a very large chat history no longer runs out of time.
+- A link to one workspace no longer starts the workspace that was open last.
+
 ## 2026.12.29.01
 
 **A quiet Activity tray**
