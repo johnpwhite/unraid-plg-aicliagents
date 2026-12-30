@@ -4,7 +4,7 @@
  *     <name>RamDiskWarnService</name>
  *     <description>Warns a person and the workspace before the memory disk "/" of Unraid is full (docs/specs/AGENT_TEMP_FOLDER.md R16-R19, #1585).
  *     Temporary files of agents are in /tmp, which is memory. The supervisor calls check() every 5 minutes: it reads the fill level, and only
- *     above MEASURE_FROM percent it measures /tmp.</description>
+ *     above the limit it measures /tmp.</description>
  *     <dependencies>ConfigService, ActivityService, AgentRelayService, AgentTempService, AtomicWriteService, SecretPaths.</dependencies>
  *     <constraints>It never removes a file and never throws. A level that cannot be read shows nothing. It runs in the supervisor job, never in
  *     a web request.</constraints>
@@ -18,8 +18,6 @@ namespace AICliAgents\Services;
 final class RamDiskWarnService
 {
     public const OP_ID = 'ram_disk_full';
-    /** The temporary folders are measured only from this level on: du over /tmp is not free. */
-    public const MEASURE_FROM = 70;
     /** The row ends this many points below the limit, so a level at the limit does not make it come and go. */
     public const END_BELOW = 5;
     /** The workspace is told again, and a dismissed row comes back, after this time while the disk stays full. */
@@ -61,7 +59,8 @@ final class RamDiskWarnService
                 if ($state !== [] && ($limit === 0 || $pct <= $limit - self::END_BELOW)) self::end();
                 return;
             }
-            $top = $pct >= self::MEASURE_FROM ? self::largest(self::folders()) : null;
+            // Only here, above the limit: du over /tmp is not free.
+            $top = self::largest(self::folders());
             $owner = $top === null ? null : (self::$ownerForTests !== null ? (self::$ownerForTests)($top['path']) : self::owner($top['path']));
             self::show($pct, $level, $top, $owner, $state, $now);
             $told = (int)($state['told'] ?? 0);

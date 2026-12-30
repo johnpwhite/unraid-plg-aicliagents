@@ -36,6 +36,10 @@ final class ForegroundWork
     /** @var ?callable(int):void test seam: wait for microseconds */
     public static $wait = null;
 
+    /**
+     * Reads the screen now: two calls after each other can differ.
+     * @phpstan-impure
+     */
     public static function canMove(string $agent, string $workspaceId): bool
     {
         if (!isset(self::HINTS[$agent]) || $workspaceId === '') return false;
