@@ -263,8 +263,8 @@ What the chat page shows as a picture:
 - Under a picture of a file, the line **Current version of the file** means this: the agent did not say when it read the file, so the picture is the file as it is now. The file can differ from what the agent saw.
 - The plugin cannot find a password inside a picture. A picture that the agent read can show a screen with a password. You can turn off the picture choices in **Rights and protections**.
 
-24. **Move a long command to the background** (OpenCode 2 and Claude Code)
-    1. Look at the line **Working**. When a command has run for ten seconds, the button **Move to background** shows beside it.
+24. **Move a long command to the background**
+    1. This works for OpenCode 2 and Claude Code. Look at the line **Working**. When a command has run for ten seconds, the button **Move to background** shows beside it.
     2. Select **Move to background**. Expect: a line says "The command goes on in the background. The agent can read your messages now."
     3. The agent gets the result of the command when it ends.
 
