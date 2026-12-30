@@ -686,6 +686,8 @@ class AdminService {
             'agent_tmp_location'               => ['group' => 'general', 'description' => 'Agent temporary folder: where agent sessions keep temporary files. ram (default) is /tmp, which is memory on Unraid. pool uses the folder agent_tmp_path on a mounted pool or disk (never under /mnt/user). boot uses a folder on the boot disk and only works when the boot disk is internal, not a USB stick. An agent can only propose a change; a person approves it.'],
             'agent_tmp_path'                   => ['group' => 'general', 'description' => 'Agent temporary folder on a pool: a full path under a mounted pool or disk, for example /mnt/cache/agent-tmp. Used when agent_tmp_location is pool. A path under /mnt/user or /mnt/user0 is refused.'],
             'agent_tmp_warn_mb'                => ['group' => 'general', 'description' => 'Warn when agent temporary files in RAM pass this size, in MB (default 1024). The Boot disk space card then shows a warning with a clean-up button.'],
+            'ram_disk_warn_pct'                => ['group' => 'general', 'description' => 'Warn when the memory disk "/" of the server is this full, in percent (50 to 98, 0 = never, default 85). An Activity row names the largest temporary folder.'],
+            'ram_disk_tell_agent'              => ['group' => 'general', 'description' => '1 (default) sends a Relay message to the workspace whose temporary files fill the memory disk, so it can move or remove them. 0 is off.'],
 
             // ---- boot integrity ----
             'boot_integrity_strict' => ['group' => 'boot_integrity', 'description' => 'Blocks boot when a storage integrity check fails, instead of only warning.'],

@@ -83,6 +83,9 @@
             const changed = !rootSized || wasPinned || height !== lockedHeight || window.innerWidth !== measuredWidth;
             lockedHeight = height;
             keyboardOpen = false;
+            // #1587: the root is out of its pin now. With the keyboard still open, the next look must pin it again, also at the same size.
+            pinnedGeometry = '';
+            endGuess(null);
             el.style.height = lockedHeight + 'px';
             rootSized = true;
             measuredWidth = window.innerWidth;
@@ -117,7 +120,7 @@
     // #aicliagents-root `position: relative !important` and a 400 px
     // min-height, which beat plain inline styles (the pin silently never
     // applied on a real iPhone, 2026-09-23).
-    const PINNED_PROPS = ['position', 'top', 'left', 'right', 'width', 'height', 'min-height', 'z-index', 'margin', 'background'];
+    const PINNED_PROPS = ['position', 'top', 'left', 'right', 'width', 'height', 'min-height', 'z-index', 'margin', 'background', 'box-shadow'];
     let savedInline = null;
     let kbLogCount = 0;
     function logKeyboard(what, vv, el) {
@@ -135,6 +138,19 @@
         if (on) el.setAttribute('data-aicli-fullscreen', '1'); else el.removeAttribute('data-aicli-fullscreen');
         if (was !== on && window.aicliContentBox && typeof window.aicliContentBox.measure === 'function') window.aicliContentBox.measure();
     }
+    // #1587: started from the Home Screen, the page fills the whole screen of an iPhone. The round corners and the bar at the bottom then
+    // cover the last line. The root ends a little higher, and its shadow fills the strip below. With the keyboard open there is no strip.
+    function bottomSpace() {
+        if (keyboardOpen || guess || !touchViewport || window.navigator.standalone !== true) return 0;
+        const s = window.screen || {};
+        const long = Math.max(s.width || 0, s.height || 0), short = Math.min(s.width || 0, s.height || 0);
+        // A phone with a Home button has a shorter screen and no bar. A tablet has more room and flat corners.
+        if (!short || short >= 600 || long / short < 1.9) return 0;
+        const choice = String((window.AICLI_FEATURES || {}).phone_bottom_space || 'standard');
+        if (choice === 'none') return 0;
+        const turned = window.innerWidth > short + 2;
+        return choice === 'small' ? (turned ? 10 : 16) : (turned ? 21 : 34);
+    }
     function pinToVisualViewport(el, vv) {
         if (!savedInline) {
             savedInline = {};
@@ -150,7 +166,9 @@
         el.style.setProperty('left', fullScreenOn ? '0px' : 'var(--aicli-content-left, 0px)', 'important');
         el.style.setProperty('right', fullScreenOn ? '0px' : 'var(--aicli-content-right, 0px)', 'important');
         el.style.setProperty('width', 'auto', 'important');
-        el.style.setProperty('height', Math.round(vv.height) + 'px', 'important');
+        const space = fullScreenOn ? bottomSpace() : 0;
+        el.style.setProperty('height', Math.round(vv.height - space) + 'px', 'important');
+        el.style.setProperty('box-shadow', space ? '0 ' + space + 'px 0 0 var(--aicli-bottom-space-color, var(--background-color, #000))' : 'none', 'important');
         el.style.setProperty('min-height', '0', 'important');
         el.style.setProperty('z-index', '10001', 'important');
         el.style.setProperty('margin', '0', 'important');
@@ -205,6 +223,7 @@
     function followFullPin(el, vv) {
         const geometry = Math.round(vv.offsetTop) + ':' + Math.round(vv.height) + ':' + Math.round(window.innerWidth);
         if (geometry === fullGeometry) return;
+        guess = 0;
         fullGeometry = geometry;
         pinToVisualViewport(el, vv);
         if (fullResizeTimer) clearTimeout(fullResizeTimer);
@@ -218,6 +237,62 @@
     let vvBaseline = 0;
     let vvBaselineWidth = 0;
     let pinnedGeometry = '';
+    // #1587: the phone was turned while it shows the keyboard. Then the first height at the new width is already the small one, and it must
+    // not become the measure for "no keyboard". A height far under the screen, with a field in use, means that the keyboard is open.
+    function baselineAfterTurn(vv) {
+        const s = window.screen || {};
+        const long = Math.max(s.width || 0, s.height || 0), short = Math.min(s.width || 0, s.height || 0);
+        const tall = vv.width > short + 2 ? short : long;
+        const seen = Math.max(vv.height, keyboardOpen ? 0 : window.innerHeight);
+        return tall > 0 && vv.height < tall * 0.72 && fieldInUse() ? tall : seen;
+    }
+    function fieldInUse() {
+        const a = document.activeElement;
+        return !!a && (a.tagName === 'IFRAME' || isTextField(a));
+    }
+    function isTextField(a) {
+        return !!a && (a.tagName === 'TEXTAREA' || a.isContentEditable === true
+            || (a.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|file|color|image|hidden)$/i.test(a.type || 'text')));
+    }
+    // #1589: once, after a quick turn and back, an iPhone showed the keyboard and the page was not told: the message box was behind it. So a
+    // field that gets the focus is looked at again after FOCUS_LOOK_MS. When no keyboard was seen, one line goes to the log. When the phone
+    // was turned since the last keyboard, the page makes room with the size of the last keyboard at this width, until the field loses the
+    // focus or the browser reports a size.
+    const FOCUS_LOOK_MS = 700;
+    const keyboardSizes = {};
+    let turnedSinceKeyboard = false;
+    let keyboardSeen = false;
+    let guess = 0;
+    let focusTimer = 0;
+    function widthKey(vv) { return String(Math.round(vv.width)); }
+    function endGuess(el) {
+        if (!guess) return;
+        guess = 0;
+        if (!el) return;
+        if (fullScreenOn) { fullGeometry = ''; applyFullPin(el); } else { unpin(el); pageToTopTwice(); }
+        notifyResize();
+    }
+    function onFocusIn(e) {
+        if (focusTimer) clearTimeout(focusTimer);
+        const field = e.target;
+        if (!isTextField(field)) return;
+        focusTimer = setTimeout(function() {
+            focusTimer = 0;
+            const vv = window.visualViewport;
+            const el = document.getElementById('aicliagents-root');
+            if (!vv || !el || !el.contains(field) || document.activeElement !== field || keyboardOpen || guess) return;
+            const known = keyboardSizes[widthKey(vv)] || 0;
+            logKeyboard('focus without keyboard turned=' + (turnedSinceKeyboard ? 1 : 0) + ' known=' + known + ' scale=' + (vv.scale || 1), vv, el);
+            if (!turnedSinceKeyboard || !known || vv.height - known < 120) return;
+            guess = known;
+            pinToVisualViewport(el, { offsetTop: vv.offsetTop, height: vv.height - known });
+            notifyResize();
+        }, FOCUS_LOOK_MS);
+    }
+    function onFocusOut() {
+        if (!guess) return;
+        setTimeout(function() { if (!isTextField(document.activeElement)) endGuess(document.getElementById('aicliagents-root')); }, 100);
+    }
     function onVisualViewportResize() {
         const vv = window.visualViewport;
         if (!vv || !touchViewport || !rootSized) return;
@@ -225,13 +300,18 @@
         if (!el) return;
         if (Math.abs(vv.width - vvBaselineWidth) > 2) {
             vvBaselineWidth = vv.width;
-            vvBaseline = Math.max(vv.height, keyboardOpen ? 0 : window.innerHeight);
+            vvBaseline = baselineAfterTurn(vv);
+            if (keyboardSeen) turnedSinceKeyboard = true;
             logKeyboard('baseline', vv, el);
         }
         if (!keyboardOpen) vvBaseline = Math.max(vvBaseline, vv.height);
         if (vvBaseline - vv.height >= KEYBOARD_MIN_PX) {
             const wasOpen = keyboardOpen;
             keyboardOpen = true;
+            keyboardSeen = true;
+            // The real size is known: no guess any more. A turn itself also looks like a keyboard for a moment, so only a field in use counts.
+            guess = 0;
+            if (fieldInUse()) { keyboardSizes[widthKey(vv)] = Math.round(vvBaseline - vv.height); turnedSinceKeyboard = false; }
             const geometry = Math.round(vv.offsetTop) + ':' + Math.round(vv.height);
             if (geometry === pinnedGeometry) return;
             pinnedGeometry = geometry;
@@ -301,6 +381,10 @@
         watchOverlays();
         window.addEventListener('resize', onWindowResize);
         window.addEventListener('orientationchange', onOrientationChange);
+        if (touchViewport) {
+            document.addEventListener('focusin', onFocusIn);
+            document.addEventListener('focusout', onFocusOut);
+        }
         if (window.visualViewport) {
             window.visualViewport.addEventListener('resize', onVisualViewportResize);
             // iOS moves the visual viewport (offsetTop) as well as resizing it.

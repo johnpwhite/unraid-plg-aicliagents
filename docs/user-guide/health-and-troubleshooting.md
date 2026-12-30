@@ -268,6 +268,7 @@ The Health check reads cheap information: files, the mount list and free space. 
 | A workspace does not start and the drawer button reads **Emergency Session**. | Home storage is not available. | Check **Settings, Storage** and the drive behind your storage path. An emergency session gives you a temporary home in RAM, and the page shows "Emergency Mode — Temporary home. Work done here is not saved and is lost when storage returns." When storage returns, the session closes and your saved state returns. |
 | The Unraid array is stopped. | A workspace whose storage is on flash keeps running. A workspace whose storage is on the array offers Emergency Mode. | Start the array. |
 | A home looks damaged. | The layers are broken or lost. | Restore it from a saved copy. See [Home backup and restore](backup-restore.md). |
+| The terminal stays blank. | The workspace still starts, or the browser lost its connection. The agent keeps running. | 1. Wait up to 30 seconds: a first start can be slow. 2. Look at the **Activity** tray: a start that failed shows the reason there. 3. On a phone, leave the page for 10 seconds and come back: the terminal connects again by itself. 4. Reload the page. 5. If it is still blank, open the row menu of the workspace and choose **Restart and resume…**. The conversation continues. |
 | A terminal looks old after an update, or has an orange dot. | The terminal connection runs old code. | Press **Reconnect now** in the banner, or **Reconnect terminal** in the hover panel. |
 | The page does not reload after an update. | You pressed **Not now**, or the live updates are blocked. | Reload the page by hand. |
 | Copy and paste do not work. | Your browser blocks the clipboard on plain HTTP. | Use the manual paste box that shows. See [The terminal](terminal.md). |
@@ -296,6 +297,7 @@ If the problem is not here, build a support bundle and ask on the forum thread f
 <details>
 <summary>Change history</summary>
 
+- **2026-12-30** — The table says what to do when the terminal stays blank. Spec `docs/specs/UX_SAFETY_AND_RECOVERY.md`.
 - **2026-12-24** — The health check starts the background program again when it is not running. The update window says in plain words what it waits for. Spec `docs/specs/HARD_STOP_RESILIENCE.md`, issues #1470, #1471.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-16** — Each health problem has a plain-language Activity card. A backup problem has one card per home, and the storage improvement has its own suggestion. The health panel uses the same titles and messages. Spec `docs/specs/HEALTH_AND_BACKUP_CARDS.md`, issue #1364.

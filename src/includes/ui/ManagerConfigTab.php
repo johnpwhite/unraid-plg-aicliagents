@@ -1152,6 +1152,24 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </div>
                             <?=aicli_help_panel('agent-tmp-warn-mb')?>
                         </dd>
+                        <dt>Warn when the memory disk is this full <?=aicli_help_btn('ram-disk-warn-pct', 'Warn when the memory disk is this full')?></dt>
+                        <dd>
+                            <div class="input-row">
+                                <input type="number" name="ram_disk_warn_pct" aria-label="Warn when the memory disk is this full" data-testid="ram-disk-warn-pct"
+                                       value="<?=htmlspecialchars((string)($config['ram_disk_warn_pct'] ?? '85'), ENT_QUOTES, 'UTF-8')?>"
+                                       min="0" max="98" step="1" style="width: 110px !important; flex-shrink: 0;" <?=$autoSave?>>
+                                <span style="font-size:11px; opacity:0.7; margin-left:8px;">percent</span>
+                            </div>
+                            <?=aicli_help_panel('ram-disk-warn-pct')?>
+                        </dd>
+                        <dt>Tell the workspace that fills it <?=aicli_help_btn('ram-disk-tell-agent', 'Tell the workspace that fills it')?></dt>
+                        <dd>
+                            <select name="ram_disk_tell_agent" aria-label="Tell the workspace that fills it" data-testid="ram-disk-tell-agent" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['ram_disk_tell_agent'] ?? '1', '1', _('On (default)'))?>
+                                <?=mk_option($config['ram_disk_tell_agent'] ?? '1', '0', _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('ram-disk-tell-agent')?>
+                        </dd>
 
                         <dt>Which path a workspace runs on <?=aicli_help_btn('workspace-cwd', 'Which path a workspace runs on')?></dt>
                         <dd>
@@ -1388,7 +1406,7 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
 
                         <dt>Notices to all workspaces <?=aicli_help_btn('relay-notify-all', 'Notices to all workspaces')?></dt>
                         <dd>
-                            <select name="relay_notify_all" data-aicli-weaker="1" data-aicli-protection="Notices to all workspaces" data-aicli-confirm-title="Let workspaces send a notice to all?" data-aicli-confirm-text="Each main workspace can then send one short notice in 10 minutes to all running workspaces on your servers. Sub-agents cannot. This applies at once." data-aicli-confirm-button="Allow" aria-label="Notices to all workspaces" data-testid="relay-notify-all" style="width: 100%;" onchange="aicliProtectionChanged(this)">
+                            <select name="relay_notify_all" data-aicli-weaker="1" data-aicli-protection="Notices to all workspaces" data-aicli-confirm-title="Let workspaces send a notice to all?" data-aicli-confirm-text="Each main workspace can then send one short notice in 10 minutes to all running workspaces on your servers. A sub-agent can do it only when you allow it for that workspace. This applies at once." data-aicli-confirm-button="Allow" aria-label="Notices to all workspaces" data-testid="relay-notify-all" style="width: 100%;" onchange="aicliProtectionChanged(this)">
                                 <?=mk_option($config['relay_notify_all'] ?? '1', "1", _('Every main workspace may send one (default)'))?>
                                 <?=mk_option($config['relay_notify_all'] ?? '1', "0", _('Off'))?>
                             </select>
@@ -2437,6 +2455,15 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                 <?=mk_option($config['phone_full_screen'] ?? '1', "0", _('Off'))?>
                             </select>
                             <?=aicli_help_panel('phone-full-screen')?>
+                        </dd>
+                        <dt>Space at the bottom of an iPhone <?=aicli_help_btn('phone-bottom-space', 'Space at the bottom of an iPhone')?></dt>
+                        <dd>
+                            <select name="phone_bottom_space" aria-label="Space at the bottom of an iPhone" data-testid="phone-bottom-space" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['phone_bottom_space'] ?? 'standard', 'standard', _('Standard (default)'))?>
+                                <?=mk_option($config['phone_bottom_space'] ?? 'standard', 'small', _('Small'))?>
+                                <?=mk_option($config['phone_bottom_space'] ?? 'standard', 'none', _('None'))?>
+                            </select>
+                            <?=aicli_help_panel('phone-bottom-space')?>
                         </dd>
                         <dt>Upload files and paste images <?=aicli_help_btn('upload-enabled', 'Upload files and paste images')?></dt>
                         <dd>

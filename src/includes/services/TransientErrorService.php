@@ -100,6 +100,8 @@ final class TransientErrorService
             'busy' => [
                 // Footer while the session works or retries: "⬝⬝⬝⬝ esc interrupt".
                 'opencode-esc-interrupt' => '/\besc\s+(?:again\s+to\s+)?interrupt\b/iu',
+                // #1591: a narrow screen (a phone) cuts the middle out of the same hint: "⬝⬝⬝⬝⬝ es...pt".
+                'opencode-esc-interrupt-cut' => '/\bes(?:c(?:\s\w{0,8})?)?(?:\.{3}|\x{2026})(?:n?terrupt|errupt|rr?upt|upt|pt|t)\b/u',
                 // Retry status line: "... [retrying in 5s attempt #2]".
                 'opencode-retrying' => '/\bretrying\s+in\s+\d+|\battempt\s+#\d+/iu',
             ],
@@ -145,6 +147,8 @@ final class TransientErrorService
             'agents' => [
                 'opencode' => $opencodeTui,
                 'kilocode' => $opencodeTui,
+                // #1591: OpenCode 2 shows the same hint while it works. Only the working marks: its error box is another one.
+                'opencode2' => ['busy' => $opencodeTui['busy']],
                 // Claude Code: "⎿  API Error: 529 {"type":"error","error":{"type":"overloaded_error",...}}"
                 // after its own retries ("Retrying in 5 seconds… (attempt 3/10)") gave up.
                 'claude-code' => [

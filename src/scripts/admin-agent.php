@@ -110,7 +110,7 @@
  *                                CHANGES state. Sets (or clears, with an empty
  *                                `value`) ONE environment variable for a
  *                                workspace. `secret` is OPTIONAL — pass true,
- *                                1, or yes to write to the encrypted vault
+ *                                1, or yes to write to the private secret store
  *                                instead of the general env store. The value
  *                                is NEVER printed back by this action.
  *   auto-launch <agentId> <autoLaunch> [freshIfNoResume]

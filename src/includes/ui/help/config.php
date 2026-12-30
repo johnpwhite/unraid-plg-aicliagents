@@ -141,6 +141,12 @@ HTML,
     'agent-tmp-warn-mb' => <<<'HTML'
 <p>When the temporary files in memory pass this size, the Storage tab shows a warning and a button that removes the files of closed sessions. Default 1024 MB.</p>
 HTML,
+    'ram-disk-warn-pct' => <<<'HTML'
+<p>Unraid keeps its system files in memory. When this memory disk is full, the whole server can stop working. At this level the Activity tray shows how full it is and names the largest temporary folder. Use 50 to 98 percent, or 0 for no warning. Default 85.</p>
+HTML,
+    'ram-disk-tell-agent' => <<<'HTML'
+<p>The workspace whose temporary files fill the memory disk gets a message that asks it to move or remove them. The plugin removes nothing itself. On by default.</p>
+HTML,
     'device-label' => <<<'HTML'
 <p>Names this browser in the Activity tray, so you can see which device did what. The name stays in this browser. For example: phone or laptop.</p>
 HTML,
@@ -170,7 +176,7 @@ HTML,
 HTML,
     'relay-notify-all' => <<<'HTML'
 <p>Every main workspace may send one is the default. An agent can then tell all running workspaces something at once, for example that a server restarts. The notice also reaches your linked servers. The notice names its sender, is for information only, and asks for no answer.</p>
-<p>A workspace can send one such notice in 10 minutes. Sub-agents do not get it and cannot send it. You can change this for one workspace in Rights and protections: On also lets a sub-agent send, Off stops one workspace. An agent can choose Off, but only you can choose On.</p>
+<p>A workspace can send one such notice in 10 minutes. Sub-agents do not get it, and by default they cannot send it. You can change this for one workspace in Rights and protections: On also lets a sub-agent send, Off stops one workspace. Only you can change this setting.</p>
 <p>Off: an agent can still send a direct message to each workspace.</p>
 HTML,
     'relay-notice-resend' => <<<'HTML'
@@ -312,6 +318,7 @@ HTML,
 HTML,
     'speech-quiet' => <<<'HTML'
 <p>Write the hours as 22:00-07:00. In these hours a message that an agent would speak goes to voice mail and is not spoken, on every device. Leave it empty for no quiet hours.</p>
+<p>When Voice mail is off, such a message is not kept. The agent is told that nobody hears it.</p>
 HTML,
     'speech-max' => <<<'HTML'
 <p>The most characters of one spoken message. A longer message is cut. The number is 100 to 2000.</p>
@@ -384,7 +391,7 @@ HTML,
 <p>The folder inside each project that holds its Notebook. Letters, digits, dot, dash and underscore, up to 40 characters, not "assets". Changing it does not move an existing Notebook.</p>
 HTML,
     'notebook-prod-secrets' => <<<'HTML'
-<p>A secret on a connection card goes to the encrypted vault, never to a file. With "Refuse", a value that looks like a live production key is turned away.</p>
+<p>A secret on a connection card goes to the private secret store of the plugin, never to the page. The store is a file on the boot disk that only root can read. It is not encrypted. With "Refuse", a value that looks like a live production key is turned away.</p>
 HTML,
     'notebook-notify-agent' => <<<'HTML'
 <p>When you answer a question, finish a checklist, add a comment or save a login, the plugin types one short line into the workspace. The agent can then read it. The line never holds your answer. A busy agent is not interrupted.</p>
@@ -469,6 +476,10 @@ HTML,
 HTML,
     'phone-full-screen' => <<<'HTML'
 <p>A phone opens a workspace over the Unraid menus, so the screen is all for the workspace. This works with Chat view on and with Chat view off. The top line of a workspace has a button that goes back to the Unraid page and forward again. Each phone remembers its own choice. A desktop or a tablet always starts in the Unraid page.</p>
+HTML,
+    'phone-bottom-space' => <<<'HTML'
+<p>An iPhone has round corners and a bar at the bottom of the screen. They cover the last line when you start the page from the Home Screen in full screen. This setting keeps a free strip there. With the keyboard open there is no strip. It changes nothing in Safari, on a tablet or on an iPhone with a Home button.</p>
+<p>The change shows after you load the page again.</p>
 HTML,
     'upload-enabled' => <<<'HTML'
 <p>Lets you send a file to a workspace, or paste an image into it. Off refuses uploads and hides the upload buttons. The size limit is in General.</p>

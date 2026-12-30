@@ -642,6 +642,18 @@ class TmuxService {
         return ['status' => 'ok'];
     }
 
+    /**
+     * #1592: one ctrl+b for Claude Code, which moves its running command to the background. Only ForegroundWork calls this, right after it
+     * saw the text of the agent for it. It is not in ALLOWED_SEND_KEYS, so no spoken or typed key route can send it.
+     */
+    public static function pressBackgroundKey(string $agentId, string $sessionId): bool {
+        if ($agentId !== 'claude-code') return false;
+        [$name, $sock] = self::resolveSession($agentId, $sessionId);
+        if ($name === '') return false;
+        self::leaveCopyMode($name, $sock);
+        return (self::runTmuxAt($sock, ['send-keys', '-t', $name, 'C-b'])['rc'] ?? -1) === 0;
+    }
+
     public static function sendKey(string $agentId, string $sessionId, string $key, int $count = 1): array {
         if (!in_array($key, self::ALLOWED_SEND_KEYS, true)) {
             return ['status' => 'error', 'message' => "Key '$key' is not allowed"];
@@ -2236,6 +2248,9 @@ class TmuxService {
             if (($result['held'] ?? '') === 'foreign-text') {
                 return ['status' => 'uncertain', 'reason' => 'input-changed'];
             }
+            if (($result['held'] ?? '') === 'not-drawn') {
+                return ['status' => 'uncertain', 'reason' => 'box-not-drawn'];
+            }
             if (!$result['sent'] || ($result['confirmed'] ?? null) !== true) {
                 return ['status' => 'uncertain', 'reason' => 'confirmation-missing'];
             }
@@ -2243,6 +2258,58 @@ class TmuxService {
         } finally {
             SessionLaunchLock::release($sessionId);
         }
+    }
+
+    /**
+     * #1590: a message that an earlier send left in the input box (the agent drew its box too late, so no Enter was pressed, or no Enter
+     * took). Nothing is pasted here. Enter is pressed only while the box holds exactly this message and nothing else: then Enter can only
+     * send it. With a question or a menu open, an Enter would pick an answer, so there is never an Enter without this look.
+     * 'absent': the box can be read and does not hold the message (alone). 'deferred': it cannot be read or used now.
+     *
+     * @return array{status:string,reason?:string,confirmed?:?bool}
+     */
+    public static function submitWaitingPersonPrompt(
+        string $agentId,
+        string $sessionId,
+        string $text,
+        int $expectedBindingRevision,
+        int $expectedRuntimeEpoch
+    ): array {
+        if ($expectedBindingRevision < 1 || $expectedRuntimeEpoch < 1) return ['status' => 'changed'];
+        if (!SessionLaunchLock::acquire($sessionId, 0.25)) return ['status' => 'deferred', 'reason' => 'session-changing'];
+        try {
+            $target = self::personPromptTarget($agentId, $sessionId, $expectedBindingRevision, $expectedRuntimeEpoch);
+            if (($target['status'] ?? '') !== 'ok') return $target;
+            $name = (string)$target['name'];
+            $sock = (string)$target['sock'];
+            if (QuotaHoldService::refusal($sessionId, $agentId) !== null) return ['status' => 'deferred', 'reason' => 'agent-busy'];
+            $screen = self::captureForConfirm($sock, $name);
+            if ($screen === null) return ['status' => 'deferred', 'reason' => 'capture-failed'];
+            // The side window of Claude Code gets the keys, although the box below it shows the message (#1571).
+            if ($agentId === 'claude-code' && self::sideWindowHasFocus($screen)) return ['status' => 'deferred', 'reason' => 'side-window'];
+            $alone = self::personPromptOnlyOnInputLine($screen, $text, $agentId);
+            if ($alone === null) return ['status' => 'deferred', 'reason' => 'capture-failed'];
+            if ($alone === false) return ['status' => 'absent'];
+            if (!self::inputBoxIsDrawn($screen)) {
+                // No box around the input: a line with a prompt mark can be a sent message above a menu. The full check decides.
+                $gate = self::typedSubmitStateFromCapture($screen, $agentId);
+                if (($gate['ready'] ?? false) !== true) return ['status' => 'deferred', 'reason' => (string)($gate['reason'] ?? 'not-ready')];
+            }
+            $result = self::pressPersonPromptAndConfirm($name, $sock, $text, $agentId, $sessionId);
+            if ($result['sent'] && ($result['confirmed'] ?? null) === true) {
+                LogService::log("Pressed Return on a chat message that waited in the input box of $name", LogService::LOG_INFO, 'TmuxService');
+                return ['status' => 'ok', 'confirmed' => true];
+            }
+            return ['status' => 'uncertain', 'reason' => 'confirmation-missing'];
+        } finally {
+            SessionLaunchLock::release($sessionId);
+        }
+    }
+
+    /** PURE: does the screen show a real input box (drawn lines around the text)? A question or a menu takes the place of such a box. */
+    private static function inputBoxIsDrawn(string $capture): bool {
+        return self::boxInteriorLines(rtrim($capture, "\r\n")) !== null
+            || self::ruledInputBox(preg_split('/\R/', self::plainPaneText($capture)) ?: []) !== null;
     }
 
     /** Check the page binding and the tmux session that is about to receive the paste. */
@@ -2452,7 +2519,9 @@ class TmuxService {
             }
             if ($before === null) return ['sent' => true, 'confirmed' => null, 'attempts' => $attempt];
             if (self::personPromptOnlyOnInputLine($before, $text, $agentId) !== true) {
-                return ['sent' => true, 'confirmed' => false, 'attempts' => $attempt, 'held' => 'foreign-text'];
+                // #1590: an empty box, or no box, says that the agent did not draw the message yet. That is not "other text".
+                $late = $attempt === 0 && in_array(self::inputBoxVerdict($before, $agentId), ['empty', 'unknown'], true);
+                return ['sent' => true, 'confirmed' => false, 'attempts' => $attempt, 'held' => $late ? 'not-drawn' : 'foreign-text'];
             }
 
             $attempt++;
@@ -3686,7 +3755,7 @@ class TmuxService {
      * owns, and the spinner glyph followed by a working status word. A background shell can also
      * cause the interrupt hint, so paneIdleForAutoClose() handles that combination specially.
      */
-    private const RUNNING_TURN_RE = '/(?:\besc(?:\s+again)?(?:\s+to\s+|\s+)(?:interrupt|stop|exit)\b|\bretrying\s+in\s+\d+|\breconnecting\b|\battempt\s+#\d+|\x{25AA}\s+(?:Running|Working|Thinking|Starting|Stopping|Reconnecting)\b)/iu';
+    private const RUNNING_TURN_RE = '/(?:\bes(?:c(?:\s\w{0,8})?)?(?:\.{3}|\x{2026})(?:n?terrupt|errupt|rr?upt|upt|pt|t)\b|\besc(?:\s+again)?(?:\s+to\s+|\s+)(?:interrupt|stop|exit)\b|\bretrying\s+in\s+\d+|\breconnecting\b|\battempt\s+#\d+|\x{25AA}\s+(?:Running|Working|Thinking|Starting|Stopping|Reconnecting)\b)/iu';
 
     /** A retry or reconnect that OpenCode owns: the pane is not idle, whatever else it lists. */
     private const TURN_RETRY_RE = '/\bretrying\s+in\s+\d+|\breconnecting\b|\battempt\s+#\d+|\bpress\s+\S+\s+again\b/iu';

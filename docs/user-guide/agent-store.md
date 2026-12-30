@@ -251,7 +251,7 @@ Sometimes the new version cannot go beside the old one. Examples are two version
 
 The confirm button says **Queue update**. If you tick the check box, it says **Force update now**.
 
-- **Queue update** starts nothing yet. Your workspaces keep running. The upgrade starts when the last workspace of that agent closes.
+- **Queue update** starts nothing yet. Your workspaces keep running. The upgrade starts when the last workspace of that agent closes. It also survives a restart of the server: then it runs first, and the workspaces of that agent start after it.
 - **Force update now** saves the place of each workspace, closes them, installs, and starts the same workspaces again. Each one resumes where it left off. An agent that cannot resume starts fresh. If a workspace does not come back, open it with **New workspace** and press **Resume last conversation**.
 
 > [!WARNING]
@@ -548,6 +548,7 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-31** — A queued update survives a restart of the server and runs before the workspaces of that agent start. Spec `docs/specs/WORK_WHEN_STOPPED.md`, issue #1601.
 - **2026-12-28** — **Max RAM (MB)** works, and it shows only for Gemini CLI, Pi, GitHub Copilot CLI, Nanocoder and Qwen Code. Issue #1466.
 - **2026-12-22** — The page says why the Codex sandbox does not work on Unraid, how to recognise the error and what to use instead. Issue #1430.
 - **2026-12-18** — OpenCode 2 shows a notice when a model gives no answer for 5 minutes, and when a scheduled job fails 3 runs in a row. Spec `docs/specs/OPENCODE_V2_AGENT.md`, issues #1406 and #1407.

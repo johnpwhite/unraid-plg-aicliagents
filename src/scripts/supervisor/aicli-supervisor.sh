@@ -5290,6 +5290,23 @@ _priority_tick() {
 }
 
 # ---------------------------------------------------------------------------
+# AGENT_TEMP_FOLDER.md R16 (#1585): every 300 s look how full the memory disk "/" is. The script warns the person and the
+# workspace. It runs in the background and has a time limit, so a slow measure never blocks the tick.
+_RAM_DISK_LAST=0
+_ram_disk_tick() {
+    local now interval="${AICLI_RAM_DISK_INTERVAL:-300}" script
+    now="$(date +%s)"
+    [ $(( now - _RAM_DISK_LAST )) -ge "$interval" ] || return 0
+    _RAM_DISK_LAST="$now"
+    script="${AICLI_RAM_DISK_PHP:-$(dirname "$SCRIPT_PATH")/ram-disk-check.php}"
+    [ -f "$script" ] || return 0
+    (
+        [ -n "${SUP_LOCK_FD:-}" ] && exec {SUP_LOCK_FD}>&-
+        nice -n 19 timeout 60 php -d log_errors=0 "$script" >/dev/null 2>&1 &
+    ) || true
+}
+
+# ---------------------------------------------------------------------------
 # _backend_migration_active — report whether engine conversion owns storage.
 _backend_migration_active() {
     local status_file="${AICLI_BACKEND_MIGRATE_STATUS:-${AICLI_STATE_ROOT:-$STATUS_DIR}/backend-migration-status.json}"
@@ -5372,6 +5389,7 @@ _work_tick() {
 
     # Step 1d4: RESPONSIVE_PRIORITY.md — keep the terminal responsive (acts every 300 s, only when the setting is on).
     _priority_tick
+    _ram_disk_tick
 
     # Refresh after the non-storage checks. A migration can be queued while
     # those checks run, so do not start any storage pass from a stale reading.

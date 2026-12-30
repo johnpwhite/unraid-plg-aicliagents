@@ -152,7 +152,7 @@ These tools run at once and leave a line in the Activity tray. The line reads li
 | Set direct-message handling to Information only for its own workspace or a sub-agent it started. Only a person can choose Act if it fits or use the server default. | `aicli_set_workspace_relay_dm_mode` | `set-relay-dm-mode` |
 | Set the launch arguments of a workspace. No arguments clears them. These replace the arguments of the agent for that workspace. The agent changes only its own workspace and the sub-agents it started. For any other workspace you get a proposal to approve. | `aicli_set_workspace_args` | `set-args` |
 | Set the launch arguments that every workspace of one agent uses, for example `--remote-control`. A workspace with its own arguments keeps them. No arguments clears them. The new arguments apply at the next start. These arguments reach every workspace of the agent, so a call from an agent is always a proposal that you approve. | `aicli_set_agent_args` | `set-agent-args` |
-| Set or clear one environment variable of a workspace. A secret goes to the encrypted vault. The agent changes only its own workspace and the sub-agents it started. For any other workspace a plain value becomes a proposal to approve, and a secret is refused. | `aicli_set_workspace_env` | `set-env` |
+| Set or clear one environment variable of a workspace. A secret goes to the plugin's private secret store. The agent changes only its own workspace and the sub-agents it started. For any other workspace a plain value becomes a proposal to approve, and a secret is refused. | `aicli_set_workspace_env` | `set-env` |
 | Turn auto-launch on or off for an agent | `aicli_set_auto_launch` | `auto-launch` |
 | Choose the update channel of an agent. It does not install anything. | `aicli_set_agent_channel` | `set-channel` |
 | Check for new agent versions | `aicli_check_updates` | `check-updates` |
@@ -170,7 +170,7 @@ These tools run at once and leave a line in the Activity tray. The line reads li
 | List the wake-ups of a workspace, with their ids | `aicli_list_scheduled_continues`; second name `aicli_list_wakeups` | `list-scheduled-continues` |
 | Add one pattern to the auto-continue list | `aicli_propose_autocontinue_pattern` | `propose-pattern` |
 | Put a page in your Notebook, change it, move it, pin it, archive it, restore it, comment on it, copy it to another workspace, or add a line to the Agent journal | `aicli_create_artefact`, `aicli_update_artefact`, `aicli_move_artefact`, `aicli_pin_artefact`, `aicli_archive_artefact`, `aicli_restore_artefact`, `aicli_comment_artefact`, `aicli_share_artefact`, `aicli_journal_artefact` | `artefact-new`, `artefact-set`, `artefact-patch`, `artefact-move`, `artefact-pin`, `artefact-archive`, `artefact-restore`, `artefact-comment`, `artefact-share`, `artefact-journal` |
-| Store the secret of a connection card in the encrypted vault | `aicli_set_artefact_secret` | `artefact-secret` |
+| Store the secret of a connection card in the plugin's private secret store | `aicli_set_artefact_secret` | `artefact-secret` |
 
 The workspace tools, the schedule tools and `aicli_add_favourite` accept an empty workspace id. It then means the workspace that makes the call.
 

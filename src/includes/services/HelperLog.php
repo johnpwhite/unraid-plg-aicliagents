@@ -26,7 +26,11 @@ final class HelperLog
             $file = self::file($parentPath);
             $dir = dirname($file);
             if (!is_dir($dir) && !@mkdir($dir, 0775, true)) return false;
-            if (!is_file("$dir/.gitignore")) @file_put_contents("$dir/.gitignore", "*\n");
+            // #1598: the log must never go into the project's git. An ignore file of somebody else that does not cover it: no log.
+            $ignore = "$dir/.gitignore";
+            if (!is_file($ignore) && @file_put_contents($ignore, "*\n") === false) return false;
+            $rules = array_map('trim', @file($ignore) ?: []);
+            if (!in_array('*', $rules, true) && !in_array(basename($file), $rules, true) && !in_array('/' . basename($file), $rules, true)) return false;
             $clean = static fn($v): string => trim((string)preg_replace('/[\r\n`]+/', ' ', (string)$v));
             $line = '- ' . date('Y-m-d H:i T', $now ?? time()) . ' — ' . $clean($event)
                 . ' — **' . $clean($info['name'] ?? '?') . '** (' . $clean($info['id'] ?? '?') . ')';

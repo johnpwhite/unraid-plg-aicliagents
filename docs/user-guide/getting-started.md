@@ -44,9 +44,9 @@ If you cannot find the AI CLI Agents tab, open **Settings, AI CLI Agents, Config
 1. Open the **AI CLI Agents** tab.
 2. Open the drawer by pressing the tab at the left edge of the page.
 3. Press **New workspace**.
-4. In **Agent**, press the tile of an installed agent.
-5. In **Folder**, choose the folder where the agent should work.
-6. Press **Start a new conversation**.
+4. Choose the folder where the agent should work and press **Next**.
+5. Choose an installed agent and press **Next**.
+6. Choose **New conversation** and press the button **Start** with the name of the agent.
 7. Expect: a row appears in the drawer and the terminal of the agent opens.
 
 ### Sign in to an agent
@@ -188,6 +188,7 @@ Each workspace runs in a terminal session on the server. The session manager kee
 <details>
 <summary>Change history</summary>
 
+- **2026-12-30** — The steps for the first workspace follow the step-by-step window. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`.
 - **2026-12-14** — Added common tasks and clearer step-by-step guidance for first install, first workspace and sign-in. Spec `docs/specs/DRAWER_WORKSPACE_MENU_REDESIGN.md`, issue #1350.
 - **2026-11-25** — New agent **Muse Code**: sign-in note and sandbox note in the table above. Spec `docs/specs/MUSE_CODE_AGENT.md`.
 - **2026-11-17** — A workspace shows **Unraid Starting** only while the array starts during boot or before Unraid mounts an array set to start automatically. Spec `docs/specs/WORKSPACE_PATH_WAIT_RETRY.md`, issue #1016.

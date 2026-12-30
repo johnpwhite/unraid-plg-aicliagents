@@ -29,6 +29,48 @@ class PendingAgentUpgradeService
         return self::baseDir() . '/pending-agent-upgrade-' . ($safe !== '' ? $safe : 'invalid') . '.json';
     }
 
+    /** #1601: a copy of a waiting request on the boot disk. The working copy is in memory, and a restart of the server deletes it. */
+    private const KEEP_DAYS = 30;
+
+    public static function keptPath(string $agentId): string
+    {
+        $safe = self::safeId($agentId);
+        $base = getenv('AICLI_PENDING_UPGRADE_KEEP');
+        $dir = $base !== false && $base !== '' ? rtrim($base, '/') : SecretPaths::flashRoot() . '/state';
+        return $dir . '/pending-agent-upgrade-' . ($safe !== '' ? $safe : 'invalid') . '.json';
+    }
+
+    /**
+     * Once after each start of the server: the requests that waited before the restart wait again. A request that is older than KEEP_DAYS is
+     * dropped: the person has long done something else. The marker is in memory, so it is gone after the next restart.
+     *
+     * @return list<string> the agents whose request came back
+     */
+    public static function restoreAfterRestart(?int $now = null): array
+    {
+        $marker = self::baseDir() . '/pending-agent-upgrade.restored';
+        if (is_file($marker)) return [];
+        if (!is_dir(self::baseDir()) && !@mkdir(self::baseDir(), 0755, true) && !is_dir(self::baseDir())) return [];
+        if (@file_put_contents($marker, '1') === false) return [];
+        $back = [];
+        foreach (glob(dirname(self::keptPath('x')) . '/pending-agent-upgrade-*.json') ?: [] as $file) {
+            $data = json_decode((string)@file_get_contents($file), true);
+            $id = is_array($data) ? (string)($data['agentId'] ?? '') : '';
+            $age = ($now ?? time()) - (int)($data['requested_at'] ?? 0);
+            if (self::safeId($id) === '' || self::keptPath($id) !== $file || $age > self::KEEP_DAYS * 86400) { @unlink($file); continue; }
+            if (is_file(self::requestPath($id))) continue;
+            if (AtomicWriteService::writeJson(self::requestPath($id), $data)) $back[] = $id;
+        }
+        if ($back !== []) LogService::log('Updates that waited before the restart: ' . implode(', ', $back), LogService::LOG_INFO, 'PendingAgentUpgradeService');
+        return $back;
+    }
+
+    private static function forget(string $agentId): void
+    {
+        @unlink(self::requestPath($agentId));
+        @unlink(self::keptPath($agentId));
+    }
+
     /** @return array<string,mixed> */
     public static function read(string $agentId): array
     {
@@ -84,6 +126,9 @@ class PendingAgentUpgradeService
             if (!AtomicWriteService::writeJson(self::requestPath($agentId), $request)) {
                 return ['status' => 'error', 'message' => 'Could not save queued upgrade', 'active_sessions' => $activeSessions];
             }
+            // The copy for a restart. Without it the request still works until the next restart.
+            @mkdir(dirname(self::keptPath($agentId)), 0755, true);
+            AtomicWriteService::writeJson(self::keptPath($agentId), $request);
             self::setQueuedStatus($agentId, $activeSessions, $seams, $reason);
             if (isset($seams['wake'])) $seams['wake']();
             else SupervisorService::wake();
@@ -174,7 +219,7 @@ class PendingAgentUpgradeService
     public static function cancel(string $agentId): void
     {
         if (self::safeId($agentId) === '') return;
-        @unlink(self::requestPath($agentId));
+        self::forget($agentId);
     }
 
     /**
@@ -253,7 +298,7 @@ class PendingAgentUpgradeService
                     . escapeshellarg($agentId) . ' ' . escapeshellarg($version) . ' ' . escapeshellarg($backupDest);
                 UtilityService::execBg($cmd);
             }
-            @unlink(self::requestPath($agentId));
+            self::forget($agentId);
             if (isset($seams['lifecycle'])) $seams['lifecycle']($agentId);
             else LifecycleLogService::log(LifecycleLogService::LEVEL_INFO, 'installer',
                 'queued_upgrade_started', ['agent' => $agentId]);
@@ -270,9 +315,13 @@ class PendingAgentUpgradeService
         }
     }
 
-    public static function processAllReady(): void
+    /** @return array<string,string> agent => the answer of processReady() */
+    public static function processAllReady(): array
     {
-        foreach (self::pendingAgentIds() as $agentId) self::processReady($agentId);
+        self::restoreAfterRestart();
+        $out = [];
+        foreach (self::pendingAgentIds() as $agentId) $out[$agentId] = self::processReady($agentId);
+        return $out;
     }
 
     /** Public so the cancel handler can enforce the queued-only guard (#71 cancel). */

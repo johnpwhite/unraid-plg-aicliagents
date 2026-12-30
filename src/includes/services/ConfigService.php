@@ -302,6 +302,8 @@ class ConfigService {
             'workspace_default_view'               => 'terminal',
             // NEW_WORKSPACE_LAYOUTS.md (#1516): the New workspace window asks step by step ('wizard') or shows all choices at once ('onepage').
             'new_workspace_layout'                 => 'wizard',
+            // PHONE_HOME_SCREEN_LAYOUT.md (#1587): the free space at the bottom of an iPhone screen, when the page starts from the Home Screen.
+            'phone_bottom_space'                   => 'standard',
             'chat_confirm_commands'                => '1',
             'chat_claude_events'                   => '1',
             'chat_pictures'                        => '1',
@@ -524,6 +526,9 @@ class ConfigService {
             'agent_tmp_location'                    => 'ram',
             'agent_tmp_path'                        => '',
             'agent_tmp_warn_mb'                     => '1024',
+            // #1585: warn when the memory disk "/" is this full (percent, 0 = never), and tell the workspace that wrote the files.
+            'ram_disk_warn_pct'                     => '85',
+            'ram_disk_tell_agent'                   => '1',
             // CONTINUE_ON_RESTART.md (2026-09-09): moved here from the Relay's
             // settings.json — this governs whether a WORKSPACE resumes its own
             // work after a restart, not Relay messaging. On by default, same as
@@ -631,6 +636,7 @@ class ConfigService {
         // WEB_CHAT_THEMES.md R1/R4: a missing, removed or malformed profile reads as Follow Unraid.
         $merged['chat_theme'] = ChatThemesService::normaliseChoice($merged['chat_theme'] ?? 'unraid');
         $merged['workspace_default_view'] = self::normaliseDefaultView($merged['workspace_default_view'] ?? 'terminal');
+        if (!in_array($merged['phone_bottom_space'] ?? '', ['standard', 'small', 'none'], true)) $merged['phone_bottom_space'] = 'standard';
         $merged['new_workspace_layout'] = self::normaliseNewWorkspaceLayout($merged['new_workspace_layout'] ?? 'wizard');
 
         // Migrate the legacy path only when the modern home key is absent. The
@@ -960,6 +966,9 @@ class ConfigService {
         if (array_key_exists('workspace_default_view', $newConfig)) {
             $newConfig['workspace_default_view'] = self::normaliseDefaultView($newConfig['workspace_default_view']);
         }
+        if (array_key_exists('phone_bottom_space', $newConfig) && !in_array($newConfig['phone_bottom_space'], ['standard', 'small', 'none'], true)) {
+            $newConfig['phone_bottom_space'] = 'standard';
+        }
         if (array_key_exists('new_workspace_layout', $newConfig)) {
             $newConfig['new_workspace_layout'] = self::normaliseNewWorkspaceLayout($newConfig['new_workspace_layout']);
         }
@@ -1114,6 +1123,8 @@ class ConfigService {
         if (array_key_exists('agent_tmp_warn_mb', $newConfig)) {
             $newConfig['agent_tmp_warn_mb'] = AgentTempService::normaliseWarnMb($newConfig['agent_tmp_warn_mb']);
         }
+        if (array_key_exists('ram_disk_warn_pct', $newConfig)) $newConfig['ram_disk_warn_pct'] = RamDiskWarnService::normalisePct($newConfig['ram_disk_warn_pct']);
+        if (array_key_exists('ram_disk_tell_agent', $newConfig)) $newConfig['ram_disk_tell_agent'] = ((string)$newConfig['ram_disk_tell_agent'] === '0') ? '0' : '1';
         if (array_key_exists('agent_tmp_location', $newConfig) || array_key_exists('agent_tmp_path', $newConfig)) {
             $cur = self::getConfig();
             $wantLoc = $newConfig['agent_tmp_location'] ?? ($cur['agent_tmp_location'] ?? 'ram');

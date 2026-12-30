@@ -191,8 +191,13 @@ safe_pkill 'node .*(unraid-aicliagents|/\.aicli/)'
 # baked at shutdown — that keeps the whole (time-limited) shutdown budget for
 # the home bake, the only thing that matters. atomic_write_layer is
 # append-only: it writes a new delta and never touches an existing layer.
-if [ -d "$PERSIST_PATH" ] && [ -r "$PERSIST_PATH" ]; then
+# #1594: each home has its own place (home_storage_path). The place of the AGENTS says nothing about it: with the agents on a
+# pool that is gone, a home on the boot disk was not saved. So each home is checked by itself, and one that cannot be saved
+# does not stop the next one.
+{
     BAKED=0
+    BAKED_TO=""
+    NOT_SAVED=0
     # Helper: check if an upper dir has real files (not just overlayfs whiteouts/opaque markers)
     has_real_files() {
         local dir="$1"
@@ -223,10 +228,17 @@ if [ -d "$PERSIST_PATH" ] && [ -r "$PERSIST_PATH" ]; then
         [ -n "$user" ] && [ -d "$upper_dir" ] || continue
         has_real_files "$upper_dir" || continue
         home_path=$(home_persist_path "$user" 2>/dev/null || echo "$PERSIST_PATH")
+        [ -n "$home_path" ] || home_path="$PERSIST_PATH"
+        if [ ! -d "$home_path" ] || [ ! -r "$home_path" ]; then
+            NOT_SAVED=$((NOT_SAVED + 1))
+            warn "The changes of the home of $user are NOT saved: its storage $home_path is not there."
+            continue
+        fi
         status "Baking home delta for $user..."
         DELTA_NAME=$(atomic_write_layer "home" "$user" "$home_path" "$upper_dir" "delta" 2>>"$LOG_FILE")
         if [ -n "$DELTA_NAME" ]; then
             BAKED=$((BAKED + 1))
+            case " $BAKED_TO " in *" $home_path "*) ;; *) BAKED_TO="${BAKED_TO:+$BAKED_TO }$home_path" ;; esac
             status "  Saved $DELTA_NAME for $user."
             # Follow-on 3: track the shutdown delta in the manifest IMMEDIATELY
             # (mirror op_bake Step 7a) instead of leaving it untracked-until-
@@ -239,10 +251,12 @@ if [ -d "$PERSIST_PATH" ] && [ -r "$PERSIST_PATH" ]; then
             warn "Home delta bake failed for $user."
         fi
     done < <(_stop_home_uppers)
-    [ "$BAKED" -gt 0 ] && status "Persisted $BAKED home delta(s) to Flash." || status "No dirty home data to persist."
-else
-    warn " Storage path $PERSIST_PATH not accessible. Skipping final sync."
-fi
+    if [ "$BAKED" -gt 0 ]; then
+        status "Saved the changes of $BAKED home(s) to $BAKED_TO."
+    elif [ "$NOT_SAVED" -eq 0 ]; then
+        status "No dirty home data to persist."
+    fi
+}
 
 # ── Step 7: Clean up emergency mode if active ──
 if [ -f "${MOUNT_ROOT}/.emergency_mode" ]; then

@@ -28,6 +28,15 @@ This page does not cover the settings of one workspace (launch arguments, enviro
 4. Choose the conversation and press **Start**.
 5. Expect: the terminal opens in that workspace.
 
+### Start a workspace when memory is low
+
+Before the plugin starts a workspace, it looks at the free memory of the server. When memory is low, it asks you first. The question shows how much memory is free and which workspaces use the most.
+
+1. Press **Cancel** to leave the workspace closed. This is the safe choice. Then close a workspace that you do not need, and start this one again.
+2. Press **Start anyway** to start it now. The server can become slow.
+
+A start that nobody waits for, for example after a restart of the server, waits until memory is free. The plugin tries again by itself.
+
 ### Find and open a workspace
 
 1. Open the drawer.
@@ -469,6 +478,7 @@ For other problems, see [Health, Activity and troubleshooting](health-and-troubl
 <details>
 <summary>Change history</summary>
 
+- **2026-12-30** — The guide explains the question that comes before a start when memory is low. Spec `docs/specs/LOW_MEMORY_PROTECTION.md`, issues #1465 and #1554.
 - **2026-12-28** — A sub-agent that worked stays in the list after a restart of the server. Spec `docs/specs/AGENT_SPAWN_WORKSPACE.md`, issue #1558.
 - **2026-12-27** — A temporary terminal that is still open shows under **Temporary terminals**, not under **Untracked**. The path in the window **New workspace** is tighter. Specs `docs/specs/DRAWER_ACTIVE_STATE_RECONCILE.md` and `docs/specs/NEW_WORKSPACE_LAYOUTS.md`, issues #1540 and #1516.
 - **2026-12-27** — The window **New workspace** has a second layout, a wizard with one question on each screen. The setting **New workspace window** chooses the layout. Spec `docs/specs/NEW_WORKSPACE_LAYOUTS.md`, issue #1516.

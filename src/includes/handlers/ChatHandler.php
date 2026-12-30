@@ -18,7 +18,7 @@ use AICliAgents\Services\WebChatFullActivityService;
 final class ChatHandler
 {
     /** Wave 2 (docs/specs/WEB_CHAT_VIEW.md, "Chat program, wave 2"): person-only controls. Each name starts with `chat_`, so the switch Chat view covers it. */
-    private const WAVE2_ACTIONS = ['chat_stop', 'chat_queue_release', 'chat_model_state', 'chat_model_set', 'chat_commands', 'chat_changes'];
+    private const WAVE2_ACTIONS = ['chat_stop', 'chat_move_background', 'chat_queue_release', 'chat_model_state', 'chat_model_set', 'chat_commands', 'chat_changes'];
     /**
      * Person-only answers and files (docs/specs/WEB_CHAT_QUESTIONS.md and WEB_CHAT_ADD_MENU.md, package A1). The service of each
      * action comes with another package, so the handler looks for it at call time and says so when it is not there yet.
@@ -277,6 +277,8 @@ final class ChatHandler
         switch ($action) {
             case 'chat_stop':
                 return $control->stop($binding['routeWorkspaceId'], $binding['workspaceId'], $binding['conversationId'], $binding['bindingRevision'], $binding['runtimeEpoch'], $request);
+            case 'chat_move_background':
+                return $control->moveToBackground($binding['routeWorkspaceId'], $binding['workspaceId'], $binding['conversationId'], $binding['bindingRevision'], $binding['runtimeEpoch'], $request);
             case 'chat_queue_release':
                 if (!isset($_POST['itemId']) || !is_string($_POST['itemId'])) return ['status' => 'error', 'message' => 'Choose a message to send now.'];
                 return (new PersonPromptQueueService())->release(

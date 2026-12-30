@@ -12,6 +12,8 @@ something looks wrong. You do not need to read code.
   agent, and find your way around the two pages of the plugin.
 - [Workspaces](workspaces.md): open an agent in a folder, use the drawer, switch between
   workspaces, resume a conversation, close one, and work from two devices at once.
+- [What each agent can do](agent-capabilities.md): one table for the functions of each agent, for example a full
+  chat, pictures, a side question, or work as a helper.
 
 ## Work with an agent
 
@@ -34,6 +36,9 @@ something looks wrong. You do not need to read code.
 
 - [Home and agent storage](storage.md): where the plugin keeps homes and agents, why it uses
   layers, where to put storage, the home card, saves and merges, and what happens at array stop.
+- [Where your data is kept](where-data-is-kept.md): each kind of data, its place, and what stays after a restart.
+- [Shutdown and array stop](shutdown.md): what the plugin saves and closes, in which order, and what comes
+  back after the start.
 - [Home backup and restore](backup-restore.md): a second, plain copy of a home on a target you choose,
   on a schedule, and how to put it back.
 
@@ -71,6 +76,7 @@ something looks wrong. You do not need to read code.
 <details>
 <summary>Change history</summary>
 
+- **2026-12-30** — Added three guides: what each agent can do, where your data is kept, and shutdown and array stop. Specs `docs/specs/WEB_CHAT_MORE_AGENTS.md`, `docs/specs/HOME_STORAGE_LIFECYCLE.md`.
 - **2026-12-11** — Added the guide for the secret request. Spec `docs/specs/SECRET_REQUEST.md`, issue #1284.
 - **2026-11-22** — Added the guide for durable background jobs and their current backend-only controls. Spec `docs/specs/AGENT_BACKGROUND_JOBS.md`, issue #1076.
 

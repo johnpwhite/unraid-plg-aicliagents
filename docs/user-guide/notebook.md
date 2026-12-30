@@ -240,7 +240,7 @@ The Notebook puts a copy in the **Inbox** of that project. The copy is not pinne
 
 Write no password, token or key in a note. The Notebook refuses to save text from an agent that looks like a secret. Put a secret on a **Connection** card instead.
 
-A connection card keeps a list of addresses, a user name, and up to three secrets: **Password**, **Token** and **API key**. The card file holds only a reference. The value is in the encrypted vault (the plugin's store for secrets). The value is not in the file, in git, in search, in an export, in the Activity tray or in voice mail.
+A connection card keeps a list of addresses, a user name, and up to three secrets: **Password**, **Token** and **API key**. The card file holds only a reference. The value is in the plugin's private secret store (a file that only root can read). The value is not in the file, in git, in search, in an export, in the Activity tray or in voice mail.
 
 - A secret shows as a row of dots.
 - Press the eye to reveal it. It hides again after 15 seconds and a countdown shows the time left.

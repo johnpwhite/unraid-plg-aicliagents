@@ -228,7 +228,8 @@ A touch screen has no Shift key, no mouse wheel and often no Esc key. The termin
 - **Swipe.** Swipe up or down with one finger on the terminal to scroll the history of the session. A swipe down shows older lines. The page does not scroll or reload while you swipe.
 - **Latest.** While you look at history, a **Latest** button shows at the right. Press it, or tap the terminal, to go back to the live screen. If you type a key while you look at history, the terminal first goes back to the live screen and then sends the key. **Esc** only closes the history and does not reach the agent.
 - **Touch and hold.** Touch and hold the terminal without moving. A small menu shows at your finger with **Paste** and **Select**. **Paste** acts like the **Paste to terminal** icon. **Select** opens the **Select text** window that is described above.
-- **Hint.** On first use, a hint says "Swipe to scroll history · hold for Paste / Select". Press the **x** to hide it for good.
+- **Hint.** On first use, a hint says "Swipe to scroll history · hold for Paste / Select". Press the **x** to hide it for good. On a phone it also goes away by itself after 20 seconds.
+- **Coming back.** When the page was away for 8 seconds or more, the terminal connects again by itself. The agent keeps running while you are away.
 - **Keyboard.** When the phone keyboard opens, the terminal and the key row get smaller so that both stay in view.
 - **Upload.** The upload window fills the screen. Its buttons are large enough to touch.
 
@@ -299,6 +300,8 @@ When the plugin types a fixed notice into an agent (for example, a Relay notice)
 <details>
 <summary>Change history</summary>
 
+- **2026-12-30** — On an iPhone, a free strip keeps the last line above the round corners, and the keyboard no longer covers the prompt line after a turn. Spec `docs/specs/PHONE_HOME_SCREEN_LAYOUT.md`, issues #1587 and #1589.
+- **2026-12-30** — The phone part says that the hint goes away by itself and that the terminal connects again. Specs `docs/specs/AUTO_RECONNECT_ALL_ON_DEPLOY.md`, issue #1582.
 - **2026-12-24** — On a phone, the terminal has the top line with **Full screen** also when **Chat view** is Off. The text of the terminal uses the whole width of a phone, with no empty strip at the right. In full screen the drawer and the dialogs use the whole width. Specs `docs/specs/WEB_CHAT_CALM_LAYOUT.md` and `docs/specs/TERMINAL_MOBILE_COPY_PASTE.md`, issues #1473, #1474 and #1475.
 - **2026-12-24** — A short plain line over the first rows of the terminal tells who sent a typed message and what it is about. The live line of the chat tells a question, a permission request and a sign-in apart. Specs `docs/specs/READABLE_AGENT_NOTICES.md` and `docs/specs/WEB_CHAT_QUESTIONS.md`.
 - **2026-12-22** — The terminal has the shared top line with **Full screen**, the chat view shows a live line and not a status chip, and the details have five tabs. Spec `docs/specs/WEB_CHAT_CALM_LAYOUT.md`, issue #1432.

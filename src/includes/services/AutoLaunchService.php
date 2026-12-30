@@ -34,6 +34,8 @@ class AutoLaunchService
      */
     public static $launcher = null;
     public static ?array $registryOverride = null;
+    /** @var ?callable():array<string,string> test seam: the updates that waited for a restart, and what became of each */
+    public static $pendingUpgradesOverride = null;
     public static $startRunner = null;
     public static ?string $stateFileOverride = null;
     public static ?string $lockFileOverride = null;
@@ -266,6 +268,20 @@ class AutoLaunchService
             return ['launched' => 0, 'skipped' => 0, 'failed' => 1, 'sessions' => []];
         }
 
+        // WORK_WHEN_STOPPED.md Q5 (#1601): right after a start of the server no workspace runs, so an update that waited for that goes first.
+        // Only the workspaces of its agent wait: the update starts them when it ends (reason agent_install), and the crash check starts them
+        // when the update failed.
+        $updating = [];
+        if (self::isBootReason($reason) && $filterAgentId === null) {
+            try {
+                $first = self::$pendingUpgradesOverride !== null ? (self::$pendingUpgradesOverride)() : PendingAgentUpgradeService::processAllReady();
+                $updating = array_keys(array_filter($first, static fn(string $r): bool => $r === 'started'));
+            } catch (\Throwable $e) {
+                self::log('Waiting updates were not started: ' . $e->getMessage(), AICLI_LOG_WARN);
+            }
+            if ($updating !== []) self::log('Updates run before the workspaces start: ' . implode(', ', $updating), AICLI_LOG_INFO);
+        }
+
         $sessions = $workspaces['sessions'] ?? [];
         $registry = self::$registryOverride ?? AgentRegistry::getRegistry();
 
@@ -330,6 +346,10 @@ class AutoLaunchService
                 continue;
             }
             if ($filterAgentId !== null && $agentId !== $filterAgentId) {
+                $skipped++;
+                continue;
+            }
+            if (in_array($agentId, $updating, true)) {
                 $skipped++;
                 continue;
             }

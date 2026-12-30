@@ -2006,6 +2006,14 @@
                     // STORAGE_RECLAIM_NOTICE.md: one click closes every open workspace of the
                     // home, tidies the storage and starts them again (the Storage tab's own
                     // consolidate flow). Confirm first: it closes sessions.
+                    if (act === 'clean_agent_tmp') {
+                        var tmpNote = 'This removes the temporary files of closed Claude Code sessions that did not change for 24 hours. Files of open workspaces stay.';
+                        trayConfirm({
+                            title: 'Clean up temporary files?', html: '<div style="text-align:left;line-height:1.6">' + tmpNote + '</div>',
+                            plain: 'Clean up temporary files?\n\n' + tmpNote, confirmText: 'Clean up',
+                        }, function () { el.disabled = true; el.textContent = 'Starting…'; self._startHomeJob('clean_agent_tmp', '', opId, {}); });
+                        return;
+                    }
                     if (act === 'consolidate_home') {
                         var user = el.getAttribute('data-user') || 'root';
                         var n = parseInt(el.getAttribute('data-count'), 10) || 0;
@@ -2216,6 +2224,12 @@
                     { user: a.meta.user || 'root', count: a.meta.count || 0 }));
                 dismiss = D('dismiss_activity', 'Later', 'Hides this notice. The banner on the terminal page stays until the tidy-up is done.', '');
             }
+            // AGENT_TEMP_FOLDER.md R17 (#1585): the memory disk is nearly full.
+            var ramDiskAsk = a.status === 'waiting' && a.meta && a.meta.action === 'clean_agent_tmp';
+            if (ramDiskAsk) {
+                primary.push(D('clean_agent_tmp', 'Clean up', 'Removes the temporary files of closed Claude Code sessions. Files of open workspaces stay.', 'deliver'));
+                dismiss = D('dismiss_activity', 'Later', 'Hides this for 6 hours. It comes back earlier when the memory disk fills more.', '');
+            }
             // Open note: the workspace that owns the note, and the note id, are in the entry meta.
             var noteWs = a.meta && a.meta.workspaceId, noteId = a.meta && a.meta.artefactId;
             var runWs = a.meta && a.meta.workspaceId;
@@ -2255,7 +2269,7 @@
                     primary.push(D('cancel_activity', 'Cancel', 'Stops this task.', ''));
                 }
             }
-            if (!bootFillEntry && !pending && !approved && !relayWaiting && !reclaimAsk && !reclaimTidy && (!active || a.status === 'stalled')) {
+            if (!bootFillEntry && !pending && !approved && !relayWaiting && !reclaimAsk && !reclaimTidy && !ramDiskAsk && (!active || a.status === 'stalled')) {
                 dismiss = dismissBtn(a.opId, isLocal);
             }
             // #1203: the person-only clean-up that a boot disk space refusal offers.

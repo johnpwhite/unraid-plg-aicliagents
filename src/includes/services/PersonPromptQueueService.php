@@ -43,6 +43,8 @@ final class PersonPromptQueueService
     private const GOAL_PAUSED_SET_TEXT = 'Not sent: you paused the goal after it. Send it again when you want it.';
     /** After this many refusals of the channel in a row, the message stops with its cause (a refusal that repeats does not pass). */
     private const MAX_REFUSALS = 5;
+    /** #1590: how long the plugin looks for a message that may wait in the terminal box, to press Return on it. Later only Send again does. */
+    private const BOX_LOOK_SECONDS = 120;
 
     /** WEB_CHAT_SEND_WHILE_WORKING.md R7: the agents that take a message while they work. Every other agent waits until it is ready. */
     public const SEND_NOW_AGENTS = ChannelSend::AGENTS;
@@ -63,6 +65,8 @@ final class PersonPromptQueueService
     private Closure $readinessLookup;
     /** @var Closure(string,string,string,int,int,bool):array<string,mixed> */
     private Closure $pastePrompt;
+    /** @var Closure(string,string,string,int,int):array<string,mixed> #1590: press Return on a message that already waits in the terminal box */
+    private Closure $pressWaiting;
     /** @var Closure():string */
     private Closure $stateDirectory;
     /** @var Closure():?string */
@@ -92,8 +96,13 @@ final class PersonPromptQueueService
         ?callable $questionLookup = null,
         ?callable $modeLookup = null,
         ?callable $limitLookup = null,
-        ?callable $workingLookup = null
+        ?callable $workingLookup = null,
+        ?callable $pressWaiting = null
     ) {
+        $this->pressWaiting = $pressWaiting !== null
+            ? Closure::fromCallable($pressWaiting)
+            : static fn(string $agent, string $workspace, string $text, int $revision, int $epoch): array =>
+                TmuxService::submitWaitingPersonPrompt($agent, $workspace, $text, $revision, $epoch);
         $this->workingLookup = $workingLookup !== null
             ? Closure::fromCallable($workingLookup)
             : function (array $item, string $workspace, bool $screenReady = false): ?bool {
@@ -477,6 +486,8 @@ final class PersonPromptQueueService
         // Send again on an uncertain message: the agent is asked first (a goal: its goal is read). A message that did arrive is not sent twice.
         if ($this->itemStatus($routeWorkspaceId, $itemId) === 'uncertain') {
             $this->settleUncertain($routeWorkspaceId);
+            // #1590: the message can still wait in the terminal box. Return sends it; a second paste would stay behind it.
+            if ($this->itemStatus($routeWorkspaceId, $itemId) === 'uncertain') $this->pressReturnOnWaiting($routeWorkspaceId, $itemId);
             if ($this->itemStatus($routeWorkspaceId, $itemId) === 'submitted') return $this->queueResult($routeWorkspaceId, $itemId, $expectedConversationId);
         }
         $result = $this->mutate($routeWorkspaceId, static function (array &$queue) use ($itemId, $binding): array {
@@ -824,6 +835,59 @@ final class PersonPromptQueueService
     }
 
     /**
+     * #1590: a send that is not sure can leave the message in the terminal box, with no Return (the agent drew its box too late). While the
+     * box holds exactly this message, a Return can only send it. A pass of the page or of the supervisor looks for BOX_LOOK_SECONDS after the
+     * paste; Send again ($itemId) looks at any time. Nothing is pasted here.
+     */
+    private function pressReturnOnWaiting(string $workspaceId, string $itemId = ''): void
+    {
+        $current = $this->bindings->read($workspaceId, $workspaceId);
+        $now = time();
+        $found = $this->mutate($workspaceId, static function (array &$queue) use ($current, $itemId, $now): array {
+            $changed = false;
+            $hit = null;
+            foreach ($queue['items'] as &$item) {
+                if (isset($item['boxUntil']) && (($item['status'] ?? '') !== 'uncertain' || (int)$item['boxUntil'] < $now)) {
+                    unset($item['boxUntil']);
+                    $changed = true;
+                }
+                if ($hit !== null || ($item['status'] ?? '') !== 'uncertain' || !self::itemMatchesBinding($item, $current)) continue;
+                if ($itemId !== '' ? (string)($item['id'] ?? '') === $itemId : isset($item['boxUntil'])) $hit = $item;
+            }
+            unset($item);
+            return ['status' => 'ok', 'item' => $hit, '_save' => $changed];
+        });
+        $item = is_array($found['item'] ?? null) ? $found['item'] : null;
+        if ($item === null) return;
+        $text = (string)$item['text'];
+        if (is_array($item['files'] ?? null) && $item['files'] !== []) {
+            try {
+                $block = $this->fileService()->block((string)$item['workspacePath'], $item['files']);
+            } catch (\Throwable) {
+                return;
+            }
+            $text = $text === '' ? $block : $text . "\n\n" . $block;
+        }
+        try {
+            $result = ($this->pressWaiting)((string)$item['agent'], $workspaceId, $text, (int)$item['bindingRevision'], (int)$item['runtimeEpoch']);
+        } catch (\Throwable) {
+            return;
+        }
+        if (($result['status'] ?? '') !== 'ok' || ($result['confirmed'] ?? null) !== true) return;
+        $id = (string)$item['id'];
+        $this->mutate($workspaceId, static function (array &$queue) use ($id): array {
+            foreach ($queue['items'] as $index => $row) {
+                if ((string)($row['id'] ?? '') !== $id || ($row['status'] ?? '') !== 'uncertain') continue;
+                $queue['items'][$index]['status'] = 'submitted';
+                $queue['items'][$index]['reason'] = 'The plugin sent your message to the workspace.';
+                unset($queue['items'][$index]['boxUntil']);
+                return ['status' => 'ok', '_save' => true];
+            }
+            return ['status' => 'ok'];
+        });
+    }
+
+    /**
      * Ask the channel of the agent whether the message of this item arrived (the id that went out to the agent: the saved send id, else the
      * id of the item). True: it arrived. False: it did not. Null: nobody can tell.
      * @param array<string,mixed> $item
@@ -865,6 +929,7 @@ final class PersonPromptQueueService
     private function drainOne(string $workspaceId): bool
     {
         $this->settleUncertain($workspaceId);
+        $this->pressReturnOnWaiting($workspaceId);
         $sentNow = false;
         // Step 1, under the lock: old attempts, blocked messages and the next message. No request to the agent runs here.
         $pick = $this->mutate($workspaceId, function (array &$queue) use ($workspaceId): array {
@@ -1019,6 +1084,7 @@ final class PersonPromptQueueService
         // reservation and after the same binding check. `supported: false` means the guarded paste of today. An answer of
         // `uncertain` is never retried, as for the paste.
         $delivery = ['supported' => false];
+        $pasted = false;
         // The channel may take the message in the middle of a turn only in the mode "send at once" (or after Send now).
         $sendItem['whileWorking'] = $wantNow;
         try {
@@ -1051,6 +1117,7 @@ final class PersonPromptQueueService
             // the screen says "not ready": the message waits for the reason that the screen gave.
             $result = ['status' => 'deferred', 'reason' => $code];
         } else {
+            $pasted = true;
             try {
                 $result = ($this->pastePrompt)(
                     (string)$reservation['item']['agent'],
@@ -1065,7 +1132,7 @@ final class PersonPromptQueueService
             }
         }
 
-        $this->mutate($workspaceId, function (array &$queue) use ($attemptId, $result): array {
+        $this->mutate($workspaceId, function (array &$queue) use ($attemptId, $result, $pasted): array {
             foreach ($queue['items'] as &$item) {
                 if (($item['attemptId'] ?? '') !== $attemptId) continue;
                 if (($result['status'] ?? '') === 'deferred' && (string)($result['reason'] ?? '') === 'channel-refused'
@@ -1097,6 +1164,7 @@ final class PersonPromptQueueService
                     $item['status'] = 'uncertain';
                     // A channel may say in its own words what it is not sure about (a goal that was set, but a turn that is not confirmed).
                     $item['reason'] = (string)($result['text'] ?? '') !== '' ? (string)$result['text'] : self::uncertainReason((string)($result['reason'] ?? ''));
+                    if ($pasted) $item['boxUntil'] = time() + self::BOX_LOOK_SECONDS;
                 }
                 unset($item['attemptId'], $item['attemptStartedAt']);
                 // Send now was for one attempt that went out. A message that waits again keeps it.
@@ -1395,7 +1463,8 @@ final class PersonPromptQueueService
         if (is_link($marker)) return;
         $pending = false;
         foreach ($items as $item) {
-            if (in_array($item['status'] ?? '', ['queued', 'attempting'], true)) {
+            // #1590: a message that may wait in the terminal box also needs the supervisor, also when no chat page is open.
+            if (in_array($item['status'] ?? '', ['queued', 'attempting'], true) || (($item['status'] ?? '') === 'uncertain' && isset($item['boxUntil']))) {
                 $pending = true;
                 break;
             }
@@ -1566,6 +1635,9 @@ final class PersonPromptQueueService
         if ($cause === 'paste-error') {
             return 'The plugin started pasting but could not confirm the result. Check the conversation before you try again.';
         }
+        if ($cause === 'box-not-drawn') {
+            return 'The agent did not show your message in its input box yet. The plugin looks again for two minutes.';
+        }
         if ($cause === 'input-changed') {
             return 'The input box changed while the plugin was sending. Check the conversation before you try again.';
         }
@@ -1667,6 +1739,7 @@ final class PersonPromptQueueService
         // The send id (the id that goes out to the agent) and Send now are signed too, and add nothing while they are not set.
         if ((string)($item['sendId'] ?? '') !== '') $payload['sendId'] = (string)$item['sendId'];
         if (($item['sendNow'] ?? false) === true) $payload['sendNow'] = true;
+        if (isset($item['boxUntil'])) $payload['boxUntil'] = $item['boxUntil'];
         if (!empty($item['files'])) $payload['files'] = hash('sha256', json_encode($item['files'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         return json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     }

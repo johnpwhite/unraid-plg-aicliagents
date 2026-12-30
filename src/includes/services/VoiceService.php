@@ -484,10 +484,12 @@ class VoiceService {
             }
             $voiceMode = $voiceMode ?? VoiceMailService::MODE_SPEAK;
             $workspaceRecord = $workspaceRecord ?? null;
+            $quietHours = false;
             // SETTINGS_2026_11.md S5: quiet hours for all speech. In the window a message that would be spoken goes to voice mail
             // and is not spoken. The operator's own Test click (bypassSwitches) is never held back.
             if (!$bypassSwitches && $voiceMode === VoiceMailService::MODE_SPEAK && self::inSpeechQuietHours()) {
                 $voiceMode = VoiceMailService::MODE_MAIL;
+                $quietHours = true;
             }
 
             $text = trim($text);
@@ -572,6 +574,16 @@ class VoiceService {
                     // so a replay sounds like the workspace's own voice.
                     $keptVoice = $workspaceVoice !== '' ? $workspaceVoice : ($agentVoice !== '' ? $agentVoice : null);
                     $mailId = VoiceMailService::record($text, $actorContext, VoiceMailService::MODE_MAIL, $keptVoice);
+                    if ($mailId === null) {
+                        // #1596: voice mail keeps nothing (its switch is off). The message is not spoken either, so the agent must know it.
+                        self::recordResult(false, 'not spoken and not kept', 'mail');
+                        return [
+                            'error'  => ($quietHours ? 'Not spoken: these are the quiet hours.' : 'Not spoken: this workspace keeps its messages as voice mail.')
+                                . ' Voice mail is off, so the message is not kept. Write it in the conversation.',
+                            'mode'   => 'refused',
+                            'reason' => 'voicemail_off',
+                        ];
+                    }
                     @touch($lastFile, $now);
                     self::recordResult(true, 'ok', 'mail');
                     return ['mode' => 'mail', 'chars' => $chars, 'voicemailId' => $mailId];

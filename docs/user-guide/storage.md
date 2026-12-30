@@ -637,6 +637,16 @@ The clean-up removes only the temporary files of sessions that ended at least a 
 
 To keep new sessions from filling RAM, set **Agent temporary files** on the **Configuration** tab to **A folder on a pool**. A new session then keeps its temporary files there.
 
+### The memory disk is nearly full
+
+Unraid keeps its system files in memory. When this memory disk is full, the whole server can stop working. The plugin looks at it every 5 minutes. At 85 percent the Activity tray shows a line with the free space, the largest temporary folder and the workspace that wrote it, if the plugin is sure. That workspace gets a message that asks it to move or remove the files.
+
+1. Read which folder is the largest. Expect: a full path and its size.
+2. Ask the workspace to move or remove its files, or press **Clean up** to remove the files of closed Claude Code sessions. Expect: a question comes first, and files of open workspaces stay.
+3. Press **Later** to hide the line. Expect: it comes back after 6 hours, or earlier when the memory disk fills more. It ends by itself when there is room again.
+
+You change the level and the message with **Warn when the memory disk is this full** and **Tell the workspace that fills it** on the **Configuration** tab.
+
 ## Old agent versions
 
 Each agent keeps its last version so you can roll back. The old versions use space on the boot disk. The plugin removes the oldest ones by itself. You can also remove them at once.
@@ -831,6 +841,7 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 <details>
 <summary>Change history</summary>
 
+- **2026-12-30** — The Activity tray warns before the memory disk of the server is full. Spec `docs/specs/AGENT_TEMP_FOLDER.md` (R16 to R19), issue #1585.
 - **2026-12-28** — Data in plain folders leaves `/boot/config` by itself with one rename at an update or a server start. Spec `docs/specs/STORAGE_OUTSIDE_BOOT_CONFIG.md`, issue #1549.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.
 - **2026-12-14** — Added the Boot disk space card actions and the boot disk space settings, including the boot disk write limit and cache settings for plain-folder homes. Spec `docs/specs/BOOT_DISK_SPACE.md`, issue #1350.

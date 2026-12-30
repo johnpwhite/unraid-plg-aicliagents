@@ -62,7 +62,11 @@ final class WebChatActivityService
             };
         $this->runningLookup = $runningLookup !== null
             ? Closure::fromCallable($runningLookup)
-            : static fn(string $agent, string $workspace): ?bool => self::screenShowsATurn($agent, $workspace);
+            : static function (string $agent, string $workspace): ?bool {
+                // #1591: the server of OpenCode 2 knows whether a turn runs. The screen is the second choice.
+                $busy = $agent === 'opencode2' ? Opencode2StallCapture::serverBusy($workspace) : null;
+                return $busy ?? self::screenShowsATurn($agent, $workspace);
+            };
         $this->modelLookup = $modelLookup !== null
             ? Closure::fromCallable($modelLookup)
             : static fn(array $binding): string => self::workspaceModel($binding);
@@ -169,6 +173,8 @@ final class WebChatActivityService
             'workingAgeMs' => $workingAgeMs,
             'workingLabel' => $workingLabel,
             'backgroundCommands' => $state['state'] === 'working' ? $backgroundCommands : 0,
+            // WEB_CHAT_MOVE_TO_BACKGROUND.md (#1592): a command runs now that can go on in the background.
+            'canMove' => $state['state'] === 'working' && ForegroundWork::canMove((string)($binding['agent'] ?? ''), $workspaceId),
             // WEB_CHAT_BACKGROUND_EVENTS.md R5: the line above the message field, also while the agent is ready.
             'work' => ($this->workLookup)($binding),
             // WEB_CHAT_SIDE_QUESTION.md (#1569): the side questions of this conversation, with their answers.

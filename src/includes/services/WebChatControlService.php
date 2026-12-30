@@ -23,6 +23,12 @@ final class WebChatControlService
     private const LOCK_WAIT_SECONDS = 0.5;
     private const KEEP_RESULTS = 20;
 
+    private const MOVE_WORDS = [
+        'moved' => 'the command goes on in the background',
+        'sent' => 'the agent was asked, and has not answered yet',
+        'nothing' => 'no command could move',
+        'unavailable' => 'the agent could not be reached',
+    ];
     private const OFF_STOP = 'Stop from chat is turned off for this workspace. A person can change this in Rights and protections.';
     private const OFF_MODEL = 'Changing the model from chat is turned off for this workspace. A person can change this in Rights and protections.';
 
@@ -78,6 +84,24 @@ final class WebChatControlService
      *
      * @return array<string,mixed> ok: {status, result, message, held}; error: {status, message}
      */
+    /** WEB_CHAT_MOVE_TO_BACKGROUND.md (#1592): the running command of the agent goes on in the background. Person only. It stops nothing. */
+    public function moveToBackground(string $routeWorkspaceId, string $requestedWorkspaceId, string $conversationId, ?int $bindingRevision, ?int $runtimeEpoch, string $clientRequestId): array
+    {
+        if (!$this->isPerson()) return self::error('Only a person can move a command to the background from chat.');
+        if (!self::validRequestId($clientRequestId)) return self::error('Refresh the chat, then try again.');
+        $binding = $this->checkedBinding($routeWorkspaceId, $requestedWorkspaceId, $conversationId, $bindingRevision, $runtimeEpoch);
+        if (isset($binding['error'])) return self::error((string)$binding['error']);
+        $workspaceId = (string)$binding['workspaceId'];
+        return $this->locked($workspaceId, 'move', $clientRequestId, function () use ($binding, $workspaceId): array {
+            $answer = ForegroundWork::move($binding);
+            $result = $answer['result'];
+            if ($result !== 'nothing') {
+                $this->record('Command moved to the background', $workspaceId, 'Move to background in ' . $this->nameOf($workspaceId) . ': ' . self::MOVE_WORDS[$result] . '.');
+            }
+            return ['status' => 'ok', 'result' => $result, 'message' => $answer['message']];
+        });
+    }
+
     public function stop(string $routeWorkspaceId, string $requestedWorkspaceId, string $conversationId, ?int $bindingRevision, ?int $runtimeEpoch, string $clientRequestId): array
     {
         if (!$this->isPerson()) return self::error('Only a person can stop the agent from chat.');

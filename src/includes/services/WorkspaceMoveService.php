@@ -32,6 +32,9 @@ final class WorkspaceMoveService {
     const CONFIRM_WAIT = 1800;
     /** Slice 4: the target needs this long to start its agents and verify the conversations. */
     const START_TIMEOUT = 60;
+    /** #1595: how often the start call is repeated when the target gave no signed answer, and the seconds between. */
+    const START_RETRIES = 3;
+    const START_RETRY_WAIT = 5;
     const TRANSFER_DEADLINE = 86400;     // 24 h
     const INSTALL_TIMEOUT = 3600;        // the install call: unpack, verify, rewrite
     const CHUNK_TIMEOUT = 60;
@@ -520,8 +523,24 @@ final class WorkspaceMoveService {
         // block: the state says "waiting" with a deadline, and WorkspaceMoveRecovery::tick() decides after CONFIRM_WAIT.
         $state = self::transition($state, 'start', 'waiting', ['confirm_deadline' => self::now() + self::CONFIRM_WAIT]) ?? $state;
         $st = RelayPeerService::call($peer, 'move/start', ['move_id' => $id, 'source_box' => $state['source_box']], self::START_TIMEOUT);
-        if (!$st['ok'] || empty($st['data']['ok'])) return WorkspaceMoveRecovery::failAfterInstall($state, 'start:' . ($st['data']['error'] ?? $st['error'] ?: 'refused'));
+        // #1595: no signed answer means "not known", not "refused": the target may run its copy already, and a restart here would run both. The
+        // same call twice is safe (the target answers "repeat"). Without any answer the state stays "waiting": the confirm of the target ends
+        // the move, or WorkspaceMoveRecovery::tick() asks the target at the deadline.
+        for ($try = 1; $try <= self::START_RETRIES && self::answerIsUnknown($st); $try++) {
+            if (self::$sleep !== null) (self::$sleep)(self::START_RETRY_WAIT); else sleep(self::START_RETRY_WAIT);
+            $st = RelayPeerService::call($peer, 'move/start', ['move_id' => $id, 'source_box' => $state['source_box']], self::START_TIMEOUT);
+        }
+        if (self::answerIsUnknown($st)) {
+            // The confirm can have arrived in the meantime: the saved state is the truth.
+            return self::readState($id) ?? $state;
+        }
+        if (!$st['ok'] || empty($st['data']['ok'])) return WorkspaceMoveRecovery::failAfterInstall(self::readState($id) ?? $state, 'start:' . ($st['data']['error'] ?? $st['error'] ?: 'refused'));
         return $state;
+    }
+
+    /** @param array<string,mixed> $r an answer of RelayPeerService::call(). True: nobody knows what the target did (no answer, or one that it did not sign). */
+    private static function answerIsUnknown(array $r): bool {
+        return empty($r['ok']) && (($r['error'] ?? '') === 'unreachable' || !empty($r['unsigned']));
     }
 
     /**

@@ -90,7 +90,7 @@ The agent gets only a short notice, and reads its inbox, when the message comes 
 
 An agent can tell all running workspaces something at once, on this server and on your linked servers, for example before the router restarts. Ask it, for example: "Tell all workspaces that the router restarts in 5 minutes." The notice names its sender, is for information only, and asks for no answer. The agent then says who got it and which workspaces do not run.
 
-Each workspace can send one such notice in 10 minutes. Sub-agents do not get it and cannot send it. To turn this off, open Settings, card Relay notices, and choose **Off** for **Notices to all workspaces**. For one workspace, use **Rights and protections**.
+Each main workspace can send one such notice in 10 minutes. Sub-agents do not get these notices, and a sub-agent cannot send one by default. To allow one, open that sub-agent's **…** menu, choose **Rights and protections**, then **Agent rights and limits…**, and set **Notices to all workspaces** to **On**. An explicit **On** for one workspace still allows it when the server default is **Off**. To turn notices off for workspaces that use the server default, open **Settings**, the **Configuration** tab, the **Relay notices** card, and choose **Off** for **Notices to all workspaces**.
 
 ### What the notice looks like
 
@@ -179,7 +179,7 @@ The instructions that the plugin gives to every agent say this: when a `[Relay]`
 3. Press a row. Expect: the row opens and shows the full text.
 4. Use the trash icon on a row to delete that message. Use **Clear read** to delete every message shown. Use **Refresh** to load the list again.
 
-The list shows messages sent (an up arrow) and received (a down arrow), and topic news (a megaphone), newest first. A **Contacts** list at the top shows who the workspace can message and whether each one is online. Contacts on a linked box appear in a group for that box. The list shows one row for each workspace. If a workspace is closed, its row leaves the list after 3 days. A linked-box contact that its box no longer lists also leaves after 3 days, or at once when it has only a raw id and no name. If two closed workspaces have the same name on the same box, only the newest one shows. Old messages stay, and you can still answer an old message.
+The list shows messages sent (an up arrow) and received (a down arrow), and topic news (a megaphone), newest first. A **Contacts** list at the top shows who the workspace can message and whether each one is online. Contacts on a linked box appear in a group for that box. The list shows one row for each workspace. A closed workspace of this server leaves the list at once. A linked-box contact that its box no longer lists leaves after 3 days, or at once when it has only a raw id and no name. If two closed workspaces have the same name on the same box, only the newest one shows. Old messages stay, and you can still answer an old message.
 
 ### Choose what a workspace listens to
 
@@ -403,6 +403,8 @@ If the problem remains, see [Health, Activity and troubleshooting](health-and-tr
 <details>
 <summary>Change history</summary>
 
+- **2026-12-30** — A closed workspace leaves the contact list at once. Spec `docs/specs/AGENT_RELAY_POC.md`, issue #1548.
+- **2026-12-30** — The notice guide explains that a sub-agent needs its own **On** choice. Specs `docs/specs/RELAY_NOTICE_TO_ALL.md` and `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issues #1578 and #1350.
 - **2026-12-29** — An agent can send one notice to all running workspaces. Spec `docs/specs/RELAY_NOTICE_TO_ALL.md`, issue #1578.
 - **2026-12-29** — The text of a direct message goes into the terminal with the notice. **Only a notice** brings back the old way. Spec `docs/specs/RELAY_MESSAGE_TEXT.md`, issue #1570.
 - **2026-12-28** — An agent can see if its message to a workspace on the same server was read, and it can print its inbox as plain text. Issue #1467.
