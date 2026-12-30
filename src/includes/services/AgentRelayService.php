@@ -2304,7 +2304,20 @@ class AgentRelayService {
         foreach (array_keys(self::DIRECT_INDEX_BOXES) as $box) foreach (glob(self::path("direct/$box/*"), GLOB_ONLYDIR) ?: [] as $d) $consider(basename($d));
         // Canonical messages: any thread message whose sender or recipient is a test id.
         $msgFiles=[];
-        foreach (glob(self::path('direct/dm_*/msg_*.json')) ?: [] as $f) {
+        // #1604: for one closed test workspace the index names its messages. To read every message of the box took 20 s with 15,000 messages.
+        $fromIndex=$onlyIds!==null && is_file(self::path(self::DIRECT_INDEX_MARKER));
+        if ($fromIndex) foreach ($onlyIds as $raw) {
+            $only=self::cleanId((string)$raw);
+            $consider($only);
+            if (!isset($ids[$only])) continue;
+            foreach (array_keys(self::DIRECT_INDEX_BOXES) as $box) foreach (glob(self::path("direct/$box/$only/*.json")) ?: [] as $f) {
+                $m=self::readJson($f,[]);
+                $thread=(string)($m['thread_id'] ?? ''); $mid=(string)($m['id'] ?? '');
+                if (!preg_match('/^dm_[A-Za-z0-9]+$/D',$thread) || !preg_match('/^msg_[A-Za-z0-9]+$/D',$mid)) continue;
+                $msgFiles[]=self::path("direct/$thread/$mid.json");
+            }
+        }
+        else foreach (glob(self::path('direct/dm_*/msg_*.json')) ?: [] as $f) {
             $m=self::readJson($f,[]);
             $hit=false;
             foreach (['sender_session','recipient_session'] as $k) {
@@ -2327,8 +2340,9 @@ class AgentRelayService {
             @unlink(self::path('direct/_pending/' . basename($f)));
             @unlink($f);
         }
-        foreach (glob(self::path('direct/dm_*'), GLOB_ONLYDIR) ?: [] as $dir) @rmdir($dir); // empty threads only
-        self::recordDirectIndexCount();
+        // Empty threads only.
+        foreach ($fromIndex ? array_unique(array_map('dirname', $msgFiles)) : (glob(self::path('direct/dm_*'), GLOB_ONLYDIR) ?: []) as $dir) @rmdir($dir);
+        if (!$fromIndex || $msgFiles!==[]) self::recordDirectIndexCount();
         return array_keys($ids);
     }
 
