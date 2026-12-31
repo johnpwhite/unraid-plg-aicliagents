@@ -3,6 +3,32 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2026.12.31.02" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2026.12.31.02
+
+**Move a long command to the background**
+
+- When a command runs for more than ten seconds, the chat shows **Move to background**. One tap, and the command goes on while the agent reads your messages. For OpenCode 2 and Claude Code.
+
+**Better on an iPhone**
+
+- A free strip keeps the last line above the bar and the round corners when you start the page from the Home Screen. You can change it in Settings, card Workspace tools, **Space at the bottom of an iPhone**.
+- The keyboard no longer covers the message box or the terminal prompt after you turn the phone.
+
+**When the memory disk of the server fills up**
+
+- The Activity tray warns you when temporary files fill the memory disk of Unraid, and offers to clean them up.
+
+**Fixes**
+
+- The removal of secrets from saved conversations no longer damages conversations of Antigravity CLI. Before, such a conversation could stop with an error.
+- A chat message no longer stays in the terminal without being sent.
+- The chat no longer says that OpenCode 2 stopped while it runs a long command.
+- A shutdown saves each home, also when the storage of the agents is not available.
+- A queued agent update survives a restart of the server.
+- When you move a workspace to another server and the connection breaks, it no longer runs on both servers.
+- In the quiet hours with voice mail off, an agent now knows that nobody heard its message.
+- The help no longer calls the store for secrets encrypted. It is a private file that only the administrator can read.
+
 ## 2026.12.30.01
 
 **A real chat for OpenCode, Kilo Code and Muse Code**
