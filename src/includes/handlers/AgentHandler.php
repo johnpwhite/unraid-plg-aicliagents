@@ -1202,7 +1202,8 @@ class AgentHandler {
                 }
             }
         }
-        if ($needsCheck && !$checking && \AICliAgents\Services\FeatureSwitches::enabled('versions')) {
+        if ($needsCheck && !$checking && \AICliAgents\Services\FeatureSwitches::enabled('versions')
+            && !\AICliAgents\Services\VersionCheckService::triedRecently()) {
             // The spawn seam lets a unit test see the request without starting a background check (#669).
             $spawn = self::$versionCheckSpawnProbe;
             if ($spawn !== null) {

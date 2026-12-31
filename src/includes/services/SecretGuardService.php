@@ -384,6 +384,8 @@ final class SecretGuardService
         if ($v === '') return true;
         if (strncmp($v, '[REDACTED', 9) === 0 || strncmp($v, '{', 1) === 0 || strncmp($v, '${', 2) === 0 || $v[0] === '$' || $v[0] === '<' || $v[0] === '%') return true;
         if (stripos($v, 'env:') === 0) return true;
+        // GitHub #60: a YAML reference such as `!secret wifi_password` (Home Assistant, ESPHome) names a secret and is none; a row of stars is an earlier mask.
+        if (preg_match('/^!(?:secret|env_var|env|include|vault|ref|reference)(?:\s|$)/i', $v) === 1 || trim($v, '*') === '') return true;
         return in_array(strtolower($v), ['null', 'none', 'true', 'false', '~'], true);
     }
 
@@ -391,14 +393,14 @@ final class SecretGuardService
      * #1133: redact the value of a key such as password, api_key or refresh_token in a pasted config. Forms: JSON `"key": "value"`
      * (also with single quotes), the same JSON inside a JSON string (`\"key\":\"value\"`, any number of backslashes), YAML
      * `key: value` and INI or env `key=value`. A value that is a placeholder or a number or a boolean is kept. Returns the text and
-     * the number of values that were replaced.
+     * the number of values that were replaced. With $keepLength the text keeps its exact number of bytes (see redactBlob()).
      * @return array{0:string,1:int}
      */
-    public static function redactSecretFields(string $text): array
+    public static function redactSecretFields(string $text, bool $keepLength = false): array
     {
         $count = 0;
         $keys = implode('|', array_map(static fn(string $k): string => preg_quote($k, '~'), self::SECRET_FIELD_KEYS));
-        $marker = self::SECRET_FIELD_MARKER;
+        $marker = static fn(int $length): string => $keepLength ? self::maskOfLength(self::SECRET_FIELD_MARKER, $length) : self::SECRET_FIELD_MARKER;
         $apply = static function (string $pattern, callable $cb) use (&$text): void {
             $out = preg_replace_callback($pattern, $cb, $text);
             if (is_string($out)) $text = $out;
@@ -408,14 +410,14 @@ final class SecretGuardService
             static function (array $m) use (&$count, $marker): string {
                 if (self::fieldValueIsPlaceholder($m['v'])) return $m[0];
                 $count++;
-                return $m['q'] . $m['k'] . $m['q'] . $m['sep'] . $m['q'] . $marker . $m['q'];
+                return $m['q'] . $m['k'] . $m['q'] . $m['sep'] . $m['q'] . $marker(strlen($m['v'])) . $m['q'];
             });
         // The same JSON inside a JSON string: \"key\":\"value\" (one or more backslashes before each quote).
         $apply('~(?<pre>\\\\+")(?<k>' . $keys . ')(?<mid>\\\\+"\s*:\s*\\\\+")(?!\\\\+")(?<v>[^\n]+?)(?<post>\\\\+")~i',
             static function (array $m) use (&$count, $marker): string {
                 if (self::fieldValueIsPlaceholder($m['v'])) return $m[0];
                 $count++;
-                return $m['pre'] . $m['k'] . $m['mid'] . $marker . $m['post'];
+                return $m['pre'] . $m['k'] . $m['mid'] . $marker(strlen($m['v'])) . $m['post'];
             });
         // YAML, INI and env lines: key: value, key = value (the value may be quoted).
         $apply('~(?<pre>^|[\s,{(;])(?<k>' . $keys . ')(?<sep>[ \t]*[:=][ \t]*)(?<v>"[^"\n]+"|\'[^\'\n]+\'|[^\s"\',}\];#<{$\[%][^\s,}\];#]*)~im',
@@ -423,7 +425,7 @@ final class SecretGuardService
                 if (self::fieldValueIsPlaceholder($m['v'])) return $m[0];
                 $count++;
                 $q = ($m['v'][0] === '"' || $m['v'][0] === "'") ? $m['v'][0] : '';
-                return $m['pre'] . $m['k'] . $m['sep'] . $q . $marker . $q;
+                return $m['pre'] . $m['k'] . $m['sep'] . $q . $marker(strlen($m['v']) - 2 * strlen($q)) . $q;
             });
         return [$text, $count];
     }
@@ -442,19 +444,22 @@ final class SecretGuardService
     }
 
     /** @param array<string,true> $values @return array{text:string,counts:array<string,int>} */
-    private static function redactTextWithValues(string $text, array $values, bool $fields = false): array
+    private static function redactTextWithValues(string $text, array $values, bool $fields = false, bool $keepLength = false): array
     {
         /** @var array<string,int> $counts */
         $counts = [];
         foreach (self::REDACTION_PATTERNS as $type => $pattern) {
             if (strpos($text, self::REDACTION_PATTERN_MARKERS[$type]) === false) continue;
             $n = 0;
-            $text = (string)preg_replace($pattern, '[REDACTED:' . $type . ']', $text, -1, $n);
+            $marker = '[REDACTED:' . $type . ']';
+            $text = $keepLength
+                ? (string)preg_replace_callback($pattern, static fn(array $m): string => self::maskOfLength($marker, strlen($m[0])), $text, -1, $n)
+                : (string)preg_replace($pattern, $marker, $text, -1, $n);
             if ($n > 0) $counts[$type] = ($counts[$type] ?? 0) + $n;
         }
         // #1133: the value of a key such as password, api_key or refresh_token in a pasted config (its own marker type).
         if ($fields && self::mayContainSecretField($text)) {
-            [$text, $fieldCount] = self::redactSecretFields($text);
+            [$text, $fieldCount] = self::redactSecretFields($text, $keepLength);
             if ($fieldCount > 0) $counts['secret_field'] = ($counts['secret_field'] ?? 0) + $fieldCount;
         }
 
@@ -463,10 +468,99 @@ final class SecretGuardService
             // copying a long session line when its marker does not occur in that line.
             if (strpos($text, $value) === false) continue;
             $n = 0;
-            $text = str_replace($value, '[REDACTED:vault]', $text, $n);
+            $value = (string)$value;
+            $text = str_replace($value, $keepLength ? self::maskOfLength('[REDACTED:vault]', strlen($value)) : '[REDACTED:vault]', $text, $n);
             if ($n > 0) $counts['vault'] = ($counts['vault'] ?? 0) + $n;
         }
         return ['text' => $text, 'counts' => $counts];
+    }
+
+    /** The marker with stars up to the wanted length, or only stars when the marker does not fit. */
+    private static function maskOfLength(string $marker, int $length): string
+    {
+        return strlen($marker) <= $length ? str_pad($marker, $length, '*') : str_repeat('*', max(0, $length));
+    }
+
+    /**
+     * GitHub #60: redact a binary value of a database without a change of its length. Antigravity CLI keeps its conversations as
+     * Protocol Buffers: each text has its length in front of it. A longer marker made such a value unreadable, and the conversation
+     * could not go on. So every mask here has the exact length of what it replaces, and in a Protocol Buffers value it stays inside
+     * one text: a guess such as "password: ..." must not run into the bytes that follow the text.
+     * @param array<string,true> $values @return array{text:string,counts:array<string,int>}
+     */
+    private static function redactBlob(string $data, array $values): array
+    {
+        /** @var array<string,int> $counts */
+        $counts = [];
+        $text = self::redactProtoMessage($data, $values, $counts, 0) ?? self::redactBlobPart($data, $values, $counts);
+        // A known secret is exact, so it is safe anywhere: also when a text looked like a message by chance.
+        foreach (array_keys($values) as $value) {
+            $value = (string)$value;
+            if (strpos($text, $value) === false) continue;
+            $n = 0;
+            $text = str_replace($value, self::maskOfLength('[REDACTED:vault]', strlen($value)), $text, $n);
+            $counts['vault'] = ($counts['vault'] ?? 0) + $n;
+        }
+        // The rule of this method. If it is ever broken, the value stays as it was: a readable conversation goes first.
+        return strlen($text) === strlen($data) ? ['text' => $text, 'counts' => $counts] : ['text' => $data, 'counts' => []];
+    }
+
+    /** One part of a binary value that is no message: plain text gets every rule, other bytes only the token shapes and the known secrets. */
+    private static function redactBlobPart(string $data, array $values, array &$counts): string
+    {
+        $isText = preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', $data) === 0 && preg_match('//u', $data) === 1;
+        $r = self::redactTextWithValues($data, $values, $isText, true);
+        foreach ($r['counts'] as $kind => $n) $counts[$kind] = ($counts[$kind] ?? 0) + $n;
+        return $r['text'];
+    }
+
+    /** The value with its texts redacted, or null when the bytes are not one complete Protocol Buffers message. */
+    private static function redactProtoMessage(string $data, array $values, array &$counts, int $depth): ?string
+    {
+        $end = strlen($data);
+        if ($end === 0 || $depth > 40) return null;
+        // First the frame alone, so that a text is refused before any work is done on it.
+        $parts = [];
+        $at = 0;
+        while ($at < $end) {
+            $tag = self::protoVarint($data, $at, $end);
+            if ($tag === null || ($tag >> 3) < 1 || ($tag >> 3) > 536870911) return null;
+            switch ($tag & 7) {
+                case 0: if (self::protoVarint($data, $at, $end) === null) return null; break;
+                case 1: $at += 8; break;
+                case 5: $at += 4; break;
+                case 2:
+                    $length = self::protoVarint($data, $at, $end);
+                    if ($length === null || $length < 0 || $length > $end - $at) return null;
+                    if ($length > 0) $parts[] = [$at, $length];
+                    $at += $length;
+                    break;
+                default: return null;
+            }
+        }
+        if ($at !== $end) return null;
+        $out = '';
+        $from = 0;
+        foreach ($parts as [$start, $length]) {
+            $part = substr($data, $start, $length);
+            $out .= substr($data, $from, $start - $from)
+                . (self::redactProtoMessage($part, $values, $counts, $depth + 1) ?? self::redactBlobPart($part, $values, $counts));
+            $from = $start + $length;
+        }
+        return $out . substr($data, $from);
+    }
+
+    /** The number at $at (moved past it), or null when it is not complete. */
+    private static function protoVarint(string $data, int &$at, int $end): ?int
+    {
+        $value = 0;
+        for ($shift = 0; $shift < 70; $shift += 7) {
+            if ($at >= $end) return null;
+            $byte = ord($data[$at++]);
+            if ($shift < 63) $value |= ($byte & 0x7F) << $shift;
+            if ($byte < 0x80) return $value;
+        }
+        return null;
     }
 
     /** @param array<string,string> $knownSecrets @return array<string,true> */
@@ -1385,6 +1479,7 @@ final class SecretGuardService
         $counts = [];
         $changed = false;
         $inTransaction = false;
+        $knownValues = self::knownSecretValues($known);
         // #1064: a corrupt copy made each SQLite3 call print a PHP warning ("file is not
         // a database") into the log. Every call is checked by its return value below, so
         // only SQLite3 warnings are silenced, for this scrub only; others pass through.
@@ -1481,7 +1576,10 @@ final class SecretGuardService
                         $rowResult->finalize();
                         if ($row === false || $row[0] === null || !in_array((string)($row[1] ?? ''), ['text', 'blob'], true)) continue;
                         $original = (string)$row[0];
-                        $redacted = self::redactText($original, $known, true); // a SQLite store is a chat store (#1133)
+                        // A SQLite store is a chat store (#1133). A binary value keeps its length (GitHub #60).
+                        $redacted = (string)$row[1] === 'blob' || strpos($original, "\0") !== false
+                            ? self::redactBlob($original, $knownValues)
+                            : self::redactTextWithValues($original, $knownValues, true);
                         if ($redacted['text'] === $original) continue;
                         $write->bindValue(':value', $redacted['text'], (string)$row[1] === 'blob' ? SQLITE3_BLOB : SQLITE3_TEXT);
                         foreach ($keyColumns as $index => $_keyColumn) {

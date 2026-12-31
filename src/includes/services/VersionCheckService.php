@@ -372,6 +372,8 @@ class VersionCheckService {
             if ($updated || empty(self::getCachedResults())) {
                 self::writeCacheAtomic($cache);
             }
+            // #1610: this try counts, also when a registry did not answer.
+            @touch(self::triedPath());
 
             LogService::log("Version check complete. " . count($cache) . " agents processed in " . (time() - $startTime) . "s.", LogService::LOG_INFO, "VersionCheck");
             if ($trayOpen) {
@@ -899,6 +901,23 @@ class VersionCheckService {
             $cache[$agentId]['checked_at'] = 0; // Mark stale, but keep version list
             self::writeCacheAtomic($cache);
         }
+        @unlink(self::triedPath());   // #1610: a changed agent may be asked at once
+    }
+
+    /** #1610: the time of this file is the end of the last check, with or without answers. */
+    private static function triedPath(): string {
+        return self::cachePath() . '.tried';
+    }
+
+    /**
+     * #1610: true when a check ended in the last ten minutes. A page then starts no new check by itself: an agent whose
+     * download site does not answer has no fresh entry, so without this pause every look at the Store asked all sites again.
+     * The button "Check for updates" does not use it.
+     */
+    public static function triedRecently(int $pause = 600): bool {
+        clearstatcache(true, self::triedPath());
+        $at = @filemtime(self::triedPath());
+        return $at !== false && abs(time() - $at) < $pause;
     }
 
     /**
