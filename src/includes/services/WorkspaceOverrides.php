@@ -56,6 +56,9 @@ final class WorkspaceOverrides {
         // RELAY_NOTICE_TO_ALL.md (#1578): Person-only; an agent may only choose Off.
         'relayNotifyAll' => ['label' => 'Notices to all workspaces', 'values' => ['on', 'off'], 'server' => 'relay_notify_all',
             'text' => 'Whether the agent of this workspace may send one short notice to all running workspaces on your servers, for example before a restart. At most one in 10 minutes. A sub-agent may do this only when you choose On here.'],
+        // WORK_WHEN_STOPPED.md S2 (#1600): Person-only; an agent may only choose Never.
+        'waitingTasks' => ['label' => 'Restart for waiting tasks', 'values' => ['never', 'ask', 'night'], 'server' => 'when_stopped_ask',
+            'text' => 'Some tasks wait until all workspaces of one agent have stopped. Never: the plugin does not close this workspace for them. Ask me: it asks in the Activity tray first. At night, when idle: between 3 and 6 it closes this workspace, does the tasks and opens it again with the same conversation. The strictest choice of the workspaces of that agent counts.'],
         // READABLE_AGENT_NOTICES.md (#1514): a choice of what the page shows. It is not a protection.
         'terminalNoticeLine' => ['label' => 'Notice line above the terminal', 'values' => ['on', 'off'], 'server' => 'terminal_notice_line',
             'text' => 'Whether a short line over the top of the terminal names a new Relay message, wake-up or job notice for a few seconds. Off hides only this line. The agent still gets the message, and the chat still shows its small grey line.'],
@@ -429,6 +432,7 @@ final class WorkspaceOverrides {
         'relaySendMode'   => ['now' => 'Send at once', 'wait' => 'Wait until the agent is ready'],
         'relayMessageText' => ['text' => 'The text of the message', 'notice' => 'Only a notice'],
         'relayNotifyAll' => ['on' => 'On', 'off' => 'Off'],
+        'waitingTasks' => ['never' => 'Never', 'ask' => 'Ask me', 'night' => 'At night, when idle'],
         'terminalNoticeLine' => ['on' => 'On', 'off' => 'Off'],
         'opencode2SessionTabs' => ['on' => 'On', 'off' => 'Off'],
         'continueRestart' => ['off' => 'Never'],
@@ -477,6 +481,7 @@ final class WorkspaceOverrides {
             'relaySendMode' => self::VALUE_WORDS['relaySendMode'][self::serverRelaySendMode($config)],
             'relayMessageText' => self::VALUE_WORDS['relayMessageText'][self::serverRelayMessageText($config)],
             'relayNotifyAll' => self::serverRelayNotifyAll($config) ? 'On' : 'Off',
+            'waitingTasks' => ['never' => 'Never', 'ask' => 'Ask me', 'night' => 'At night, when idle'][$cfgNum('when_stopped_ask', 'ask')] ?? 'Ask me',
             'terminalNoticeLine' => $cfgNum('terminal_notice_line', '0') === '1' ? 'On' : 'Off',
             'continueRestart' => $cfgNum('auto_continue_on_restart', '1') === '0' ? 'Off' : 'On',
             'move' => $cfgNum('move_enabled', '1') === '0' ? 'Off' : 'On',

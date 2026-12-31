@@ -295,7 +295,7 @@ function av2_secrets_schema(array $agent): array {
                     if ($agentPillState !== '') {
                         // WP #748 J / Phase B follow-up (a): storage-health pill, shown only when health is not healthy.
                         $pillHtml = '<span class="av2-health-pill" data-agent="' . $e8($id) . '" data-state="' . $e8($agentPillState) . '"'
-                            . ' title="Storage health: ' . $e8($agentPillState) . ($agentSiblingsCount > 0 ? ' · ' . $agentSiblingsCount . ' sibling layer(s) available for restore' : '') . '"'
+                            . ' title="Storage health: ' . $e8($agentPillState) . ($agentSiblingsCount > 0 ? ' · ' . $agentSiblingsCount . ' safety copies' : '') . '"'
                             . ' style="display:inline-block; padding:2px 8px; border-radius:9px; font-size:9px; font-weight:700; letter-spacing:0.5px; text-transform:uppercase; color:#fff; background:#c0392b; white-space:nowrap;">⚠ ' . $e8($agentPillLabel) . '</span>';
                     }
                     ob_start();
@@ -312,14 +312,14 @@ function av2_secrets_schema(array $agent): array {
                                     <button type="button" class="av2-btn warn av2-agent-repair-btn"
                                             data-agent="<?=$id?>" data-mode="restore"
                                             onclick="av2RepairAgent('<?=$id?>', 'restore', this)"
-                                            title="<?=$agentSiblingsCount?> sibling layer(s) found in a backup directory — restore them.">
+                                            title="The plugin found a safety copy of this agent. Put it back without a download.">
                                         <i class="fa fa-reply"></i> Restore
                                     </button>
                                 <?php elseif ($agentShowReinstall): ?>
                                     <button type="button" class="av2-btn warn av2-agent-repair-btn"
                                             data-agent="<?=$id?>" data-mode="reinstall"
                                             onclick="av2RepairAgent('<?=$id?>', 'reinstall', this)"
-                                            title="No SAFE_BACKUP siblings — re-install the agent at the current channel to rebuild its single-layer storage footprint.">
+                                            title="There is no safety copy of this agent. Download it and install it again.">
                                         <i class="fa fa-wrench"></i> Re-install
                                     </button>
                                 <?php endif; ?>
@@ -327,7 +327,7 @@ function av2_secrets_schema(array $agent): array {
                                     <button type="button" class="av2-btn av2-agent-clearhalt-btn"
                                             data-agent="<?=$id?>"
                                             onclick="av2ClearAgentHalt('<?=$id?>', this)"
-                                            title="Accept the current state and clear the halt — the entity will mount normally on next boot.">
+                                            title="Accept the saved files as they are. The agent starts normally after the next restart.">
                                         <i class="fa fa-check-circle"></i> Clear halt
                                     </button>
                                 <?php endif; ?>

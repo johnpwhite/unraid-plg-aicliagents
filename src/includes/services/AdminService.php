@@ -2475,6 +2475,10 @@ class AdminService {
                 $allowed = self::settingAllowedDescription((array)self::settingRule($key));
                 return ['error' => "'$value' is not a valid value for '$key'. Allowed: $allowed."];
             }
+            // #1599 A2: an agent never changes an archive rule, and the folder is a part of it.
+            if ($key === 'history_move_path' && ArchiveRuleService::active()) {
+                return ['error' => 'The archive rule of a person uses this folder. Only a person changes it, in Settings: Folder for moved sessions. No setting was changed.'];
+            }
             if (in_array($key, ['home_cache_path', 'agent_tmp_path', 'history_move_path'], true)) {
                 $pathError = self::storageFolderSettingError($value);
                 if ($pathError !== null) return ['error' => $pathError];
@@ -3110,6 +3114,8 @@ class AdminService {
         'aicli_run_authorise_script' => 'executeApprovedRunScript',
         'aicli_run_start'            => 'executeApprovedRunStart',
         'aicli_move_sessions'         => 'executeApprovedMoveSessions',
+        // WORK_WHEN_STOPPED.md (#1600): the plugin itself asks; no agent tool or CLI verb has this name.
+        WhenStoppedQueue::ASK_TOOL    => 'executeApprovedRestartForTasks',
         'aicli_bring_back_sessions'   => 'executeApprovedBringBackSessions',
         'aicli_propose_storage_path_move' => 'executeApprovedStoragePathMove',
         'aicli_propose_storage_conversion' => 'executeApprovedStorageConversion',
@@ -3282,6 +3288,16 @@ class AdminService {
         }
         if (!HistoryMoveService::destinationMounted($dest)) return HistoryMoveService::REFUSE_ARRAY_STOPPED;
         return null;
+    }
+
+    /** What is wrong with a folder for moved sessions, or null. */
+    public static function historyFolderProblem(string $dest): ?string {
+        return self::validateHistoryDestination($dest);
+    }
+
+    /** WORK_WHEN_STOPPED.md A2 (#1599): the archive rule of a person queues the same job as an approved move. */
+    public static function queueArchiveRule(string $user, int $days, string $dest): array {
+        return self::queueHistoryJob(HistoryJobService::OP_MOVE, ['user' => $user, 'agent' => 'all', 'days' => $days, 'dest' => $dest, 'databases' => true]);
     }
 
     private static function historyHomeDir(string $user): string {
@@ -3476,7 +3492,7 @@ class AdminService {
         $jobId = SupervisorService::generateJobId($op, 'home', $user);
         if (!HistoryJobService::writeOptions($jobId, [
             'op' => $op, 'user' => $user, 'agent' => $agent, 'days' => (int)($params['days'] ?? 0),
-            'dest' => $dest, 'home' => self::historyHomeDir($user),
+            'dest' => $dest, 'home' => self::historyHomeDir($user), 'databases' => ($params['databases'] ?? false) === true,
         ])) return ['error' => 'Could not prepare the job. Try again.'];
         if (!SupervisorService::enqueue('home', $user, $op, 'user_history', 5, $jobId)) {
             HistoryJobService::deleteOptions($jobId);
@@ -4417,6 +4433,22 @@ class AdminService {
                     'message'     => 'Nothing has happened yet. Waiting for a human to Approve or Reject this in the Manager UI, Activity tray.',
                 ];
             });
+    }
+
+    /** WORK_WHEN_STOPPED.md (#1600): a person approved the restart. The worker closes the workspaces, so this answer comes at once. */
+    /** A person pressed Restart now in the tray (WORK_WHEN_STOPPED.md Q10). No agent tool and no command calls this. @return array<string,mixed> */
+    public static function restartForTasksNow(string $agentId): array {
+        return self::executeApprovedRestartForTasks(['agentId' => $agentId]);
+    }
+
+    private static function executeApprovedRestartForTasks(array $params): array {
+        $agentId = (string)($params['agentId'] ?? '');
+        require_once __DIR__ . '/../handlers/AgentHandler.php';
+        // The same rule as an agent update (#1286): background work of an agent is not cut off.
+        $busy = \AICliAgents\Handlers\AgentHandler::busyBeforeUpgradeClose(TerminalService::listActiveSessionsForAgent($agentId), $agentId);
+        if ($busy !== []) return ['error' => 'A workspace has a background command that still runs. Nothing was closed. The plugin asks again in a week.'];
+        $r = WhenStoppedQueue::startRestart($agentId);
+        return $r['status'] === 'ok' ? ['finishText' => 'the workspaces restart now'] : ['error' => $r['message']];
     }
 
     /**

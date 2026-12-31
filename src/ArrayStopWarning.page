@@ -115,7 +115,9 @@ Cond="basename(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH)) == 'Main'"
                         if (!document.getElementById('aicli-array-stop-swal-style')) {
                             var st = document.createElement('style');
                             st.id = 'aicli-array-stop-swal-style';
-                            st.textContent = '@media (max-width:600px){'
+                            // The Unraid theme paints the text of each button orange: not readable on the red button (#1615).
+                            st.textContent = 'body.aicli-array-stop-swal .sweet-alert button.confirm{color:#fff !important;background-image:none !important;}'
+                                + '@media (max-width:600px){'
                                 + 'body.aicli-array-stop-swal .sweet-alert .sa-button-container button,'
                                 + 'body.aicli-array-stop-swal .sweet-alert .sa-confirm-button-container button'
                                 + '{min-height:44px !important;min-width:44px !important;box-sizing:border-box !important;}'
@@ -133,7 +135,7 @@ Cond="basename(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH)) == 'Main'"
                             showCancelButton: true,
                             confirmButtonText: "Proceed & Stop Array",
                             cancelButtonText: "Cancel",
-                            confirmButtonColor: "#DD6B55"
+                            confirmButtonColor: "#c0392b"
                         }, function(confirmed) {
                             document.body.classList.remove('aicli-array-stop-swal');
                             if (confirmed) {

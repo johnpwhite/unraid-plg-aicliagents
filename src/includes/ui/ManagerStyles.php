@@ -1603,6 +1603,18 @@
         padding: 2px 6px; border-radius: 8px; background: rgba(128,128,128,0.25);
     }
 
+    /* The buttons of a dialog on this page. SweetAlert sets only the background of its confirm button, and the Unraid theme paints the
+       text of each button orange: orange on dark orange cannot be read. The terminal page has the same rule (ui-build/src/index.css). */
+    body.aicli-mgr .sweet-alert button.confirm,
+    body.aicli-mgr .sweet-alert button.confirm:hover,
+    body.aicli-mgr .sweet-alert button.confirm:focus { color: #fff !important; background-image: none !important; border: none !important; }
+    body.aicli-mgr .sweet-alert button.confirm[style*="background-color: transparent"] { background-color: #b35900 !important; }
+    body.aicli-mgr .sweet-alert button.cancel,
+    body.aicli-mgr .sweet-alert button.cancel:hover,
+    body.aicli-mgr .sweet-alert button.cancel:focus { color: var(--text-color, #333) !important; background: transparent !important; border: 1px solid rgba(128, 128, 128, 0.45) !important; }
+    body.aicli-mgr .sweet-alert button.confirm:focus-visible,
+    body.aicli-mgr .sweet-alert button.cancel:focus-visible { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 0 2px rgba(0, 0, 0, 0.35) !important; }
+
     /* #165 rev 2026-09-04: the all-cards bake pill styles were removed with the
        pill itself (docs/specs/AGENT_CARD_BAKE_INDICATOR.md). */
 

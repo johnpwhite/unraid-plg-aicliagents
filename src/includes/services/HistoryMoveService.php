@@ -571,6 +571,8 @@ class HistoryMoveService
             $out[$a]['files']++;
             $out[$a]['bytes'] += (int)$e['size'];
         }
+        $db = HistoryArchiveOpencode2::archivedSummary($base);
+        if ($db !== null) $out[HistoryArchiveOpencode2::AGENT] = $db;
         return $out;
     }
 

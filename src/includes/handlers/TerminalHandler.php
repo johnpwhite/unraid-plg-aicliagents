@@ -36,6 +36,8 @@ class TerminalHandler {
             case 'refresh_bridge':   return self::refreshBridge($id);
             case 'reconnect_stale_bridges': return self::reconnectStaleBridges();
             case 'attach_bridge':    return self::attachBridge($id);
+            // WORK_WHEN_STOPPED.md Q7 (#1600): a person does not want to wait for the task that holds this workspace. POST only.
+            case 'start_before_task': return self::startBeforeTask((string)$id);
             case 'continue_session': return self::continueSession($id);
             case 'set_scheduled_continue': return self::setScheduledContinueAction($id);
             case 'clear_scheduled_continue': return self::clearScheduledContinueAction($id);
@@ -58,7 +60,19 @@ class TerminalHandler {
 
     /** Actions handled by this handler. */
     public static function actions() {
-        return ['start', 'emergency_start', 'stop', 'graceful_close', 'restart', 'restart_fresh', 'reload_onto_current', 'switch_idle_workspaces', 'agent_signal_reload', 'get_chat_session', 'get_session_status', 'get_sessions_running', 'get_asset_version', 'refresh_bridge', 'reconnect_stale_bridges', 'attach_bridge', 'continue_session', 'set_scheduled_continue', 'clear_scheduled_continue', 'get_resume_id', 'list_conversations', 'log', 'get_log', 'get_log_contexts', 'clear_log', 'list_sessions_for_agent', 'view_unreachable', 'stop_unreachable', 'spawn_close_info'];
+        return ['start', 'start_before_task', 'emergency_start', 'stop', 'graceful_close', 'restart', 'restart_fresh', 'reload_onto_current', 'switch_idle_workspaces', 'agent_signal_reload', 'get_chat_session', 'get_session_status', 'get_sessions_running', 'get_asset_version', 'refresh_bridge', 'reconnect_stale_bridges', 'attach_bridge', 'continue_session', 'set_scheduled_continue', 'clear_scheduled_continue', 'get_resume_id', 'list_conversations', 'log', 'get_log', 'get_log_contexts', 'clear_log', 'list_sessions_for_agent', 'view_unreachable', 'stop_unreachable', 'spawn_close_info'];
+    }
+
+    /** @return array{status:string,message:string} */
+    private static function startBeforeTask(string $id): array
+    {
+        $config = \AICliAgents\Services\ConfigService::getConfig();
+        $agent = '';
+        foreach ((array)(\AICliAgents\Services\ConfigService::getWorkspaces()['sessions'] ?? []) as $w) if ((string)($w['id'] ?? '') === $id) $agent = (string)($w['agentId'] ?? '');
+        if ($agent === '') return ['status' => 'error', 'message' => 'This workspace is not in the list.'];
+        return \AICliAgents\Services\WhenStoppedQueue::startNow($id, $agent, (string)($config['user'] ?? '') ?: 'root')
+            ? ['status' => 'ok', 'message' => 'The task stops now. The workspace opens in a few seconds.']
+            : ['status' => 'error', 'message' => 'The task ended, or it cannot stop in the middle.'];
     }
 
     /**
@@ -843,6 +857,16 @@ class TerminalHandler {
             return [
                 'status'  => 'consolidate_in_progress',
                 'message' => 'The storage tidy-up is running. This workspace opens again by itself when it ends.',
+            ];
+        }
+        // WORK_WHEN_STOPPED.md Q7 (#1600): the same holding screen, with the name of the task. The page asks again by itself.
+        $task = $agentId === 'terminal' ? null : \AICliAgents\Services\WhenStoppedQueue::heldBy((string)$id, (string)$agentId, $consolidateUser);
+        if ($task !== null) {
+            return [
+                'status'  => 'consolidate_in_progress',
+                'task'    => $task['title'],
+                'can_stop' => $task['canStop'],
+                'message' => $task['title'] . ' runs now. This workspace opens again by itself when it ends.',
             ];
         }
 

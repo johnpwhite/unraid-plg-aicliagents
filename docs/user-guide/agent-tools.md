@@ -127,6 +127,7 @@ These tools answer a question and change nothing.
 | Saved favourites | `aicli_list_favourites` | `favourites` |
 | The Boot disk space lines that can be archived or removed (from the last measure) | `aicli_get_boot_space` | `boot-space` |
 | Measure Boot disk space now and return the result | `aicli_measure_boot_space` | `measure-boot-space` |
+| Move old conversations by the archive rule of the person, or only say what would move | `aicli_run_archive_rule` | `run-archive-rule` |
 | Background jobs and their state | `aicli_list_background_jobs` | `background-job list` |
 | The jobs that the plugin schedules itself (version check, health check, home backups) and the result of the last run of each | `aicli_get_jobs_status` | `jobs-status` |
 | The masked log of a background job | `aicli_read_background_job_log` | `background-job read-log` |
@@ -314,6 +315,7 @@ The plugin keeps one list of tools and gives it three ways in: MCP, the shell co
 <details>
 <summary>Change history</summary>
 
+- **2026-12-31** — An agent can run the archive rule of a person, or ask what a run would move. Spec `docs/specs/WORK_WHEN_STOPPED.md`, issue #1599.
 - **2026-12-18** — A parent can send safe commands to its helpers without asking you; the setting **Commands a parent may send its sub-agents** chooses All, Safe commands only, Ask every time or None. Spec `docs/specs/HELPER_COMMAND_APPROVAL_LEVEL.md`, issue #1393.
 - **2026-12-17** — The page says wake-up for a scheduled continue. The three tools have a second name with "wakeup"; the old names still work. Spec `docs/specs/SCHEDULED_CONTINUE.md`, issue #1348.
 - **2026-12-16** — The Settings page sets when Codex asks before plugin tools. A Codex workspace can use the server choice or set its own. Completion and Relay message tools do not ask, and the choice applies when Codex starts. Spec `docs/specs/CODEX_TOOL_QUESTIONS.md`, issue #1343.

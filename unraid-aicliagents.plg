@@ -1353,7 +1353,7 @@
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-stop-warning-2026.12.31.02.page">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src/ArrayStopWarning.page</URL>
-<SHA256>aa4379a0be34fe84a278b92e03052bd68185f1a4a97793fdb513fdb3c475fa01</SHA256>
+<SHA256>6d7605b69b4239e44afb90910bd588b8053e07df6eeb5430307441ffadf820d7</SHA256>
 </FILE>
 <FILE Name="/boot/config/plugins/unraid-aicliagents/aicli-src-2026.12.31.02.tar.gz">
 <URL>https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/src.tar.gz</URL>

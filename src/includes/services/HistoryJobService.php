@@ -21,6 +21,8 @@ namespace AICliAgents\Services;
 
 class HistoryJobService
 {
+    /** The longest time for the conversations in a database. The next run does the rest. */
+    private const DATABASE_SECONDS = 1800;
     public const OP_MOVE = 'historymove';
     public const OP_BACK = 'historyback';
 
@@ -116,6 +118,8 @@ class HistoryJobService
         } else {
             $s = sprintf('Moved %d files (%s) out of the home.', (int)($r['moved'] ?? 0), self::human((int)($r['bytes'] ?? 0)));
         }
+        $n = (int)($r['conversations'] ?? 0);
+        if ($n > 0) $s .= ' ' . $n . ' OpenCode 2 ' . ($n === 1 ? 'conversation' : 'conversations') . (($r['op'] ?? '') === self::OP_BACK ? ' came back.' : ' went to the archive.');
         if ($skipped > 0) $s .= sprintf(' %d files stayed (in use, changed, or already there).', $skipped);
         return $s;
     }
@@ -172,6 +176,11 @@ class HistoryJobService
             if ($o['op'] === self::OP_BACK) {
                 $res = HistoryMoveService::bringBack((string)$o['home'], (string)$o['user'], (string)($o['agent'] ?: 'all'), (string)$o['dest'], $seams);
                 $res['op'] = self::OP_BACK;
+                if ($res['status'] === 'ok' && in_array((string)($o['agent'] ?: 'all'), ['all', HistoryArchiveOpencode2::AGENT], true)) {
+                    $db = HistoryArchiveOpencode2::bringBack((string)$o['home'], rtrim((string)$o['dest'], '/') . '/' . $o['user'], time() + self::DATABASE_SECONDS);
+                    $res['conversations'] = $db['restored'];
+                    self::addDatabase($res, $db);
+                }
             } else {
                 foreach ($agents as $at => $agentId) {
                     $r = HistoryMoveService::move((string)$o['home'], (string)$o['user'], $agentId, (int)$o['days'], (string)$o['dest'], $seams);
@@ -186,6 +195,17 @@ class HistoryJobService
                     $res['bytes'] += $r['bytes'];
                     $res['skipped'] = array_merge($res['skipped'], $r['skipped']);
                 }
+                // Only the archive rule asks for the databases (WORK_WHEN_STOPPED.md A5).
+                if ($res['status'] === 'ok' && ($o['databases'] ?? false) === true) {
+                    $db = HistoryArchiveOpencode2::archive((string)$o['home'], (int)$o['days'], rtrim((string)$o['dest'], '/') . '/' . $o['user'], time() + self::DATABASE_SECONDS);
+                    $res['conversations'] = $db['moved'];
+                    self::addDatabase($res, $db);
+                    if ($db['moved'] > 0) HistoryShrinkTask::offer((string)$o['home'], (string)$o['user']);
+                    // The files of Codex went with the others. Its database still holds their text.
+                    $rows = HistoryArchiveCodex::clean((string)$o['home'], rtrim((string)$o['dest'], '/') . '/' . $o['user'], time() + self::DATABASE_SECONDS);
+                    if ($rows['deleted'] > 0) HistoryShrinkTask::offer((string)$o['home'], (string)$o['user'], HistoryShrinkTask::KIND_CODEX);
+                    if ($rows['status'] !== 'ok' && $res['status'] === 'ok') { $res['status'] = 'error'; $res['message'] = $rows['message']; }
+                }
             }
         } catch (\Throwable $e) {
             LogService::log('Job ' . $jobId . ' stopped: ' . $e->getMessage(), LogService::LOG_ERROR, 'HistoryJob');
@@ -197,6 +217,14 @@ class HistoryJobService
         }
         self::writeResult($jobId, $res);
         return $res['status'] === 'ok' ? 0 : 1;
+    }
+
+    /** @param array<string,mixed> $res @param array<string,mixed> $db */
+    private static function addDatabase(array &$res, array $db): void
+    {
+        $res['bytes'] += $db['bytes'];
+        $res['skipped'] = array_merge($res['skipped'], $db['skipped']);
+        if ($db['status'] !== 'ok') { $res['status'] = 'error'; $res['message'] = $db['message']; }
     }
 
     public static function human(int $bytes): string

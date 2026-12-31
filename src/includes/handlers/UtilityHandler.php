@@ -682,6 +682,10 @@ class UtilityHandler {
             if ($allBefore !== $allAfter && $allAfter !== 'off') {
                 return ['status' => 'error', 'message' => 'Only a person can allow notices to all workspaces. An agent can only make the setting stricter.'];
             }
+            // WORK_WHEN_STOPPED.md S2: an agent may only keep its workspace open.
+            if (($before['waitingTasks'] ?? 'default') !== ($new['waitingTasks'] ?? 'default') && ($new['waitingTasks'] ?? 'default') !== 'never') {
+                return ['status' => 'error', 'message' => 'Only a person can allow a restart for waiting tasks. An agent can only choose Never.'];
+            }
             if (($before['chatTheme'] ?? 'default') !== ($new['chatTheme'] ?? 'default')) {
                 return ['status' => 'error', 'message' => 'Only a person can change the chat theme.'];
             }

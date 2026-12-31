@@ -477,6 +477,26 @@ HTML,
     'phone-full-screen' => <<<'HTML'
 <p>A phone opens a workspace over the Unraid menus, so the screen is all for the workspace. This works with Chat view on and with Chat view off. The top line of a workspace has a button that goes back to the Unraid page and forward again. Each phone remembers its own choice. A desktop or a tablet always starts in the Unraid page.</p>
 HTML,
+    'archive-rule-when' => <<<'HTML'
+<p>Moves conversations that nobody used for a long time to the <b>Folder for moved sessions</b>. Choose that folder first. The plugin copies each file, checks the copy and then removes the original.</p>
+<p>Never moved: the conversation of a workspace in your list or of a favourite, and one that is in use.</p>
+<p>When this is on, an agent or a script may start a run without a new approval. It cannot change the folder or the age.</p>
+<p>Codex and OpenCode 2 also keep conversations in a database. The plugin takes the old ones out with the commands of the agent. The database gets smaller when all workspaces of that agent have stopped. OpenCode, Kilo Code and Goose are not included.</p>
+HTML,
+    'archive-rule-days' => <<<'HTML'
+<p>A conversation goes to the archive when nothing in it changed for this many days.</p>
+HTML,
+    'when-stopped-ask' => <<<'HTML'
+<p>Some tasks need all workspaces of one agent closed, for example to make the storage of old conversations smaller. Such a task waits until you close them, or until the server starts again.</p>
+<p><b>Ask me</b>: when a task waits for a day, the Activity tray asks if the plugin may restart these workspaces. Nothing closes before you approve.</p>
+<p><b>At night, when idle</b>: the plugin does this between 3 and 6 without a question. It waits until no workspace of that agent works. The workspaces open again with the same conversation.</p>
+<p><b>Never</b>: the plugin does not ask. The task waits as long as needed.</p>
+<p>A workspace can have its own choice: its <b>…</b> menu, <b>Rights and protections</b>, <b>Agent rights and limits…</b>. The strictest choice of the workspaces of that agent counts.</p>
+HTML,
+    'when-stopped-first' => <<<'HTML'
+<p><b>On</b>: after a start of the server, waiting tasks run first. Only the workspaces that a task needs closed wait for it, a few minutes for each task. All others start at once.</p>
+<p><b>Off</b>: all workspaces start at once. The tasks wait for the next time that the agent has stopped.</p>
+HTML,
     'phone-bottom-space' => <<<'HTML'
 <p>An iPhone has round corners and a bar at the bottom of the screen. They cover the last line when you start the page from the Home Screen in full screen. This setting keeps a free strip there. With the keyboard open there is no strip. It changes nothing in Safari, on a tablet or on an iPhone with a Home button.</p>
 <p>The change shows after you load the page again.</p>

@@ -53,6 +53,8 @@ class ActivityHandler
             case 'run_always_close': return self::runWorkspaceAction(true);
             case 'run_extend_time_limit': return self::runTimeLimitAction(false);
             case 'run_close_time_limit': return self::runTimeLimitAction(true);
+            case 'remove_waiting_task': return self::removeWaitingTask();
+            case 'restart_for_waiting_tasks': return self::restartForWaitingTasks();
             default:                 return null;
         }
     }
@@ -60,7 +62,7 @@ class ActivityHandler
     /** Actions handled by this handler. */
     public static function actions(): array
     {
-        return ['list_activities', 'cancel_activity', 'dismiss_activity', 'retry_auto_launch', 'approve_activity', 'reject_activity', 'deliver_relay_waiting', 'send_relay_now', 'list_command_rules', 'remove_command_rule', 'workspace_promote', 'workspace_move_under', 'run_close_workspace', 'run_always_close', 'run_extend_time_limit', 'run_close_time_limit'];
+        return ['list_activities', 'cancel_activity', 'dismiss_activity', 'retry_auto_launch', 'approve_activity', 'reject_activity', 'deliver_relay_waiting', 'send_relay_now', 'list_command_rules', 'remove_command_rule', 'workspace_promote', 'workspace_move_under', 'run_close_workspace', 'run_always_close', 'run_extend_time_limit', 'run_close_time_limit', 'remove_waiting_task', 'restart_for_waiting_tasks'];
     }
 
     /**
@@ -489,5 +491,23 @@ class ActivityHandler
         return $close
             ? \AICliAgents\Services\AgentRunService::closeTimeLimitedRunFromTray($m[1], $period)
             : \AICliAgents\Services\AgentRunService::extendTimeLimitFromTray($m[1], $period);
+    }
+
+    /** WORK_WHEN_STOPPED.md Q10 (#1600): a person takes one waiting task off the list. `mode` is its id. */
+    private static function removeWaitingTask(): array
+    {
+        $id = (string)($_REQUEST['mode'] ?? '');
+        if (preg_match('/^w[a-f0-9]{12}$/D', $id) !== 1) return ['status' => 'error', 'message' => 'This task is gone.'];
+        if (!\AICliAgents\Services\WhenStoppedQueue::remove($id)) return ['status' => 'error', 'message' => 'This task runs now, or it is gone.'];
+        \AICliAgents\Services\WhenStoppedQueue::processReady();
+        return ['status' => 'ok', 'message' => 'The task is removed.'];
+    }
+
+    /** Q10: a person restarts the workspaces of an agent now, so that its waiting tasks run. */
+    private static function restartForWaitingTasks(): array
+    {
+        if (preg_match('/^when_stopped_agent_([A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/D', (string)($_REQUEST['opId'] ?? ''), $m) !== 1) return ['status' => 'error', 'message' => 'This line does not name an agent.'];
+        $r = \AICliAgents\Services\AdminService::restartForTasksNow($m[1]);
+        return isset($r['error']) ? ['status' => 'error', 'message' => str_replace(' The plugin asks again in a week.', '', (string)$r['error'])] : ['status' => 'ok', 'message' => 'The workspaces restart now.'];
     }
 }

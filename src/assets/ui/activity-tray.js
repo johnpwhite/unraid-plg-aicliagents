@@ -418,7 +418,9 @@
             var st = document.createElement('style');
             st.id = 'aicli-swal-above-tray-css';
             st.textContent = 'body.' + SWAL_LIFT_CLASS + ' .sweet-overlay { z-index: 1000010 !important; }'
-                + 'body.' + SWAL_LIFT_CLASS + ' .sweet-alert { z-index: 1000011 !important; }';
+                + 'body.' + SWAL_LIFT_CLASS + ' .sweet-alert { z-index: 1000011 !important; }'
+                // The Unraid theme paints the text of each button orange, also on the coloured confirm button.
+                + 'body.' + SWAL_LIFT_CLASS + ' .sweet-alert button.confirm { color: #fff !important; background-image: none !important; }';
             document.head.appendChild(st);
         }
         document.body.classList.add(SWAL_LIFT_CLASS);
@@ -1928,6 +1930,20 @@
                         }, function () { self._action(act, opId, isLocal, ''); });
                         return;
                     }
+                    if (act === 'remove_waiting_task') {
+                        self._action(act, opId, isLocal, el.getAttribute('data-task') || '');
+                        return;
+                    }
+                    if (act === 'restart_for_waiting_tasks') {
+                        var openNames = el.getAttribute('data-name') || 'the workspaces';
+                        trayConfirm({
+                            title: 'Restart these workspaces now?',
+                            html: '<div style="text-align:left;line-height:1.6">This closes <b>' + esc(openNames) + '</b>, does the waiting tasks (five minutes at most) and opens the workspaces again with the same conversation. An agent that works is stopped and told to continue.</div>',
+                            plain: 'Close ' + openNames + ', do the waiting tasks, and open the workspaces again?',
+                            confirmText: 'Restart now',
+                        }, function () { self._action(act, opId, isLocal, ''); });
+                        return;
+                    }
                     if (act === 'goto_run_workspace') {
                         var runWs = el.getAttribute('data-session') || '';
                         var runWhy = self._gotoWorkspace(runWs);
@@ -2287,6 +2303,16 @@
             if (a.status === 'failed' && a.recovery === 'retry' && !isLocal) {
                 primary.push(D('retry_auto_launch', 'Retry', 'Runs the failed start again.', 'deliver'));
             }
+            // WORK_WHEN_STOPPED.md Q10 (#1600): the tasks that wait until an agent has stopped. Each can be removed; the workspaces can restart now.
+            var waitTasks = a.status === 'waiting' && a.meta && Array.isArray(a.meta.waitingTasks) ? a.meta.waitingTasks : [];
+            if (waitTasks.length && a.meta.waitingFor === 'agent' && a.meta.waitingNames) {
+                primary.push(D('restart_for_waiting_tasks', 'Restart now&hellip;', 'Closes these workspaces, does the tasks and opens them again. Asks first.', 'deliver', { name: String(a.meta.waitingNames) }));
+            }
+            waitTasks.forEach(function (t) {
+                if (!t || !/^w[a-f0-9]{12}$/.test(String(t.id))) return;
+                var title = String(t.title || 'this task');
+                (waitTasks.length === 1 ? primary : menu).push(D('remove_waiting_task', waitTasks.length === 1 ? 'Remove' : 'Remove: ' + esc(title), 'Takes this task off the list. Nothing is changed.', '', { task: String(t.id), name: title }));
+            });
             var btns = buttonRow({ primary: primary, dismiss: dismiss, menu: menu, name: a.label || a.opId });
             var pct = Math.max(0, Math.min(100, parseInt(a.progress, 10) || 0));
             // R3: a finished record shows its age where the pill would be.

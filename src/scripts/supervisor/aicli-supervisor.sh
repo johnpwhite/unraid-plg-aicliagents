@@ -4741,6 +4741,8 @@ _check_queued_agent_upgrades() {
             $_SERVER["DOCUMENT_ROOT"]="/usr/local/emhttp";
             require_once "/usr/local/emhttp/plugins/unraid-aicliagents/src/includes/AICliAgentsManager.php";
             \AICliAgents\Services\PendingAgentUpgradeService::processAllReady();
+            \AICliAgents\Services\WhenStoppedQueue::processReady();
+            \AICliAgents\Services\ArchiveRuleService::tick();
         ' >/dev/null 2>&1
     ) || true
 }

@@ -69,7 +69,7 @@ function refreshStats() {
             var msg = 'Storage path (' + (window.aicli_storage_path || '') + ') is currently unavailable.';
             if (cls === 'array') msg += ' The Unraid array is not started.';
             else if (cls.indexOf('pool:') === 0) msg += ' Pool "' + cls.substring(5) + '" is not available.';
-            $('#tab-storage .aicli-cards').prepend('<div id="aicli-storage-warning" style="background:rgba(234,179,8,0.12); border:1px solid #eab308; border-radius:6px; padding:10px 16px; margin-bottom:12px; display:flex; align-items:center; gap:8px; font-size:12px; color:#eab308;"><i class="fa fa-exclamation-triangle"></i> ' + msg + ' Storage operations may be limited.</div>');
+            $('#tab-storage .aicli-cards').prepend('<div id="aicli-storage-warning" style="background:rgba(234,179,8,0.12); border:1px solid #eab308; border-radius:6px; padding:10px 16px; margin-bottom:12px; display:flex; align-items:center; gap:8px; font-size:12px;"><i class="fa fa-exclamation-triangle"></i> ' + msg + ' Storage operations may be limited.</div>');
         }
     }
     // R-06: routed through aicliAjax (CommonLogging.php) so this high-traffic
@@ -953,7 +953,7 @@ function graduateStorage(type, id, physicalMb) {
 }
 
 function wipeStorage(type, id) {
-    swal({ title: "Wipe Storage: " + id + "?", text: "PERMANENTLY WIPE all storage for this " + type + ". This cannot be undone.", type: "error", showCancelButton: true, confirmButtonColor: "#f44336", confirmButtonText: "YES, WIPE IT", showLoaderOnConfirm: true, closeOnConfirm: false }, function(confirmed) {
+    swal({ title: "Wipe Storage: " + id + "?", text: "PERMANENTLY WIPE all storage for this " + type + ". This cannot be undone.", type: "error", showCancelButton: true, confirmButtonColor: "#c0392b", confirmButtonText: "YES, WIPE IT", showLoaderOnConfirm: true, closeOnConfirm: false }, function(confirmed) {
         if (!confirmed) return;
         aicliAjax('wipe_storage', { type: type, id: id }, function(r) {
             if (r.status === 'ok') {
@@ -1106,7 +1106,7 @@ function deleteHomeStorage(id) {
                 var agentStateLabel = (entry.state || '').replace(/_/g, ' ');
                 var sibLine = '';
                 if (ev.siblings_count) {
-                    sibLine = ' &nbsp;|&nbsp; <span style="opacity:0.85;">' + ev.siblings_count + ' sibling layer(s) available to restore</span>';
+                    sibLine = ' &nbsp;|&nbsp; <span style="opacity:0.85;">' + 'A safety copy is available</span>';
                 }
                 recoveryCards +=
                     '<div style="border:1px solid ' + color + '; border-radius:6px; padding:12px 16px; margin-top:8px;">' +
@@ -1244,7 +1244,7 @@ function deleteHomeStorage(id) {
 
         swal({
             title: 'Restore ' + entity + '?',
-            text: 'Move layer files from ' + sibDir + ' into the active persist path and register them in the manifest. The entity will classify as healthy on next boot.',
+            text: 'The plugin found a safety copy in ' + sibDir + '. Restore puts that copy back. No download is necessary.',
             type: 'warning',
             showCancelButton: true,
             confirmButtonText: 'Restore',
@@ -1267,11 +1267,11 @@ function deleteHomeStorage(id) {
                     // Refresh the banner after a short delay
                     setTimeout(function() { refetchBootIntegrity(); }, 800);
                 } else {
-                    var errMsg = (r && r.message) ? r.message : 'Restore failed. Check lifecycle log for details.';
+                    var errMsg = (r && r.message) ? r.message : 'The restore failed. Try again. If it fails again, make a support bundle in the Debug Console.';
                     swal('Restore Failed', errMsg, 'error');
                 }
             }).fail(function() {
-                swal('Restore Failed', 'AJAX request failed. Check debug.log.', 'error');
+                swal('Restore Failed', 'The server did not answer. Reload the page and try again.', 'error');
             });
         });
     });
@@ -1650,8 +1650,8 @@ function deleteHomeStorage(id) {
     function doRestoreFromSibling(type, id, sibDir) {
         // Render feedback immediately before the roundtrip
         swal({
-            title: 'Restoring ' + type + '/' + id + '...',
-            text: 'Moving layers from ' + sibDir + ' into the active persist path. This may take a moment.',
+            title: 'Restoring ' + entityLabel({ type: type, id: id }),
+            text: 'The plugin puts back the safety copy from ' + sibDir + '. This can take a minute.',
             type: 'info',
             showConfirmButton: false
         });
@@ -1672,7 +1672,7 @@ function deleteHomeStorage(id) {
                 }).always(function() {
                     swal({
                         title: 'Restored',
-                        text: (r.message || 'Layers restored.') + ' The plugin can now mount normally.',
+                        text: (r.message || 'The safety copy is back.') + ' You can use it again now.',
                         type: 'success',
                         showConfirmButton: true,
                         confirmButtonText: 'Continue'
@@ -1683,10 +1683,10 @@ function deleteHomeStorage(id) {
                     });
                 });
             } else {
-                swal('Restore Failed', (r && r.message) || 'Restore failed. Check the lifecycle log for details.', 'error');
+                swal('Restore Failed', (r && r.message) || 'Try again. If it fails again, make a support bundle in the Debug Console.', 'error');
             }
         }).fail(function() {
-            swal('Restore Failed', 'AJAX request failed. Check debug.log.', 'error');
+            swal('Restore Failed', 'The server did not answer. Reload the page and try again.', 'error');
         });
     }
 
@@ -1764,7 +1764,7 @@ function deleteHomeStorage(id) {
                 swal({ title: 'Auto-heal failed', text: (r && r.message) || 'Could not reinstall the agent automatically.', type: 'error', confirmButtonText: 'OK' });
             }
         }).fail(function() {
-            swal({ title: 'Auto-heal failed', text: 'AJAX request failed — check debug.log.', type: 'error', confirmButtonText: 'OK' });
+            swal({ title: 'Auto-heal failed', text: 'The server did not answer. Reload the page and try again.', type: 'error', confirmButtonText: 'OK' });
         });
     }
 
@@ -1943,7 +1943,7 @@ function deleteHomeStorage(id) {
             text: 'This will dismiss the safety gate and allow an empty mount. Use only if you understand the risk.',
             type: 'warning',
             showCancelButton: true,
-            confirmButtonColor: '#7f8c8d',
+            confirmButtonColor: '#5d6869',
             confirmButtonText: 'Override',
             cancelButtonText: 'Cancel'
         }, function(confirmed) {
@@ -2099,7 +2099,7 @@ function purgeArtifacts() {
         text: "The following legacy migration files will be permanently deleted:\n\n" + (fileList || "(all .img.migrated and .migrated.* files)") + "\nThis action cannot be undone.",
         type: "error",
         showCancelButton: true,
-        confirmButtonColor: "#f44336",
+        confirmButtonColor: "#c0392b",
         confirmButtonText: "Yes, Purge All",
         cancelButtonText: "Cancel",
         showLoaderOnConfirm: true,
@@ -2703,7 +2703,7 @@ function aicliRenderSnapshots(user, snaps) {
         var size = (typeof s.bytes === 'number') ? (s.bytes / 1048576).toFixed(1) + ' MB' : '';
         var files = (typeof s.files === 'number') ? (s.files + ' files') : '';
         var mode = s.warm ? 'warm' : 'cold';
-        var label = s.label === 'pre-restore' ? ' <span style="color:#f59e0b;">(pre-restore safety snapshot)</span>' : '';
+        var label = s.label === 'pre-restore' ? ' <span style="font-weight:600;">(saved before a restore)</span>' : '';
         var bad = (s.ok === false) ? ' <span style="color:#f87171;">(incomplete)</span>' : '';
         var data = 'data-path="' + escapeHtml(s.path) + '" data-at="' + escapeHtml(when) + '" data-warm="' + (s.warm ? '1' : '0') +
                 '" data-files="' + escapeHtml(String(files || '')) + '" data-size="' + escapeHtml(String(size || '')) + '"';

@@ -930,9 +930,9 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <div id="aicli-storage-picker-home" class="aicli-storage-picker" style="display:none; width:100%; margin-top:4px;"></div>
                             <?php $homeClass = \AICliAgents\Services\StorageMountService::classifyPath($config['home_storage_path'] ?? ''); ?>
                             <?php if ($homeClass === 'array'): ?>
-                                <div style="font-size:10px; color:#eab308; margin-top:2px; padding:3px 6px; background:rgba(234,179,8,0.08); border-radius:3px; display:flex; align-items:center; gap:4px; width:100%;"><i class="fa fa-exclamation-triangle"></i> On array — unavailable when stopped. Emergency mode will activate.</div>
+                                <div class="aicli-hint aicli-path-note"><i class="fa fa-exclamation-triangle" style="color:#b45309;" aria-hidden="true"></i> This folder is on the array. It is not available while the array is stopped: then an agent can start only in emergency mode.</div>
                             <?php elseif (strpos($homeClass, 'pool:') === 0): ?>
-                                <div style="font-size:10px; color:#3b82f6; margin-top:2px; padding:3px 6px; background:rgba(59,130,246,0.08); border-radius:3px; display:flex; align-items:center; gap:4px; width:100%;"><i class="fa fa-info-circle"></i> On pool '<?=htmlspecialchars(substr($homeClass, 5), ENT_QUOTES, 'UTF-8')?>' — unavailable if pool is stopped.</div>
+                                <div class="aicli-hint aicli-path-note"><i class="fa fa-info-circle" aria-hidden="true"></i> This folder is on the pool "<?=htmlspecialchars(substr($homeClass, 5), ENT_QUOTES, 'UTF-8')?>". It is not available while that pool is stopped.</div>
                             <?php endif; ?>
                         </dd>
 
@@ -946,9 +946,9 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             <div id="aicli-storage-picker-agent" class="aicli-storage-picker" style="display:none; width:100%; margin-top:4px;"></div>
                             <?php $agentClass = \AICliAgents\Services\StorageMountService::classifyPath($config['agent_storage_path'] ?? ''); ?>
                             <?php if ($agentClass === 'array'): ?>
-                                <div style="font-size:10px; color:#eab308; margin-top:2px; padding:3px 6px; background:rgba(234,179,8,0.08); border-radius:3px; display:flex; align-items:center; gap:4px; width:100%;"><i class="fa fa-exclamation-triangle"></i> On array — agents unavailable when stopped.</div>
+                                <div class="aicli-hint aicli-path-note"><i class="fa fa-exclamation-triangle" style="color:#b45309;" aria-hidden="true"></i> This folder is on the array. The agents are not available while the array is stopped.</div>
                             <?php elseif (strpos($agentClass, 'pool:') === 0): ?>
-                                <div style="font-size:10px; color:#3b82f6; margin-top:2px; padding:3px 6px; background:rgba(59,130,246,0.08); border-radius:3px; display:flex; align-items:center; gap:4px; width:100%;"><i class="fa fa-info-circle"></i> On pool '<?=htmlspecialchars(substr($agentClass, 5), ENT_QUOTES, 'UTF-8')?>' — unavailable if pool is stopped.</div>
+                                <div class="aicli-hint aicli-path-note"><i class="fa fa-info-circle" aria-hidden="true"></i> This folder is on the pool "<?=htmlspecialchars(substr($agentClass, 5), ENT_QUOTES, 'UTF-8')?>". It is not available while that pool is stopped.</div>
                             <?php endif; ?>
                             <?php /* S-11: informational record of the /mnt/user path the user actually
                                picked when the picker stored a resolved exclusive-share pool path.
@@ -1118,6 +1118,27 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                                    value="<?=htmlspecialchars((string)($config['history_move_path'] ?? ''), ENT_QUOTES, 'UTF-8')?>"
                                    placeholder="/mnt/pool/aicli-history" style="width: 100%;" <?=$autoSave?>>
                             <?=aicli_help_panel('history-move-path')?>
+                        </dd>
+                        <?php /* WORK_WHEN_STOPPED.md A1 (#1599): the archive rule. */ ?>
+                        <dt>Archive old conversations <?=aicli_help_btn('archive-rule-when', 'Archive old conversations')?></dt>
+                        <dd>
+                            <select name="archive_rule_when" aria-label="Archive old conversations" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['archive_rule_when'] ?? 'off', 'off', _('Off (default)'))?>
+                                <?=mk_option($config['archive_rule_when'] ?? 'off', 'asked', _('Only when an agent or a script asks'))?>
+                                <?=mk_option($config['archive_rule_when'] ?? 'off', 'weekly', _('Each week, at night'))?>
+                                <?=mk_option($config['archive_rule_when'] ?? 'off', 'daily', _('Each night'))?>
+                            </select>
+                            <?=aicli_help_panel('archive-rule-when')?>
+                        </dd>
+                        <dt>Archive conversations not used for <?=aicli_help_btn('archive-rule-days', 'Archive conversations not used for')?></dt>
+                        <dd>
+                            <select name="archive_rule_days" aria-label="Archive conversations not used for" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['archive_rule_days'] ?? '30', '14', _('14 days'))?>
+                                <?=mk_option($config['archive_rule_days'] ?? '30', '30', _('30 days (default)'))?>
+                                <?=mk_option($config['archive_rule_days'] ?? '30', '90', _('90 days'))?>
+                                <?=mk_option($config['archive_rule_days'] ?? '30', '180', _('180 days'))?>
+                            </select>
+                            <?=aicli_help_panel('archive-rule-days')?>
                         </dd>
 
                         <?php /* AGENT_TEMP_FOLDER.md R2: the settings agent_tmp_location, agent_tmp_path and agent_tmp_warn_mb.
@@ -2535,6 +2556,23 @@ $stBackgroundJobs = 'Background jobs: ' . $cardOnOff($config['background_jobs_en
                             </select>
                             <?=aicli_help_panel('version-checks-enabled')?>
                         </dd>
+                        <dt>Restart workspaces for waiting tasks <?=aicli_help_btn('when-stopped-ask', 'Restart workspaces for waiting tasks')?></dt>
+                        <dd>
+                            <select name="when_stopped_ask" aria-label="Restart workspaces for waiting tasks" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['when_stopped_ask'] ?? 'ask', 'ask', _('Ask me (default)'))?>
+                                <?=mk_option($config['when_stopped_ask'] ?? 'ask', 'night', _('At night, when idle'))?>
+                                <?=mk_option($config['when_stopped_ask'] ?? 'ask', 'never', _('Never'))?>
+                            </select>
+                            <?=aicli_help_panel('when-stopped-ask')?>
+                        </dd>
+                        <dt>Do waiting tasks before the workspaces start <?=aicli_help_btn('when-stopped-first', 'Do waiting tasks before the workspaces start')?></dt>
+                        <dd>
+                            <select name="when_stopped_first" aria-label="Do waiting tasks before the workspaces start" style="width: 100%;" <?=$autoSave?>>
+                                <?=mk_option($config['when_stopped_first'] ?? '1', "1", _('On (default)'))?>
+                                <?=mk_option($config['when_stopped_first'] ?? '1', "0", _('Off'))?>
+                            </select>
+                            <?=aicli_help_panel('when-stopped-first')?>
+                        </dd>
                         <dt>Show the welcome guide <?=aicli_help_btn('welcome-guide-enabled', 'Show the welcome guide')?></dt>
                         <dd>
                             <select name="welcome_guide_enabled" aria-label="Show the welcome guide" style="width: 100%;" <?=$autoSave?>>
@@ -3053,7 +3091,7 @@ $aicli_cr_ver = (string)(@filemtime($aicli_cr_file) ?: time());
             var warns = (pf.warnings && pf.warnings[kind]) || [];
             var resolved = pf['resolved_' + kind + '_path'] || null;
             state[kind] = { resolved: resolved };
-            var html = '<span style="color:#22c55e;"><i class="fa fa-check-circle"></i> Valid target</span> ' + warnChips(warns);
+            var html = '<span><i class="fa fa-check-circle" style="color:#15803d;" aria-hidden="true"></i> This folder can be used</span> ' + warnChips(warns);
             if (resolved) {
                 // Bug #297: this share's data is on one pool (either the
                 // OS-level exclusive-share bypass, or the share's own

@@ -181,7 +181,7 @@ You can open `tree` with any file manager and copy a single file out. You do not
 
 The dialog lists the snapshots of the home, newest first. Each row shows the time, the size, the number of files and the mode. Two labels can appear:
 
-- **(pre-restore safety snapshot)**: made by a restore. See below.
+- **(saved before a restore)**: made by a restore. See below.
 - **(incomplete)**: the snapshot record says it did not finish. Do not restore it.
 
 Each row has **Restore…** and **Delete…**. Both are dimmed while a backup or restore of the home runs.

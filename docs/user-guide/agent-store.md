@@ -548,6 +548,7 @@ If the problem stays, open the **Debug Console** tab (see [Health, Activity and 
 <details>
 <summary>Change history</summary>
 
+- **2026-12-31** — The questions of **Restore** and **Clear halt** name the agent and say in plain words what happens.
 - **2026-12-31** — A queued update survives a restart of the server and runs before the workspaces of that agent start. Spec `docs/specs/WORK_WHEN_STOPPED.md`, issue #1601.
 - **2026-12-28** — **Max RAM (MB)** works, and it shows only for Gemini CLI, Pi, GitHub Copilot CLI, Nanocoder and Qwen Code. Issue #1466.
 - **2026-12-22** — The page says why the Codex sandbox does not work on Unraid, how to recognise the error and what to use instead. Issue #1430.

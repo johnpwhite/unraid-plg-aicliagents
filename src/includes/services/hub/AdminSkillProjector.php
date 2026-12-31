@@ -248,6 +248,11 @@ Destructive tools (PROPOSE only — read "Destructive tools" below first):
 measurement. It refuses while a measurement runs. Ask the user before you
 start it.
 
+`aicli_run_archive_rule` (CLI: `run-archive-rule [--dry-run]`) moves old
+conversations by the archive rule that a person made in Settings. Inside the
+rule you need no new approval. Start with `dry_run`: it only says what would
+move. You cannot change the folder, the age or the rule.
+
 ## Home backup
 
 `aicli_backup_home` (CLI: `backup-home <user>`) copies a user's home to a
@@ -329,6 +334,7 @@ Change actions (CHANGE actions: read "Confirm before you change" first):
 - `check-updates`
 - `set-setting <key> <value>`
 - `measure-boot-space`
+- `run-archive-rule`
 - `speak <text...> [--voice=<id>]`
 - `send-input <workspaceId> [--no-enter] [--force] <text...>`
 - `persist-home [user]`

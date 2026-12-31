@@ -32,6 +32,9 @@ class HistoryStoreService
     /** A file changed within this many seconds is never selected. */
     public const RECENT_GUARD_SECONDS = 86400;
 
+    /** @var ?list<array<string,mixed>> test seam: the favourites */
+    public static ?array $favouritesForTests = null;
+
     /** measure(): stop after this many seconds and report a partial result. */
     public const MEASURE_BUDGET_SECONDS = 25;
 
@@ -373,7 +376,8 @@ class HistoryStoreService
     /**
      * Relative paths (to the home) of every file of the sessions that are
      * older than $days, oldest session first. Skips a session when any of its
-     * files changed in the last 24 hours, or when a process holds one open.
+     * files changed in the last 24 hours, or when a process holds one open, or when
+     * a workspace in the list or a favourite would continue it (#1606).
      * Returns [] for an agent that is not kind "files".
      *
      * @param null|callable $openProvider fn(string $homeDir): array<int,string> absolute paths of open files
@@ -386,6 +390,7 @@ class HistoryStoreService
         if (!isset($s[$agentId]) || $s[$agentId]['kind'] !== 'files') return [];
         $cutoff = min(self::cutoff($days, $now), $now - self::RECENT_GUARD_SECONDS);
         $open = self::openSet($homeDir, $openProvider);
+        $kept = self::keptChats($homeDir);
         $units = self::scanUnits($homeDir, $agentId, microtime(true) + 3600, $partial);
         $picked = [];
         foreach ($units as $u) {
@@ -393,6 +398,9 @@ class HistoryStoreService
             $busy = false;
             foreach ($u['files'] as $f) {
                 if (isset($open[$f['abs']])) { $busy = true; break; }
+            }
+            foreach ($kept as $chat) {
+                if (str_contains($u['key'], $chat)) { $busy = true; break; }
             }
             if ($busy) continue;
             $picked[] = $u;
@@ -434,6 +442,30 @@ class HistoryStoreService
             $total['sessions'] += count($keys);
         }
         return $total;
+    }
+
+    /**
+     * #1606: the conversations that a person expects to continue: of each workspace in the list and of each favourite.
+     * @return list<string> conversation ids
+     */
+    public static function keptChats(string $homeDir): array
+    {
+        $state = rtrim($homeDir, '/') . '/.aicli';
+        $read = static function (string $file): array {
+            $d = is_file($file) ? json_decode((string)@file_get_contents($file), true) : null;
+            return is_array($d) ? $d : [];
+        };
+        $places = $read($state . '/workspaces.json')['sessions'] ?? [];
+        try { $favourites = self::$favouritesForTests ?? FavouritesService::list(); } catch (\Throwable $e) { $favourites = []; }
+        $ids = [];
+        foreach (array_merge(is_array($places) ? $places : [], $favourites) as $w) {
+            if (!is_array($w)) continue;
+            $ids[] = (string)($w['chatSessionId'] ?? '');
+            $ids[] = (string)($read($state . '/resumes/session_' . preg_replace('/[^A-Za-z0-9_-]/', '', (string)($w['id'] ?? '')) . '.json')['chat_id'] ?? '');
+            $ids[] = (string)($read($state . '/resumes/resume_' . md5((string)($w['path'] ?? '') . (string)($w['agentId'] ?? '')) . '.json')['chat_id'] ?? '');
+        }
+        // A short word such as "auto" is no conversation id, and would match too much.
+        return array_values(array_unique(array_filter($ids, static fn(string $id): bool => strlen($id) >= 8 && $id !== '_fresh_')));
     }
 
     // ---- internals -------------------------------------------------------

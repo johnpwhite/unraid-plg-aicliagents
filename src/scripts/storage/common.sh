@@ -1,5 +1,7 @@
 #!/bin/bash
 source "$(dirname "${BASH_SOURCE[0]}")/resolve_paths.sh" || { echo 'resolve_paths.sh missing' >&2; exit 1; }
+# shellcheck source=sqlite_copy.sh
+source "$(dirname "${BASH_SOURCE[0]}")/sqlite_copy.sh" || { echo 'sqlite_copy.sh missing' >&2; exit 1; }
 # AICliAgents: Shared Storage Functions
 # Sourced by all storage scripts for consistent validation and logging.
 
@@ -2338,13 +2340,9 @@ sqlite_backup_all() {
         # bare command it stopped the caller under set -e with no cleanup.
         mkdir -p "$(dirname "$dest")" 2>/dev/null || return 1
         src="$(_sqlite_backup_source "$root" "$db")"
-        # 30 s timeout — if a writer holds an exclusive lock that long, defer.
-        # Forgejo #306: each dot-command is its OWN argument. sqlite3 3.53
-        # (Unraid 7.3.2) reads one argument as ONE command, so ".timeout N"
-        # plus a newline plus ".backup" ran only .timeout and exited 0 with
-        # no backup written.
+        # A copy that takes too long, or a writer that holds an exclusive lock: defer.
         rm -f "$dest" 2>/dev/null
-        if ! err="$(timeout 30 sqlite3 "$src" ".timeout 30000" ".backup '$dest'" 2>&1 >/dev/null)"; then
+        if ! err="$(_sqlite_copy_live "$src" "$dest" 2>&1)"; then
             SQLITE_BACKUP_FAILED_DB="$rel"
             SQLITE_BACKUP_ERROR="$(printf '%s' "${err:-timeout or no message}" | tr '\n"\\' '   ' | head -c 200)"
             echo "[sqlite_backup_all] backup failed: $db (locked / disk full / timeout): $SQLITE_BACKUP_ERROR" >&2

@@ -101,7 +101,7 @@ Wait for a **Home storage** or **Agent storage** conversion to finish before you
 1. Open the **Configuration** tab.
 2. Press **Change…** next to **Where homes are stored** or **Where agents are stored**. Expect: a panel opens and the plugin probes your storage targets.
 3. Read the list. Each line shows a name, a path and small chips: the type of place, the free space, and warnings.
-4. Choose one line. Or choose **Custom path…** and type a path, for example one that starts with `/mnt/`. The **Browse** button next to the field opens a folder browser. The plugin checks a custom path when you leave the field. Expect: "Valid target", or a reason for the refusal.
+4. Choose one line. Or choose **Custom path…** and type a path, for example one that starts with `/mnt/`. The **Browse** button next to the field opens a folder browser. The plugin checks a custom path when you leave the field. Expect: "This folder can be used", or a reason for the refusal.
 5. Press **Move storage here**. Expect: a confirmation titled **Migrate Storage?**. It shows the old and new paths and the list of files with their sizes. When workspaces are open, a red notice names them: "N open workspaces will be closed while the data moves". It says that each conversation is saved first, and that the workspaces open again when the move ends, also when the move fails.
 6. Press **Yes, Migrate**. When workspaces are open, the button reads **Close workspaces and move**. Expect: your open workspaces close, and a message **Storage move started**. Press **OK**. The page reloads. The plugin copies the home data in the background, so you can close the page. Watch the row **Moving storage to …** in the Activity tray. The path setting changes after the copy passes its checks. If home mounts keep the path lock for five seconds, the Activity tray says "Home storage is busy. Try again in a moment." No data moves, and the old path stays active. Wait for the mounts to finish, then try again.
 
@@ -118,7 +118,7 @@ Press **Cancel** in the confirmation to keep the old place. The path field goes 
 | **no symlinks/xattrs** | The file system lacks features the plugin needs. |
 | **on /mnt/user — see advice below** | The shfs advice applies. |
 
-If a pool or the array holds your storage, the field shows a note under it. A note "On array — unavailable when stopped. Emergency mode will activate." appears for the array. A note "On pool 'name' — unavailable if pool is stopped." appears for a pool.
+If a pool or the array holds your storage, the field shows a note under it. For the array: "This folder is on the array. It is not available while the array is stopped: then an agent can start only in emergency mode." For a pool: "This folder is on the pool "name". It is not available while that pool is stopped."
 
 ### Storage in /boot/config
 
@@ -682,9 +682,11 @@ The line **Home** *name*: **conversation history** of the card **Boot disk space
 4. Read the warning: "Moved sessions cannot be resumed, and are not reachable while the array is stopped."
 5. Select **Move sessions**. The Activity tray shows the progress, for example "Moving sessions: 12 of 140 files (3.0 GB)".
 
-The plugin copies each file, checks the copy, and only then removes the original. It never moves a file that a program has open or that changed in the last 24 hours. It never deletes a session. If the array is stopped, the dialog says "The array is stopped" and nothing moves. If a move stops at one agent, the Activity tray names the agents that were not reached. Their sessions stay in the home.
+The plugin copies each file, checks the copy, and only then removes the original. It never moves a file that a program has open or that changed in the last 24 hours. It also leaves the conversation of each workspace in your list and of each favourite, so they can continue. It never deletes a session. If the array is stopped, the dialog says "The array is stopped" and nothing moves. If a move stops at one agent, the Activity tray names the agents that were not reached. Their sessions stay in the home.
 
 The folder you chose then holds `<user>/<agent>/…` with the moved files and a list, `MOVED.json`, with the size and the check value of each file.
+
+The setting **Archive old conversations** does this move for you, by the clock or when an agent asks. It also moves old conversations of OpenCode 2, which this dialog cannot. See the [Settings reference](ug-settings-reference.md).
 
 To get sessions back, select **Bring back…** on the same line. It shows after you moved sessions. The plugin copies the files into your home again, checks them, and removes them from the folder. It never replaces a file that is already in your home. Some agents (for example Codex and GitHub Copilot) keep an index of their sessions. The index stays, so a moved session can still be listed there but it does not open until you bring it back.
 
@@ -841,6 +843,8 @@ The plugin saves the writable layer with a method that keeps databases safe. Man
 <details>
 <summary>Change history</summary>
 
+- **2027-01-01** — The archive rule also moves old conversations of OpenCode 2, and **Bring back…** returns them. Spec `docs/specs/WORK_WHEN_STOPPED.md`, issue #1599.
+- **2026-12-31** — The move of old sessions leaves the conversations of listed workspaces and favourites. Issue #1606.
 - **2026-12-30** — The Activity tray warns before the memory disk of the server is full. Spec `docs/specs/AGENT_TEMP_FOLDER.md` (R16 to R19), issue #1585.
 - **2026-12-28** — Data in plain folders leaves `/boot/config` by itself with one rename at an update or a server start. Spec `docs/specs/STORAGE_OUTSIDE_BOOT_CONFIG.md`, issue #1549.
 - **2026-12-17** — Button names and messages on this page match the current screens. Spec `docs/specs/WIKI_DOCUMENTATION_STANDARD.md`, issue #1350.

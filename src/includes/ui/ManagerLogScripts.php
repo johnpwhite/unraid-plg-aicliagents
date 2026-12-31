@@ -88,7 +88,7 @@ function copyLogToClipboard() {
 }
 
 function clearSelectedLog() {
-    swal({ title: "Clear " + currentLog + " log?", text: "This action cannot be undone.", type: "warning", showCancelButton: true, confirmButtonColor: "#f44336", confirmButtonText: "Yes, Clear It", showLoaderOnConfirm: true, closeOnConfirm: false }, function(confirmed) {
+    swal({ title: "Clear " + currentLog + " log?", text: "This action cannot be undone.", type: "warning", showCancelButton: true, confirmButtonColor: "#c0392b", confirmButtonText: "Yes, Clear It", showLoaderOnConfirm: true, closeOnConfirm: false }, function(confirmed) {
         if (!confirmed) return;
         aicliAjax('clear_log', { type: currentLog }, function(r) {
             if (r.status === 'ok') {

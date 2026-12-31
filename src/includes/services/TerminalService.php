@@ -94,6 +94,13 @@ class TerminalService {
             LogService::log("Start of $id refused: storage is being migrated. Nothing was launched.", LogService::LOG_WARN, "TerminalService");
             return ['ok' => false, 'reason' => 'storage_migration'];
         }
+        // WORK_WHEN_STOPPED.md Q7 (#1600): a task runs that needs this workspace, its agent or its home stopped. This is the one place that every start passes.
+        $task = (string)$agentId === 'terminal' ? null : WhenStoppedQueue::heldBy((string)$id, (string)$agentId, (string)(ConfigService::getConfig()['user'] ?? ''));
+        if ($task !== null) {
+            StorageBackendMigrationService::releaseLaunchGuard($migrationLock);
+            LogService::log("Start of $id waits for a task: {$task['title']}. Nothing was launched.", LogService::LOG_INFO, 'TerminalService');
+            return ['ok' => false, 'reason' => 'task_runs'];
+        }
         // #906: an agent that is being uninstalled does not start. The uninstall holds this lock
         // exclusively; a start holds it shared until it ends. No stale mark: the kernel frees it.
         $agentLock = false;
@@ -746,6 +753,7 @@ class TerminalService {
         switch ($reason) {
             case 'storage_migration':    return 'Storage is being migrated. Workspaces open again when it finishes.';
             case 'storage_move':         return 'A storage move is running. Workspaces open again when it finishes.';
+            case 'task_runs':           return 'A task runs that needs this workspace closed. It opens again when the task ends.';
             case 'agent_uninstalling':  return 'This agent is being uninstalled. It cannot start now.';
             case 'host_shutdown':       return StorageMountService::HOST_SHUTDOWN_MESSAGE;
             case 'agent_unknown':       return 'This agent is not installed on this server.';
@@ -2432,6 +2440,12 @@ class TerminalService {
             ];
         }
         return $out;
+    }
+
+    /** @return list<array<string,mixed>> every agent session that runs now (id, agentId, user, ...). Reads only. */
+    public static function listRunningSessions(): array
+    {
+        return self::runningSessionRecords();
     }
 
     /**

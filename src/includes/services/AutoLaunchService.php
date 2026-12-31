@@ -36,6 +36,8 @@ class AutoLaunchService
     public static ?array $registryOverride = null;
     /** @var ?callable():array<string,string> test seam: the updates that waited for a restart, and what became of each */
     public static $pendingUpgradesOverride = null;
+    /** @var ?callable():array<string,string> test seam: the tasks of WhenStoppedQueue, and what became of each */
+    public static $waitingTasksOverride = null;
     public static $startRunner = null;
     public static ?string $stateFileOverride = null;
     public static ?string $lockFileOverride = null;
@@ -279,6 +281,13 @@ class AutoLaunchService
             } catch (\Throwable $e) {
                 self::log('Waiting updates were not started: ' . $e->getMessage(), AICLI_LOG_WARN);
             }
+            // The other tasks that waited for this moment. Their mark holds only the workspaces that they need stopped.
+            try {
+                $first = self::$waitingTasksOverride !== null ? (self::$waitingTasksOverride)() : WhenStoppedQueue::processReady();
+                if (in_array('started', $first, true)) self::log('Waiting tasks run before the workspaces start: ' . implode(', ', array_keys($first, 'started', true)), AICLI_LOG_INFO);
+            } catch (\Throwable $e) {
+                self::log('Waiting tasks were not started: ' . $e->getMessage(), AICLI_LOG_WARN);
+            }
             if ($updating !== []) self::log('Updates run before the workspaces start: ' . implode(', ', $updating), AICLI_LOG_INFO);
         }
 
@@ -349,7 +358,7 @@ class AutoLaunchService
                 $skipped++;
                 continue;
             }
-            if (in_array($agentId, $updating, true)) {
+            if (in_array($agentId, $updating, true) || WhenStoppedQueue::heldBy((string)$sid, (string)$agentId, (string)($session['user'] ?? '') ?: $configUser) !== null) {
                 $skipped++;
                 continue;
             }

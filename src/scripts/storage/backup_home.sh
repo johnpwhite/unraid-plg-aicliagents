@@ -1,5 +1,7 @@
 #!/bin/bash
 source "$(dirname "${BASH_SOURCE[0]}")/resolve_paths.sh" || { echo 'resolve_paths.sh missing' >&2; exit 1; }
+# shellcheck source=sqlite_copy.sh
+source "$(dirname "${BASH_SOURCE[0]}")/sqlite_copy.sh" || { echo 'sqlite_copy.sh missing' >&2; exit 1; }
 # backup_home.sh — HOME_BACKUP.md: the step functions behind the supervisor's
 # `backup` op (aicli-supervisor.sh:_op_backup_home). SOURCED by
 # aicli-supervisor.sh, so it shares that process's SUP_LOCK_FD, lifecycle_log,
@@ -696,9 +698,9 @@ _backup_sqlite_copy() {
     case "$dest" in *"'"*) return 1 ;; esac   # the .backup argument is single-quoted
     local tmp="${dest}.aicli-sqlite.$$"
     rm -f "$tmp" "$tmp-wal" "$tmp-shm" "$tmp-journal" 2>/dev/null
-    if ! timeout 30 sqlite3 "$live" ".timeout 30000" ".backup '$tmp'" >/dev/null 2>&1 \
+    if ! _sqlite_copy_live "$live" "$tmp" 2>/dev/null \
        || [ ! -s "$tmp" ] || ! head -c 16 "$tmp" 2>/dev/null | grep -qa 'SQLite format 3' \
-       || [ "$(timeout 60 sqlite3 "$tmp" 'PRAGMA quick_check;' 2>/dev/null)" != "ok" ]; then
+       || [ "$(timeout "$(($(_sqlite_copy_seconds "$tmp") + 30))" sqlite3 "$tmp" 'PRAGMA quick_check;' 2>/dev/null)" != "ok" ]; then
         rm -f "$tmp" "$tmp-wal" "$tmp-shm" "$tmp-journal" 2>/dev/null
         return 1
     fi
@@ -1039,7 +1041,7 @@ _backup_home_execute() {
             rm -rf "$snap_dir" 2>/dev/null || true
             rm -f "$excludes_file" 2>/dev/null || true
             lifecycle_log "error" "supervisor" "backup_secret_guard_sqlite_copy_failed" "{\"entity\":\"$entity\",\"database_count\":${#BK_SQLITE_LIVE[@]}}" 2>/dev/null || true
-            _backup_ledger "storage.backup.failed" "$user" "home backup of $user failed: SQLite copy could not be checked" '{"cause":"secret_guard_sqlite_copy_failed"}'
+            _backup_ledger "storage.backup.failed" "$user" "home backup of $user failed: an agent wrote to its database all the time, so there was no good copy of it ($(basename "${BK_SQLITE_LIVE[0]}")). Close the workspaces of that agent and start the backup again" '{"cause":"secret_guard_sqlite_copy_failed"}'
             if [ "$warm" -eq 0 ]; then job_ledger_set_phase "$job_id" "relaunching" 2>/dev/null || true; _backup_relaunch_home "$user" "$BK_NUDGE"; fi
             exit 1
         fi

@@ -304,6 +304,12 @@ class ConfigService {
             'new_workspace_layout'                 => 'wizard',
             // PHONE_HOME_SCREEN_LAYOUT.md (#1587): the free space at the bottom of an iPhone screen, when the page starts from the Home Screen.
             'phone_bottom_space'                   => 'standard',
+            // WORK_WHEN_STOPPED.md S1, S2 (#1600). Only a person changes them.
+            'when_stopped_first'                   => '1',
+            // WORK_WHEN_STOPPED.md A1 (#1599): the archive rule. Only a person changes it.
+            'archive_rule_when'                    => 'off',
+            'archive_rule_days'                    => '30',
+            'when_stopped_ask'                     => 'ask',
             'chat_confirm_commands'                => '1',
             'chat_claude_events'                   => '1',
             'chat_pictures'                        => '1',
@@ -636,6 +642,10 @@ class ConfigService {
         // WEB_CHAT_THEMES.md R1/R4: a missing, removed or malformed profile reads as Follow Unraid.
         $merged['chat_theme'] = ChatThemesService::normaliseChoice($merged['chat_theme'] ?? 'unraid');
         $merged['workspace_default_view'] = self::normaliseDefaultView($merged['workspace_default_view'] ?? 'terminal');
+        if (!in_array($merged['archive_rule_when'] ?? '', ArchiveRuleService::WHEN, true)) $merged['archive_rule_when'] = 'off';
+        if (!in_array((string)($merged['archive_rule_days'] ?? ''), ArchiveRuleService::DAYS, true)) $merged['archive_rule_days'] = '30';
+        if (!in_array($merged['when_stopped_ask'] ?? '', WhenStoppedQueue::ASK, true)) $merged['when_stopped_ask'] = 'ask';
+        if (!in_array((string)($merged['when_stopped_first'] ?? ''), ['0', '1'], true)) $merged['when_stopped_first'] = '1';
         if (!in_array($merged['phone_bottom_space'] ?? '', ['standard', 'small', 'none'], true)) $merged['phone_bottom_space'] = 'standard';
         $merged['new_workspace_layout'] = self::normaliseNewWorkspaceLayout($merged['new_workspace_layout'] ?? 'wizard');
 
@@ -966,6 +976,10 @@ class ConfigService {
         if (array_key_exists('workspace_default_view', $newConfig)) {
             $newConfig['workspace_default_view'] = self::normaliseDefaultView($newConfig['workspace_default_view']);
         }
+        if (array_key_exists('archive_rule_when', $newConfig) && !in_array($newConfig['archive_rule_when'], ArchiveRuleService::WHEN, true)) $newConfig['archive_rule_when'] = 'off';
+        if (array_key_exists('archive_rule_days', $newConfig) && !in_array((string)$newConfig['archive_rule_days'], ArchiveRuleService::DAYS, true)) $newConfig['archive_rule_days'] = '30';
+        if (array_key_exists('when_stopped_ask', $newConfig) && !in_array($newConfig['when_stopped_ask'], WhenStoppedQueue::ASK, true)) $newConfig['when_stopped_ask'] = 'ask';
+        if (array_key_exists('when_stopped_first', $newConfig)) $newConfig['when_stopped_first'] = (string)$newConfig['when_stopped_first'] === '0' ? '0' : '1';
         if (array_key_exists('phone_bottom_space', $newConfig) && !in_array($newConfig['phone_bottom_space'], ['standard', 'small', 'none'], true)) {
             $newConfig['phone_bottom_space'] = 'standard';
         }

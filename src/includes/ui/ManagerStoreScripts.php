@@ -1484,14 +1484,14 @@ function restoreAgentBackup(id, backupDir, version, select) {
         return;
     }
     swal({
-        title: 'Restore ' + id + ' to v' + version + '?',
-        text: 'Restore ' + id + ' from your locally-kept backup of v' + version
-            + '. This replaces the currently-installed version. A backup of the '
-            + 'current version is taken first, so the restore is reversible.',
+        title: 'Restore ' + av2AgentName(id) + ' to v' + version + '?',
+        text: 'The plugin puts back its saved copy of v' + version
+            + '. It replaces the installed version. The plugin first makes a copy of the '
+            + 'installed version, so you can go back.',
         type: 'warning',
         showCancelButton: true,
         confirmButtonText: 'Restore v' + version,
-        confirmButtonColor: '#e67e22',
+        confirmButtonColor: '#b35900',
         showLoaderOnConfirm: true,
         closeOnConfirm: false
     }, function(confirmed) {
@@ -1505,10 +1505,10 @@ function restoreAgentBackup(id, backupDir, version, select) {
             if (r && r.status === 'ok') {
                 aicliSaidThenReload('Restored. The agent is now on version ' + version + '.', 400, safeReload);   // the page reloads: the next page shows the line
             } else {
-                swal('Restore failed', (r && r.message) ? r.message : 'Check the lifecycle log.', 'error');
+                swal('Restore failed', (r && r.message) ? r.message : 'Try again. If it fails again, make a support bundle in the Debug Console.', 'error');
             }
         }).fail(function() {
-            swal('Restore failed', 'AJAX request failed. Check debug.log.', 'error');
+            swal('Restore failed', 'The server did not answer. Reload the page and try again.', 'error');
         });
     });
 }
@@ -2614,8 +2614,8 @@ function av2RepairAgent(id, mode, btn) {
     var token = typeof csrf !== 'undefined' ? csrf : (window.csrf_token || '');
     if (mode === 'restore') {
         swal({
-            title: 'Restore ' + id + '?',
-            text: 'Move the SAFE_BACKUP sibling layer file(s) into the active persist path and re-register them in the manifest. Recovers the agent without a re-download.',
+            title: 'Restore ' + av2AgentName(id) + '?',
+            text: 'The plugin found a safety copy of this agent. Restore puts that copy back. No download is necessary.',
             type: 'warning',
             showCancelButton: true,
             confirmButtonText: 'Restore',
@@ -2636,10 +2636,10 @@ function av2RepairAgent(id, mode, btn) {
                         aicliSaidThenReload(r.message || 'Restored.', 400, safeReload);
                     });
                 } else {
-                    swal('Restore failed', (r && r.message) ? r.message : 'Check lifecycle log.', 'error');
+                    swal('Restore failed', (r && r.message) ? r.message : 'Try again. If it fails again, make a support bundle in the Debug Console.', 'error');
                 }
             }).fail(function() {
-                swal('Restore failed', 'AJAX request failed. Check debug.log.', 'error');
+                swal('Restore failed', 'The server did not answer. Reload the page and try again.', 'error');
             });
         });
         return;
@@ -2657,7 +2657,7 @@ function av2RepairAgent(id, mode, btn) {
         // do its own classification on the fresh layer it's about to bake.
         // installVersionAgent has its own confirm modal, so we don't add one.
         if (typeof installVersionAgent !== 'function') {
-            swal('Error', 'Re-install entry point not available — refresh the page and retry.', 'error');
+            swal('Error', 'The page is not complete. Reload the page and try again.', 'error');
             return;
         }
         _av2ClearHaltIdempotent(id, 'reinstall_precursor_storecard').always(function() {
@@ -2665,14 +2665,14 @@ function av2RepairAgent(id, mode, btn) {
         });
         return;
     }
-    swal('Error', 'Unknown repair mode: ' + mode, 'error');
+    swal('Error', 'The page is not up to date. Reload the page and try again.', 'error');
 }
 
 function av2ClearAgentHalt(id, btn) {
     var token = typeof csrf !== 'undefined' ? csrf : (window.csrf_token || '');
     swal({
-        title: 'Clear halt for ' + id + '?',
-        text: "Accept the current state. The mount halt will be removed and the agent will mount normally on next boot. Use this when you've understood the warning and want to proceed.",
+        title: 'Clear halt for ' + av2AgentName(id) + '?',
+        text: 'The plugin stopped this agent because its saved files are not complete. If you continue, the plugin accepts the files as they are, and the agent starts normally after the next restart of the server. If the agent does not work then, install it again.',
         type: 'warning',
         showCancelButton: true,
         confirmButtonText: 'Clear halt',
@@ -2689,10 +2689,10 @@ function av2ClearAgentHalt(id, btn) {
             if (r && r.status === 'ok') {
                 aicliSaidThenReload('Cleared. The agent starts normally after the next restart.', 400, safeReload);
             } else {
-                swal('Failed', (r && r.message) ? r.message : 'Check lifecycle log.', 'error');
+                swal('Failed', (r && r.message) ? r.message : 'Try again. If it fails again, make a support bundle in the Debug Console.', 'error');
             }
         }).fail(function() {
-            swal('Failed', 'AJAX request failed. Check debug.log.', 'error');
+            swal('Failed', 'The server did not answer. Reload the page and try again.', 'error');
         });
     });
 }

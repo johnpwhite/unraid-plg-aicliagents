@@ -527,6 +527,7 @@ const ADMIN_AGENT_USAGE = [
     'consolidate-home' => 'consolidate-home <user> -- PROPOSES ONLY; a human must approve in the Manager UI (closes every session of that user when approved)',
     'boot-space' => 'boot-space -- the Boot disk space lines that can be archived or removed, from the last measurement (nothing is measured)',
     'measure-boot-space' => 'measure-boot-space -- CHANGES state; starts one background measurement and refuses while one runs',
+    'run-archive-rule' => 'run-archive-rule [--dry-run] -- CHANGES state, inside the archive rule that a person made; --dry-run only says what would move',
     'move-sessions' => 'move-sessions <user> <agent|all> <2|7|14|30> [--folder=<path>] -- PROPOSES ONLY; a person must approve it',
     'bring-back-sessions' => 'bring-back-sessions <user> <agent|all> [--folder=<path>] -- PROPOSES ONLY; a person must approve it',
     'propose-storage-move' => 'propose-storage-move <homes|agents> <path> -- PROPOSES ONLY; a person must approve it',
@@ -1215,6 +1216,9 @@ try {
             break;
         case 'measure-boot-space':
             $result = AdminMcpTools::call('aicli_measure_boot_space', []);
+            break;
+        case 'run-archive-rule':
+            $result = AdminMcpTools::call('aicli_run_archive_rule', ['dry_run' => in_array('--dry-run', array_slice($argv, 2), true)]);
             break;
         case 'move-sessions':
             $msFolder = '';
