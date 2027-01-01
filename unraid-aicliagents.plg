@@ -3,6 +3,27 @@
 <PLUGIN name="unraid-aicliagents" author="John White" version="2027.01.01.01" launch="Settings/AICliAgentsManager" pluginURL="https://raw.githubusercontent.com/johnpwhite/unraid-plg-aicliagents/main/unraid-aicliagents.plg" min="7.2.0" support="https://forums.unraid.net/topic/197460-plugin-support-unraid-tab-for-ai-cli-coding-agents-gemini-cli-claude-code-opencode-kilo-code-pi-coder-codex-cli-factory-droid-cli-copilot-nano-coder/" icon="assets/icons/google-gemini.png">
 
 <CHANGES>
+## 2027.01.01.01
+
+**Old conversations can go to an archive by themselves**
+
+- **Archive old conversations** moves conversations that you have not used for some time to a folder on a pool. You choose the age: 14, 30, 90 or 180 days. It can run each week, each night, or only when an agent asks. It also takes them out of the databases of Codex and OpenCode 2, which can become very large. The setting is off until you turn it on: Settings, card Storage, **Advanced**.
+- It never moves a conversation of a workspace in your list, a favourite, or a conversation in use. You can bring all of them back.
+
+**Work that needs a stopped agent waits for the right moment**
+
+- Some work can run only when an agent has stopped, for example to make its database smaller. The plugin now does this work before the workspaces start after a restart of the server.
+- When an agent never stops, the Activity tray shows what waits, with **Restart now** and **Remove**. You can also let the plugin do it at night, when no workspace of that agent works. Each workspace can have its own choice.
+
+**Fixes**
+
+- The home backup no longer fails when an agent writes to a large database all the time.
+- An update of an agent now also renews its helper libraries, so their security fixes arrive.
+- While you type in the chat, the terminal behind it no longer takes the letters.
+- The buttons of the dialogs on the Settings page are easier to read.
+- A link to a file that Unraid cannot open now marks the file in the list and says so.
+- The notes under the storage folders say in plain words when a folder is not available.
+
 ## 2026.12.31.02
 
 **Move a long command to the background**
