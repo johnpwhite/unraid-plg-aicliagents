@@ -45,9 +45,11 @@ class NpmSource implements AgentSource {
 
         // #549: a cache folder of its own, removed after the install (not ~/.npm in RAM).
         $npmCache = UtilityService::npmCacheDir("install-$agentId");
+        // #1617: an update starts from the files of the old version (its package-lock.json).
+        $isUpdate = is_file($agentDir . '/package-lock.json');
         $cmd = "export PATH=$pluginDir/bin:\$PATH; cd " . escapeshellarg($agentDir)
              . " && npm install " . escapeshellarg($package . $versionSpec)
-             . " --no-audit --no-fund --loglevel info --cache " . escapeshellarg($npmCache) . " 2>&1";
+             . " --save-exact --no-audit --no-fund --loglevel info --cache " . escapeshellarg($npmCache) . " 2>&1";
 
         $currentProgress = 20;
         $tail = [];
@@ -82,6 +84,17 @@ class NpmSource implements AgentSource {
                 if ($ures !== 0) {
                     LogService::log("NpmSource::fetch: could not remove the replaced package of $agentId (exit=$ures)", LogService::LOG_WARN, "NpmSource");
                 }
+            }
+            // #1617: npm install keeps each old library that still fits, also one with a known fault. This step renews them
+            // inside their allowed ranges. --save-exact above keeps the agent itself at the chosen version. A failure is logged only.
+            if ($isUpdate) {
+                if (is_callable($progress)) $progress('Renewing the helper libraries...', 76);
+                $renew = "export PATH=$pluginDir/bin:\$PATH; cd " . escapeshellarg($agentDir)
+                       . " && npm update --no-audit --no-fund --loglevel info --cache " . escapeshellarg($npmCache) . " 2>&1";
+                $urc = self::execStreaming($renew, function($line, $isError) {
+                    LogService::log("[NPM-update] $line", LogService::LOG_DEBUG, "NpmSource");
+                });
+                if ($urc !== 0) LogService::log("NpmSource::fetch: the helper libraries of $agentId were not renewed (exit=$urc)", LogService::LOG_WARN, "NpmSource");
             }
         }
         UtilityService::removeNpmCacheDir($npmCache);
