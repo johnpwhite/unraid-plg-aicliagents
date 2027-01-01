@@ -156,6 +156,8 @@ class ConversationListService
             $files[$file] = (int)@filemtime($file);
         }
         arsort($files);
+        $names = self::codexNames($home);
+        $seen = [];
         $out = [];
         $scanned = 0;
         foreach ($files as $file => $mtime) {
@@ -172,8 +174,11 @@ class ConversationListService
                 if (preg_match(self::UUID, $id) !== 1 || !in_array($cwd, $folders, true)) continue;
                 // A sub-agent or forked thread cannot resume (the same rule as the resume discovery).
                 if (\AICliAgents\Handlers\TerminalHandler::codexRecordIsSubThread($payload)) continue;
-                $title = '';
-                for ($i = 0; $i < self::TITLE_LINES && ($line = fgets($fh)) !== false; $i++) {
+                // A resume can start a new file for the same thread: the newest file stands for it.
+                if (isset($seen[$id])) continue;
+                $seen[$id] = true;
+                $title = $names[$id] ?? '';
+                for ($i = 0; $title === '' && $i < self::TITLE_LINES && ($line = fgets($fh)) !== false; $i++) {
                     if (strpos($line, 'user') === false) continue;
                     $row = json_decode($line, true);
                     if (!is_array($row)) continue;
@@ -193,6 +198,19 @@ class ConversationListService
         return $out;
     }
 
+    /** @return array<string,string> thread id => the name Codex gave the thread; the last line of a thread wins. */
+    private static function codexNames(string $home): array
+    {
+        $names = [];
+        $fh = @fopen($home . '/.codex/session_index.jsonl', 'rb');
+        if ($fh === false) return $names;
+        while (($line = fgets($fh)) !== false) {
+            $row = json_decode($line, true);
+            if (is_array($row) && is_string($row['id'] ?? null) && is_string($row['thread_name'] ?? null)) $names[$row['id']] = trim($row['thread_name']);
+        }
+        fclose($fh);
+        return $names;
+    }
 
     /**
      * Muse Code: `<home>/.local/share/muse/sessions/YYYY/MM/DD/<uuid>/session.jsonl`. The folder is in `workspace_root`
@@ -391,7 +409,7 @@ class ConversationListService
         }
         foreach ($texts as $t) {
             $t = trim($t);
-            if ($t === '' || $t[0] === '<' || strncmp($t, 'Caveat:', 7) === 0) continue;
+            if ($t === '' || $t[0] === '<' || strncmp($t, 'Caveat:', 7) === 0 || strncmp($t, '# AGENTS.md instructions', 24) === 0) continue;
             return $t;
         }
         return '';

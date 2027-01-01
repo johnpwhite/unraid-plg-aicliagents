@@ -1015,6 +1015,9 @@ class AgentRegistry {
                 // every Codex this plugin installs (checked on 0.153.4 and 0.158.0:
                 // an unknown flag exits 2, this one does not).
                 'plugin_args' => '--no-alt-screen -c sandbox_mode=danger-full-access -c approval_policy=on-request -c check_for_update_on_startup=false',
+                // Inline mode asks for no mouse events, so without tmux's mouse mode the browser terminal turns the
+                // wheel into arrow keys and Codex steps through the prompt history instead of scrolling the chat.
+                'tmux_profile' => ['mouse' => 'on'],
                 // AGENT_SPAWN_WORKSPACE.md R4: how a helper workspace of Codex gets its model, its effort, its
                 // unattended flag and its first prompt. `-m`, `-c key=value`, the positional `[PROMPT]` and
                 // `--dangerously-bypass-approvals-and-sandbox` are Codex CLI options
